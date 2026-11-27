@@ -33,8 +33,8 @@
 # runs several breaks in turn, each as above, and ends with a table of RED or STAYED GREEN and the first
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
-# line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green,
-# and 2 when one could not be applied or ran no test.
+# line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
+# RED ELSEWHERE, and 2 when one could not be applied or ran no test.
 #
 # --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of
 # n runs of consecutive breaks, so a batch runs in parts or again from where a stopped one left off. Run a
@@ -44,7 +44,14 @@
 # A break that must turn several tests red, such as a read moved ahead of a lock that three order tests
 # cover, lists them in "red": [<part of each test's name>, ...]. The break is red only when every one of
 # them fails, and the table names each that passed as STAYED GREEN: the table shows one failing test,
-# so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205).
+# so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205). A run in which
+# tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake in
+# an earlier journey of a serial spec, which then skips the journey the break names. Run it again, or
+# name the test that covers the line.
+#
+# A web break names its journey in "red", as "Journey F010-T7.2:", and --uncovered and --batch refuse one
+# that names none: a serial spec stops at its first failure, so a flake before the break's journey read
+# as RED. In F010-T7 (#238 retro) "OBF factor no unit" was RED at T2.1, then went red at T7.2 when run again.
 #
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
@@ -120,6 +127,9 @@ for b in breaks:
             misplaced.append(f"{b['name']}: the old text of edit {i} occurs {count} times in {e['file']}, not once")
             break
         texts[e['file']] = texts[e['file']].replace(e['old'], e['new'])
+    # The same test as --batch's: a web break names its journey (#238 retro).
+    if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red'):
+        misplaced.append(f"{b['name']}: a web break names its journey in \"red\", as \"Journey F010-T7.2:\"")
 print('\n'.join(uncovered + misplaced) if uncovered or misplaced else 'expect-red.sh: every added branch line has a break, and every old text occurs once')
 sys.exit(1 if uncovered or misplaced else 0)
 EOF
@@ -161,6 +171,10 @@ if '--part' in chosen:
     breaks = breaks[(k - 1) * kept // n:k * kept // n]
 if not breaks:
     usage(f'the options select none of the {listed} breaks')
+# The same test as --uncovered's: a web break names its journey (#238 retro), checked before any break runs.
+unnamed = [b['name'] for b in breaks if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red')]
+if unnamed:
+    usage(f'name the journey of each web break in "red", as "Journey F010-T7.2:": {", ".join(unnamed)}')
 print(f"expect-red.sh: running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {breaks[-1]['name']}", file=sys.stderr, flush=True)
 rows, worst = [], 0
 for b in breaks:
@@ -177,11 +191,18 @@ for b in breaks:
     # Each test the break names must be among the failures, not only the first.
     passed = [name for name in b.get('red', []) if not any(name in test for test in failed)] if result == 'RED' else []
     if passed:
-        result = 'STAYED GREEN'
-    worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'ERROR': 2}[result])
+        # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
+        result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
+    worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'ERROR': 2}[result])
     # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
     notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
-    detail = (failed[0] if result == 'RED' and failed else '; '.join(f'STAYED GREEN: {name}' for name in passed) if passed else notes[-1] if notes else '')[:160]
+    if result == 'RED ELSEWHERE':
+        detail = f'not {", ".join(passed)}, but {failed[0]}'
+    elif passed:
+        detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
+    else:
+        detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
+    detail = detail[:160]
     print(f"expect-red.sh: {b['name']}: {result}", file=sys.stderr, flush=True)
     rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} |")
 print('| Break | Result | First failing test, or the last output |')
