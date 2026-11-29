@@ -65,7 +65,10 @@
 # tree included) that holds a branch (if, throw, &&, ||, ??, or a ? : choice), when no break in
 # <breaks.json> edits it: a break covers a line when a line of its old text, at least 8 characters, is
 # part of it, or it is part of that line; a throw right under a covered if goes with it. Run it before --batch, and give each line it lists a break or
-# a reason it has none. A page's line has a reason only when no journey can reach it: a Seam A test covers the
+# a reason it has none. Code no test can turn red, a branch or not, is deleted only when neither the spec nor a
+# Product Owner decision names what it does; otherwise write the test that turns it red (#210 retro). In #212,
+# 85458cf deleted the key's trim, which decision 7253261853 implied ("the secret the plugin already signs cookies
+# with"), and only the Spec review found it. A page's line has a reason only when no journey can reach it: a Seam A test covers the
 # API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It also lists each break whose old text, its edits applied in order, does not occur
 # exactly once, which --batch would answer with ERROR. Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan

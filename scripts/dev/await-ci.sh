@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Waits for the CI run on a pull request's head, then prints each job and the head to merge with.
+# Waits for the CI run on a pull request's head, then prints each job and the head to merge with, and,
+# when the run succeeded, the merge-pr.sh line for that head.
 # CLAUDE.md (Checks): when GitHub has created no run for the head 5 minutes after the pull request
 # opened, close and reopen it; this script says so and exits 3.
 #
@@ -37,5 +38,11 @@ status=0
 gh run watch "$run_id" --repo "$REPO" --exit-status >/dev/null 2>&1 || status=1
 gh run view "$run_id" --repo "$REPO" --json conclusion,jobs --jq '"run '"$run_id"': \(.conclusion)", (.jobs[] | "  \(.name): \(.conclusion)")'
 echo "headRefOid: $head"
-(( status == 0 )) || note "scripts/dev/ci-failure.sh $run_id shows the failed tests and their traces"
+if (( status == 0 )); then
+  # The whole line to copy once the Product Owner has said to merge (CLAUDE.md, Merges): in #212 a head
+  # typed by hand lost a digit, and merge-pr.sh refused it as a usage error.
+  echo "merge with: scripts/dev/merge-pr.sh $number $head"
+else
+  note "scripts/dev/ci-failure.sh $run_id shows the failed tests and their traces"
+fi
 exit "$status"
