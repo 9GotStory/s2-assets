@@ -9,7 +9,8 @@ export async function holdRead(page: Page, url: RegExp) {
   const held: Route[] = [];
   let arrive = () => {};
   const arrived = new Promise<void>((resolve) => (arrive = resolve));
-  let answer: ((route: Route) => Promise<void>) | undefined;
+  // Once settled, a read that comes later gets the same answer at once.
+  let lateAnswer: ((route: Route) => Promise<void>) | undefined;
   // A read the page gave up while it was held, such as the first one React's StrictMode makes, takes no answer.
   const givenUp = new Set<Request>();
   const onFailed = (request: Request) => givenUp.add(request);
@@ -18,26 +19,26 @@ export async function holdRead(page: Page, url: RegExp) {
     if (route.request().resourceType() !== 'fetch') {
       return route.continue();
     }
-    if (answer) {
-      return answer(route);
+    if (lateAnswer) {
+      return lateAnswer(route);
     }
     held.push(route);
     arrive();
   };
   await page.route(url, handler);
-  const end = async (how: (route: Route) => Promise<void>) => {
+  const settle = async (answer: (route: Route) => Promise<void>) => {
     // Answered once held, and before the route goes: a read sent before it was held would pass by, and removing
     // the route lets a held read go on to the server by itself.
     await arrived;
-    answer = how;
-    await Promise.all(held.map((route) => (givenUp.has(route.request()) ? route.fallback() : how(route))));
+    lateAnswer = answer;
+    await Promise.all(held.map((route) => (givenUp.has(route.request()) ? route.fallback() : answer(route))));
     await page.unroute(url, handler);
     page.off('requestfailed', onFailed);
   };
   return {
     /** Lets the held reads go on to the server, and holds no more. */
-    release: () => end((route) => route.continue()),
+    release: () => settle((route) => route.continue()),
     /** Answers the held reads with `status`, and holds no more. */
-    fail: (status: number) => end((route) => route.fulfill({ status, body: '{}' })),
+    fail: (status: number) => settle((route) => route.fulfill({ status, body: '{}' })),
   };
 }

@@ -480,6 +480,7 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await expect(page).toHaveURL(/[?&]search=/);
     await expect(receiptsLoading).toBeVisible();
     await expect(receiptRow).toBeVisible();
+    await expect(page.locator('#material-receipt-list-count')).toBeVisible();
     await expect(search).toBeFocused();
     await searchRead.release();
     await expect(page.locator('#material-receipt-list-table tbody tr')).toHaveCount(1);
@@ -1410,13 +1411,14 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await expect(balancesLoading).toHaveCount(0);
     // #241: while the next page loads, the last one stays beside the loading line, and the filter stays the element
     // that was chosen from.
-    const stateFilter = page.locator('#opening-balance-state-filter');
-    const chosenFrom = await stateFilter.elementHandle();
+    const chosenFrom = await page.locator('#opening-balance-state-filter').elementHandle();
     const voidedRead = await holdRead(page, balancesUrl);
     await page.locator('#opening-balance-state-filter').selectOption({ label: 'ยกเลิกแล้ว' });
     await expect(page).toHaveURL(/[?&]state=voided$/);
     await expect(balancesLoading).toBeVisible();
     await expect(openingRow).toBeVisible();
+    await expect(page.locator('#opening-balance-add-action')).toBeVisible();
+    await expect(page.locator('#opening-balance-list-count')).toBeVisible();
     await voidedRead.release();
     await expect(balancesLoading).toHaveCount(0);
     await expect(openingRow).toContainText('ยกเลิกแล้ว');

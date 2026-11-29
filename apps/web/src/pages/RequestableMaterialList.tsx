@@ -53,7 +53,7 @@ const RequestableMaterialListContent: React.FC = () => {
       return res.json();
     },
     // A filter or page change keeps the last page on screen, its filters included, until the next arrives (#241).
-    // eslint-disable-next-line no-restricted-syntax -- the key holds this list's filters and page alone (#241, 7256881456)
+    // eslint-disable-next-line no-restricted-syntax -- the key holds only this list's filters and page (#241, 7256881456)
     placeholderData: keepPreviousData,
   });
 

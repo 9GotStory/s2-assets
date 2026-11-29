@@ -211,6 +211,8 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page).toHaveURL(/\/requestable-materials\?search=/);
     await expect(requestablesLoading).toBeVisible();
     await expect(pen).toBeVisible();
+    await expect(page.locator('#requestable-material-add-action')).toBeVisible();
+    await expect(page.locator('#requestable-material-list-count')).toBeVisible();
     await expect(search).toBeFocused();
     await pencilRead.release();
     await expect(page.locator('#requestable-material-list-empty')).toContainText('ไม่พบวัสดุสำหรับขอเบิกที่ค้นหา');
@@ -624,20 +626,17 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
 
     await loginAs(context, requesterId);
-    // "คำขอของฉัน" says it is loading, newest first, 25 to a page.
+    // "คำขอของฉัน" says it is loading, with no list until its first page arrives (#241), newest first, 25 to a page.
     const listUrl = /\/my-material-requests\?/;
-    let releaseList = () => {};
-    const listHeld = new Promise<void>((resolve) => (releaseList = resolve));
-    await page.route(listUrl, async (route: any) => {
-      await listHeld;
-      await route.continue();
-    });
+    const listLoading = page.getByText('กำลังโหลดคำขอของฉัน...');
+    const firstRead = await holdRead(page, listUrl);
     await page.goto(`${targetBaseUrl}/my-material-requests`);
-    await expect(page.getByText('กำลังโหลดคำขอของฉัน...')).toBeVisible();
-    releaseList();
+    await expect(listLoading).toBeVisible();
+    await expect(page.locator('#material-request-list-table, #material-request-state-filter')).toHaveCount(0);
+    await firstRead.release();
     const listed = page.locator('#material-request-list-table tbody tr');
     await expect(listed).toHaveCount(25);
-    await page.unroute(listUrl);
+    await expect(listLoading).toHaveCount(0);
     await expect(page.locator('#material-request-list-count')).toHaveText('รายการที่ 1–25 จาก 26');
     await expect(listed.first()).toContainText(String(Number(firstNumber) + 25));
     await expect(page.locator('#material-request-list-previous')).toBeDisabled();
@@ -656,14 +655,13 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(listed).toHaveCount(1);
     // #241: while the next page loads, the last one stays beside the loading line, and the filter stays the element
     // that was chosen from.
-    const listLoading = page.getByText('กำลังโหลดคำขอของฉัน...');
-    const stateFilter = page.locator('#material-request-state-filter');
-    const chosenFrom = await stateFilter.elementHandle();
+    const chosenFrom = await page.locator('#material-request-state-filter').elementHandle();
     const pendingRead = await holdRead(page, listUrl);
     await page.locator('#material-request-state-filter').selectOption('pending');
     await expect(page).toHaveURL(/\/my-material-requests\?state=pending$/);
     await expect(listLoading).toBeVisible();
     await expect(page.locator('#material-request-list-count')).toHaveText('รายการที่ 26–26 จาก 26');
+    await expect(page.locator('#material-request-create-action')).toBeVisible();
     await pendingRead.release();
     await expect(page.locator('#material-request-list-count')).toHaveText('รายการที่ 1–25 จาก 26');
     await expect(listLoading).toHaveCount(0);
