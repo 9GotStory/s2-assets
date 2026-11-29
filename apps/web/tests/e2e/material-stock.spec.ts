@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
+import { holdRead } from './support/held-read.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
@@ -256,18 +257,49 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#opening-balance-edit-action')).toHaveCount(0);
 
     // The Stock Material list shows คงเหลือ 7 รีม with ต่ำกว่าขั้นต่ำ, and the Low Stock filter finds it (MC-20, Q14).
+    // #241: its first read shows the loading line and no list.
+    const listUrl = /\/stock-materials\?/;
+    const loading = page.getByText('กำลังโหลดรายการวัสดุ...');
+    const listed = page.locator('#stock-material-list-table tbody tr');
+    const firstRead = await holdRead(page, listUrl);
     await page.goto(`${targetBaseUrl}/stock-materials?search=${encodeURIComponent(`J1 ${tag}`)}`);
-    await expect(page.locator('#stock-material-list-table tbody tr')).toHaveCount(2);
+    await expect(loading).toBeVisible();
+    await expect(page.locator('#stock-material-list-table, #stock-material-low-stock-filter')).toHaveCount(0);
+    await firstRead.release();
+    await expect(listed).toHaveCount(2);
+    await expect(loading).toHaveCount(0);
     await expect(page.locator(`[data-testid="stock-material-current-stock-${materialId}"]`)).toContainText(`7 ${ream}`);
     await expect(page.locator(`[data-testid="stock-material-low-stock-badge-${materialId}"]`)).toHaveText('ต่ำกว่าขั้นต่ำ');
     await expect(page.locator(`[data-testid="stock-material-current-stock-${untouchedId}"]`)).toHaveText('ยังไม่มีรายการเคลื่อนไหว');
     await expect(page.locator(`[data-testid="stock-material-low-stock-badge-${untouchedId}"]`)).toHaveCount(0);
-    // The filters re-render with the list they read, so the click is checked against the list it brings.
-    await page.locator('#stock-material-low-stock-filter').click();
+    // #241: while the next page loads, the last one stays beside the loading line, and the filter stays the element
+    // that was clicked. A click, not check(): the URL renders in a transition, so the box reads unchecked right after
+    // the click (#241 decision 7256626722).
+    const lowStockFilter = page.locator('#stock-material-low-stock-filter');
+    const clicked = await lowStockFilter.elementHandle();
+    const lowStockRead = await holdRead(page, listUrl);
+    await lowStockFilter.click();
     await expect(page).toHaveURL(/low_stock=true/);
-    await expect(page.locator('#stock-material-low-stock-filter')).toBeChecked();
-    await expect(page.locator('#stock-material-list-table tbody tr')).toHaveCount(1);
+    await expect(loading).toBeVisible();
+    await expect(listed).toHaveCount(2);
+    await expect(page.locator('#stock-material-add-action')).toBeVisible();
+    await expect(page.locator('#stock-material-list-next')).toBeVisible();
+    await lowStockRead.release();
+    await expect(listed).toHaveCount(1);
     await expect(page.locator(`[data-testid="stock-material-row-${materialId}"]`)).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    expect(await clicked.evaluate((element) => element.isConnected)).toBe(true);
+    await expect(lowStockFilter).toBeChecked();
+    // A read that fails, here for a lost grant, hides the page that stood in for it and says why.
+    const refusedRead = await holdRead(page, listUrl);
+    await page.locator('#stock-material-status-filter').selectOption('all');
+    await expect(page).toHaveURL(/[?&]status=all/);
+    await expect(loading).toBeVisible();
+    await expect(listed).toHaveCount(1);
+    await refusedRead.fail(403);
+    await expect(page.locator('#stock-material-list-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงรายการวัสดุ (403 Forbidden)');
+    await expect(page.locator('#stock-material-list-table')).toHaveCount(0);
+    await expect(loading).toHaveCount(0);
 
     // And so does its page.
     await page.goto(`${targetBaseUrl}/stock-materials/${materialId}`);
@@ -424,21 +456,53 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
 
     await loginAs(context, readonlyUserId);
     await page.goto(`${targetBaseUrl}/dashboard`);
+    // #241: the list's first read shows the loading line and no list.
+    const receiptsUrl = /\/material-receipts\?/;
+    const receiptsLoading = page.getByText('กำลังโหลดรายการรับวัสดุ...');
+    const receiptRow = page.locator(`[data-testid="material-receipt-row-${receiptId}"]`);
+    const receiptsRead = await holdRead(page, receiptsUrl);
     await page.locator('#nav-material-receipt-list').click();
     await expect(page.getByRole('heading', { level: 1, name: 'รายการรับวัสดุ', exact: true })).toBeVisible();
-    await expect(page.locator(`[data-testid="material-receipt-row-${receiptId}"] td`)).toHaveText(['ร่าง', '-', '-', '-', 'ร่าง', '1']);
+    await expect(receiptsLoading).toBeVisible();
+    await expect(page.locator('#material-receipt-list-table, #material-receipt-search')).toHaveCount(0);
+    await receiptsRead.release();
+    await expect(receiptRow.locator('td')).toHaveText(['ร่าง', '-', '-', '-', 'ร่าง', '1']);
+    await expect(receiptsLoading).toHaveCount(0);
     await expect(page.locator('#material-receipt-add-action')).toHaveCount(0);
     // Found by its line's Stock Material from the search box; Drafts only keeps it, Received only does not.
-    await page.locator('#material-receipt-search').fill(`ยางลบ J3 ${tag}`);
-    await page.locator('#material-receipt-search-submit').click();
+    // #241: while the next page loads, the last one stays beside the loading line, and the search box keeps its
+    // element, its focus and its text.
+    const search = page.locator('#material-receipt-search');
+    const typedIn = await search.elementHandle();
+    const searchRead = await holdRead(page, receiptsUrl);
+    await search.fill(`ยางลบ J3 ${tag}`);
+    await search.press('Enter');
     await expect(page).toHaveURL(/[?&]search=/);
+    await expect(receiptsLoading).toBeVisible();
+    await expect(receiptRow).toBeVisible();
+    await expect(page.locator('#material-receipt-list-count')).toBeVisible();
+    await expect(search).toBeFocused();
+    await searchRead.release();
     await expect(page.locator('#material-receipt-list-table tbody tr')).toHaveCount(1);
+    await expect(receiptsLoading).toHaveCount(0);
+    expect(await typedIn.evaluate((element) => element.isConnected)).toBe(true);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue(`ยางลบ J3 ${tag}`);
     await page.locator('#material-receipt-state-filter').selectOption('draft');
     // The state joins the search, which stays.
     await expect(page).toHaveURL(/\?search=[^&]+&state=draft$/);
-    await expect(page.locator(`[data-testid="material-receipt-row-${receiptId}"]`)).toHaveCount(1);
+    await expect(receiptRow).toHaveCount(1);
+    // #241: a read that fails hides the page that stood in for it, says so and offers it again.
+    const receivedRead = await holdRead(page, receiptsUrl);
     await page.locator('#material-receipt-state-filter').selectOption('received');
     await expect(page).toHaveURL(/[?&]state=received/);
+    await expect(receiptsLoading).toBeVisible();
+    await expect(receiptRow).toBeVisible();
+    await receivedRead.fail(500);
+    await expect(page.locator('#material-receipt-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดรายการรับวัสดุ');
+    await expect(page.locator('#material-receipt-list-table')).toHaveCount(0);
+    await expect(receiptsLoading).toHaveCount(0);
+    await page.locator('#material-receipt-list-retry').click();
     await expect(page.locator('#material-receipt-list-empty')).toHaveText('ไม่พบรายการรับวัสดุที่ค้นหา');
     await page.goto(`${targetBaseUrl}/material-receipts/${receiptId}`);
     await expect(page.getByRole('heading', { level: 1, name: 'รายการรับวัสดุ ร่าง' })).toBeVisible();
@@ -1334,13 +1398,46 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await expect(history.last().locator('ul li')).toHaveText([`ยกเลิกรายการที่ 2: ${folders} 15 ${ream}`]);
     await page.goto(`${targetBaseUrl}/stock-materials/${folderId}`);
     await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText(`0 ${ream}`);
+    // #241: the list's first read shows the loading line and no list.
+    const balancesUrl = /\/opening-balances\?/;
+    const balancesLoading = page.getByText('กำลังโหลดยอดตั้งต้น...');
+    const openingRow = page.locator(`[data-testid="opening-balance-row-${openingId}"]`);
+    const balancesRead = await holdRead(page, balancesUrl);
     await page.goto(`${targetBaseUrl}/opening-balances`);
+    await expect(balancesLoading).toBeVisible();
+    await expect(page.locator('#opening-balance-list-table, #opening-balance-state-filter')).toHaveCount(0);
+    await balancesRead.release();
+    await expect(openingRow).toContainText('ยกเลิกแล้ว');
+    await expect(balancesLoading).toHaveCount(0);
+    // #241: while the next page loads, the last one stays beside the loading line, and the filter stays the element
+    // that was chosen from.
+    const chosenFrom = await page.locator('#opening-balance-state-filter').elementHandle();
+    const voidedRead = await holdRead(page, balancesUrl);
     await page.locator('#opening-balance-state-filter').selectOption({ label: 'ยกเลิกแล้ว' });
     await expect(page).toHaveURL(/[?&]state=voided$/);
-    await expect(page.locator(`[data-testid="opening-balance-row-${openingId}"]`)).toContainText('ยกเลิกแล้ว');
+    await expect(balancesLoading).toBeVisible();
+    await expect(openingRow).toBeVisible();
+    await expect(page.locator('#opening-balance-add-action')).toBeVisible();
+    await expect(page.locator('#opening-balance-list-count')).toBeVisible();
+    await voidedRead.release();
+    await expect(balancesLoading).toHaveCount(0);
+    await expect(openingRow).toContainText('ยกเลิกแล้ว');
+    expect(await chosenFrom.evaluate((element) => element.isConnected)).toBe(true);
     await page.locator('#opening-balance-state-filter').selectOption('confirmed');
     await expect(page).toHaveURL(/[?&]state=confirmed$/);
-    await expect(page.locator(`[data-testid="opening-balance-row-${openingId}"]`)).toHaveCount(0);
+    await expect(openingRow).toHaveCount(0);
+    // #241: a read that fails hides the page that stood in for it and says so.
+    const balanceRows = page.locator('#opening-balance-list-table tbody tr');
+    await expect(balanceRows.first()).toBeVisible();
+    const draftsRead = await holdRead(page, balancesUrl);
+    await page.locator('#opening-balance-state-filter').selectOption('draft');
+    await expect(page).toHaveURL(/[?&]state=draft$/);
+    await expect(balancesLoading).toBeVisible();
+    await expect(balanceRows.first()).toBeVisible();
+    await draftsRead.fail(500);
+    await expect(page.locator('#opening-balance-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดยอดตั้งต้น');
+    await expect(page.locator('#opening-balance-list-table')).toHaveCount(0);
+    await expect(balancesLoading).toHaveCount(0);
 
     // A Read-only User reads a confirmed one with no action, and the correction form refuses them.
     await switchActor(page, context, readonlyUserId);

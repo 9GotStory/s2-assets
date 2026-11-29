@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { fieldInputStyle } from '../components/ReferenceContextFields';
 import {
   CREATE_MATERIAL_REQUEST_LABEL,
@@ -58,6 +58,9 @@ const MaterialRequestListContent: React.FC<{ scope: MaterialRequestListScope }> 
       }
       return res.json();
     },
+    // A filter or page change keeps the last page on screen, its filters included, until the next arrives (#241).
+    // eslint-disable-next-line no-restricted-syntax -- neither of its two lists links straight to the other (#241, 7256881456)
+    placeholderData: keepPreviousData,
   });
 
   const isSignedOut = requests.error?.status === 401;
@@ -102,7 +105,7 @@ const MaterialRequestListContent: React.FC<{ scope: MaterialRequestListScope }> 
           </div>
         )}
 
-        {requests.isPending && (
+        {(requests.isPending || requests.isPlaceholderData) && (
           <div role="status" aria-busy="true" style={{ padding: '2rem', textAlign: 'center', color: '#6b7280', fontSize: '0.875rem' }}>
             กำลังโหลด{heading}...
           </div>
