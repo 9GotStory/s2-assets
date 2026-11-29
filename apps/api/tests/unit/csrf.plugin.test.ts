@@ -1255,3 +1255,138 @@ describe('CSRF Protection Plugin (T021)', () => {
     });
   });
 });
+
+// #212 (decisions 7252803915, 7253261853): where a request with a session carries no usable `_csrf`
+// cookie, the plugin gives the session's derived secret instead of a random one.
+describe('CSRF secret derived from the session (#212)', () => {
+  const SESSION_ID = 'a'.repeat(64);
+  const KEY = 'unit-test-cookie-secret-at-least-32-bytes-long';
+  const savedEnv = { COOKIE_SECRET: process.env.COOKIE_SECRET, CSRF_SECRET: process.env.CSRF_SECRET };
+  const apps: FastifyInstance[] = [];
+
+  beforeEach(() => {
+    delete process.env.COOKIE_SECRET;
+    delete process.env.CSRF_SECRET;
+  });
+
+  afterEach(async () => {
+    for (const app of apps.splice(0)) {
+      await app.close();
+    }
+    for (const [name, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  // A bare app whose request has the session named by its `x-session-id` header, as the auth plugin
+  // would set it, and none without that header.
+  const appWith = async (options: { signed?: boolean; cookieSecret?: string } = {}): Promise<FastifyInstance> => {
+    const app = Fastify();
+    apps.push(app);
+    await app.register(errorHandlerPlugin);
+    await app.register(csrfPlugin, options);
+    app.decorateRequest('session', null);
+    app.addHook('preHandler', async (request) => {
+      const id = request.headers['x-session-id'];
+      if (typeof id === 'string') {
+        request.session = { id, user_id: 'u', expires_at: new Date(), created_at: new Date() };
+      }
+    });
+    app.get('/token', async (_request, reply) => ({ token: reply.generateCsrf() }));
+    app.get('/secure-token', async (_request, reply) => ({ token: reply.generateCsrf({ secure: true }) }));
+    app.post('/write', async () => ({ ok: true }));
+    await app.ready();
+    return app;
+  };
+
+  const tokenOf = async (app: FastifyInstance, headers: Record<string, string> = {}) => {
+    const res = await app.inject({ method: 'GET', url: '/token', headers });
+    expect(res.statusCode).toBe(200);
+    const cookie = parseCookieHeader(res.headers['set-cookie']);
+    expect(cookie.name).toBe(DEFAULT_CSRF_COOKIE_NAME);
+    return { token: res.json().token as string, cookie: String(cookie.value) };
+  };
+
+  // The secret a signed `_csrf` cookie value holds.
+  const secretOf = (app: FastifyInstance, cookieValue: string): string => {
+    const unsigned = app.unsignCookie(decodeURIComponent(cookieValue));
+    expect(unsigned.valid).toBe(true);
+    return unsigned.value!;
+  };
+
+  it('mints a random secret, as before, for a request with no session', async () => {
+    const app = await appWith();
+    const first = await tokenOf(app);
+    const second = await tokenOf(app);
+    expect(second.cookie).not.toBe(first.cookie);
+  });
+
+  it('gives one secret to every token of a session when cookies are not signed, and a crossed token and cookie pass', async () => {
+    const app = await appWith({ signed: false });
+    const first = await tokenOf(app, { 'x-session-id': SESSION_ID });
+    const second = await tokenOf(app, { 'x-session-id': SESSION_ID });
+    expect(second.cookie).toBe(first.cookie);
+    expect(first.cookie).not.toContain('.');
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/write',
+      headers: { cookie: `${DEFAULT_CSRF_COOKIE_NAME}=${second.cookie}`, 'x-csrf-token': first.token },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('gives one session the same secret in two processes that share the key, so it survives a restart', async () => {
+    const before = await appWith({ signed: true, cookieSecret: KEY });
+    const after = await appWith({ signed: true, cookieSecret: KEY });
+    const first = await tokenOf(before, { 'x-session-id': SESSION_ID });
+    const second = await tokenOf(after, { 'x-session-id': SESSION_ID });
+    expect(secretOf(after, second.cookie)).toBe(secretOf(before, first.cookie));
+
+    const res = await after.inject({
+      method: 'POST',
+      url: '/write',
+      headers: { cookie: `${DEFAULT_CSRF_COOKIE_NAME}=${second.cookie}`, 'x-csrf-token': first.token },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('takes the key as cookies are signed with it, so a configured secret with whitespace around it gives the same secret', async () => {
+    const plain = await appWith({ signed: true, cookieSecret: KEY });
+    const padded = await appWith({ signed: true, cookieSecret: `  ${KEY}\n` });
+    const first = await tokenOf(plain, { 'x-session-id': SESSION_ID });
+    const second = await tokenOf(padded, { 'x-session-id': SESSION_ID });
+    expect(secretOf(padded, second.cookie)).toBe(secretOf(plain, first.cookie));
+  });
+
+  it('sets the derived cookie with the cookie options its caller gives, as the library sets its own', async () => {
+    const app = await appWith({ signed: false });
+    for (const headers of [{}, { 'x-session-id': SESSION_ID }]) {
+      const res = await app.inject({ method: 'GET', url: '/secure-token', headers });
+      expect(res.statusCode).toBe(200);
+      expect(parseCookieHeader(res.headers['set-cookie'])).toMatchObject({ name: DEFAULT_CSRF_COOKIE_NAME, secure: true });
+    }
+  });
+
+  it('gives one session a different secret in each process when no key is configured, and the same one within a process', async () => {
+    const one = await appWith();
+    const other = await appWith();
+    const first = await tokenOf(one, { 'x-session-id': SESSION_ID });
+    const again = await tokenOf(one, { 'x-session-id': SESSION_ID });
+    const elsewhere = await tokenOf(other, { 'x-session-id': SESSION_ID });
+    expect(again.cookie).toBe(first.cookie);
+    expect(elsewhere.cookie).not.toBe(first.cookie);
+  });
+
+  it('keeps the secret apart from the signature @fastify/cookie makes over the session id with the same key', async () => {
+    const app = await appWith({ signed: true, cookieSecret: KEY });
+    const { cookie } = await tokenOf(app, { 'x-session-id': SESSION_ID });
+    const secret = Buffer.from(secretOf(app, cookie), 'base64url');
+
+    const signed = app.signCookie(SESSION_ID);
+    const signature = Buffer.from(signed.slice(SESSION_ID.length + 1), 'base64');
+    expect(signature.length).toBe(32);
+    expect(secret.equals(signature)).toBe(false);
+  });
+});

@@ -20,6 +20,9 @@ const POOL_END_TIMEOUT_MS = 5_000;
 
 export type Actor = { id: string; cookie: string; csrf: string };
 
+// The cookie-signing secret the harness gives the application.
+export const HARNESS_COOKIE_SECRET = 'test-secret-at-least-32-chars-long-api-harness';
+
 export interface ApiHarness {
   app: FastifyInstance;
   // A pool of its own on the application's database, for observers and lock holders.
@@ -49,7 +52,7 @@ export async function startApiHarness(options: { clock?: () => Date; logger?: Ap
   const sessionService = new SessionService({ db: pool });
   const app = await buildApp({
     db: pool,
-    cookieSecret: 'test-secret-at-least-32-chars-long-api-harness',
+    cookieSecret: HARNESS_COOKIE_SECRET,
     logger: options.logger ?? false,
     clock: options.clock,
   });

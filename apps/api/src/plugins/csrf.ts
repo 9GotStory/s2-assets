@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import type {
   FastifyInstance,
   FastifyPluginAsync,
@@ -307,6 +308,23 @@ export function sanitizeCallerCookieOptions(
   return sanitized;
 }
 
+// Keeps the session's CSRF secret apart from every other HMAC under the same key, such as the
+// signatures @fastify/cookie makes over cookie values.
+const SESSION_CSRF_SECRET_LABEL = 's2-assets/session-csrf-secret/v1';
+
+/**
+ * The CSRF secret of one session (#212; PO decisions 7252803915 and 7253261853): an HMAC-SHA256
+ * under the server's key over a label and the session's id. A request with no usable `_csrf` cookie
+ * gets this secret instead of a random one, so every session-check of one session, sent at once, in
+ * two tabs or after the cookie was dropped, gives a token for the same secret. Neither the secret
+ * nor the key is ever logged.
+ */
+function deriveSessionCsrfSecret(key: string | Buffer, sessionId: string): string {
+  return createHmac('sha256', key)
+    .update(`${SESSION_CSRF_SECRET_LABEL}\n${sessionId}`)
+    .digest('base64url');
+}
+
 declare module 'fastify' {
   interface FastifyInstance {
     generateCsrf: (reply: FastifyReply, options?: CsrfCookieOptions) => string;
@@ -423,7 +441,31 @@ export const csrfPlugin: FastifyPluginAsync<CsrfPluginOptions> = async (
     }
   });
 
-  // 4. Decorate Fastify Instance with generateCsrf for full compatibility
+  // 4. Where the library would mint a random secret for a request with a session, give it the
+  // session's derived secret instead (#212). The key is the secret this plugin signs cookies with
+  // (decision 7253261853 item 3). Given none, as only a start outside production may be (app.ts
+  // passes the configured one, and server.ts refuses a production start without it), a random key
+  // serves for the life of this process.
+  const sessionCsrfSecretKey: string | Buffer =
+    localSecret?.trim() ?? randomBytes(MIN_COOKIE_SECRET_BYTES);
+  fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
+    const libraryGenerateCsrf = reply.generateCsrf;
+    reply.generateCsrf = function (opts) {
+      const sessionId = request.session?.id;
+      if (sessionId && getCsrfSecret(request, cookieKey, isSigned) === undefined) {
+        const secret = deriveSessionCsrfSecret(sessionCsrfSecretKey, sessionId);
+        // @fastify/csrf-protection 8.0.1's generateCsrfCookie reads (and, when signed, unsigns)
+        // request.cookies[cookieKey], and mints a secret only when it finds none; given this one,
+        // it makes the token for it and sets no cookie of its own.
+        request.cookies[cookieKey] = isSigned ? reply.signCookie(secret) : secret;
+        // Hook 3 gives it the _csrf cookie's attributes, as it does the library's own cookie.
+        reply.setCookie(cookieKey, secret, opts);
+      }
+      return libraryGenerateCsrf.call(reply, opts);
+    };
+  });
+
+  // 5. Decorate Fastify Instance with generateCsrf for full compatibility
   if (!fastify.hasDecorator('generateCsrf')) {
     fastify.decorate('generateCsrf', function (
       reply: FastifyReply,
@@ -433,7 +475,7 @@ export const csrfPlugin: FastifyPluginAsync<CsrfPluginOptions> = async (
     });
   }
 
-  // 5. Map CSRF errors to standard HTTP 403 CSRF_TOKEN_INVALID envelope
+  // 6. Map CSRF errors to standard HTTP 403 CSRF_TOKEN_INVALID envelope
   fastify.addHook('onError', async (_request: FastifyRequest, _reply: FastifyReply, error: any) => {
     if (
       error?.code === 'FST_CSRF_MISSING_SECRET' ||
@@ -446,7 +488,7 @@ export const csrfPlugin: FastifyPluginAsync<CsrfPluginOptions> = async (
     }
   });
 
-  // 6. Global fail-closed preHandler hook across all routes
+  // 7. Global fail-closed preHandler hook across all routes
   fastify.addHook('preHandler', (request: FastifyRequest, reply: FastifyReply, done: (err?: Error) => void) => {
     // Safe read-only HTTP methods (GET, HEAD, OPTIONS) are exempt unless explicitly configured
     if (isSafeMethod(request.method || '')) {
