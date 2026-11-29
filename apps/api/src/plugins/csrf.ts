@@ -444,8 +444,7 @@ export const csrfPlugin: FastifyPluginAsync<CsrfPluginOptions> = async (
   // 4. Where the library would mint a random secret for a request with a session, give it the
   // session's derived secret instead (#212). The key is the cookie-signing secret; where none is
   // configured, which only a non-production start allows, a random key serves for this process.
-  const sessionSecretKey: string | Buffer =
-    localSecret !== undefined ? localSecret.trim() : randomBytes(MIN_COOKIE_SECRET_BYTES);
+  const sessionSecretKey: string | Buffer = localSecret ?? randomBytes(MIN_COOKIE_SECRET_BYTES);
   fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     const libraryGenerateCsrf = reply.generateCsrf;
     reply.generateCsrf = function (opts) {
