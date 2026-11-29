@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
+import { holdRead } from './support/held-read.ts';
 import { delaySessionCheck } from './support/session-check.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
@@ -123,10 +124,18 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
   test('Journey F009-T1.1: a Supply Officer opens "วัสดุสำหรับขอเบิก" in the "วัสดุ" menu, creates "กระดาษ A4" with Request Unit รีม, finds it in the list and on its page, and is refused a second one of that name', async ({ page, context }) => {
     await loginAs(context, officerUserId);
     await openDashboard(page);
+    // #241: the list's first read shows the loading line and no list.
+    const requestablesUrl = /\/requestable-materials\?/;
+    const requestablesLoading = page.getByText('กำลังโหลดรายการวัสดุสำหรับขอเบิก...');
+    const requestablesRead = await holdRead(page, requestablesUrl);
     await page.locator('#nav-requestable-material-list').click();
     await expect(page).toHaveURL(/\/requestable-materials$/);
     await expect(page.getByRole('heading', { level: 1, name: 'วัสดุสำหรับขอเบิก' })).toBeVisible();
+    await expect(requestablesLoading).toBeVisible();
+    await expect(page.locator('#requestable-material-list-region, #requestable-material-search')).toHaveCount(0);
+    await requestablesRead.release();
     await expect(page.locator('#requestable-material-list-empty')).toContainText('ยังไม่มีวัสดุสำหรับขอเบิก');
+    await expect(requestablesLoading).toHaveCount(0);
     // F009-T7: a status filter that finds nothing says so as a search does, and "ใช้งานอยู่" again leaves the URL bare.
     // The filter applies the search shown in the URL, not text typed and not sent.
     await page.locator('#requestable-material-search').fill('ยังไม่ค้นหา');
@@ -192,10 +201,23 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page).toHaveURL(/\/requestable-materials$/);
 
     // A search finds by name, ignoring case and repeated spaces, or finds nothing.
-    await page.locator('#requestable-material-search').fill('ดินสอ');
-    await page.locator('#requestable-material-search-submit').click();
+    // #241: while the next page loads, the last one stays beside the loading line, and the search box keeps its
+    // element, its focus and its text.
+    const search = page.locator('#requestable-material-search');
+    const typedIn = await search.elementHandle();
+    const pencilRead = await holdRead(page, requestablesUrl);
+    await search.fill('ดินสอ');
+    await search.press('Enter');
     await expect(page).toHaveURL(/\/requestable-materials\?search=/);
+    await expect(requestablesLoading).toBeVisible();
+    await expect(pen).toBeVisible();
+    await expect(search).toBeFocused();
+    await pencilRead.release();
     await expect(page.locator('#requestable-material-list-empty')).toContainText('ไม่พบวัสดุสำหรับขอเบิกที่ค้นหา');
+    await expect(requestablesLoading).toHaveCount(0);
+    expect(await typedIn.evaluate((element) => element.isConnected)).toBe(true);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('ดินสอ');
     await page.locator('#requestable-material-search').fill('กระดาษ   a4');
     await page.locator('#requestable-material-search-submit').click();
     await expect(page).toHaveURL(/\/requestable-materials\?search=%E0%B8%81/);
@@ -204,6 +226,18 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(rows.first()).toContainText('กระดาษ A4');
     await expect(rows.first()).toContainText('รีม');
     await expect(rows.first()).toContainText('ใช้งานอยู่');
+    // #241: a read that fails hides the page that stood in for it, says so and offers it again.
+    const everyStatusRead = await holdRead(page, requestablesUrl);
+    await page.locator('#requestable-material-status-filter').selectOption('all');
+    await expect(page).toHaveURL(/[?&]status=all$/);
+    await expect(requestablesLoading).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await everyStatusRead.fail(500);
+    await expect(page.locator('#requestable-material-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดรายการวัสดุสำหรับขอเบิก');
+    await expect(page.locator('#requestable-material-list-region')).toHaveCount(0);
+    await expect(requestablesLoading).toHaveCount(0);
+    await page.locator('#requestable-material-list-retry').click();
+    await expect(rows).toHaveCount(1);
 
     // A second "กระดาษ a4" is refused, naming the one that holds the name (#202 Q6).
     await page.locator('#requestable-material-add-action').click();
@@ -619,9 +653,21 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     // A new state starts at the first page.
     await page.locator('#material-request-list-next').click();
     await expect(page).toHaveURL(/\?offset=25$/);
+    await expect(listed).toHaveCount(1);
+    // #241: while the next page loads, the last one stays beside the loading line, and the filter stays the element
+    // that was chosen from.
+    const listLoading = page.getByText('กำลังโหลดคำขอของฉัน...');
+    const stateFilter = page.locator('#material-request-state-filter');
+    const chosenFrom = await stateFilter.elementHandle();
+    const pendingRead = await holdRead(page, listUrl);
     await page.locator('#material-request-state-filter').selectOption('pending');
     await expect(page).toHaveURL(/\/my-material-requests\?state=pending$/);
+    await expect(listLoading).toBeVisible();
+    await expect(page.locator('#material-request-list-count')).toHaveText('รายการที่ 26–26 จาก 26');
+    await pendingRead.release();
     await expect(page.locator('#material-request-list-count')).toHaveText('รายการที่ 1–25 จาก 26');
+    await expect(listLoading).toHaveCount(0);
+    expect(await chosenFrom.evaluate((element) => element.isConnected)).toBe(true);
     // The next page keeps the state.
     await page.locator('#material-request-list-next').click();
     await expect(page).toHaveURL(/\/my-material-requests\?state=pending&offset=25$/);
@@ -639,6 +685,16 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await page.unroute(listUrl);
     await page.locator('#material-request-list-retry').click();
     await expect(listed).toHaveCount(25);
+    // #241: so does a read that fails after a filter change, of the page that stood in for it.
+    const cancelledRead = await holdRead(page, listUrl);
+    await page.locator('#material-request-state-filter').selectOption('cancelled');
+    await expect(page).toHaveURL(/\/my-material-requests\?state=cancelled$/);
+    await expect(listLoading).toBeVisible();
+    await expect(listed).toHaveCount(25);
+    await cancelledRead.fail(500);
+    await expect(page.locator('#material-request-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดคำขอของฉัน');
+    await expect(page.locator('#material-request-list-table')).toHaveCount(0);
+    await expect(listLoading).toHaveCount(0);
 
     // A Material Request's page says it is loading, fails closed and offers the read again.
     const detailUrl = new RegExp(`/material-requests/${firstId}$`);
