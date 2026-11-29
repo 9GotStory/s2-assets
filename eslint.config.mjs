@@ -67,6 +67,15 @@ const WRITES_TO_MATERIAL_RECEIPT_TABLES = writesTo(MATERIAL_RECEIPT_TABLES, 'mat
 const READS_MATERIAL_RECEIPT_TABLES = readsFrom(MATERIAL_RECEIPT_TABLES, 'services/material-receipt*.ts');
 const WRITES_TO_STOCK_MOVEMENTS = writesTo('stock_movements', 'stock-movements.ts');
 const READS_STOCK_MOVEMENTS = readsFrom('stock_movements', 'stock-movements.ts and current-stock.ts');
+// #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
+// keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
+const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
+const SUBQUERY = '\\(\\s*SELECT\\b|\\bEXISTS\\b';
+const LOCK_READS_ITS_ROW = {
+  selector: `:matches(TemplateLiteral:has(> TemplateElement[value.raw=/${LOCKS}/i]):matches(:has(> CallExpression[callee.name=/State$/]), :has(> TemplateElement[value.raw=/${SUBQUERY}/i])), Literal[value=/${LOCKS}/i][value=/${SUBQUERY}/i])`,
+  message:
+    'Lock with SELECT 1 … FOR UPDATE and read a derived state or a subquery in a statement of its own: one that waited on the lock rereads only the locked row, and its subquery keeps the snapshot from before the wait (#238 review).',
+};
 // #181 retro: names are compared by one expression, comparedName in compared-name.ts, which the unique indexes of the
 // Unit, Brand and Material Category lists share (CODING_STANDARDS, a derived condition); a copy drifts unseen.
 const OWN_COMPARED_NAME = sqlText(
@@ -95,6 +104,7 @@ const API_GUARDS = [
   READS_MATERIAL_RECEIPT_TABLES,
   WRITES_TO_STOCK_MOVEMENTS,
   READS_STOCK_MOVEMENTS,
+  LOCK_READS_ITS_ROW,
 ];
 // The rule of a module that owns tables: every guard but those of its own tables (#234 retro: a list per block missed
 // each table added after it).
