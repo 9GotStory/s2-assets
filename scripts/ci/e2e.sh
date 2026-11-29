@@ -8,6 +8,9 @@
 #   --auth  also run auth.spec.ts, against the Compose stack that E2E_BASE_URL, E2E_USERNAME and
 #           E2E_PASSWORD name. Only CI starts that stack.
 #
+# Locally, eslint first checks the files changed from HEAD, and a failure stops the run before any journey.
+# E2E_LINT=off skips that check.
+#
 # The run happens in a copy of the tree at E2E_WORKSPACE (default ~/.cache/s2-assets-e2e), because the
 # repository's node_modules hold the tooling image's Alpine builds and the browser runner is glibc.
 # The copy keeps its root node_modules between runs, so the install is quick. Each run empties the
@@ -56,6 +59,19 @@ podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IM
   test "$LOCK_BEFORE" = "$(sha256sum pnpm-lock.yaml)"
   pnpm --filter web exec playwright --version | grep -Eq "1\.63\.0"
 '
+
+# Lints the files changed from HEAD before any journey, so that a rule speaks at the first run rather than at the
+# commit: #76's placeholderData rule spoke only at #241's commit, after five pages had changed (#241 retro).
+# This runs locally only: CI's quality job lints the whole tree. expect-red.sh sets E2E_LINT=off, because a break
+# may break a rule as well.
+mapfile -t changed < <({ git diff --name-only --diff-filter=d HEAD; git ls-files --others --exclude-standard; } \
+  | grep -E '\.(ts|tsx|js|mjs|cjs)$' | sort -u)
+if [[ ${E2E_LINT:-on} != off && ${GITHUB_ACTIONS:-} != true ]] && ((${#changed[@]} > 0)); then
+  note "linting what changed from HEAD: ${#changed[@]} file(s)"
+  podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IMAGE" \
+    pnpm exec eslint --max-warnings 0 --no-warn-ignored -- "${changed[@]}" \
+    || { note "lint failed on the files changed from HEAD, so no journey ran"; exit 1; }
+fi
 
 ensure_postgres_image
 before=$(test_containers)
@@ -125,6 +141,7 @@ keep_failed_results() {
   [[ -n $(ls -A "$results" 2>/dev/null) ]] && mkdir -p "$kept" && cp -r "$results/." "$kept/" || return 1
   ls -1dt "$FAILED_RUNS"/*/ | tail -n +4 | xargs -r -d '\n' rm -rf --
   note "journeys failed at $tested_commit; results in $kept" >&2
+  note "a trace's calls and requests in order: scripts/dev/trace-timeline.sh <its trace.zip> --last 40" >&2
   print_failed_responses "$kept" || true
   print_timeouts "$kept" || true
 }

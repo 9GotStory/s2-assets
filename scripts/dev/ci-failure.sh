@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Shows why a CI run failed, in one call: each failed job, the failing tests with their errors, and for each
-# Playwright trace the API requests with their session and CSRF values cut to 6 characters (#203 retro).
+# Shows why a CI run failed, in one call: each failed job, the failing tests with their errors, and the last
+# lines of each Playwright trace's timeline from scripts/dev/trace-timeline.sh: the test's calls and the API
+# requests, with their session and CSRF values cut to 6 characters (#203, #241 retros).
 #
 #   scripts/dev/ci-failure.sh <run id> [<attempt>]
 #
@@ -41,32 +42,8 @@ if [[ ! -d $dir ]]; then
 fi
 note "artifact kept in $dir"
 
+# The failing step is at the end of its trace.
 find "$dir/playwright-results" -name trace.zip -print0 | while IFS= read -r -d '' trace; do
-  unpacked="${trace%.zip}"
-  [[ -d $unpacked ]] || unzip -oq "$trace" -d "$unpacked"
-  echo "== ${trace#"$dir/playwright-results/"}"
-  python3 -I - "$unpacked" <<'EOF'
-import glob, json, re, sys
-from urllib.parse import urlsplit
-
-cut = lambda value: re.sub(r'=([^;=\s]{6})[^;\s]*', r'=\1…', value)
-entries = []
-for network in glob.glob(sys.argv[1] + '/*.network'):
-    for line in open(network):
-        snapshot = json.loads(line).get('snapshot', {})
-        request, response = snapshot.get('request', {}), snapshot.get('response', {})
-        path = urlsplit(request.get('url', '')).path
-        # The page's API requests: no file extension and none of the dev server's own paths.
-        if '.' in path.rsplit('/', 1)[-1] or path.startswith(('/@', '/node_modules', '/src/')):
-            continue
-        sent = [f"cookie: {cut(h['value'])}" for h in request.get('headers', []) if h['name'].lower() == 'cookie']
-        sent += [f"x-csrf-token: {h['value'][:6]}…" for h in request.get('headers', []) if h['name'].lower() == 'x-csrf-token']
-        got = [f"set-cookie: {cut(h['value']).split(';')[0]}" for h in response.get('headers', [])
-               if h['name'].lower() == 'set-cookie']
-        entries.append((snapshot.get('startedDateTime', ''), request.get('method'), path, response.get('status'), sent, got))
-for started, method, path, status, sent, got in sorted(entries):
-    print(f"{started[11:23]} {method} {path} {status if status != -1 else '(no response recorded)'}")
-    for header in sent + got:
-        print(f"    {header}")
-EOF
+  echo "== ${trace#"$dir/playwright-results/"} (all of it: scripts/dev/trace-timeline.sh $trace)"
+  "$(dirname "$0")/trace-timeline.sh" "$trace" --last 60
 done

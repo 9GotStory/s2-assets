@@ -263,7 +263,8 @@ EOF
 broken=${files[*]}
 note "broke $broken; running: $*"
 status=0
-"$@" || status=$?
+# e2e.sh lints the changed files first, and a break may break a rule: only the journeys decide a web break.
+E2E_LINT=off "$@" || status=$?
 if ((status == 0)); then
   note "GREEN: the test command passed with $broken broken, so it does not cover this change"
   exit 1
