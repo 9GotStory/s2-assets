@@ -5,6 +5,7 @@ import { StockMaterialCorrectionForm } from '../components/StockMaterialCorrecti
 import { StockMaterialDetailsEditor } from '../components/StockMaterialDetailsEditor';
 import { StockMaterialStatusForm } from '../components/StockMaterialStatusForm';
 import { StockMaterialUnitsEditor } from '../components/StockMaterialUnitsEditor';
+import { StockMovementTable } from '../components/StockMovementTable';
 import { useCsrfToken } from '../components/materialQueries';
 import {
   ACTIVE_LABEL,
@@ -18,6 +19,8 @@ import {
   MATERIAL_CATEGORY_LABEL,
   MATERIAL_CORRECTION_LABEL,
   MINIMUM_STOCK_LABEL,
+  CURRENT_STOCK_LABEL,
+  LOW_STOCK_LABEL,
   MODEL_LABEL,
   REACTIVATE_LABEL,
   RECORDED_FIELD_LABELS,
@@ -27,6 +30,7 @@ import {
   WHOLE_NUMBER_UNIT_LABEL,
   conversionLine,
   minimumStockLine,
+  currentStockLine,
   unitLine,
   wholeNumberLine,
   type NamedListEntry,
@@ -188,6 +192,19 @@ const StockMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
               <dd data-testid="stock-material-note" style={{ margin: 0, whiteSpace: 'pre-line' }}>{detail.note ?? '-'}</dd>
               <dt style={{ fontWeight: 500, color: '#4b5563' }}>{MINIMUM_STOCK_LABEL}</dt>
               <dd data-testid="stock-material-minimum-stock" style={{ margin: 0 }}>{minimumStockLine(detail.minimum_stock, baseUnit?.name ?? '')}</dd>
+              {/* F010-T2 (#233, #231 Q14): คงเหลือ in the Base Unit, with ต่ำกว่าขั้นต่ำ. */}
+              <dt style={{ fontWeight: 500, color: '#4b5563' }}>{CURRENT_STOCK_LABEL}</dt>
+              <dd data-testid="stock-material-current-stock" style={{ margin: 0 }}>
+                {currentStockLine(detail, baseUnit?.name ?? '')}
+                {detail.low_stock && (
+                  <span
+                    data-testid="stock-material-low-stock-badge"
+                    style={{ marginLeft: '0.5rem', padding: '0.125rem 0.5rem', backgroundColor: '#fee2e2', color: '#991b1b', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' }}
+                  >
+                    {LOW_STOCK_LABEL}
+                  </span>
+                )}
+              </dd>
               <dt style={{ fontWeight: 500, color: '#4b5563' }}>สร้างเมื่อ</dt>
               <dd style={{ margin: 0 }}>
                 <time dateTime={detail.recorded_at}>{THAI_DATE_TIME.format(new Date(detail.recorded_at))}</time> โดย {detail.created_by_username ?? detail.created_by}
@@ -349,6 +366,8 @@ const StockMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </table>
             </div>
 
+            <StockMovementTable stockMaterialId={detail.id} />
+
             <h2 style={sectionHeadingStyle}>ประวัติ</h2>
             <ol id="stock-material-history" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
               {detail.history.map((entry) => (
@@ -364,7 +383,8 @@ const StockMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
 
 /**
  * A Stock Material's page (F008-T1, T3, T4, T5, T6, T7): every field with its Material Correction, the editor of its
- * other details and "หยุดใช้" or "เปิดใช้อีกครั้ง", its Units with their editor, and its history (#175 Q13, Q15, Q18).
+ * other details and "หยุดใช้" or "เปิดใช้อีกครั้ง", its Units with their editor, and its history (#175 Q13, Q15, Q18);
+ * its คงเหลือ (F010-T2) and its รายการเคลื่อนไหว (F010-T4, #231 Q23).
  */
 export const StockMaterialDetail: React.FC = () => {
   const { id = '' } = useParams<{ id: string }>();

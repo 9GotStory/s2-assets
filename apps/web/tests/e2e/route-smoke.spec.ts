@@ -18,6 +18,8 @@ import { CatalogListService } from '../../../api/src/services/catalog-list.servi
 import { RequestableMaterialService } from '../../../api/src/services/requestable-material.service.ts';
 import { MaterialRequestService } from '../../../api/src/services/material-request.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
+import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
+import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
 
 const { Pool } = pg;
@@ -41,6 +43,10 @@ interface Fixtures {
   requestableMaterialName: string;
   materialRequestId: string;
   requestNumber: string;
+  openingBalanceId: string;
+  confirmedBalanceId: string;
+  materialReceiptId: string;
+  receivedReceiptId: string;
 }
 
 // Each route of router.tsx: the page a Read-only User who is also a Requester and a Supply Officer opens and its
@@ -70,7 +76,8 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/stock-materials': { url: () => '/stock-materials', heading: () => 'วัสดุ' },
   '/stock-materials/new': { skip: 'a write: material:manage' },
   // F008-T8 (#183): every catalog viewer reads the Brand, Material Category and Unit lists; keeping them is material:manage.
-  '/stock-materials/lists': { url: () => '/stock-materials/lists', heading: () => 'ยี่ห้อ หมวดวัสดุ และหน่วยนับ' },
+  '/stock-materials/lists': { url: () => '/stock-materials/lists', heading: () => 'ยี่ห้อ หมวดวัสดุ หน่วยนับ แหล่งที่มา และวิธีได้มา' },
+  // F010-T4 (#235): its page reads its รายการเคลื่อนไหว too, which every read below checks.
   '/stock-materials/:id': { url: (f) => `/stock-materials/${f.stockMaterialId}`, heading: (f) => f.stockMaterialName },
   // F009-T1 (#203): every catalog viewer reads the Requestable Materials; creating one is material:manage.
   '/requestable-materials': { url: () => '/requestable-materials', heading: () => 'วัสดุสำหรับขอเบิก' },
@@ -82,6 +89,18 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/material-requests/:id': { url: (f) => `/material-requests/${f.materialRequestId}`, heading: (f) => `คำขอเบิก เลขที่คำขอ ${f.requestNumber}` },
   // F009-T6 (#208): every person's Material Requests, for material-request:view.
   '/material-requests': { url: () => '/material-requests', heading: () => 'คำขอเบิก' },
+  // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
+  '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
+  '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
+  '/opening-balances/:id': { url: (f) => `/opening-balances/${f.openingBalanceId}`, heading: () => 'ยอดตั้งต้น ร่าง' },
+  '/opening-balances/:id/edit': { url: (f) => `/opening-balances/${f.openingBalanceId}/edit`, heading: () => 'แก้ไขร่าง' },
+  '/opening-balances/:id/correct': { url: (f) => `/opening-balances/${f.confirmedBalanceId}/correct`, heading: () => 'แก้ไขรายการที่บันทึกผิด' },
+  // F010-T3 (#234): every catalog viewer reads the Material Receipts; the Supply Officer role reaches the Draft form.
+  '/material-receipts': { url: () => '/material-receipts', heading: () => 'รายการรับวัสดุ' },
+  '/material-receipts/new': { url: () => '/material-receipts/new', heading: () => 'เพิ่มรายการรับวัสดุ' },
+  '/material-receipts/:id': { url: (f) => `/material-receipts/${f.materialReceiptId}`, heading: () => 'รายการรับวัสดุ ร่าง' },
+  '/material-receipts/:id/edit': { url: (f) => `/material-receipts/${f.materialReceiptId}/edit`, heading: () => 'แก้ไขร่าง' },
+  '/material-receipts/:id/correct': { url: (f) => `/material-receipts/${f.receivedReceiptId}/correct`, heading: () => 'แก้ไขรายการที่บันทึกผิด' },
 };
 
 // The paths router.tsx declares, read from its text: importing it builds a browser router, which needs a window.
@@ -171,7 +190,7 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       { retryToken: crypto.randomUUID() }
     );
     const stockMaterialName = 'กระดาษ E2E route smoke';
-    const unit = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', 'รีม', { retryToken: crypto.randomUUID() });
+    const unit = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'รีม' }, { retryToken: crypto.randomUUID() });
     const { stock_material_id: stockMaterialId } = await new StockMaterialService({ db: pool }).create(
       officerUserId,
       { name: stockMaterialName, base_unit: { unit_id: unit.id } },
@@ -194,6 +213,35 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       { requested_items: [{ requestable_material_id: requestableMaterialId, requested_quantity: '2' }] },
       { retryToken: crypto.randomUUID() }
     );
+    // A Draft with one line, so the edit form reads its Stock Material's Units.
+    const { opening_balance_id: openingBalanceId } = await new OpeningBalanceService({ db: pool }).create(
+      officerUserId,
+      { lines: [{ stock_material_id: stockMaterialId, unit_id: unit.id, quantity: '3' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    // F010-T7 (#238): a confirmed Opening Balance, which the correction form reads back whole, as of a date before the
+    // Received Material Receipt below (Q21).
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: confirmedBalanceId } = await balances.create(
+      officerUserId,
+      { as_of_date: '2026-01-01', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: stockMaterialId, unit_id: unit.id, quantity: '1' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    await balances.confirm(officerUserId, confirmedBalanceId, { expected_version: 1 }, { retryToken: crypto.randomUUID() });
+    // A Material Receipt Draft with one line, so the edit form reads its Stock Material's Units.
+    const { material_receipt_id: materialReceiptId } = await new MaterialReceiptService({ db: pool }).create(
+      officerUserId,
+      { lines: [{ stock_material_id: stockMaterialId, unit_id: unit.id, quantity: '3' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    // F010-T6 (#237): a Received Material Receipt, which the Receipt Correction form reads back whole.
+    const receipts = new MaterialReceiptService({ db: pool });
+    const { material_receipt_id: receivedReceiptId } = await receipts.create(
+      officerUserId,
+      { received_date: '2026-01-15', lines: [{ stock_material_id: stockMaterialId, unit_id: unit.id, quantity: '2' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    await receipts.confirm(officerUserId, receivedReceiptId, { expected_version: 1 }, { retryToken: crypto.randomUUID() });
     fixtures = {
       assetId: asset.id,
       assetName,
@@ -207,6 +255,10 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       requestableMaterialName,
       materialRequestId,
       requestNumber,
+      openingBalanceId,
+      confirmedBalanceId,
+      materialReceiptId,
+      receivedReceiptId,
     };
 
     const testProxy: Record<string, any> = {};

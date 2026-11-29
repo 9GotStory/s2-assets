@@ -112,6 +112,28 @@ export const repositoryProxyConfig: Record<string, ProxyOptions> = {
       }
     },
   },
+  // F010-T2 (#233): the Opening Balances; the list, the Draft form and an Opening Balance's page are the SPA routes
+  // /opening-balances, /opening-balances/new, /opening-balances/:id and /opening-balances/:id/edit.
+  '/opening-balances': {
+    target: 'http://api:3000',
+    changeOrigin: true,
+    bypass: (req) => {
+      if (req.headers.accept?.includes('text/html')) {
+        return '/index.html';
+      }
+    },
+  },
+  // F010-T3 (#234): the Material Receipts; the list, the Draft form and a Material Receipt's page are the SPA routes
+  // /material-receipts, /material-receipts/new, /material-receipts/:id and /material-receipts/:id/edit.
+  '/material-receipts': {
+    target: 'http://api:3000',
+    changeOrigin: true,
+    bypass: (req) => {
+      if (req.headers.accept?.includes('text/html')) {
+        return '/index.html';
+      }
+    },
+  },
   // F009-T4 (#206): the offered Requestable Materials a Requester asks for; no SPA route starts with
   // /offered-requestable-materials.
   '/offered-requestable-materials': {
@@ -130,6 +152,15 @@ export const repositoryProxyConfig: Record<string, ProxyOptions> = {
     changeOrigin: true,
   },
   '/material-categories': {
+    target: 'http://api:3000',
+    changeOrigin: true,
+  },
+  // F010-T1 (#232): the Source Party and Source Type lists; no SPA route starts with /source-parties or /source-types.
+  '/source-parties': {
+    target: 'http://api:3000',
+    changeOrigin: true,
+  },
+  '/source-types': {
     target: 'http://api:3000',
     changeOrigin: true,
   },

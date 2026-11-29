@@ -73,9 +73,10 @@ with `/code-review` → `/pr` → `/retro`.
 ## Checks
 
 `.github/workflows/ci.yml` defines the checks, and its `ci-gate` job names the jobs that must
-pass. On a pull request, CI also runs `git diff --check` and `scripts/check-glossary.sh` against
-the base. Before pushing, run them all locally with `scripts/ci/all.sh --base <base>`, which runs
-each job's script in `scripts/ci/`, `security-scan.sh` included, and those two checks, so that a
+pass. On a pull request, CI also runs `git diff --check`, `scripts/check-glossary.sh` and
+`scripts/check-migration-text.sh` against the base. Before pushing, run them all locally with
+`scripts/ci/all.sh --base <base>`, which runs each job's script in `scripts/ci/`,
+`security-scan.sh` included, and those three checks, so that a
 finding reaches the Product Owner with the ticket's other decisions.
 To run one test file or a typecheck, use the same scripts:
 `scripts/ci/unit.sh tests/unit/<file>`, `scripts/ci/integration.sh tests/integration/<file>`,
@@ -84,7 +85,9 @@ that last one before each commit (enable it once per clone with
 `git config core.hooksPath .githooks`). Before the full run, run
 every integration file that calls a route or names a response field the change touches (`grep -l`
 over `apps/api/tests/integration`), and `tests/e2e/route-smoke.spec.ts` when a file under
-`apps/web/src/pages` changes: earlier tests pin those shapes, their data and each page's heading. Such a
+`apps/web/src/pages` changes: earlier tests pin those shapes, their data and each page's heading. A migration
+that adds a table referencing `users`, or a trigger, adds `auth.test.ts`, `capability.service.test.ts` and
+`session.service.test.ts`, which reset with `TRUNCATE users CASCADE` (#233). Such a
 pre-run counts as evidence for the HEAD its last line names, with the tree clean: run it again after any later
 change, before its result goes to a reviewer. Start the full
 run once, after the code-review fixes are committed, together with the Product Owner's answer to any
@@ -152,7 +155,7 @@ databases and container tooling before relying on it:
   details and never weaken or redefine accepted business semantics. PostgreSQL transaction and
   concurrency semantics that matter in production are verified against real PostgreSQL, not
   database mocks alone. A test first seen green is not done: break the code it covers and watch it
-  go red. Size verification to the scope: lint, typecheck, unit, integration,
+  go red with `scripts/dev/expect-red.sh` (`--uncovered <base>`, then `--batch`). Size verification to the scope: lint, typecheck, unit, integration,
   browser/E2E, migration, security or container checks as they apply.
 
 ## Runtimes

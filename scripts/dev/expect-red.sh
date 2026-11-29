@@ -20,24 +20,38 @@
 #
 # <old text> must occur exactly once in <file> and is replaced as literal text, not a pattern. The file
 # is restored however the run ends, Ctrl-C included. Exits 0 when the test command fails (red) and 1
-# when it passes (the test did not notice the break); 2 for a usage error.
+# when it passes (the test did not notice the break); 2 for a usage error, or when the test command ran
+# no test. The scripts in scripts/ci exit 4 for that: a -t or -g that names no test would otherwise pass
+# in vitest, skipping every test, and fail in Playwright, which reads as red (#234 retro, break M1).
 #
 # A break that takes several edits, such as moving a read ahead of a lock and using its result later,
 # gives one <file> <old text> <new text> triple per edit before the --. They apply in order, each to the
 # file as the earlier ones left it, and every file named is restored.
 #
-#   scripts/dev/expect-red.sh --batch <breaks.json>
+#   scripts/dev/expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>]
 #
 # runs several breaks in turn, each as above, and ends with a table of RED or STAYED GREEN and the first
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
-# line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green,
-# and 2 when one could not be applied.
+# line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
+# RED ELSEWHERE, and 2 when one could not be applied or ran no test.
+#
+# --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of
+# n runs of consecutive breaks, so a batch runs in parts or again from where a stopped one left off. Run a
+# batch longer than 10 minutes as parts, each a foreground call of its own: left in the background, a
+# batch of 220 breaks was stopped at break 173 by Claude Code's low-memory reaper (#237 retro).
 #
 # A break that must turn several tests red, such as a read moved ahead of a lock that three order tests
 # cover, lists them in "red": [<part of each test's name>, ...]. The break is red only when every one of
 # them fails, and the table names each that passed as STAYED GREEN: the table shows one failing test,
-# so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205).
+# so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205). A run in which
+# tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake in
+# an earlier journey of a serial spec, which then skips the journey the break names. Run it again, or
+# name the test that covers the line.
+#
+# A web break names its journey in "red", as "Journey F010-T7.2:", and --uncovered and --batch refuse one
+# that names none: a serial spec stops at its first failure, so a flake before the break's journey read
+# as RED. In F010-T7 (#238 retro) "OBF factor no unit" was RED at T2.1, then went red at T7.2 when run again.
 #
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
@@ -51,7 +65,8 @@
 # tree included) that holds a branch (if, throw, &&, ||, ??, or a ? : choice), when no break in
 # <breaks.json> edits it: a break covers a line when a line of its old text, at least 8 characters, is
 # part of it, or it is part of that line; a throw right under a covered if goes with it. Run it before --batch, and give each line it lists a break or
-# a reason it has none. It also lists each break whose old text, its edits applied in order, does not occur
+# a reason it has none. A page's line has a reason only when no journey can reach it: a Seam A test covers the
+# API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It also lists each break whose old text, its edits applied in order, does not occur
 # exactly once, which --batch would answer with ERROR. Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
@@ -112,20 +127,55 @@ for b in breaks:
             misplaced.append(f"{b['name']}: the old text of edit {i} occurs {count} times in {e['file']}, not once")
             break
         texts[e['file']] = texts[e['file']].replace(e['old'], e['new'])
+    # The same test as --batch's: a web break names its journey (#238 retro).
+    if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red'):
+        misplaced.append(f"{b['name']}: a web break names its journey in \"red\", as \"Journey F010-T7.2:\"")
 print('\n'.join(uncovered + misplaced) if uncovered or misplaced else 'expect-red.sh: every added branch line has a break, and every old text occurs once')
 sys.exit(1 if uncovered or misplaced else 0)
 EOF
 fi
 
 if [[ ${1-} == --batch ]]; then
-  if (($# != 2)) || [[ ! -f $2 ]]; then
-    note 'usage: expect-red.sh --batch <breaks.json>'
+  if (($# < 2)) || [[ ! -f $2 ]]; then
+    note 'usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>]'
     exit 2
   fi
-  exec python3 -I - "$0" "$2" <<'EOF'
+  scripts/dev/memory-note.sh expect-red.sh
+  exec python3 -I - "$0" "${@:2}" <<'EOF'
 import json, re, subprocess, sys
-script, batch = sys.argv[1:]
+script, batch, *options = sys.argv[1:]
+
+def usage(why):
+    print(f'expect-red.sh: {why}; usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>]', file=sys.stderr)
+    sys.exit(2)
+
+chosen = {}
+while options:
+    if len(options) < 2 or options[0] not in ('--only', '--part') or options[0] in chosen:
+        usage(f'cannot read the options {" ".join(options)}')
+    flag, value, *options = options
+    chosen[flag] = value
 breaks = json.load(open(batch, encoding='utf-8'))
+listed = len(breaks)
+if '--only' in chosen:
+    try:
+        only = re.compile(chosen['--only'])
+    except re.error as error:
+        usage(f'--only {chosen["--only"]} is not a regular expression ({error})')
+    breaks = [b for b in breaks if only.search(b['name'])]
+if '--part' in chosen:
+    part = re.fullmatch(r'([1-9][0-9]*)/([1-9][0-9]*)', chosen['--part'])
+    if part is None or int(part[1]) > int(part[2]):
+        usage(f'--part {chosen["--part"]} is not k/n with k from 1 to n')
+    k, n, kept = int(part[1]), int(part[2]), len(breaks)
+    breaks = breaks[(k - 1) * kept // n:k * kept // n]
+if not breaks:
+    usage(f'the options select none of the {listed} breaks')
+# The same test as --uncovered's: a web break names its journey (#238 retro), checked before any break runs.
+unnamed = [b['name'] for b in breaks if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red')]
+if unnamed:
+    usage(f'name the journey of each web break in "red", as "Journey F010-T7.2:": {", ".join(unnamed)}')
+print(f"expect-red.sh: running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {breaks[-1]['name']}", file=sys.stderr, flush=True)
 rows, worst = [], 0
 for b in breaks:
     edits = b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}]
@@ -141,11 +191,18 @@ for b in breaks:
     # Each test the break names must be among the failures, not only the first.
     passed = [name for name in b.get('red', []) if not any(name in test for test in failed)] if result == 'RED' else []
     if passed:
-        result = 'STAYED GREEN'
-    worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'ERROR': 2}[result])
+        # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
+        result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
+    worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'ERROR': 2}[result])
     # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
     notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
-    detail = (failed[0] if result == 'RED' and failed else '; '.join(f'STAYED GREEN: {name}' for name in passed) if passed else notes[-1] if notes else '')[:160]
+    if result == 'RED ELSEWHERE':
+        detail = f'not {", ".join(passed)}, but {failed[0]}'
+    elif passed:
+        detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
+    else:
+        detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
+    detail = detail[:160]
     print(f"expect-red.sh: {b['name']}: {result}", file=sys.stderr, flush=True)
     rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} |")
 print('| Break | Result | First failing test, or the last output |')
@@ -202,8 +259,14 @@ EOF
 
 broken=${files[*]}
 note "broke $broken; running: $*"
-if "$@"; then
+status=0
+"$@" || status=$?
+if ((status == 0)); then
   note "GREEN: the test command passed with $broken broken, so it does not cover this change"
   exit 1
+fi
+if ((status == 4)); then
+  note "ERROR: the test command ran no test, so it cannot see the break: check its -t or -g; $broken restored"
+  exit 2
 fi
 note "RED: the test command failed with $broken broken; $broken restored"

@@ -27,6 +27,9 @@ import { stockMaterialRoutes } from './routes/stock-material.routes.ts';
 import { catalogListRoutes } from './routes/catalog-list.routes.ts';
 import { requestableMaterialRoutes } from './routes/requestable-material.routes.ts';
 import { materialRequestRoutes } from './routes/material-request.routes.ts';
+import { materialReceiptRoutes } from './routes/material-receipt.routes.ts';
+import { stockMovementRoutes } from './routes/stock-movement.routes.ts';
+import { openingBalanceRoutes } from './routes/opening-balance.routes.ts';
 import { UserService, type DatabaseClient } from './services/user.service.ts';
 import { SessionService } from './services/session.service.ts';
 import { CapabilityService } from './services/capability.service.ts';
@@ -56,6 +59,11 @@ import { CatalogListService } from './services/catalog-list.service.ts';
 import { RequestableMaterialService } from './services/requestable-material.service.ts';
 import { RequestableMaterialReadService } from './services/requestable-material-read.service.ts';
 import { MaterialRequestService } from './services/material-request.service.ts';
+import { MaterialReceiptReadService } from './services/material-receipt-read.service.ts';
+import { StockMovementReadService } from './services/stock-movements.ts';
+import { MaterialReceiptService } from './services/material-receipt.service.ts';
+import { OpeningBalanceReadService } from './services/opening-balance-read.service.ts';
+import { OpeningBalanceService } from './services/opening-balance.service.ts';
 import { MaterialRequestReadService } from './services/material-request-read.service.ts';
 
 export interface AppOptions {
@@ -347,6 +355,22 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       materialRequestService: new MaterialRequestService({ db: dbClient }),
       materialRequestReadService: new MaterialRequestReadService({ db: dbClient }),
       requestableMaterialReadService: new RequestableMaterialReadService({ db: dbClient }),
+    });
+    // F010-T2 (#233): the Opening Balances
+    await app.register(openingBalanceRoutes, {
+      openingBalanceService: new OpeningBalanceService({ db: dbClient, clock: options.clock }),
+      openingBalanceReadService: new OpeningBalanceReadService({ db: dbClient }),
+      capabilityService,
+    });
+    // F010-T3 (#234): the Material Receipts
+    await app.register(materialReceiptRoutes, {
+      materialReceiptService: new MaterialReceiptService({ db: dbClient, clock: options.clock }),
+      materialReceiptReadService: new MaterialReceiptReadService({ db: dbClient }),
+      capabilityService,
+    });
+    // F010-T4 (#235): a Stock Material's Stock Movements
+    await app.register(stockMovementRoutes, {
+      stockMovementReadService: new StockMovementReadService({ db: dbClient }),
     });
 
     // Acquisition routes mounted under /acquisitions

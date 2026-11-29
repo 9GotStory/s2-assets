@@ -1,9 +1,11 @@
 // What the API answers about the Stock Material catalog (F008-T1, T3, T4, T5, T6, T8), and its labels from GLOSSARY.md (#175 Q17).
 
-// One entry of a list of the catalog: the shared Unit list (F008-T1), the Brand or the Material Category list (F008-T4).
+// One entry of a list of the catalog: the shared Unit list (F008-T1), the Brand or the Material Category list (F008-T4),
+// or the Source Party or Source Type list (F010-T1, #232); only a Source Party holds a note (#232 decision 1).
 export interface ListEntry {
   id: string;
   name: string;
+  note?: string | null;
   is_active: boolean;
   version: number;
 }
@@ -11,17 +13,22 @@ export interface ListEntry {
 export type UnitEntry = ListEntry;
 
 // F008-T8 (#183): one change of a list entry, as the entry's own history records it (#175 P6): its addition, a
-// rename with the old and the new name, or a change of status.
+// rename with the old and the new name, a change of status, or a Source Party's note change (F010-T1, #232).
 export interface ListEntryHistoryEntry {
   version: number;
   action: 'CREATED' | 'CHANGED';
-  changes: { name?: { before: string | null; after: string }; is_active?: { before: boolean | null; after: boolean } };
+  changes: {
+    name?: { before: string | null; after: string };
+    note?: { before: string | null; after: string | null };
+    is_active?: { before: boolean | null; after: boolean };
+  };
   actor_id: string;
   actor_username: string;
   recorded_at: string;
 }
 
-// An entry as its list answers it (F008-T8): how many Stock Materials use it, Inactive ones included, and its history.
+// An entry as its list answers it (F008-T8): how many records use it (Stock Materials, Inactive ones included, or
+// Material Receipts for a Source Party or a Source Type), and its history.
 export interface ListedEntry extends ListEntry {
   usage_count: number;
   history: ListEntryHistoryEntry[];
@@ -57,6 +64,15 @@ export interface StockMaterialRow {
   minimum_stock: string | null;
 }
 
+// F010-T2 (#233): what a Stock Material's Stock Movements give it, summed by the server on every read (#231 Q14, Q22).
+export interface StockFigures {
+  // คงเหลือ in the Base Unit, a decimal string without trailing zeros, or none while it has no Stock Movement.
+  current_stock: string | null;
+  has_stock_movement: boolean;
+  // ต่ำกว่าขั้นต่ำ: never while it has no Stock Movement or no Minimum Stock.
+  low_stock: boolean;
+}
+
 // F008-T5 (#181): the Duplicate Candidates a create or a Material Correction was refused with, in Feature 002's
 // DUPLICATE_CANDIDATES_FOUND contract: at most 50, with how many there are.
 export interface DuplicateCandidatesFound {
@@ -65,7 +81,7 @@ export interface DuplicateCandidatesFound {
 }
 
 export interface StockMaterialList {
-  items: StockMaterialRow[];
+  items: (StockMaterialRow & StockFigures)[];
   limit: number;
   offset: number;
   total_count: number;
@@ -109,7 +125,7 @@ export interface StockMaterialHistoryEntry {
   recorded_at: string;
 }
 
-export interface StockMaterialDetail {
+export interface StockMaterialDetail extends StockFigures {
   id: string;
   name: string;
   brand: NamedListEntry | null;
@@ -167,9 +183,28 @@ export const MATERIAL_CORRECTION_LABEL = 'แก้ไขรายการท�
 export const MINIMUM_STOCK_SET_LABEL = 'ตั้งจำนวนขั้นต่ำแล้ว';
 // glossary: no entry — the list filter's option, made of the term จำนวนขั้นต่ำ (Minimum Stock)
 export const MINIMUM_STOCK_NOT_SET_LABEL = 'ยังไม่ตั้งจำนวนขั้นต่ำ';
-// glossary: no entry — the maintenance page of the "วัสดุ" menu, made of the terms ยี่ห้อ (Brand), หมวดวัสดุ (Material Category) and หน่วยนับ (Unit)
-export const CATALOG_LISTS_LABEL = 'ยี่ห้อ หมวดวัสดุ และหน่วยนับ';
+// glossary: no entry — the maintenance page of the "วัสดุ" menu, made of the terms ยี่ห้อ (Brand), หมวดวัสดุ (Material Category), หน่วยนับ (Unit), แหล่งที่มา (Source Party) and วิธีได้มา (Source Type) (#232 decision 2)
+export const CATALOG_LISTS_LABEL = 'ยี่ห้อ หมวดวัสดุ หน่วยนับ แหล่งที่มา และวิธีได้มา';
+// F010-T1 (#232): the lists a Material Receipt names (#231 Q2, Q6, Q12).
+export const SOURCE_PARTY_LABEL = 'แหล่งที่มา';
+export const SOURCE_TYPE_LABEL = 'วิธีได้มา';
+// The record that names a Source Party or a Source Type (#231 Q2).
+export const MATERIAL_RECEIPT_LABEL = 'รายการรับวัสดุ';
+// glossary: no entry — the list's inline action, made of the term แหล่งที่มา (Source Party)
+export const ADD_SOURCE_PARTY_LABEL = 'เพิ่มแหล่งที่มา';
+// glossary: no entry — the list's inline action, made of the term วิธีได้มา (Source Type)
+export const ADD_SOURCE_TYPE_LABEL = 'เพิ่มวิธีได้มา';
+// #232 decision 1: changing a Source Party's note apart from a Rename.
+export const EDIT_NOTE_LABEL = 'แก้ไขหมายเหตุ';
 export const RENAME_LABEL = 'เปลี่ยนชื่อ';
+// F010-T2 (#233, #231 Q14, Q22): a Stock Material's stock.
+export const CURRENT_STOCK_LABEL = 'คงเหลือ';
+export const NO_STOCK_MOVEMENT_LABEL = 'ยังไม่มีรายการเคลื่อนไหว';
+export const LOW_STOCK_LABEL = 'ต่ำกว่าขั้นต่ำ';
+
+/** คงเหลือ in the Base Unit `baseName`, or "ยังไม่มีรายการเคลื่อนไหว" while there is no Stock Movement (Q22). */
+export const currentStockLine = (figures: StockFigures, baseName: string): string =>
+  figures.current_stock === null ? NO_STOCK_MOVEMENT_LABEL : `${figures.current_stock} ${baseName}`;
 
 // What each kind of history entry is called on the Stock Material page. F008-T1 writes CREATED, T3 UNITS_CHANGED,
 // T4 DETAILS_CHANGED, T5 CORRECTED, and T7 INACTIVATED and REACTIVATED.
