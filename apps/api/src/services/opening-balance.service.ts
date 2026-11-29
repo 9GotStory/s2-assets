@@ -771,7 +771,9 @@ export class OpeningBalanceService {
   /**
    * Of the Stock Materials of `lines`, those with a Stock Movement in effect (Q28), decided by the one SQL source alone,
    * each with what holds it: the Opening Balance whose line points at it, or else the Material Receipt (story 40; #234
-   * start decision 3). Every Stock Movement in effect comes from one of the two in Feature 010.
+   * start decision 3). Every Stock Movement in effect comes from one of the two in Feature 010, so one that neither
+   * holds is a defect, thrown rather than read as free: then breaking either part of the predicate fails a confirm
+   * (F010 acceptance check, #231).
    */
   private async inEffectHolders(
     client: pg.PoolClient,
@@ -784,10 +786,17 @@ export class OpeningBalanceService {
     const ids: string[] = res.rows.map(({ id }: { id: string }) => id);
     const openingBalances = await openingBalancesInEffectOf(client, ids);
     const receipts = await materialReceiptsInEffectOf(client, ids);
+    const heldByReceipt = (id: string): InEffectMaterialReceipt => {
+      const receipt = receipts.get(id);
+      if (receipt === undefined) {
+        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance or Material Receipt line points at`);
+      }
+      return receipt;
+    };
     return new Map(
       ids.map((id) => {
         const openingBalance = openingBalances.get(id);
-        return [id, openingBalance === undefined ? receipts.get(id)! : { opening_balance_id: openingBalance.opening_balance_id, opening_balance_number: openingBalance.opening_balance_number }];
+        return [id, openingBalance === undefined ? heldByReceipt(id) : { opening_balance_id: openingBalance.opening_balance_id, opening_balance_number: openingBalance.opening_balance_number }];
       })
     );
   }

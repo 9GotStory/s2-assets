@@ -17,12 +17,12 @@ export const stockMovementInEffect = (movement: string): string =>
  * SQL expression `stockMaterialId`, giving:
  * - `current_stock`: the sum of their Base Quantities in the Base Unit (MSL-03), or NULL when there is none;
  * - `has_stock_movement`: whether any exists, Reversals included;
- * - `has_stock_movement_in_effect`: whether one is in effect (Q28).
+ * - `has_stock_movement_in_effect`: whether one is in effect (Q28), NULL when there is none, for a `WHERE` to read.
  */
 export const stockFiguresOf = (stockMaterialId: string): string =>
   `(SELECT sum(sf.base_quantity) AS current_stock,
            count(*) > 0 AS has_stock_movement,
-           coalesce(bool_or(${stockMovementInEffect('sf')}), false) AS has_stock_movement_in_effect
+           bool_or(${stockMovementInEffect('sf')}) AS has_stock_movement_in_effect
     FROM stock_movements sf
     WHERE sf.stock_material_id = ${stockMaterialId})`;
 
