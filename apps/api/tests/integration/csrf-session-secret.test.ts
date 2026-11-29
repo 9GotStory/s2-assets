@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { LightMyRequestResponse } from 'fastify';
-import { startApiHarness, type ApiHarness } from './support/api-harness.ts';
+import { HARNESS_COOKIE_SECRET, startApiHarness, type ApiHarness } from './support/api-harness.ts';
 
 const PASSWORD = 'Password123!';
 
@@ -11,15 +11,23 @@ describe('CSRF secret derived from the session (#212)', () => {
   let users = 0;
   const logLines: string[] = [];
 
-  // The `name=value` pairs of a response's Set-Cookie headers.
-  const setCookies = (res: LightMyRequestResponse): string[] => {
+  // A response's Set-Cookie headers, attributes included.
+  const setCookieHeaders = (res: LightMyRequestResponse): string[] => {
     const header = res.headers['set-cookie'];
-    const all = header === undefined ? [] : Array.isArray(header) ? header : [header];
-    return all.map((c) => c.split(';')[0]!);
+    return header === undefined ? [] : Array.isArray(header) ? header : [header];
   };
+
+  // The `name=value` pairs of a response's Set-Cookie headers.
+  const setCookies = (res: LightMyRequestResponse): string[] => setCookieHeaders(res).map((c) => c.split(';')[0]!);
 
   const csrfCookieOf = (res: LightMyRequestResponse): string | undefined =>
     setCookies(res).find((pair) => pair.startsWith('_csrf='));
+
+  // The secret a signed `_csrf=value` pair holds, or undefined when its signature fails.
+  const secretIn = (pair: string): string | undefined => {
+    const unsigned = api.app.unsignCookie(decodeURIComponent(pair.slice('_csrf='.length)));
+    return unsigned.valid ? unsigned.value! : undefined;
+  };
 
   // A new user signed in through POST /auth/login, which sets only the session cookie.
   const signIn = async (username?: string): Promise<{ username: string; session: string }> => {
@@ -143,30 +151,31 @@ describe('CSRF secret derived from the session (#212)', () => {
   it('sets the derived cookie with the attributes the _csrf cookie had: signed, HttpOnly, SameSite=Lax, Path=/, no lifetime', async () => {
     const { session } = await signIn();
     const res = await sessionCheck(session);
-    const header = res.headers['set-cookie'];
-    const all = header === undefined ? [] : Array.isArray(header) ? header : [header];
-    const csrf = all.find((c) => c.startsWith('_csrf='));
+    const csrf = setCookieHeaders(res).find((c) => c.startsWith('_csrf='));
     expect(csrf).toBeDefined();
 
     const attributes = csrf!.split(';').slice(1).map((a) => a.trim().toLowerCase());
     expect(attributes).toEqual(expect.arrayContaining(['httponly', 'samesite=lax', 'path=/']));
     expect(attributes.some((a) => a.startsWith('max-age') || a.startsWith('expires'))).toBe(false);
-    const value = decodeURIComponent(csrf!.split(';')[0]!.slice('_csrf='.length));
-    expect(api.app.unsignCookie(value).valid).toBe(true);
+    expect(secretIn(csrf!.split(';')[0]!)).toEqual(expect.any(String));
   });
 
-  it('shows the secret only in its own cookie: not in the body, the other headers or the log', async () => {
+  it('shows the secret only in its own cookie, and neither it nor the key in the body, the other headers or the log', async () => {
     const { session } = await signIn();
+    const from = logLines.length;
     const res = await sessionCheck(session);
+    const logged = logLines.slice(from).join('\n');
     const cookie = csrfCookieOf(res);
     expect(cookie).toBeDefined();
-    const secret = api.app.unsignCookie(decodeURIComponent(cookie!.slice('_csrf='.length))).value;
+    const secret = secretIn(cookie!);
     expect(secret).toEqual(expect.any(String));
+    expect(logged).toContain('/auth/session-check');
 
-    expect(res.body).not.toContain(secret!);
     const { 'set-cookie': _setCookie, ...otherHeaders } = res.headers;
-    expect(JSON.stringify(otherHeaders)).not.toContain(secret!);
-    expect(logLines.length).toBeGreaterThan(0);
-    expect(logLines.join('\n')).not.toContain(secret!);
+    for (const value of [secret!, HARNESS_COOKIE_SECRET]) {
+      expect(res.body).not.toContain(value);
+      expect(JSON.stringify(otherHeaders)).not.toContain(value);
+      expect(logged).not.toContain(value);
+    }
   });
 });

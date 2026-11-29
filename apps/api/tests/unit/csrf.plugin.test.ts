@@ -1294,6 +1294,7 @@ describe('CSRF secret derived from the session (#212)', () => {
       }
     });
     app.get('/token', async (_request, reply) => ({ token: reply.generateCsrf() }));
+    app.get('/secure-token', async (_request, reply) => ({ token: reply.generateCsrf({ secure: true }) }));
     app.post('/write', async () => ({ ok: true }));
     await app.ready();
     return app;
@@ -1349,6 +1350,23 @@ describe('CSRF secret derived from the session (#212)', () => {
       headers: { cookie: `${DEFAULT_CSRF_COOKIE_NAME}=${second.cookie}`, 'x-csrf-token': first.token },
     });
     expect(res.statusCode).toBe(200);
+  });
+
+  it('takes the key as cookies are signed with it, so a configured secret with whitespace around it gives the same secret', async () => {
+    const plain = await appWith({ signed: true, cookieSecret: KEY });
+    const padded = await appWith({ signed: true, cookieSecret: `  ${KEY}\n` });
+    const first = await tokenOf(plain, { 'x-session-id': SESSION_ID });
+    const second = await tokenOf(padded, { 'x-session-id': SESSION_ID });
+    expect(secretOf(padded, second.cookie)).toBe(secretOf(plain, first.cookie));
+  });
+
+  it('sets the derived cookie with the cookie options its caller gives, as the library sets its own', async () => {
+    const app = await appWith({ signed: false });
+    for (const headers of [{}, { 'x-session-id': SESSION_ID }]) {
+      const res = await app.inject({ method: 'GET', url: '/secure-token', headers });
+      expect(res.statusCode).toBe(200);
+      expect(parseCookieHeader(res.headers['set-cookie'])).toMatchObject({ name: DEFAULT_CSRF_COOKIE_NAME, secure: true });
+    }
   });
 
   it('gives one session a different secret in each process when no key is configured, and the same one within a process', async () => {

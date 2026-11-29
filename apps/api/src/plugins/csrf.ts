@@ -442,20 +442,26 @@ export const csrfPlugin: FastifyPluginAsync<CsrfPluginOptions> = async (
   });
 
   // 4. Where the library would mint a random secret for a request with a session, give it the
-  // session's derived secret instead (#212). The key is the cookie-signing secret; where none is
-  // configured, which only a non-production start allows, a random key serves for this process.
-  const sessionSecretKey: string | Buffer = localSecret ?? randomBytes(MIN_COOKIE_SECRET_BYTES);
+  // session's derived secret instead (#212). The key is the secret this plugin signs cookies with
+  // (decision 7253261853 item 3). Given none, as only a start outside production may be (app.ts
+  // passes the configured one, and server.ts refuses a production start without it), a random key
+  // serves for the life of this process.
+  const sessionCsrfSecretKey: string | Buffer =
+    localSecret?.trim() ?? randomBytes(MIN_COOKIE_SECRET_BYTES);
   fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     const libraryGenerateCsrf = reply.generateCsrf;
     reply.generateCsrf = function (opts) {
       const sessionId = request.session?.id;
       if (sessionId && getCsrfSecret(request, cookieKey, isSigned) === undefined) {
-        const secret = deriveSessionCsrfSecret(sessionSecretKey, sessionId);
-        // The library then reads this secret as the request's own and mints none.
+        const secret = deriveSessionCsrfSecret(sessionCsrfSecretKey, sessionId);
+        // @fastify/csrf-protection 8.0.1's generateCsrfCookie reads (and, when signed, unsigns)
+        // request.cookies[cookieKey], and mints a secret only when it finds none; given this one,
+        // it makes the token for it and sets no cookie of its own.
         request.cookies[cookieKey] = isSigned ? reply.signCookie(secret) : secret;
-        reply.setCookie(cookieKey, secret, { ...resolvedCookieOpts, ...opts });
+        // Hook 3 gives it the _csrf cookie's attributes, as it does the library's own cookie.
+        reply.setCookie(cookieKey, secret, opts);
       }
-      return libraryGenerateCsrf.call(this, opts);
+      return libraryGenerateCsrf.call(reply, opts);
     };
   });
 
