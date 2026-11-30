@@ -85,8 +85,8 @@
 #
 #   scripts/dev/expect-red.sh --uncovered <base> <breaks.json>
 #
-# lists each line the change adds to source under apps/*/src or packages/*/src since <base> (the working
-# tree included) that holds a branch (if, throw, &&, ||, ??, or a ? : choice), when no break in
+# lists each line the change adds under apps/*/src, packages/*/src or apps/*/tests/e2e/support since <base> (the
+# working tree's tracked files included) that holds a branch (if, throw, &&, ||, ??, or a ? : choice), when no break in
 # <breaks.json> edits it: a break covers a line when a line of its old text, at least 8 characters, is
 # part of it, or it is part of that line; a throw right under a covered if goes with it. Run it before --batch, and give each line it lists a break or
 # a reason it has none. Code no test can turn red, a branch or not, is deleted only when neither the spec nor a
@@ -97,7 +97,8 @@
 # exactly once, which --batch would answer with ERROR. Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
-# review found them.
+# review found them. A change that adds no line there is told so, not that every branch line has a break: in #261
+# the e2e support helper lay outside the scope, and the run read as covered (#261 retro, decision 7279812699).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -111,7 +112,8 @@ if [[ ${1-} == --uncovered ]]; then
   exec python3 -I - "$2" "$3" <<'EOF'
 import json, re, subprocess, sys
 base, batch = sys.argv[1:]
-diff = subprocess.run(['git', 'diff', '--unified=0', '--no-color', base, '--', 'apps/*/src/*', 'packages/*/src/*'], capture_output=True, text=True, check=True).stdout
+SCOPE = ['apps/*/src/*', 'packages/*/src/*', 'apps/*/tests/e2e/support/*']
+diff = subprocess.run(['git', 'diff', '--unified=0', '--no-color', base, '--', *SCOPE], capture_output=True, text=True, check=True).stdout
 breaks = json.load(open(batch, encoding='utf-8'))
 olds = {}
 for b in breaks:
@@ -120,7 +122,7 @@ for b in breaks:
 # A branch: if, throw, && or ||, ??, or the ? of a ? : choice (not ?. or an optional `name?:`).
 BRANCH = re.compile(r'\bif \(|\bthrow\b|&&|\|\||\?\?|\s\?\s')
 COMMENT = re.compile(r'^\s*(//|/?\*|\{/\*)')
-path, line, uncovered = None, 0, []
+path, line, uncovered, added_lines = None, 0, [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
 for raw in diff.splitlines():
@@ -130,6 +132,7 @@ for raw in diff.splitlines():
         line = int(re.match(r'@@ -\S+ \+(\d+)', raw).group(1))
         after_covered_if = False
     elif raw.startswith('+') and path:
+        added_lines += 1
         stripped = raw[1:].strip()
         covered = any(part in stripped or stripped in part for part in olds.get(path, []))
         if BRANCH.search(stripped) and not COMMENT.match(stripped):
@@ -157,8 +160,13 @@ for b in breaks:
     # The same test as --batch's: a web break names its journey (#238 retro).
     if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red'):
         misplaced.append(f"{b['name']}: a web break names its journey in \"red\", as \"Journey F010-T7.2:\"")
-print('\n'.join(uncovered + misplaced) if uncovered or misplaced else 'expect-red.sh: every added branch line has a break, and every old text occurs once')
-sys.exit(1 if uncovered or misplaced else 0)
+if uncovered or misplaced:
+    print('\n'.join(uncovered + misplaced))
+    sys.exit(1)
+if added_lines == 0:
+    print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; every old text occurs once")
+else:
+    print('expect-red.sh: every added branch line has a break, and every old text occurs once')
 EOF
 fi
 

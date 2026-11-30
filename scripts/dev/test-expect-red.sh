@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Tests expect-red.sh --batch in a throwaway repository, with stand-in test commands and no container:
+# Tests expect-red.sh --batch and --uncovered in a throwaway repository, with stand-in test commands and no container:
 #   - the option errors;
 #   - the selection of --changed-since, with --only and --part;
 #   - --worktree's refusals, isolation and removal;
 #   - a stop by INT, TERM or HUP, during a break and during the checkout;
-#   - a worktree that cannot be checked out, or cannot be removed, in each of the removal's outcomes.
+#   - a worktree that cannot be checked out, or cannot be removed, in each of the removal's outcomes;
+#   - the scope of --uncovered: an e2e support helper, and a change that adds no line in it.
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -219,6 +220,27 @@ status=0
 [[ -n $advised ]] && git worktree remove --force --force "$advised" 2>"$tmp/err" >"$tmp/out" || status=$?
 check 'the advised command removes the locked worktree' 0
 check_left_behind 'a removal that fails on a locked worktree'
+
+# --uncovered reads apps/*/src, packages/*/src and the e2e support helpers, and says when the change added no line
+# there: in #261 it reported every branch covered for a helper it never read (#261 retro, decision 7279812699).
+run --uncovered "$base" "$tmp/quick.json"
+check '--uncovered over a change with no line in its scope' 0 'no line was added under' \
+  '!every added branch line has a break'
+breaks absent '[{"name": "M-absent", "file": "README.md", "old": "a line README.md does not hold", "new": "BROKEN", "test": ["true"]}]'
+run --uncovered "$base" "$tmp/absent.json"
+check '--uncovered over a break whose old text is not there' 1 'M-absent: the old text of edit 1 occurs 0 times in README.md' \
+  '!no line was added under'
+# These cases come last: the commit of a helper moves HEAD for any case after them.
+mkdir -p apps/web/tests/e2e/support
+printf '%s\n' 'export const end = (held: Set<string>, route: string) => {' '  if (held.delete(route)) {' '    return route;' '  }' '};' \
+  >apps/web/tests/e2e/support/held.ts
+git add apps/web/tests/e2e/support/held.ts
+git commit -q -m 'a helper with a branch'
+breaks helper "[{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/quick.json"
+check '--uncovered lists a branch an e2e support helper adds' 1 'apps/web/tests/e2e/support/held.ts:2: if (held.delete(route)) {'
+run --uncovered "$base" "$tmp/helper.json"
+check '--uncovered takes a break of the helper as cover' 0 'every added branch line has a break'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
