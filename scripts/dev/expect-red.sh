@@ -372,7 +372,17 @@ finally:
     if worktree:
         removal = git('worktree', 'remove', '--force', worktree)
         removed = removal.returncode == 0
-        note(f'removed the worktree {worktree}' if removed else f'could not remove the worktree {worktree} ({removal.stderr.strip()}): remove it with git worktree remove --force {worktree}')
+        if removed:
+            note(f'removed the worktree {worktree}')
+        else:
+            # A removal that fails on a file it cannot delete has deleted the worktree's .git and git's record of it
+            # by then, so git remove would answer "not a working tree". Such a file is write-protected or a container
+            # user's, which rm -rf cannot delete either, and podman unshare can (decisions 7267689075, 7267712578).
+            listed = [line.split(' ', 1)[1] for line in git('worktree', 'list', '--porcelain').stdout.splitlines() if line.startswith('worktree ')]
+            if os.path.realpath(worktree) in map(os.path.realpath, listed):
+                note(f'could not remove the worktree {worktree} ({removal.stderr.strip()}): remove it with git worktree remove --force {worktree}')
+            else:
+                note(f'could not remove the worktree {worktree} ({removal.stderr.strip()}), and git no longer lists it: remove the folder with podman unshare rm -rf {worktree}')
 if stopped:
     note(f'stopped by {signal.Signals(stopped).name}, once the running break had restored its files and its test run had cleaned up; no table')
     sys.exit(128 + stopped)
