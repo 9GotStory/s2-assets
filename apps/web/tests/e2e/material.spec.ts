@@ -809,12 +809,17 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     // The session answers late: the actions wait for its CSRF token, or a quick save would be refused as if the grant
     // were gone (#135).
     await delaySessionCheck(page);
+    const sessionCheckSent = page.waitForRequest('**/auth/session-check');
     await page.goto(`${targetBaseUrl}/stock-materials/lists`);
     await expect(page.getByRole('heading', { level: 1, name: 'ยี่ห้อ หมวดวัสดุ หน่วยนับ แหล่งที่มา และวิธีได้มา' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'แหล่งที่มา' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'วิธีได้มา' })).toBeVisible();
+    // The delay ends while it holds the session check, so the add action waits for its token in every run (#261).
+    await sessionCheckSent;
     await expect(page.locator('#source-party-add')).toHaveCount(0);
     await endSessionDelay(page);
+    // The delay's handler wakes 3 s after it held the check: within the journey, so that its answer is checked (#261).
+    await page.waitForTimeout(3500);
 
     // A แหล่งที่มา is added with a note, which the list shows with no Material Receipt using it (#232 decision 1).
     await page.locator('#source-party-add').click();
