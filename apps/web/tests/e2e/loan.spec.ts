@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type BrowserContext } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { createServer, type ViteDevServer } from 'vite';
@@ -859,5 +859,114 @@ test.describe.serial('Loan journeys: Real SPA -> Composed API -> PostgreSQL (Sea
     await expect(page.locator('#loan-list-count')).toBeVisible();
     await expect(rowOf(backdated.loan_id)).toHaveCount(0);
     await expect(rowOf(earlier.loan_id)).toHaveCount(0);
+  });
+
+  // #260: a request of the page a switch left may write the session cookie after switchActor's addCookies. This wraps
+  // the context's next addCookies, the switch's, so that `ms` after it the cookie holds `value`, or none when `value` is
+  // undefined. The journey reads the token the switch set, and when the late write started.
+  const writeAfterSwitch = (context: BrowserContext, ms: number, value: string | undefined) => {
+    const addCookies = context.addCookies.bind(context);
+    const late = { token: '', startedAt: 0, done: Promise.resolve() };
+    context.addCookies = async (cookies) => {
+      context.addCookies = addCookies;
+      await addCookies(cookies);
+      late.token = cookies[0].value;
+      late.done = new Promise<void>((resolve, reject) => {
+        setTimeout(() => {
+          late.startedAt = Date.now();
+          const write = value === undefined ? context.clearCookies({ name: 'session' }) : addCookies([{ name: 'session', value, url: targetBaseUrl }]);
+          write.then(resolve, reject);
+        }, ms);
+      });
+    };
+    return late;
+  };
+
+  const sessionCookie = async (context: BrowserContext) =>
+    (await context.cookies(targetBaseUrl)).find(({ name }) => name === 'session')?.value;
+
+  // The lines printed while `run` runs.
+  const printedDuring = async (run: () => Promise<void>) => {
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (...args: unknown[]) => {
+      lines.push(args.join(' '));
+      log(...args);
+    };
+    try {
+      await run();
+    } finally {
+      console.log = log;
+    }
+    return lines;
+  };
+
+  // #260: in CI run 46283601664, Journey F004-T6.1's Read-only User's requests carried the Custodian's session after
+  // switchActor. The journeys below write the cookie behind the switch's back, as such a request would.
+  test("Journey #260.1: the Custodian's session, set back 20 ms after switchActor's addCookies, gives way to the Read-only User's, who sees no phone number and no action on the Loan page", async ({ page, context }) => {
+    const phone = '081-260-0001';
+    const { asset } = await assetService.registerAsset(custodianUserId, { name: 'เครื่องฉาย E2E สลับผู้ใช้' } as any);
+    const started = await loanService.start(
+      custodianUserId,
+      {
+        assets: [{ asset_id: asset.id, condition: 'NORMAL' }],
+        borrower: { kind: 'EXTERNAL', contact_name: 'คุณผู้ยืม E2E สลับผู้ใช้', phone },
+        loan_date: daysAgo(3),
+        due_date: '2099-12-31',
+      },
+      { retryToken: crypto.randomUUID() }
+    );
+
+    // As in Journey F004-T6.1: the Custodian sees the Loan's phone number and actions, then views the Asset page.
+    await loginAs(context, custodianUserId);
+    await page.goto(`${targetBaseUrl}/loans/${started.loan_id}`);
+    await expect(page.locator('#loan-borrower-phone')).toHaveText(phone);
+    await expect(page.locator('#loan-return-action')).toBeVisible();
+    await page.goto(`${targetBaseUrl}/assets/${asset.id}`);
+    await expect(page.locator('[data-testid="loan-on-loan"]')).toContainText('คุณผู้ยืม E2E สลับผู้ใช้');
+
+    const late = writeAfterSwitch(context, 20, (await sessionCookie(context))!);
+    const printed = await printedDuring(() => switchActor(page, context, readonlyUserId));
+    await late.done;
+
+    // The page reads as the Read-only User: the phone number comes with the same read as the status, and the actions
+    // would follow it.
+    await page.goto(`${targetBaseUrl}/loans/${started.loan_id}`);
+    await expect(page.locator('#loan-status')).toContainText('ยังไม่คืน');
+    await expect(page.locator('#loan-borrower-phone')).toHaveCount(0);
+    await expect(page.locator('main button')).toHaveCount(0);
+
+    // The switch says whose session it found, and when.
+    expect(printed).toHaveLength(1);
+    const found = printed[0].match(/^switchActor: the cookie held the previous actor's session (\d+) ms after addCookies;/);
+    expect(found, printed[0]).not.toBeNull();
+    expect(Number(found![1])).toBeGreaterThanOrEqual(15);
+    expect(Number(found![1])).toBeLessThan(250);
+  });
+
+  test("Journey #260.2: an Administrator's session, set back 100 ms after switchActor's addCookies, is named another session, and the switch holds the Read-only User's for 250 ms again", async ({ page, context }) => {
+    await loginAs(context, custodianUserId);
+    const { token: administratorSession } = await sessionService.createSession(adminUserId);
+    const late = writeAfterSwitch(context, 100, administratorSession);
+    const printed = await printedDuring(() => switchActor(page, context, readonlyUserId));
+    const returned = Date.now();
+    await late.done;
+
+    // The switch set its session again after the late write, and held it 250 ms from there.
+    expect(await sessionCookie(context)).toBe(late.token);
+    expect(returned - late.startedAt).toBeGreaterThanOrEqual(250);
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatch(/^switchActor: the cookie held another session \d+ ms after addCookies;/);
+  });
+
+  test("Journey #260.3: a session cookie cleared 20 ms after switchActor's addCookies is named no session, and the Read-only User's is set again", async ({ page, context }) => {
+    await loginAs(context, custodianUserId);
+    const late = writeAfterSwitch(context, 20, undefined);
+    const printed = await printedDuring(() => switchActor(page, context, readonlyUserId));
+    await late.done;
+
+    expect(await sessionCookie(context)).toBe(late.token);
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatch(/^switchActor: the cookie held no session \d+ ms after addCookies;/);
   });
 });
