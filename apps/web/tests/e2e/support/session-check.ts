@@ -34,9 +34,9 @@ const delay = (page: Page) => {
 const end = async (page: Page) => {
   // A page with no delay fails here (#261 start decision 7276910004).
   const checks = held.get(page)!;
-  const answered = [...checks];
+  const toAnswer = [...checks];
   checks.clear();
-  await Promise.all(answered.map((route) => route.continue()));
+  await Promise.all(toAnswer.map((route) => route.continue()));
   await page.unroute(SESSION_CHECK);
 };
 

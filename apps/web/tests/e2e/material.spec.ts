@@ -814,7 +814,9 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     await expect(page.getByRole('heading', { level: 1, name: 'ยี่ห้อ หมวดวัสดุ หน่วยนับ แหล่งที่มา และวิธีได้มา' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'แหล่งที่มา' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'วิธีได้มา' })).toBeVisible();
-    // The delay ends while it holds the session check, so the add action waits for its token in every run (#261).
+    // The delay ends while it holds the session check, so the add action waits for its token in every run (#261):
+    // once the แหล่งที่มา read has arrived, the token alone keeps it away.
+    await expect(section.getByText('ยังไม่มีแหล่งที่มาในรายการ').or(section.locator('table'))).toBeVisible();
     await sessionCheckSent;
     await expect(page.locator('#source-party-add')).toHaveCount(0);
     await endSessionDelay(page);
