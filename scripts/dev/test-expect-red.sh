@@ -226,6 +226,11 @@ check_left_behind 'a removal that fails on a locked worktree'
 run --uncovered "$base" "$tmp/quick.json"
 check '--uncovered over a change with no line in its scope' 0 'no line was added under' \
   '!every added branch line has a break'
+breaks absent '[{"name": "M-absent", "file": "README.md", "old": "a line README.md does not hold", "new": "BROKEN", "test": ["true"]}]'
+run --uncovered "$base" "$tmp/absent.json"
+check '--uncovered over a break whose old text is not there' 1 'M-absent: the old text of edit 1 occurs 0 times in README.md' \
+  '!no line was added under'
+# These cases come last: the commit of a helper moves HEAD for any case after them.
 mkdir -p apps/web/tests/e2e/support
 printf '%s\n' 'export const end = (held: Set<string>, route: string) => {' '  if (held.delete(route)) {' '    return route;' '  }' '};' \
   >apps/web/tests/e2e/support/held.ts
