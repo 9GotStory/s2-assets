@@ -10,7 +10,8 @@
 # first (remove_test_containers_on_exit), and the lock is free a few seconds later. A kill (TERM)
 # waits for the running command, as bash defers its trap. A kill -9 runs no cleanup, so the runner
 # holds the lock until it ends: remove it with podman rm -f -t 0 s2-assets-<job>-<pid>, the name
-# the waiting line's pid completes (#247).
+# the waiting line's pid completes. Its test containers stay behind as well, so remove the ones it
+# started (#247).
 lock_dir=${XDG_RUNTIME_DIR:-/tmp}
 [[ -w $lock_dir ]] || lock_dir=/tmp
 lock_file=$lock_dir/s2-assets-ci.lock
