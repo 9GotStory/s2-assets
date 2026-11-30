@@ -45,5 +45,5 @@ note "artifact kept in $dir"
 # The failing step is at the end of its trace.
 find "$dir/playwright-results" -name trace.zip -print0 | while IFS= read -r -d '' trace; do
   echo "== ${trace#"$dir/playwright-results/"} (all of it: scripts/dev/trace-timeline.sh $trace)"
-  "$(dirname "$0")/trace-timeline.sh" "$trace" --last 60
+  "$(dirname "$0")/trace-timeline.sh" "$trace" --last 60 || note "no timeline for this trace; the next one follows"
 done

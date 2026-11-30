@@ -8,7 +8,7 @@
 #   --auth  also run auth.spec.ts, against the Compose stack that E2E_BASE_URL, E2E_USERNAME and
 #           E2E_PASSWORD name. Only CI starts that stack.
 #
-# Locally, eslint first checks the files changed from HEAD, and a failure stops the run before any journey.
+# Locally, eslint first checks the files changed from HEAD. A failure exits 1 before the journeys start.
 # E2E_LINT=off skips that check.
 #
 # The run happens in a copy of the tree at E2E_WORKSPACE (default ~/.cache/s2-assets-e2e), because the
@@ -64,13 +64,15 @@ podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IM
 # commit: #76's placeholderData rule spoke only at #241's commit, after five pages had changed (#241 retro).
 # This runs locally only: CI's quality job lints the whole tree. expect-red.sh sets E2E_LINT=off, because a break
 # may break a rule as well.
-mapfile -t changed < <({ git diff --name-only --diff-filter=d HEAD; git ls-files --others --exclude-standard; } \
-  | grep -E '\.(ts|tsx|js|mjs|cjs)$' | sort -u)
-if [[ ${E2E_LINT:-on} != off && ${GITHUB_ACTIONS:-} != true ]] && ((${#changed[@]} > 0)); then
-  note "linting what changed from HEAD: ${#changed[@]} file(s)"
-  podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IMAGE" \
-    pnpm exec eslint --max-warnings 0 --no-warn-ignored -- "${changed[@]}" \
-    || { note "lint failed on the files changed from HEAD, so no journey ran"; exit 1; }
+if [[ ${E2E_LINT:-on} != off && ${GITHUB_ACTIONS:-} != true ]]; then
+  mapfile -t changed < <({ git diff --name-only --diff-filter=d HEAD; git ls-files --others --exclude-standard; } \
+    | grep -E '\.(ts|tsx|js|mjs|cjs)$' | sort -u)
+  if ((${#changed[@]} > 0)); then
+    note "linting what changed from HEAD: ${#changed[@]} file(s)"
+    podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IMAGE" \
+      pnpm exec eslint --max-warnings 0 --no-warn-ignored -- "${changed[@]}" \
+      || { note "lint failed on the files changed from HEAD, at $tested_commit; the journeys did not start" >&2; exit 1; }
+  fi
 fi
 
 ensure_postgres_image
