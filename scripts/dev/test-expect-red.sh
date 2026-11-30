@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Tests expect-red.sh --batch in a throwaway repository, with stand-in test commands and no container:
+#   - the option errors;
+#   - the selection of --changed-since, with --only and --part;
+#   - --worktree's refusals, isolation and removal;
+#   - a stop by INT, TERM or HUP, during a break and during the checkout;
+#   - a worktree that cannot be checked out, or cannot be removed, in each of the removal's outcomes.
+# quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
+# ok, or × with what it saw; the script exits 1 when one failed.
+#
+#   scripts/dev/test-expect-red.sh
+#
+# EXPECT_RED_UNDER_TEST=<path> tests that copy of expect-red.sh instead. Breaks of expect-red.sh edit such a copy,
+# because a break of the file itself rewrites the script bash is running, which then runs garbage.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+tmp=$(mktemp -d)
+# Two cases leave a write-protected folder behind on purpose.
+trap 'chmod -R u+w -- "$tmp" 2>/dev/null; rm -rf -- "$tmp"' EXIT
+repo=$tmp/repo
+mkdir -p "$repo/scripts/dev" "$repo/scripts/ci" "$repo/apps/api/tests/integration" "$tmp/no-hooks" "$tmp/failing-hooks" "$tmp/slow-hooks"
+cp "${EXPECT_RED_UNDER_TEST:-scripts/dev/expect-red.sh}" "$repo/scripts/dev/expect-red.sh"
+cp scripts/dev/memory-note.sh "$repo/scripts/dev/"
+
+# Stand-ins. integration.sh is a failing test run, so a break that runs it is RED; the name matters, since
+# --changed-since resolves its test files from apps/api.
+stand_in() {
+  printf '#!/bin/sh\n%s\n' "$2" >"$1"
+  chmod +x "$1"
+}
+stand_in "$repo/scripts/ci/integration.sh" 'exit 1'
+stand_in "$tmp/failing-hooks/post-checkout" 'echo "post-checkout refused" >&2; exit 1'
+# The two slow stand-ins write $tmp/ready once a stop can come: the checkout has begun, or the test has set its trap.
+stand_in "$tmp/slow-hooks/post-checkout" ": >'$tmp/ready'; sleep 2"
+# Fails, which reads RED, only in a worktree whose README holds the break while the main tree's does not.
+stand_in "$tmp/isolated.sh" '[ "$PWD" != "$1" ] && grep -q BROKEN README.md && ! grep -q BROKEN "$1/README.md" && exit 1; exit 0'
+stand_in "$tmp/slow.sh" "trap 'sleep 1; exit 130' INT; : >'$tmp/ready'; sleep 30"
+stand_in "$tmp/protect.sh" 'mkdir -p locked && touch locked/f && chmod a-w locked'
+stand_in "$tmp/lock.sh" 'git worktree lock --reason "test-expect-red.sh" "$PWD"'
+
+export XDG_CACHE_HOME=$tmp/cache
+cache=$XDG_CACHE_HOME/s2-assets-expect-red
+cd "$repo"
+git init -q
+git config user.name test-expect-red.sh
+git config user.email test-expect-red@invalid
+git config commit.gpgsign false
+git config core.hooksPath "$tmp/no-hooks"
+for file in README.md a.txt b.txt apps/api/tests/integration/same.test.ts apps/api/tests/integration/changed.test.ts; do
+  echo "the old line of $file" >"$file"
+done
+git add -A
+git commit -q -m base
+base=$(git rev-parse HEAD)
+echo 'a line the change adds' >>b.txt
+echo 'a line the change adds' >>apps/api/tests/integration/changed.test.ts
+git commit -q -am change
+orphan=$(git commit-tree "$(git hash-object -t tree /dev/null)" -m 'a commit with no merge base')
+
+# breaks <name> <json>: writes a breaks file. break_of <name> <file> <test...>: one break of the file's old line.
+breaks() { printf '%s\n' "$2" >"$tmp/$1.json"; }
+break_of() {
+  local name=$1 file=$2
+  shift 2
+  python3 -I -c 'import json, sys; n, f, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": f, "old": f"the old line of {f}", "new": "BROKEN", "test": t}))' "$name" "$file" "$@"
+}
+# Two words, left unquoted on purpose: a test that names an unchanged file.
+unchanged_test='scripts/ci/integration.sh tests/integration/same.test.ts'
+breaks select "[$(break_of S-file b.txt $unchanged_test),
+  {\"name\": \"S-edits\", \"edits\": [{\"file\": \"a.txt\", \"old\": \"the old line of a.txt\", \"new\": \"BROKEN\"}, {\"file\": \"b.txt\", \"old\": \"the old line of b.txt\", \"new\": \"BROKEN\"}], \"test\": [\"scripts/ci/integration.sh\", \"tests/integration/same.test.ts\"]},
+  $(break_of S-test a.txt scripts/ci/integration.sh tests/integration/changed.test.ts),
+  $(break_of S-unchanged a.txt $unchanged_test),
+  $(break_of S-no-file a.txt false),
+  $(break_of S-directory a.txt scripts/ci/integration.sh tests/integration),
+  $(break_of S-pattern-value a.txt $unchanged_test -t tests/integration/changed.test.ts)]"
+# Each test names a file, so a change that touches none of them keeps no break.
+breaks named "[$(break_of N-file b.txt $unchanged_test), $(break_of N-unchanged a.txt $unchanged_test)]"
+breaks web "[$(break_of W-no-red README.md scripts/ci/e2e.sh tests/e2e/route-smoke.spec.ts)]"
+breaks paths "[$(break_of P-absolute /etc/hostname false), $(break_of P-dotdot ../a.txt false)]"
+breaks isolation "[$(break_of W-red README.md "$tmp/isolated.sh" "$repo"), $(break_of W-green README.md true)]"
+breaks slow "[$(break_of slow README.md "$tmp/slow.sh"), $(break_of after README.md true)]"
+breaks protect "[$(break_of protect README.md "$tmp/protect.sh")]"
+breaks lock "[$(break_of lock README.md "$tmp/lock.sh")]"
+breaks quick "[$(break_of quick README.md true)]"
+
+note() { echo "${0##*/}: $*"; }
+failures=0
+# run <expect-red.sh arguments...>: runs a batch to its end.
+run() {
+  status=0
+  scripts/dev/expect-red.sh "$@" >"$tmp/out" 2>"$tmp/err" || status=$?
+}
+# signal_batch <signal> <expect-red.sh arguments...>: starts a batch, and sends it the signal once a slow stand-in has
+# written $tmp/ready.
+signal_batch() {
+  local signal=$1 pid
+  shift
+  rm -f -- "$tmp/ready"
+  scripts/dev/expect-red.sh "$@" >"$tmp/out" 2>"$tmp/err" &
+  pid=$!
+  for _ in {1..300}; do
+    [[ -e $tmp/ready ]] && break
+    sleep 0.1
+  done
+  # A batch that ended first is caught by its case's check.
+  kill -s "$signal" "$pid" 2>/dev/null || true
+  status=0
+  wait "$pid" || status=$?
+}
+# check <case> <exit status> <text>...: the batch's exit status, and texts its output holds. A text that starts with !
+# must be absent.
+check() {
+  local name=$1 want=$2 seen problem='' text
+  shift 2
+  seen=$(<"$tmp/out")$'\n'$(<"$tmp/err")
+  ((status == want)) || problem="exit $status, not $want"
+  for text in "$@"; do
+    if [[ $text == '!'* ]]; then
+      [[ $seen != *"${text#!}"* ]] || problem="${problem:+$problem; }\"${text#!}\" is there"
+    else
+      [[ $seen == *"$text"* ]] || problem="${problem:+$problem; }no \"$text\""
+    fi
+  done
+  report "$name" "$problem" "$seen"
+}
+# with_hooks <folder> <command...>: runs the command with git's hooks taken from the folder.
+with_hooks() {
+  local hooks=$1
+  shift
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$hooks "$@"
+}
+# check_left_behind <case>: what a batch must leave behind: the main tree clean and alone in git's list, and no folder in the cache.
+check_left_behind() {
+  local problem=''
+  [[ -z $(git status --porcelain) ]] || problem="the tree has changes: $(git status --porcelain | tr '\n' ' ')"
+  (($(git worktree list --porcelain | grep -c '^worktree ') == 1)) || problem="${problem:+$problem; }git lists another worktree"
+  [[ -z $(ls -A "$cache" 2>/dev/null) ]] || problem="${problem:+$problem; }$cache holds $(ls -A "$cache" | tr '\n' ' ')"
+  report "$1: nothing left behind" "$problem" ''
+}
+# A failed case starts with ×, as vitest's does, so that expect-red.sh's table names it and its "red" can name a case.
+report() {
+  if [[ -n $2 ]]; then
+    echo "× ${0##*/}: $1: $2"
+    [[ -z $3 ]] || sed 's/^/    /' <<<"$3"
+    failures=$((failures + 1))
+  else
+    note "ok: $1"
+  fi
+}
+
+run --batch "$tmp/missing.json"
+check 'a breaks file that does not exist' 2 'usage: expect-red.sh --batch'
+run --batch "$tmp/quick.json" --worktree --worktree
+check '--worktree twice' 2 'cannot read the options --worktree'
+run --batch "$tmp/quick.json" --only
+check '--only with no value' 2 'cannot read the options --only'
+run --batch "$tmp/quick.json" --part 3/2
+check '--part 3/2' 2 '--part 3/2 is not k/n'
+run --batch "$tmp/quick.json" --only '('
+check '--only that is not a regular expression' 2 'is not a regular expression'
+run --batch "$tmp/select.json" --changed-since no-such-commit
+check '--changed-since a name that is no commit' 2 '--changed-since no-such-commit names no commit'
+run --batch "$tmp/select.json" --changed-since "$orphan"
+check '--changed-since a commit with no merge base' 2 "git diff $orphan...HEAD failed" 'no merge base'
+run --batch "$tmp/named.json" --changed-since HEAD
+check '--changed-since HEAD keeps none' 2 'kept 0 of the 2 breaks and skipped 2' 'the options select none of the 2 breaks'
+run --batch "$tmp/web.json"
+check 'a web break that names no journey' 2 'name the journey of each web break in "red"' 'W-no-red'
+
+run --batch "$tmp/select.json" --changed-since "$base"
+check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \
+  'kept 5 of the 7 breaks and skipped 2' 'skipped: S-unchanged, S-pattern-value' \
+  '| S-file | RED |' '| S-edits | RED |' '| S-test | RED |' '| S-no-file | RED |' '| S-directory | RED |'
+check_left_behind '--changed-since'
+run --batch "$tmp/select.json" --changed-since "$base" --only '^S-(file|edits|test)$' --part 2/3
+check '--changed-since with --only and --part' 0 'running 1 of the 7 breaks: S-edits to S-edits'
+
+echo 'an uncommitted change' >>a.txt
+run --batch "$tmp/quick.json" --worktree
+check '--worktree refuses uncommitted changes' 2 'these tracked files have uncommitted changes: a.txt'
+git checkout -q a.txt
+run --batch "$tmp/paths.json" --worktree
+check '--worktree refuses an absolute path and ..' 2 'name its files from the top of the tree' 'P-absolute, P-dotdot'
+run --batch "$tmp/isolation.json" --worktree
+check '--worktree breaks the worktree, not the tree' 1 "Breaks run at HEAD $(git rev-parse --short HEAD), in a worktree:" \
+  '| W-red | RED |' '| W-green | STAYED GREEN |' 'removed the worktree'
+check_left_behind '--worktree'
+
+signal_batch INT --batch "$tmp/slow.json"
+check 'Ctrl-C in place waits for the break to restore its file' 130 'stopped by SIGINT' '!| Break |' '!after: breaking'
+check_left_behind 'Ctrl-C in place'
+signal_batch TERM --batch "$tmp/slow.json" --worktree
+check 'TERM with --worktree' 143 'stopped by SIGTERM' 'removed the worktree' '!| Break |'
+check_left_behind 'TERM with --worktree'
+signal_batch HUP --batch "$tmp/slow.json" --worktree
+check 'HUP with --worktree' 129 'stopped by SIGHUP' 'removed the worktree' '!| Break |'
+check_left_behind 'HUP with --worktree'
+with_hooks "$tmp/slow-hooks" signal_batch INT --batch "$tmp/quick.json" --worktree
+check 'Ctrl-C during the checkout' 130 'stopped by SIGINT' 'removed the worktree' '!: breaking '
+check_left_behind 'Ctrl-C during the checkout'
+
+with_hooks "$tmp/failing-hooks" run --batch "$tmp/quick.json" --worktree
+check 'a failed post-checkout hook' 2 'git worktree add' 'post-checkout refused' '!: breaking '
+check_left_behind 'a failed post-checkout hook'
+
+run --batch "$tmp/protect.json" --worktree
+check 'a removal that fails on a write-protected folder' 2 '| protect | STAYED GREEN |' \
+  'and git no longer lists it: remove the folder with podman unshare rm -rf'
+chmod -R u+w -- "$cache"
+rm -rf -- "${cache:?}"/*
+check_left_behind 'a removal that fails on a write-protected folder'
+run --batch "$tmp/lock.json" --worktree
+check 'a removal that fails on a locked worktree' 2 'cannot remove a locked working tree' \
+  'remove it with git worktree remove --force --force'
+# The advice ends with the path, which runs here as one word.
+advised=$(sed -n 's/.*remove it with git worktree remove --force --force \(.*\)$/\1/p' "$tmp/err")
+status=0
+[[ -n $advised ]] && git worktree remove --force --force "$advised" 2>"$tmp/err" >"$tmp/out" || status=$?
+check 'the advised command removes the locked worktree' 0
+check_left_behind 'a removal that fails on a locked worktree'
+
+((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
+note passed
