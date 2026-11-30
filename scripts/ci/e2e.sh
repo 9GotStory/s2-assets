@@ -15,8 +15,8 @@
 # repository's node_modules hold the tooling image's Alpine builds and the browser runner is glibc.
 # The copy keeps its root node_modules between runs, so the install is quick. Each run empties the
 # rest of it, so the results of a failed run are copied to
-# ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three, and the containers of other projects
-# that started during the run are named. A run in which no journey ran,
+# ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three. A failed run also names the containers
+# of other projects that started during it. A run in which no journey ran,
 # such as one whose -g names none, exits 4 (common.sh, ran_no_test).
 #
 # Runs take turns: common.sh takes the host's job lock before the socket, the copy and any container,
@@ -28,8 +28,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/ci/common.sh
 . scripts/ci/common.sh
-# When the run took the job lock, in Unix seconds, which podman events reads as such.
-run_started=$(date +%s)
+# When the run took the job lock, in RFC 3339, which podman events reads in 4.9 (CI) and 6.2 (the host) alike.
+run_started=$(LC_ALL=C date -u +%Y-%m-%dT%H:%M:%SZ)
 
 IMAGE=s2-assets-browser:ci
 WORKSPACE=${E2E_WORKSPACE:-${XDG_CACHE_HOME:-$HOME/.cache}/s2-assets-e2e}
@@ -145,18 +145,22 @@ print_timeouts() {
   done < <(find "$results" -name error-context.md -print0)
 }
 
-# Names the containers of other projects that started during the run, outside the job lock: they share the host. In
-# #247 another project's shellcheck containers ran beside Journey F009-T2.1, which ran out of its 30 s at 30.3 s against
-# its usual 21 s. The run's own containers are s2-assets images and $POSTGRES_IMAGE.
+# print_other_containers <since>: names the containers of other projects that started since <since>, which run on the
+# host outside the job lock. In #247 another project's shellcheck containers ran beside Journey F009-T2.1, which ran out
+# of its 30 s at 30.3 s against its usual 21 s. The run's own are named s2-assets-*, run an s2-assets image or carry the
+# label org.testcontainers=true, as the cleanup above counts them: Testcontainers has removed them by now, so no
+# listing of the run's end holds them (decision 7270739481). podman 6 prints a start's time in Unix seconds, and 4.9
+# as a date, which is printed as it is.
 print_other_containers() {
-  local time name image found=false
-  while IFS='|' read -r time name image; do
-    [[ $image == *s2-assets-* || $image == "$POSTGRES_IMAGE" || $image == */"$POSTGRES_IMAGE" ]] && continue
+  local since=$1 time test_container name image found=false
+  while IFS='|' read -r time test_container name image; do
+    [[ $name == s2-assets-* || $image == *s2-assets-* || $test_container == true ]] && continue
     $found || note "containers of other projects that started during the run:" >&2
     found=true
-    echo "  $(LC_ALL=C date -u -d "@$time" +%T) UTC $name $image" >&2
-  done < <(timeout 30 podman events --since "$run_started" --until "$(date +%s)" --filter event=start \
-    --format '{{.Time}}|{{.Name}}|{{.Image}}' 2>/dev/null)
+    [[ $time =~ ^[0-9]+$ ]] && time="$(LC_ALL=C date -u -d "@$time" +%T) UTC"
+    echo "  $time $name $image" >&2
+  done < <(timeout 30 podman events --since "$since" --until "$(LC_ALL=C date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --filter event=start --format '{{.Time}}|{{index .Attributes "org.testcontainers"}}|{{.Name}}|{{.Image}}' 2>/dev/null)
 }
 
 # Copies a failed run's results out of the workspace. A run with no results takes no slot.
@@ -169,7 +173,6 @@ keep_failed_results() {
   note "a trace's calls and requests in order: scripts/dev/trace-timeline.sh <its trace.zip> --last 40" >&2
   print_failed_responses "$kept" || true
   print_timeouts "$kept" || true
-  print_other_containers
 }
 
 if $no_test; then
@@ -178,6 +181,7 @@ if $no_test; then
 fi
 if ((status != 0)); then
   keep_failed_results || note "journeys failed at $tested_commit; no results were kept" >&2
+  print_other_containers "$run_started"
   exit "$status"
 fi
 if ((failures > 0)); then
