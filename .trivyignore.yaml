@@ -5,7 +5,8 @@ vulnerabilities:
   - id: CVE-2026-112366
     purls:
       - pkg:npm/picomatch@4.0.7
-    expired_at: 2026-12-18
+    expired_at: 2027-01-18
     statement: >-
-      #156 comment 6966597037. No fixed version yet; picomatch 4.0.7 reaches the lockfile only through
-      development tooling (vite, vitest, tinyglobby), and the API and migration images scan clean.
+      #156 comment 6966597037, extended by comment 7271937707: no fixed version as of 2026-11-30 (npm
+      latest 4.0.7). picomatch 4.0.7 reaches the lockfile only through development tooling (vite, vitest,
+      tinyglobby), and the API and migration images scan clean.
