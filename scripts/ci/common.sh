@@ -64,12 +64,12 @@ use_podman_socket() {
   [[ -S $socket ]] || { note "no Podman socket at $socket" >&2; exit 1; }
 }
 
-# Testcontainers asks for the short name; tag it where the host does not resolve it to docker.io.
+# The tests' PostgreSQL. Testcontainers asks for the short name; tag it where the host does not resolve it to docker.io.
+POSTGRES_IMAGE=postgres:18.6-alpine
 ensure_postgres_image() {
-  local image=postgres:18.6-alpine
-  if ! podman image exists "$image"; then
-    podman pull --quiet "docker.io/library/$image" >/dev/null
-    podman image exists "$image" || podman tag "docker.io/library/$image" "$image"
+  if ! podman image exists "$POSTGRES_IMAGE"; then
+    podman pull --quiet "docker.io/library/$POSTGRES_IMAGE" >/dev/null
+    podman image exists "$POSTGRES_IMAGE" || podman tag "docker.io/library/$POSTGRES_IMAGE" "$POSTGRES_IMAGE"
   fi
 }
 

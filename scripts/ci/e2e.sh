@@ -15,7 +15,8 @@
 # repository's node_modules hold the tooling image's Alpine builds and the browser runner is glibc.
 # The copy keeps its root node_modules between runs, so the install is quick. Each run empties the
 # rest of it, so the results of a failed run are copied to
-# ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three. A run in which no journey ran,
+# ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three, and the containers of other projects
+# that started during the run are named. A run in which no journey ran,
 # such as one whose -g names none, exits 4 (common.sh, ran_no_test).
 #
 # Runs take turns: common.sh takes the host's job lock before the socket, the copy and any container,
@@ -27,6 +28,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/ci/common.sh
 . scripts/ci/common.sh
+# When the run took the job lock, in Unix seconds, which podman events reads as such.
+run_started=$(date +%s)
 
 IMAGE=s2-assets-browser:ci
 WORKSPACE=${E2E_WORKSPACE:-${XDG_CACHE_HOME:-$HOME/.cache}/s2-assets-e2e}
@@ -142,6 +145,20 @@ print_timeouts() {
   done < <(find "$results" -name error-context.md -print0)
 }
 
+# Names the containers of other projects that started during the run, outside the job lock: they share the host. In
+# #247 another project's shellcheck containers ran beside Journey F009-T2.1, which ran out of its 30 s at 30.3 s against
+# its usual 21 s. The run's own containers are s2-assets images and $POSTGRES_IMAGE.
+print_other_containers() {
+  local time name image found=false
+  while IFS='|' read -r time name image; do
+    [[ $image == *s2-assets-* || $image == "$POSTGRES_IMAGE" || $image == */"$POSTGRES_IMAGE" ]] && continue
+    $found || note "containers of other projects that started during the run:" >&2
+    found=true
+    echo "  $(LC_ALL=C date -u -d "@$time" +%T) UTC $name $image" >&2
+  done < <(timeout 30 podman events --since "$run_started" --until "$(date +%s)" --filter event=start \
+    --format '{{.Time}}|{{.Name}}|{{.Image}}' 2>/dev/null)
+}
+
 # Copies a failed run's results out of the workspace. A run with no results takes no slot.
 keep_failed_results() {
   local results="$WORKSPACE/apps/web/test-results" kept
@@ -152,6 +169,7 @@ keep_failed_results() {
   note "a trace's calls and requests in order: scripts/dev/trace-timeline.sh <its trace.zip> --last 40" >&2
   print_failed_responses "$kept" || true
   print_timeouts "$kept" || true
+  print_other_containers
 }
 
 if $no_test; then
