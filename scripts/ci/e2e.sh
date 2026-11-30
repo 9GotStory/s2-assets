@@ -17,6 +17,11 @@
 # rest of it, so the results of a failed run are copied to
 # ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three. A run in which no journey ran,
 # such as one whose -g names none, exits 4 (common.sh, ran_no_test).
+#
+# Runs take turns: common.sh takes the host's job lock before the socket, the copy and any container,
+# because each run empties the one workspace, removes the test containers created since it started and,
+# on the first to end, the shared socket. A run started meanwhile says it is waiting and names the job that
+# holds the lock, and starts when that job's last process ends, its test containers included (#247).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/ci/common.sh

@@ -12,6 +12,11 @@
 #   3. remove every Testcontainers container the run left behind, and fail if one remains.
 # A run in which no test ran, such as one whose -t names no test, exits 4 (common.sh, ran_no_test).
 # --remove-images also removes the two runner images afterwards, as CI does.
+#
+# Runs take turns: common.sh takes the host's job lock before the socket, the container listing and any
+# container, because step 3 would remove another run's live PostgreSQL containers and the first run to end
+# would remove the shared socket. A run started meanwhile says it is waiting and names the job that holds
+# the lock, and starts when that job's last process ends, its test containers included (#247).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/ci/common.sh

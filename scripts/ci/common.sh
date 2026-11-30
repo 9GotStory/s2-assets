@@ -3,14 +3,23 @@
 #
 # One job runs at a time on a host, because jobs started together starve each other: in F003-T2 an
 # integration run beside Playwright and the builds timed out a 60-second beforeAll, and finished no
-# sooner. A job started during another waits here. Descriptor 9 holds the lock until the job exits.
+# sooner. A job started during another waits here, and names the job it waits for. Descriptor 9
+# holds the lock until the job's last process ends: every child inherits it, and so does the
+# container monitor (conmon) of each `podman run`. A job killed with kill -9 therefore keeps the
+# next waiting until its test containers end, so that no two runs' tests share the host (#247). A
+# kill (TERM) waits for the running command, as bash defers its trap; Ctrl-C stops the run's
+# containers, cleans up and ends.
 lock_dir=${XDG_RUNTIME_DIR:-/tmp}
 [[ -w $lock_dir ]] || lock_dir=/tmp
-exec 9>"$lock_dir/s2-assets-ci.lock"
+lock_file=$lock_dir/s2-assets-ci.lock
+# Opened read-write, not with >, so that a job that waits does not empty the line naming the holder.
+exec 9<>"$lock_file"
 if ! flock --nonblock 9; then
-  echo "${0##*/}: waiting for another job in scripts/ci to finish" >&2
+  holder=$(head -n 1 "$lock_file") || true
+  echo "${0##*/}: waiting for another job in scripts/ci to finish: ${holder:-one that has not named itself yet}" >&2
   flock 9
 fi
+printf '%s, pid %s, since %s UTC, in %s\n' "${0##*/}" "$$" "$(LC_ALL=C date -u +%H:%M:%S)" "$PWD" >"$lock_file"
 
 note() { echo "${0##*/}: $*"; }
 
