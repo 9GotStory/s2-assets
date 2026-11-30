@@ -9,14 +9,16 @@
 #   2. run vitest in the runner, against the rootless Podman socket that DOCKER_HOST names. When
 #      DOCKER_HOST names no unix socket, start a private Podman service for the run and stop it
 #      afterwards;
-#   3. remove every Testcontainers container the run left behind, and fail if one remains.
+#   3. at exit, however the run ends, remove its runner container, then every Testcontainers container
+#      the run left behind, and fail if one remains.
 # A run in which no test ran, such as one whose -t names no test, exits 4 (common.sh, ran_no_test).
 # --remove-images also removes the two runner images afterwards, as CI does.
 #
 # Runs take turns: common.sh takes the host's job lock before the socket, the container listing and any
 # container, because step 3 would remove another run's live PostgreSQL containers and the first run to end
 # would remove the shared socket. A run started meanwhile says it is waiting and names the job that holds
-# the lock, and starts when that job's last process ends, its test containers included (#247).
+# the lock, and starts when that job's last process ends, its runner container included. Step 3 removes
+# the runner (s2-assets-integration-<pid>) first, which a Ctrl-C would otherwise leave running (#247).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/ci/common.sh
@@ -54,7 +56,7 @@ remove_test_containers_on_exit
 
 status=0
 run_log=$(mktemp)
-podman run --rm --name "s2-assets-integration-$$" \
+podman run --rm --name "$runner" \
   --network=host --userns=keep-id --security-opt label=disable \
   -v "$PWD:/work" -v "$socket:$socket" -w /work \
   -e DOCKER_HOST="unix://$socket" \

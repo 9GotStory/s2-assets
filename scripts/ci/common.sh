@@ -5,10 +5,12 @@
 # integration run beside Playwright and the builds timed out a 60-second beforeAll, and finished no
 # sooner. A job started during another waits here, and names the job it waits for. Descriptor 9
 # holds the lock until the job's last process ends: every child inherits it, and so does the
-# container monitor (conmon) of each `podman run`. A job killed with kill -9 therefore keeps the
-# next waiting until its test containers end, so that no two runs' tests share the host (#247). A
-# kill (TERM) waits for the running command, as bash defers its trap; Ctrl-C stops the run's
-# containers, cleans up and ends.
+# container monitor (conmon) of each `podman run`, though not the test containers that the Podman
+# service starts. A Ctrl-C ends the job through its exit cleanup, which removes its runner container
+# first (remove_test_containers_on_exit), and the lock is free a few seconds later. A kill (TERM)
+# waits for the running command, as bash defers its trap. A kill -9 runs no cleanup, so the runner
+# holds the lock until it ends: remove it with podman rm -f -t 0 s2-assets-<job>-<pid>, the name
+# the waiting line's pid completes (#247).
 lock_dir=${XDG_RUNTIME_DIR:-/tmp}
 [[ -w $lock_dir ]] || lock_dir=/tmp
 lock_file=$lock_dir/s2-assets-ci.lock
@@ -87,11 +89,17 @@ remove_new_test_containers() {
   fi
 }
 
-# Removes the job's new test containers whenever it exits, stopped by INT or TERM too: a stopped
-# background run left two PostgreSQL containers behind (F006-T2 retro). Call it once `before` holds
-# the listing taken before the tests start; it also stops the private Podman service.
+# The name of the job's runner container, the `podman run` of its tests: s2-assets-integration-<pid>
+# for integration.sh. A Ctrl-C ends the script but not always the runner: one ran on for 7 minutes
+# after its script, holding the job lock through conmon, until removed by hand (#247).
+runner=s2-assets-${0##*/}
+runner=${runner%.sh}-$$
+
+# Removes the job's runner container and its new test containers whenever it exits, stopped by INT or
+# TERM too: a stopped background run left two PostgreSQL containers behind (F006-T2 retro). Call it
+# once `before` holds the listing taken before the tests start; it also stops the private Podman service.
 remove_test_containers_on_exit() {
-  trap 'remove_new_test_containers "$before"; stop_podman_service' EXIT
+  trap 'podman rm -f -t 0 --ignore "$runner" >/dev/null || true; remove_new_test_containers "$before"; stop_podman_service' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
