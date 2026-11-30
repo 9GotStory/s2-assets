@@ -440,13 +440,45 @@ whatever Stock Material is later issued for it.
 How much of a Requested Item the Requester asked for, in the Request Unit as recorded.
 
 **Pending** (รอพิจารณา):
-A Requested Item still waiting for the Supply Officer, not Cancelled. A Material Request is Pending
-while any of its Requested Items is.
+A Requested Item with no Decision yet, not Cancelled. A Material Request is Pending while any of its
+Requested Items is.
 
 **Cancel** (ยกเลิก):
-The Requester withdrawing a Requested Item, or every Requested Item of a Material Request, before
-anything is issued for it. Nothing is deleted; a Material Request whose Requested Items are all
-Cancelled is Cancelled (ยกเลิกแล้ว).
+The Requester withdrawing a Requested Item that is Pending or ให้จ่าย, or every such Requested Item
+of a Material Request, before anything is issued for it. Nothing is deleted and a Decision stays in
+the history; a Requested Item that is ไม่ให้จ่าย has nothing to withdraw. A Material Request whose
+Requested Items are all Cancelled is Cancelled (ยกเลิกแล้ว).
+
+**Decision** (ผลการพิจารณา):
+The Supply Officer's answer to one Requested Item, made with พิจารณา: ให้จ่าย, with an Allowed
+Quantity and its Planned Allocations, or ไม่ให้จ่าย. It says what the office means to hand out; it
+moves no stock, holds none back and is not a formal approval. Its reason (เหตุผล/หมายเหตุ), which the
+Requester sees, is required when it gives less than was asked. A Material Request with no Pending
+Requested Item is พิจารณาแล้ว when any is ให้จ่าย, and ไม่ให้จ่าย when none is and not all are
+Cancelled.
+_Avoid_: approval, อนุมัติ
+
+**Decision Revision** (แก้ผลการพิจารณา):
+A Supply Officer replacing the Decision of a Requested Item that is not Cancelled with a new one,
+always with a reason. Each earlier Decision stays as it was made, with who made it and when, and a
+Requested Item never goes back to Pending.
+
+**Allowed Quantity** (จำนวนที่ให้จ่าย):
+How much of a Requested Item a Decision lets the office issue, in the Request Unit: the sum of its
+Planned Allocations, never more than the Requested Quantity. One below the Requested Quantity is
+shown as ให้จ่ายบางส่วน.
+
+**Planned Allocation** (วัสดุที่จะจ่าย):
+One Compatible Stock Material that a Decision plans to issue, with a quantity counted in the Request
+Unit, kept with its Conversion Snapshot and Base Quantity. It is a plan only: Current Stock neither
+limits it nor changes by it, and what is really issued may differ.
+
+**Awaiting Issue** (รอจ่าย):
+How much of a Stock Material the Planned Allocations of ให้จ่าย Requested Items still plan and
+nothing has issued yet, in its Base Unit; what the business rules call Outstanding Decisions, while
+Outstanding alone is a Loan's word. It is shown beside Current Stock when a Decision is made, and is
+never taken off Current Stock or counted for Low Stock.
+_Avoid_: reserved quantity, จอง
 
 ## Material Stock
 
@@ -558,7 +590,8 @@ _Avoid_: ผู้ใช้งานทั่วไป
 
 **Supply Officer** (เจ้าหน้าที่พัสดุ):
 The role that keeps the Stock Material catalog, its Brands, Material Categories and Units, and the
-Requestable Materials with their Compatible Stock Materials.
+Requestable Materials with their Compatible Stock Materials, and that makes the Decision on each
+Requested Item.
 
 **Asset Custodian** (ผู้ดูแลทะเบียนครุภัณฑ์):
 The role that keeps the Asset register, including its assignment work.
