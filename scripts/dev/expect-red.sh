@@ -380,7 +380,8 @@ finally:
             # user's, which rm -rf cannot delete either, and podman unshare can (decisions 7267689075, 7267712578).
             listed = [line.split(' ', 1)[1] for line in git('worktree', 'list', '--porcelain').stdout.splitlines() if line.startswith('worktree ')]
             if os.path.realpath(worktree) in map(os.path.realpath, listed):
-                note(f'could not remove the worktree {worktree} ({removal.stderr.strip()}): remove it with git worktree remove --force {worktree}')
+                # One git still lists was refused whole, as a locked one is, which a second --force overrides (decision 7267755872).
+                note(f'could not remove the worktree {worktree} ({removal.stderr.strip()}): remove it with git worktree remove --force --force {worktree}')
             else:
                 note(f'could not remove the worktree {worktree} ({removal.stderr.strip()}), and git no longer lists it: remove the folder with podman unshare rm -rf {worktree}')
 if stopped:
