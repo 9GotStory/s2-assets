@@ -28,18 +28,42 @@
 # gives one <file> <old text> <new text> triple per edit before the --. They apply in order, each to the
 # file as the earlier ones left it, and every file named is restored.
 #
-#   scripts/dev/expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>]
+#   scripts/dev/expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>] [--changed-since <sha>] [--worktree]
 #
 # runs several breaks in turn, each as above, and ends with a table of RED or STAYED GREEN and the first
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
 # line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
-# RED ELSEWHERE, and 2 when one could not be applied or ran no test.
+# RED ELSEWHERE, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
+# to the running break and waits for it to restore its files and its test run to clean up, then ends the
+# batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
+# after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
+#
+# --changed-since <sha> keeps the breaks that the change since <sha> touched, judged by git diff <sha>...HEAD,
+# so commit a review's fixes before running their breaks again. A break is kept when its file, a file in
+# its edits, or a test file its test command names changed. The command's arguments name files as its
+# script reads them: scripts/ci/integration.sh and unit.sh from apps/api, e2e.sh from apps/web, any other
+# command from the top of the tree. The values of -t and -g, and any directory or part of a name, which
+# vitest and Playwright read as filters, name no file. A break whose test names no file runs a whole suite,
+# and is always kept. The selection comes before --only and --part, and the run says how many breaks it
+# kept and skipped, and names those skipped. An unknown <sha> exits 2, and so does a selection that keeps
+# no break, as with the other options: a batch that ran no break is no evidence (#247, decision 7266114060).
 #
 # --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of
 # n runs of consecutive breaks, so a batch runs in parts or again from where a stopped one left off. Run a
 # batch longer than 10 minutes as parts, each a foreground call of its own: left in the background, a
 # batch of 220 breaks was stopped at break 173 by Claude Code's low-memory reaper (#237 retro).
+#
+# --worktree runs the batch in a detached worktree of HEAD under ~/.cache/s2-assets-expect-red, so the
+# working tree stays free for edits and readers while it runs: in #235 a batch of 82 breaks held the tree
+# for 40 minutes. It refuses to start (exit 2) while a tracked file has uncommitted changes, and names
+# them, so that the result is evidence for the HEAD it names. The worktree's own copy of this script
+# applies each break there and runs its test there, and the scripts in scripts/ci install the frozen
+# lockfile in it, as in a fresh clone. A break's files are named from the top of the tree: one named as an
+# absolute path or with .. is refused before any break runs. The worktree is removed however the batch
+# ends, and when it cannot be, the batch exits 2 and says how to remove it. A kill -9 leaves it, and its
+# path is in the batch's first notes. Test runs still take turns through the job lock in
+# scripts/ci/common.sh, so a test run started meanwhile waits for the running break.
 #
 # A break that must turn several tests red, such as a read moved ahead of a lock that three order tests
 # cover, lists them in "red": [<part of each test's name>, ...]. The break is red only when every one of
@@ -140,26 +164,121 @@ fi
 
 if [[ ${1-} == --batch ]]; then
   if (($# < 2)) || [[ ! -f $2 ]]; then
-    note 'usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>]'
+    note 'usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>] [--changed-since <sha>] [--worktree]'
     exit 2
   fi
   scripts/dev/memory-note.sh expect-red.sh
   exec python3 -I - "$0" "${@:2}" <<'EOF'
-import json, re, subprocess, sys
+import json, os, re, shutil, signal, subprocess, sys, tempfile
 script, batch, *options = sys.argv[1:]
 
-def usage(why):
-    print(f'expect-red.sh: {why}; usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>]', file=sys.stderr)
+def note(text):
+    print(f'expect-red.sh: {text}', file=sys.stderr, flush=True)
+
+def refuse(why):
+    note(why)
     sys.exit(2)
+
+def git(*args):
+    return subprocess.run(['git', *args], capture_output=True, text=True)
+
+def edits_of(b):
+    return b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}]
+
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+class Stopped(Exception):
+    """A Ctrl-C, a TERM or a HUP, which ends the batch with exit 128 + its signal (decision 7266727909)."""
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+def stop(signum, frame):
+    raise Stopped(signum)
+
+def ignore_stops():
+    for sig in STOPS:
+        signal.signal(sig, signal.SIG_IGN)
+
+def run_break(command):
+    """Runs one break in a session of its own and returns its exit status and output. On Ctrl-C, TERM or HUP, it passes
+    SIGINT on to that session and waits until the break has restored its files and its test run has cleaned up; then the
+    stop goes on to end the batch. subprocess.run would kill the break 0.25 s after a Ctrl-C, before its restore trap
+    ran, and leave the break in the tree (#247)."""
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        stdout, stderr = proc.communicate()
+    except Stopped:
+        ignore_stops()
+        note('stopping: waiting for the running break to restore its files and its test run to clean up')
+        try:
+            os.killpg(proc.pid, signal.SIGINT)
+        except ProcessLookupError:
+            # The break's run ended, and was reaped, as the stop came: there is nothing left to stop.
+            pass
+        proc.communicate()
+        raise
+    return proc.returncode, stdout + stderr
+
+def usage(why):
+    refuse(f'{why}; usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>] [--changed-since <sha>] [--worktree]')
 
 chosen = {}
 while options:
-    if len(options) < 2 or options[0] not in ('--only', '--part') or options[0] in chosen:
+    if options[0] == '--worktree' and '--worktree' not in chosen:
+        chosen['--worktree'], options = True, options[1:]
+        continue
+    if len(options) < 2 or options[0] not in ('--only', '--part', '--changed-since') or options[0] in chosen:
         usage(f'cannot read the options {" ".join(options)}')
     flag, value, *options = options
     chosen[flag] = value
+in_worktree = '--worktree' in chosen
+if in_worktree:
+    # The worktree holds HEAD, so the result is evidence for HEAD only when no tracked file differs from it.
+    dirty = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, check=True).stdout.splitlines()
+    if dirty:
+        refuse(f'--worktree tests HEAD, and these tracked files have uncommitted changes: {", ".join(line[3:] for line in dirty)}')
 breaks = json.load(open(batch, encoding='utf-8'))
 listed = len(breaks)
+
+# Where each script in scripts/ci looks for the test files it is given: vitest runs in the API app, Playwright in the
+# Web app. Any other command names its files from the top of the tree.
+TEST_ROOTS = {'integration.sh': 'apps/api', 'unit.sh': 'apps/api', 'e2e.sh': 'apps/web'}
+# The options whose value is a pattern for test names, never a file.
+NAME_OPTIONS = {'-t', '--testNamePattern', '-g', '--grep', '--grep-invert'}
+
+def test_files(test):
+    """The files the test command names, resolved as its script resolves them. A directory, or part of a name, which
+    vitest and Playwright read as a filter, names no file (decision 7266114060)."""
+    root, files, pattern_next = TEST_ROOTS.get(os.path.basename(test[0]), ''), [], False
+    for arg in test[1:]:
+        if pattern_next:
+            pattern_next = False
+        elif arg in NAME_OPTIONS:
+            pattern_next = True
+        elif not arg.startswith('-'):
+            path = os.path.normpath(os.path.join(root, arg))
+            if os.path.isfile(path):
+                files.append(path)
+    return files
+
+if '--changed-since' in chosen:
+    since = chosen['--changed-since']
+    if git('rev-parse', '--verify', '--quiet', f'{since}^{{commit}}').returncode != 0:
+        usage(f'--changed-since {since} names no commit')
+    diff = git('diff', '--name-only', '--no-renames', f'{since}...HEAD')
+    if diff.returncode != 0:
+        usage(f'git diff {since}...HEAD failed: {diff.stderr.strip()}')
+    changed = set(diff.stdout.splitlines())
+    kept, skipped = [], []
+    for b in breaks:
+        named = test_files(b['test'])
+        touched = {os.path.normpath(e['file']) for e in edits_of(b)} | set(named)
+        # A test that names no file runs a whole suite, so its break is kept whatever changed.
+        (kept if not named or touched & changed else skipped).append(b)
+    note(f'--changed-since {since}: kept {len(kept)} of the {listed} breaks and skipped {len(skipped)}, judged by git diff {since}...HEAD'
+         + (f'; skipped: {", ".join(b["name"] for b in skipped)}' if skipped else ''))
+    breaks = kept
 if '--only' in chosen:
     try:
         only = re.compile(chosen['--only'])
@@ -178,40 +297,102 @@ if not breaks:
 unnamed = [b['name'] for b in breaks if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red')]
 if unnamed:
     usage(f'name the journey of each web break in "red", as "Journey F010-T7.2:": {", ".join(unnamed)}')
-print(f"expect-red.sh: running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {breaks[-1]['name']}", file=sys.stderr, flush=True)
-rows, worst = [], 0
-for b in breaks:
-    edits = b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}]
-    files = ', '.join(dict.fromkeys(e['file'] for e in edits))
-    print(f"expect-red.sh: {b['name']}: breaking {files}", file=sys.stderr, flush=True)
-    triples = [arg for e in edits for arg in (e['file'], e['old'], e['new'])]
-    run = subprocess.run([script, *triples, '--', *b['test']], capture_output=True, text=True)
-    # Colour codes would hide the × or ✘ at the start of a line (F008-T2 retro, #177).
-    out = re.sub(r'\x1b\[[0-9;]*m', '', run.stdout + run.stderr)
-    # The first failing test, as Vitest (×) or Playwright (✘) names it; pnpm's own failure line is not one.
-    failed = [m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', out, re.M) if 'pnpm recursive exec' not in m.group(1)]
-    result = {0: 'RED', 1: 'STAYED GREEN'}.get(run.returncode, 'ERROR')
-    # Each test the break names must be among the failures, not only the first.
-    passed = [name for name in b.get('red', []) if not any(name in test for test in failed)] if result == 'RED' else []
-    if passed:
-        # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
-        result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
-    worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'ERROR': 2}[result])
-    # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
-    notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
-    if result == 'RED ELSEWHERE':
-        detail = f'not {", ".join(passed)}, but {failed[0]}'
-    elif passed:
-        detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
-    else:
-        detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
-    detail = detail[:160]
-    print(f"expect-red.sh: {b['name']}: {result}", file=sys.stderr, flush=True)
-    rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} |")
+if in_worktree:
+    # Each break edits the worktree's copy of its files, so a path from outside the tree would edit the original.
+    outside = [b['name'] for b in breaks if any(os.path.isabs(e['file']) or os.path.normpath(e['file']).split(os.sep)[0] == '..' for e in edits_of(b))]
+    if outside:
+        refuse(f'--worktree applies each break in a worktree, so name its files from the top of the tree, not as an absolute path or with ..: {", ".join(outside)}')
+note(f"running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {breaks[-1]['name']}")
+
+def run_breaks(applier):
+    rows, worst = [], 0
+    for b in breaks:
+        edits = edits_of(b)
+        files = ', '.join(dict.fromkeys(e['file'] for e in edits))
+        note(f"{b['name']}: breaking {files}")
+        triples = [arg for e in edits for arg in (e['file'], e['old'], e['new'])]
+        status, out = run_break([applier, *triples, '--', *b['test']])
+        # Colour codes would hide the × or ✘ at the start of a line (F008-T2 retro, #177).
+        out = re.sub(r'\x1b\[[0-9;]*m', '', out)
+        # The first failing test, as Vitest (×) or Playwright (✘) names it; pnpm's own failure line is not one.
+        failed = [m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', out, re.M) if 'pnpm recursive exec' not in m.group(1)]
+        result = {0: 'RED', 1: 'STAYED GREEN'}.get(status, 'ERROR')
+        # Each test the break names must be among the failures, not only the first.
+        passed = [name for name in b.get('red', []) if not any(name in test for test in failed)] if result == 'RED' else []
+        if passed:
+            # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
+            result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
+        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'ERROR': 2}[result])
+        # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
+        notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
+        if result == 'RED ELSEWHERE':
+            detail = f'not {", ".join(passed)}, but {failed[0]}'
+        elif passed:
+            detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
+        else:
+            detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
+        detail = detail[:160]
+        note(f"{b['name']}: {result}")
+        rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} |")
+    return rows, worst
+
+def make_worktree(head):
+    """A detached worktree of HEAD outside the tree. It starts with no node_modules: the scripts in scripts/ci install
+    the frozen lockfile in it, as in a fresh clone."""
+    parent = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 's2-assets-expect-red')
+    os.makedirs(parent, exist_ok=True)
+    path = tempfile.mkdtemp(prefix=f'{head}-', dir=parent)
+    added = git('worktree', 'add', '--detach', path, 'HEAD')
+    if added.returncode != 0:
+        # A failed checkout leaves no worktree, but a failed post-checkout hook leaves one checked out and registered.
+        git('worktree', 'remove', '--force', path)
+        shutil.rmtree(path, ignore_errors=True)
+        refuse(f'git worktree add {path} failed: {added.stderr.strip()}')
+    return path
+
+head = git('rev-parse', '--short', 'HEAD').stdout.strip()
+worktree, stopped, removed = None, None, True
+for sig in STOPS:
+    signal.signal(sig, stop)
+try:
+    if in_worktree:
+        # The stops wait while git checks the worktree out, so that none leaves half of one: one held meanwhile is
+        # raised as they are let through, once the worktree exists, and the finally below removes it.
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+        worktree = make_worktree(head)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+        note(f'testing HEAD {head} in the worktree {worktree}, which is removed when the batch ends')
+    # The worktree's own copy applies each break, and runs its test there.
+    rows, worst = run_breaks(os.path.join(worktree, 'scripts/dev/expect-red.sh') if worktree else script)
+except Stopped as stopping:
+    stopped = stopping.signum
+finally:
+    # Nothing stops the cleanup itself.
+    ignore_stops()
+    if worktree:
+        removal = git('worktree', 'remove', '--force', worktree)
+        removed = removal.returncode == 0
+        if removed:
+            note(f'removed the worktree {worktree}')
+        else:
+            # A removal that fails on a file it cannot delete has deleted the worktree's .git and git's record of it
+            # by then, so git remove would answer "not a working tree". Such a file is write-protected or a container
+            # user's, which rm -rf cannot delete either, and podman unshare can (decisions 7267689075, 7267712578).
+            listed = [line.split(' ', 1)[1] for line in git('worktree', 'list', '--porcelain').stdout.splitlines() if line.startswith('worktree ')]
+            if os.path.realpath(worktree) in map(os.path.realpath, listed):
+                # One git still lists was refused whole, as a locked one is, which a second --force overrides (decision 7267755872).
+                note(f'could not remove the worktree {worktree} ({removal.stderr.strip()}): remove it with git worktree remove --force --force {worktree}')
+            else:
+                note(f'could not remove the worktree {worktree} ({removal.stderr.strip()}), and git no longer lists it: remove the folder with podman unshare rm -rf {worktree}')
+if stopped:
+    note(f'stopped by {signal.Signals(stopped).name}, once the running break had restored its files and its test run had cleaned up; no table')
+    sys.exit(128 + stopped)
+if worktree:
+    print(f'Breaks run at HEAD {head}, in a worktree:')
 print('| Break | Result | First failing test, or the last output |')
 print('|---|---|---|')
 print('\n'.join(rows))
-sys.exit(worst)
+sys.exit(worst if removed else 2)
 EOF
 fi
 
