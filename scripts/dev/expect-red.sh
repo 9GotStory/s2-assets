@@ -344,6 +344,8 @@ def make_worktree(head):
     path = tempfile.mkdtemp(prefix=f'{head}-', dir=parent)
     added = git('worktree', 'add', '--detach', path, 'HEAD')
     if added.returncode != 0:
+        # A failed checkout leaves no worktree, but a failed post-checkout hook leaves one checked out and registered.
+        git('worktree', 'remove', '--force', path)
         shutil.rmtree(path, ignore_errors=True)
         refuse(f'git worktree add {path} failed: {added.stderr.strip()}')
     return path
