@@ -19,12 +19,13 @@ export const actorSwitch = (sessions: () => SessionService, baseUrl: () => strin
   const setSession = (context: BrowserContext, token: string) =>
     context.addCookies([{ name: 'session', value: token, url: baseUrl() }]);
 
-  // The token the last sign-in set, which names the previous actor's session when a switch finds it back.
-  let current: string | undefined;
+  // The token the last sign-in set, by loginAs or by a switch: the next switch names it the previous actor's session
+  // when it finds it back. A spec's journeys run one at a time.
+  let lastSignIn: string | undefined;
   const signIn = async (context: BrowserContext, userId: string) => {
     const { token } = await sessions().createSession(userId);
     await setSession(context, token);
-    current = token;
+    lastSignIn = token;
     return token;
   };
 
@@ -39,17 +40,22 @@ export const actorSwitch = (sessions: () => SessionService, baseUrl: () => strin
     // most of the previous actor's requests.
     switchActor: async (page: Page, context: BrowserContext, userId: string) => {
       await page.goto('about:blank');
-      const previous = current;
+      const previous = lastSignIn;
       const token = await signIn(context, userId);
       const switched = Date.now();
       let heldSince = switched;
-      while (Date.now() - heldSince < SETTLE_MS) {
+      for (;;) {
+        // A read may answer with the cookie as it was when the read began, so only a read begun SETTLE_MS after the
+        // last set ends the switch.
+        const readAt = Date.now();
         const value = (await context.cookies(baseUrl())).find(({ name }) => name === 'session')?.value;
         if (value !== token) {
           const whose = value === undefined ? 'no session' : value === previous ? "the previous actor's session" : 'another session';
           console.log(`switchActor: the cookie held ${whose} ${Date.now() - switched} ms after addCookies; setting the new session again (#260)`);
           await setSession(context, token);
           heldSince = Date.now();
+        } else if (readAt - heldSince >= SETTLE_MS) {
+          return;
         }
         await new Promise((resolve) => setTimeout(resolve, 10));
       }

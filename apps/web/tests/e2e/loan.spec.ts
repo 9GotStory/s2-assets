@@ -866,11 +866,11 @@ test.describe.serial('Loan journeys: Real SPA -> Composed API -> PostgreSQL (Sea
   // undefined. The journey reads the token the switch set, and when the late write started.
   const writeAfterSwitch = (context: BrowserContext, ms: number, value: string | undefined) => {
     const addCookies = context.addCookies.bind(context);
-    const late = { token: '', startedAt: 0, done: Promise.resolve() };
+    const late = { switchToken: '', startedAt: 0, done: Promise.resolve() };
     context.addCookies = async (cookies) => {
       context.addCookies = addCookies;
       await addCookies(cookies);
-      late.token = cookies[0].value;
+      late.switchToken = cookies[0].value;
       late.done = new Promise<void>((resolve, reject) => {
         setTimeout(() => {
           late.startedAt = Date.now();
@@ -929,31 +929,32 @@ test.describe.serial('Loan journeys: Real SPA -> Composed API -> PostgreSQL (Sea
     const printed = await printedDuring(() => switchActor(page, context, readonlyUserId));
     await late.done;
 
-    // The page reads as the Read-only User: the phone number comes with the same read as the status, and the actions
-    // would follow it.
+    // The page reads as the Read-only User. The phone number comes with the read that shows the status, so its absence
+    // holds at once; the actions also wait for the session check, which the Read-only User's read does not send.
     await page.goto(`${targetBaseUrl}/loans/${started.loan_id}`);
     await expect(page.locator('#loan-status')).toContainText('ยังไม่คืน');
     await expect(page.locator('#loan-borrower-phone')).toHaveCount(0);
     await expect(page.locator('main button')).toHaveCount(0);
 
-    // The switch says whose session it found, and when.
-    expect(printed).toHaveLength(1);
-    const found = printed[0].match(/^switchActor: the cookie held the previous actor's session (\d+) ms after addCookies;/);
-    expect(found, printed[0]).not.toBeNull();
-    expect(Number(found![1])).toBeGreaterThanOrEqual(15);
-    expect(Number(found![1])).toBeLessThan(250);
+    // The switch says whose session it found, and when. A request of the Asset page may also write the cookie after
+    // addCookies, and adds a line of its own.
+    const found = printed.map((line) => line.match(/^switchActor: the cookie held the previous actor's session (\d+) ms after addCookies;/));
+    const lateWrite = found.filter((match) => match !== null && Number(match[1]) >= 15 && Number(match[1]) < 250);
+    expect(lateWrite.length, printed.join('\n')).toBeGreaterThan(0);
   });
 
-  test("Journey #260.2: an Administrator's session, set back 100 ms after switchActor's addCookies, is named another session, and the switch holds the Read-only User's for 250 ms again", async ({ page, context }) => {
+  test("Journey #260.2: after a switch from the Custodian to an Administrator, the Custodian's session set back 100 ms after the next switch's addCookies is named another session, and that switch holds the Read-only User's for 250 ms again", async ({ page, context }) => {
     await loginAs(context, custodianUserId);
-    const { token: administratorSession } = await sessionService.createSession(adminUserId);
-    const late = writeAfterSwitch(context, 100, administratorSession);
+    const custodianSession = await sessionCookie(context);
+    // A switch nothing sets back prints no line, and its actor is the previous actor of the next switch.
+    expect(await printedDuring(() => switchActor(page, context, adminUserId))).toEqual([]);
+    const late = writeAfterSwitch(context, 100, custodianSession);
     const printed = await printedDuring(() => switchActor(page, context, readonlyUserId));
     const returned = Date.now();
     await late.done;
 
     // The switch set its session again after the late write, and held it 250 ms from there.
-    expect(await sessionCookie(context)).toBe(late.token);
+    expect(await sessionCookie(context) === late.switchToken, 'the cookie holds the session the switch set').toBe(true);
     expect(returned - late.startedAt).toBeGreaterThanOrEqual(250);
     expect(printed).toHaveLength(1);
     expect(printed[0]).toMatch(/^switchActor: the cookie held another session \d+ ms after addCookies;/);
@@ -965,8 +966,27 @@ test.describe.serial('Loan journeys: Real SPA -> Composed API -> PostgreSQL (Sea
     const printed = await printedDuring(() => switchActor(page, context, readonlyUserId));
     await late.done;
 
-    expect(await sessionCookie(context)).toBe(late.token);
+    expect(await sessionCookie(context) === late.switchToken, 'the cookie holds the session the switch set').toBe(true);
     expect(printed).toHaveLength(1);
     expect(printed[0]).toMatch(/^switchActor: the cookie held no session \d+ ms after addCookies;/);
+  });
+
+  test("Journey #260.4: a read of the cookie that answers 300 ms late does not end the switch, which finds the Custodian's session set back meanwhile and sets the Read-only User's again", async ({ page, context }) => {
+    await loginAs(context, custodianUserId);
+    const late = writeAfterSwitch(context, 20, await sessionCookie(context));
+    // The switch's first read answers 300 ms late, with the cookie as it was before the late write.
+    const cookies = context.cookies.bind(context);
+    context.cookies = async (urls) => {
+      context.cookies = cookies;
+      const read = await cookies(urls);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return read;
+    };
+    const printed = await printedDuring(() => switchActor(page, context, readonlyUserId));
+    await late.done;
+
+    expect(await sessionCookie(context) === late.switchToken, 'the cookie holds the session the switch set').toBe(true);
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatch(/^switchActor: the cookie held the previous actor's session \d+ ms after addCookies;/);
   });
 });
