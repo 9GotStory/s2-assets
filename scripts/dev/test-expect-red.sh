@@ -124,13 +124,13 @@ check() {
   done
   report "$name" "$problem" "$seen"
 }
-# check_left_behind <case>: what a batch must leave behind: the main tree clean and alone in git's list, and no folder in the cache.
 # with_hooks <folder> <command...>: runs the command with git's hooks taken from the folder.
 with_hooks() {
   local hooks=$1
   shift
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$hooks "$@"
 }
+# check_left_behind <case>: what a batch must leave behind: the main tree clean and alone in git's list, and no folder in the cache.
 check_left_behind() {
   local problem=''
   [[ -z $(git status --porcelain) ]] || problem="the tree has changes: $(git status --porcelain | tr '\n' ' ')"

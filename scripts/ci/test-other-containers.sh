@@ -17,13 +17,16 @@ note() { echo "${0##*/}: $*"; }
 printf '%s\n' '#!/bin/sh' 'echo "$*" >"$(dirname "$0")/args"' 'cat "$(dirname "$0")/events"' >"$tmp/podman"
 chmod +x "$tmp/podman"
 # print_other_containers as e2e.sh defines it, with e2e.sh's note.
-function=$(sed -n '/^print_other_containers() {/,/^}/p' scripts/ci/e2e.sh)
+function_source=$(sed -n '/^print_other_containers() {/,/^}/p' scripts/ci/e2e.sh)
+[[ -n $function_source ]] || { echo "× ${0##*/}: scripts/ci/e2e.sh defines no print_other_containers"; exit 1; }
 
 failures=0
-# list <since>: runs print_other_containers with the stand-in podman, into $out and $args.
-list() {
-  out=$(PATH=$tmp:$PATH bash -c "note() { echo \"e2e.sh: \$*\"; }; $function"$'\n''print_other_containers "$1"' _ "$1" 2>&1)
-  args=$(cat "$tmp/args")
+# list_others <since>: runs print_other_containers with the stand-in podman, into $out and $args. A failing function
+# leaves its output in $out, for the checks to show.
+list_others() {
+  rm -f -- "$tmp/args"
+  out=$(PATH=$tmp:$PATH bash -c "note() { echo \"e2e.sh: \$*\"; }; $function_source"$'\n''print_other_containers "$1"' _ "$1" 2>&1) || true
+  args=$(cat "$tmp/args" 2>/dev/null || true)
 }
 # check <case> <text>...: texts $out holds. A text that starts with ! must be absent. A failed case starts with ×, so
 # that expect-red.sh's table names it.
@@ -54,7 +57,7 @@ cat >"$tmp/events" <<EOF
 1796006853||other_project_db|docker.io/library/postgres:18.6-alpine
 2026-11-30 02:51:08.123456789 +0000 UTC||determined_mestorf|docker.io/aquasec/trivy:0.76.0
 EOF
-list 2026-11-30T02:44:00Z
+list_others 1796006640
 check "another project's container, with its start time in Unix seconds" \
   'e2e.sh: containers of other projects that started during the run:' '  02:47:26 UTC elastic_wright docker.io/koalaman/shellcheck'
 check "another project's container, not a test container, on the tests' PostgreSQL image" 'other_project_db docker.io/library/postgres:18.6-alpine'
@@ -65,10 +68,15 @@ check "the run's own: named s2-assets-*, of an s2-assets image, or a Testcontain
 out="the heading $(grep -c 'containers of other projects' <<<"$out" || true) time(s)"
 check 'the heading, once' 'the heading 1 time(s)'
 out=$args
-check 'the events asked for' 'events --since 2026-11-30T02:44:00Z --until ' '--filter event=start' '{{index .Attributes "org.testcontainers"}}|'
+check 'the events asked for' 'events --since 2026-11-30T02:44:00Z --until ' \
+  '--filter event=start --format {{.Time}}|{{index .Attributes "org.testcontainers"}}|{{.Name}}|{{.Image}}'
+# --until is now, in RFC 3339 and the Gregorian year: the host's locale counts years in the Buddhist era.
+[[ $args =~ --until\ ([0-9]{4})-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\  && ${BASH_REMATCH[1]} == $(LC_ALL=C date -u +%Y) ]] \
+  && out='--until now' || out="--until is not now in RFC 3339: $args"
+check '--until, now in RFC 3339' '--until now'
 
 grep -E 's2-assets|\|true\|' "$tmp/events" >"$tmp/own" && mv "$tmp/own" "$tmp/events"
-list 2026-11-30T02:44:00Z
+list_others 1796006640
 check 'no container of another project, no heading' '!containers of other projects'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }

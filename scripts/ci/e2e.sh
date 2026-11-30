@@ -28,8 +28,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=scripts/ci/common.sh
 . scripts/ci/common.sh
-# When the run took the job lock, in RFC 3339, which podman events reads in 4.9 (CI) and 6.2 (the host) alike.
-run_started=$(LC_ALL=C date -u +%Y-%m-%dT%H:%M:%SZ)
+# When the run took the job lock, in Unix seconds.
+run_started=$(date +%s)
 
 IMAGE=s2-assets-browser:ci
 WORKSPACE=${E2E_WORKSPACE:-${XDG_CACHE_HOME:-$HOME/.cache}/s2-assets-e2e}
@@ -145,21 +145,22 @@ print_timeouts() {
   done < <(find "$results" -name error-context.md -print0)
 }
 
-# print_other_containers <since>: names the containers of other projects that started since <since>, which run on the
-# host outside the job lock. In #247 another project's shellcheck containers ran beside Journey F009-T2.1, which ran out
+# print_other_containers <since>: names the containers of other projects that started since <since>, in Unix seconds,
+# which run on the host outside the job lock. In #247 another project's shellcheck containers ran beside Journey F009-T2.1, which ran out
 # of its 30 s at 30.3 s against its usual 21 s. The run's own are named s2-assets-*, run an s2-assets image or carry the
 # label org.testcontainers=true, as the cleanup above counts them: Testcontainers has removed them by now, so no
-# listing of the run's end holds them (decision 7270739481). podman 6 prints a start's time in Unix seconds, and 4.9
-# as a date, which is printed as it is.
+# listing of the run's end holds them (decision 7270739481). It asks podman for times in RFC 3339, which podman 4.9
+# (CI) reads as 6.2 (the host) does. podman 6 prints a start's time in Unix seconds, and 4.9 as a date, which is printed
+# as it is.
 print_other_containers() {
-  local since=$1 time test_container name image found=false
-  while IFS='|' read -r time test_container name image; do
-    [[ $name == s2-assets-* || $image == *s2-assets-* || $test_container == true ]] && continue
+  local since=$1 rfc3339=+%Y-%m-%dT%H:%M:%SZ time testcontainers_label name image found=false
+  while IFS='|' read -r time testcontainers_label name image; do
+    [[ $name == s2-assets-* || $image == *s2-assets-* || $testcontainers_label == true ]] && continue
     $found || note "containers of other projects that started during the run:" >&2
     found=true
     [[ $time =~ ^[0-9]+$ ]] && time="$(LC_ALL=C date -u -d "@$time" +%T) UTC"
     echo "  $time $name $image" >&2
-  done < <(timeout 30 podman events --since "$since" --until "$(LC_ALL=C date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  done < <(timeout 30 podman events --since "$(LC_ALL=C date -u -d "@$since" "$rfc3339")" --until "$(LC_ALL=C date -u "$rfc3339")" \
     --filter event=start --format '{{.Time}}|{{index .Attributes "org.testcontainers"}}|{{.Name}}|{{.Image}}' 2>/dev/null)
 }
 
