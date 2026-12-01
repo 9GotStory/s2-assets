@@ -1,4 +1,5 @@
 import pg from 'pg';
+import type { CapabilityService } from './capability.service.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { CANCELLABLE_STATES, materialRequestState, requestedItemState, type MaterialRequestState } from './material-request-state.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
@@ -73,6 +74,12 @@ export interface MaterialRequestViewer {
   mayCancelAs: string | null;
   mayDecide: boolean;
 }
+
+/** The viewer `caller` is, for every route that answers the Material Request's page: its read and the decide. */
+export const viewerOf = async (capabilities: Pick<CapabilityService, 'hasCapability'>, caller: string): Promise<MaterialRequestViewer> => ({
+  mayCancelAs: (await capabilities.hasCapability(caller, 'material-request:create')) ? caller : null,
+  mayDecide: await capabilities.hasCapability(caller, 'material-request:decide'),
+});
 
 // One entry of a Material Request's history: created, one of T5's Cancels with the Requested Items it cancelled, or a
 // Requested Item decided (F011-T1, #270 P9) naming it.

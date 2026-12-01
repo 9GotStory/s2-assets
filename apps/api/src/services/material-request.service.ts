@@ -53,20 +53,23 @@ export interface MaterialRequestVersion {
 export type CurrentState = { version: number; state: MaterialRequestState; requested_item_state?: MaterialRequestState };
 
 /**
- * F009-T5 (#207): a Cancel of a Requested Item that cannot be Cancelled, or of a Material Request none of whose
- * Requested Items can, at the version the request read (Q20; #207 start decision 1). Like a stale refusal it carries
- * the current state and the version expected (#207 review decision 1); the stale check has passed, so the two versions
- * agree. F011-T1 (#270 P5): it was NOT_PENDING until a Requested Item could be decided.
+ * A write refused by the state of the Material Request or its Requested Item, at the version the request read (#202
+ * Q20, #270 P5). Like a stale refusal it carries the current state and the version expected (#207 review decision 1);
+ * the stale check has passed, so the two versions agree. Its code names the rule:
+ * - NOT_CANCELLABLE: a Cancel of a Requested Item that cannot be Cancelled, or of a Material Request none of whose
+ *   Requested Items can (F009-T5, #207); it was NOT_PENDING until F011-T1 let a Requested Item be decided;
+ * - NOT_PENDING: a decide of a Requested Item that is not Pending, Cancelled ones included (F011-T1, #271; Q14).
  */
-export class NotCancellableError extends Error {
+export class StateRefusalError extends Error {
   statusCode = 409;
-  code = 'NOT_CANCELLABLE';
+  code: 'NOT_CANCELLABLE' | 'NOT_PENDING';
   current_values: CurrentState;
   expected_values: { version: number };
 
-  constructor(message: string, currentValues: CurrentState, expectedValues: { version: number }) {
+  constructor(code: StateRefusalError['code'], message: string, currentValues: CurrentState, expectedValues: { version: number }) {
     super(message);
-    this.name = 'NotCancellableError';
+    this.name = 'StateRefusalError';
+    this.code = code;
     this.current_values = currentValues;
     this.expected_values = expectedValues;
   }
@@ -276,7 +279,7 @@ export class MaterialRequestService {
       refuseStale(current, input.expected_version);
       if (!CANCELLABLE_STATES.includes(itemState)) {
         const why = itemState === 'CANCELLED' ? 'is already Cancelled' : `is ${itemState} and cannot be Cancelled`;
-        throw new NotCancellableError(`The Requested Item ${why}`, current, { version: input.expected_version });
+        throw new StateRefusalError('NOT_CANCELLABLE', `The Requested Item ${why}`, current, { version: input.expected_version });
       }
       return recordCancel(client, actorId, requestId, 'REQUESTED_ITEM_CANCELLED', [itemId], note);
     });
@@ -291,16 +294,16 @@ export class MaterialRequestService {
     const payload = { material_request_id: requestId, expected_version: input.expected_version, note };
     return commitOnce(this.db, { actorId, operation: 'material-request:cancel', retryToken, payload, explicitContinuation: false }, async (client) => {
       const version = await lockedOwn(client, actorId, requestId);
-      const pending = await client.query(
+      const cancellable = await client.query(
         `SELECT i.id FROM requested_items i WHERE i.material_request_id = $1 AND ${requestedItemState('i')} = ANY($2::text[]) ORDER BY i.position ASC`,
         [requestId, CANCELLABLE_STATES]
       );
       const current: CurrentState = { version, state: await materialRequestStateOf(client, requestId) };
       refuseStale(current, input.expected_version);
-      if (pending.rows.length === 0) {
-        throw new NotCancellableError('The Material Request has no Pending Requested Item', current, { version: input.expected_version });
+      if (cancellable.rows.length === 0) {
+        throw new StateRefusalError('NOT_CANCELLABLE', 'The Material Request has no Pending Requested Item', current, { version: input.expected_version });
       }
-      return recordCancel(client, actorId, requestId, 'MATERIAL_REQUEST_CANCELLED', pending.rows.map(({ id }: { id: string }) => id), note);
+      return recordCancel(client, actorId, requestId, 'MATERIAL_REQUEST_CANCELLED', cancellable.rows.map(({ id }: { id: string }) => id), note);
     });
   }
 }

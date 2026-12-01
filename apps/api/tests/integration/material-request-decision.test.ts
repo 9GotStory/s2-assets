@@ -155,18 +155,20 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       const url = `/material-requests/${id}/requested-items/${items[0]}/decision`;
       const base = { expected_version: version, outcome: 'DENIED', reason: 'ไม่มีงบประมาณ' };
 
-      for (const [payload, part] of [
-        [{ ...base, outcome: 'ALLOWED' }, 'outcome'],
-        [{ ...base, outcome: undefined }, 'outcome'],
-        [{ ...base, planned_allocations: [] }, 'planned_allocations'],
-        [{ ...base, decided_at: '2026-01-01T00:00:00Z' }, 'decided_at'],
-        [{ ...base, expected_version: undefined }, 'expected_version'],
-        [{ ...base, expected_version: 0 }, 'expected_version'],
-        [{ ...base, expected_version: 1.5 }, 'expected_version'],
-        [{ ...base, expected_version: String(version) }, 'expected_version'],
+      // Each payload breaks one rule, named by its own message.
+      for (const [payload, problem] of [
+        [{ ...base, outcome: 'ALLOWED' }, 'outcome: Invalid input: expected "DENIED"'],
+        [{ ...base, outcome: undefined }, 'outcome: Invalid input: expected "DENIED"'],
+        [{ ...base, planned_allocations: [] }, ': Unrecognized key: "planned_allocations"'],
+        [{ ...base, decided_at: '2026-01-01T00:00:00Z' }, ': Unrecognized key: "decided_at"'],
+        [{ ...base, expected_version: undefined }, 'expected_version: Invalid input: expected number, received undefined'],
+        [{ ...base, expected_version: 0 }, 'expected_version: Too small: expected number to be >0'],
+        [{ ...base, expected_version: 1.5 }, 'expected_version: Invalid input: expected int, received number'],
+        [{ ...base, expected_version: String(version) }, 'expected_version: Invalid input: expected number, received string'],
       ] as [Record<string, unknown>, string][]) {
         const res = await api.post(officer, url, payload, { 'x-retry-token': crypto.randomUUID() });
-        await expectRefused(res, 400, 'VALIDATION_FAILED', part, id, before);
+        await expectRefused(res, 400, 'VALIDATION_FAILED', problem, id, before);
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: `Invalid request payload: ${problem}` });
       }
     });
   });
@@ -377,9 +379,14 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
         expect(await rowsOf('/my-material-requests', owner, filter)).toEqual(expected);
         expect(await rowsOf('/material-requests', officer, filter)).toEqual(expected);
       }
-      // Every state unless one is named (Q19).
-      const everyRow = (await api.get(owner, '/my-material-requests?limit=100')).json().items;
-      expect(everyRow.filter(({ id }: any) => ids.has(id))).toHaveLength(made.length);
+      // Every state unless one is named, in both lists (Q19); the page, not the API, opens "คำขอเบิก" on รอพิจารณา (Q20).
+      for (const [url, actor] of [
+        ['/my-material-requests?limit=100', owner],
+        ['/material-requests?limit=100', officer],
+      ] as [string, Actor][]) {
+        const everyRow = (await api.get(actor, url)).json().items;
+        expect(everyRow.filter(({ id }: any) => ids.has(id))).toHaveLength(made.length);
+      }
       const unknown = await api.get(owner, '/my-material-requests?state=decided');
       expect(unknown.statusCode).toBe(400);
       expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('state') });

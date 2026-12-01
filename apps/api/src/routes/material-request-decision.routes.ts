@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
-import { NotPendingError, type MaterialRequestDecisionService } from '../services/material-request-decision.service.ts';
+import { type MaterialRequestDecisionService } from '../services/material-request-decision.service.ts';
+import { viewerOf } from '../services/material-request-read.service.ts';
+import { StateRefusalError } from '../services/material-request.service.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
@@ -27,7 +29,7 @@ const DecideSchema = z
 // The answer to a refused decide, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
   // Refused with the current state and the version it expected (#270 P5, Q21).
-  if (err instanceof StaleBeforeConflictError || err instanceof NotPendingError) {
+  if (err instanceof StaleBeforeConflictError || err instanceof StateRefusalError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
   if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
@@ -62,9 +64,8 @@ export const materialRequestDecisionRoutes: FastifyPluginAsync<MaterialRequestDe
     }
     const { retry_token: _retryToken, ...input } = write.data;
     const caller = request.user!.id;
-    // The page as the caller reads it: a holder of material-request:decide, offered a Cancel when it is theirs and they
-    // hold material-request:create (#270 API contracts).
-    const viewer = { mayCancelAs: (await capabilityService.hasCapability(caller, 'material-request:create')) ? caller : null, mayDecide: true };
+    // The page as the caller reads it (#270 API contracts).
+    const viewer = await viewerOf(capabilityService, caller);
     try {
       const detail = await materialRequestDecisionService.decide(caller, id.trim().toLowerCase(), requestedItemId.trim().toLowerCase(), input, viewer, { retryToken: write.retryToken });
       return reply.status(200).send(detail);

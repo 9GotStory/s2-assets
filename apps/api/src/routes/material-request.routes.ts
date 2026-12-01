@@ -4,8 +4,8 @@ import { isGranted, requireAnyCapability, requireCapability } from '../middlewar
 import { invalidQueryBody, pageQueryFields, requestableMaterialSearchField } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
-import type { MaterialRequestReadService } from '../services/material-request-read.service.ts';
-import { NotCancellableError, RequestableMaterialNotOfferedError, type MaterialRequestService } from '../services/material-request.service.ts';
+import { viewerOf, type MaterialRequestReadService } from '../services/material-request-read.service.ts';
+import { RequestableMaterialNotOfferedError, StateRefusalError, type MaterialRequestService } from '../services/material-request.service.ts';
 import type { RequestableMaterialReadService } from '../services/requestable-material-read.service.ts';
 import { MATERIAL_REQUEST_STATES, type MaterialRequestState } from '../services/material-request-state.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
@@ -74,7 +74,7 @@ const refusalOf = (err: unknown) => {
     return { ...errorBody(err.statusCode, err.code, err.message), position: err.position };
   }
   // A Cancel refused with the current state and the version it expected (Q20; #207 start decision 1, review decision 1).
-  if (err instanceof StaleBeforeConflictError || err instanceof NotCancellableError) {
+  if (err instanceof StaleBeforeConflictError || err instanceof StateRefusalError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
   if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
@@ -224,10 +224,7 @@ export const materialRequestRoutes: FastifyPluginAsync<MaterialRequestRoutesOpti
       return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Request ID must be a valid UUID string'));
     }
     const caller = request.user!.id;
-    const materialRequest = await materialRequestReadService.read(id.trim().toLowerCase(), {
-      mayCancelAs: isGranted(request, 'material-request:create') ? caller : null,
-      mayDecide: await capabilityService.hasCapability(caller, 'material-request:decide'),
-    });
+    const materialRequest = await materialRequestReadService.read(id.trim().toLowerCase(), await viewerOf(capabilityService, caller));
     if (!materialRequest || (!isGranted(request, 'material-request:view') && materialRequest.requested_by !== caller)) {
       return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Request not found'));
     }

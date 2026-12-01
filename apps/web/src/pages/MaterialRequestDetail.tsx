@@ -42,7 +42,7 @@ const decideStyle: React.CSSProperties = { ...actionStyle, color: '#1e40af', bor
 
 // Which form is open: one Requested Item's Cancel, the whole Material Request's Cancel, or one Requested Item's
 // "พิจารณา" (F011-T1).
-type PageAction = { kind: 'requested-item'; requestedItemId: string } | { kind: 'material-request' } | { kind: 'decide'; requestedItemId: string };
+type PageAction = { kind: 'cancel-item'; requestedItemId: string } | { kind: 'cancel-request' } | { kind: 'decide'; requestedItemId: string };
 
 // A history entry: its kind, the Requested Items a Cancel named under their names now, its note, and who recorded it
 // when (#202 P4).
@@ -98,8 +98,8 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const session = useCsrfToken(true);
   const csrfToken = session.data ?? null;
   // The open form's target while it still offers that write: a read after a save or a stale one closes the form otherwise.
-  const cancelling = action?.kind === 'requested-item' ? detail?.requested_items.find((requested) => requested.id === action.requestedItemId && requested.can_cancel) : undefined;
-  const cancellingAll = action?.kind === 'material-request' && detail?.can_cancel === true;
+  const cancelling = action?.kind === 'cancel-item' ? detail?.requested_items.find((requested) => requested.id === action.requestedItemId && requested.can_cancel) : undefined;
+  const cancellingAll = action?.kind === 'cancel-request' && detail?.can_cancel === true;
   const deciding = action?.kind === 'decide' ? detail?.requested_items.find((requested) => requested.id === action.requestedItemId && requested.can_decide) : undefined;
   // The actions show while no form is open.
   const offersAction = csrfToken !== null && cancelling === undefined && !cancellingAll && deciding === undefined;
@@ -219,7 +219,7 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                             type="button"
                             data-testid={`requested-item-cancel-${item.position}`}
                             aria-label={`${CANCEL_LABEL} ${item.requestable_material_name}`}
-                            onClick={() => setAction({ kind: 'requested-item', requestedItemId: item.id })}
+                            onClick={() => setAction({ kind: 'cancel-item', requestedItemId: item.id })}
                             style={{ ...actionStyle, marginTop: '0.375rem' }}
                           >
                             {CANCEL_LABEL}
@@ -233,7 +233,7 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
             </div>
 
             {offersAction && detail.can_cancel && (
-              <button type="button" id="material-request-cancel-action" onClick={() => setAction({ kind: 'material-request' })} style={{ ...actionStyle, marginTop: '0.75rem' }}>
+              <button type="button" id="material-request-cancel-action" onClick={() => setAction({ kind: 'cancel-request' })} style={{ ...actionStyle, marginTop: '0.75rem' }}>
                 {CANCEL_MATERIAL_REQUEST_LABEL}
               </button>
             )}

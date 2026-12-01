@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { materialRequestDetailIn, type MaterialRequestDetail, type MaterialRequestViewer } from './material-request-read.service.ts';
-import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale, requestedItemStateOf, type CurrentState } from './material-request.service.ts';
+import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale, requestedItemStateOf, StateRefusalError, type CurrentState } from './material-request.service.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError } from './service-errors.ts';
 import { ValidationError } from './validation-error.ts';
@@ -15,24 +15,6 @@ export interface DecideInput {
   expected_version: number;
   outcome: 'DENIED';
   reason?: string | null;
-}
-
-/**
- * F011-T1 (#271): a decide of a Requested Item that is not Pending, Cancelled ones included (#270 P5, Q14). Like a stale
- * refusal it carries the current state and the version expected; the stale check has passed, so the two agree.
- */
-export class NotPendingError extends Error {
-  statusCode = 409;
-  code = 'NOT_PENDING';
-  current_values: CurrentState;
-  expected_values: { version: number };
-
-  constructor(message: string, currentValues: CurrentState, expectedValues: { version: number }) {
-    super(message);
-    this.name = 'NotPendingError';
-    this.current_values = currentValues;
-    this.expected_values = expectedValues;
-  }
 }
 
 // A reason once read: free text, trimmed, at most 500 characters (#270 P12), required for ไม่ให้จ่าย (Q8).
@@ -85,7 +67,7 @@ export class MaterialRequestDecisionService {
       const current: CurrentState = { version: stored.version, state: await materialRequestStateOf(client, requestId), requested_item_state: itemState };
       refuseStale(current, input.expected_version);
       if (itemState !== 'PENDING') {
-        throw new NotPendingError('The Requested Item is not Pending', current, { version: input.expected_version });
+        throw new StateRefusalError('NOT_PENDING', 'The Requested Item is not Pending', current, { version: input.expected_version });
       }
       // Its first Decision: a Pending Requested Item has none, and the pair (Requested Item, number) is unique.
       await client.query('INSERT INTO requested_item_decisions (requested_item_id, number, reason, decided_by) VALUES ($1, 1, $2, $3)', [itemId, reason, actorId]);

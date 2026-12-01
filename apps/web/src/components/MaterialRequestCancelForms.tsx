@@ -95,7 +95,8 @@ export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem
  * note (#202 MRQ-19, Q12, P4).
  */
 export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
-  const pendingCount = props.materialRequest.requested_items.filter((requested) => requested.state === 'PENDING').length;
+  // What the Cancel would Cancel: the Requested Items the server offers a Cancel on (#270 Q14, P11).
+  const cancellableCount = props.materialRequest.requested_items.filter((requested) => requested.can_cancel).length;
   return (
     <CancelForm
       {...props}
@@ -103,7 +104,7 @@ export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
       heading={`${CANCEL_MATERIAL_REQUEST_LABEL} ${requestNumberLine(props.materialRequest.request_number)}`}
       saveUrl={`/material-requests/${encodeURIComponent(props.materialRequest.id)}/cancel`}
       noun={MATERIAL_REQUEST_LABEL}
-      notice={`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาทั้ง ${pendingCount} รายการจะถูกยกเลิก`}
+      notice={`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาทั้ง ${cancellableCount} รายการจะถูกยกเลิก`}
     />
   );
 };
