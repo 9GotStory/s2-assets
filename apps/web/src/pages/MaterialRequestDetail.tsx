@@ -5,7 +5,9 @@ import { useCsrfToken } from '../components/materialQueries';
 import { MaterialRequestCancelForm, RequestedItemCancelForm } from '../components/MaterialRequestCancelForms';
 import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionForm';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
+import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import {
+  ALLOWED_QUANTITY_LABEL,
   CANCEL_LABEL,
   CANCEL_MATERIAL_REQUEST_LABEL,
   DECIDE_LABEL,
@@ -14,16 +16,27 @@ import {
   MATERIAL_REQUEST_LABEL,
   MATERIAL_REQUEST_STATE_LABELS,
   MY_MATERIAL_REQUESTS_LABEL,
+  PARTIALLY_ALLOWED_LABEL,
+  PLANNED_ALLOCATION_LABEL,
   REQUEST_NUMBER_LABEL,
   REQUESTED_ITEM_LABEL,
+  REQUESTED_ITEM_STATE_LABELS,
   REQUESTED_QUANTITY_LABEL,
   REQUESTER_LABEL,
   requestNumberLine,
   type MaterialRequestDetail as RequestDetail,
   type MaterialRequestHistoryEntry,
+  type RequestedItem,
 } from '../components/materialRequestFacts';
 
 const THAI_DATE_TIME = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+
+// F011-T2 (#272, #270 P3): the Allowed Quantity of a Decision that is ให้จ่าย in the Request Unit, marked when it is
+// below the Requested Quantity; nothing for ไม่ให้จ่าย.
+const allowedLine = (item: RequestedItem): string =>
+  item.decision?.allowed_quantity == null
+    ? ''
+    : `${ALLOWED_QUANTITY_LABEL} ${item.decision.allowed_quantity} ${item.request_unit.name}${item.decision.is_partial ? ` (${PARTIALLY_ALLOWED_LABEL})` : ''}\n`;
 
 // Another person's Material Request answers 404, as if it did not exist (#202 P5).
 const LOAD_ERRORS: Record<number, string> = {
@@ -190,12 +203,48 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                       {/* The state, who Cancelled it, when and why (#202 P4), its Decision with who made it, when and why
                           (#270 Q19), and its Cancel and "พิจารณา". */}
                       <td style={cellStyle}>
-                        <div data-testid={`requested-item-state-${item.position}`}>{MATERIAL_REQUEST_STATE_LABELS[item.state]}</div>
+                        <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
                         {item.decision !== null && (
                           <div data-testid={`requested-item-decision-${item.position}`} style={factStyle}>
+                            {allowedLine(item)}
                             โดย {item.decision.decided_by_username} เมื่อ <time dateTime={item.decision.decided_at}>{THAI_DATE_TIME.format(new Date(item.decision.decided_at))}</time>
                             {item.decision.reason !== null && `\n${DECISION_REASON_LABEL}: ${item.decision.reason}`}
                           </div>
+                        )}
+                        {/* F011-T2 (#270 P6): only a reader holding material-request:view is sent the Planned Allocations. */}
+                        {item.decision?.planned_allocations !== undefined && item.decision.planned_allocations.length > 0 && (
+                          <table
+                            data-testid={`requested-item-plan-${item.position}`}
+                            aria-label={`${PLANNED_ALLOCATION_LABEL} ${item.requestable_material_name}`}
+                            style={{ borderCollapse: 'collapse', marginTop: '0.375rem' }}
+                          >
+                            <caption style={{ ...factStyle, textAlign: 'left', marginTop: 0 }}>{PLANNED_ALLOCATION_LABEL}</caption>
+                            <thead>
+                              <tr>
+                                <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
+                                <th style={headStyle}>จำนวน</th>
+                                <th style={headStyle}>{CONVERSION_FACTOR_LABEL}</th>
+                                <th style={headStyle}>จำนวน ({BASE_UNIT_LABEL})</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {item.decision.planned_allocations.map((allocation) => (
+                                <tr key={allocation.stock_material.id}>
+                                  <td style={cellStyle}>{allocation.stock_material.name}</td>
+                                  <td style={cellStyle}>
+                                    {allocation.quantity} {item.request_unit.name}
+                                  </td>
+                                  {/* The Conversion Snapshot taken at the Decision (#270 P2); none to show where the Request Unit is the Base Unit. */}
+                                  <td style={cellStyle}>
+                                    {allocation.base_unit.unit_id === item.request_unit.unit_id ? '-' : conversionLine(item.request_unit.name, allocation.conversion_factor, allocation.base_unit.name)}
+                                  </td>
+                                  <td style={cellStyle}>
+                                    {allocation.base_quantity} {allocation.base_unit.name}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
                         )}
                         {item.cancelled_at !== null && (
                           <div data-testid={`requested-item-cancelled-${item.position}`} style={factStyle}>

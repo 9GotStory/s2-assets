@@ -68,9 +68,11 @@ const READS_MATERIAL_RECEIPT_TABLES = readsFrom(MATERIAL_RECEIPT_TABLES, 'servic
 const WRITES_TO_STOCK_MOVEMENTS = writesTo('stock_movements', 'stock-movements.ts');
 const READS_STOCK_MOVEMENTS = readsFrom('stock_movements', 'stock-movements.ts and current-stock.ts');
 // F011-T1 (#271): the Decisions of Requested Items belong to the Material Request module; a decide writes them through
-// material-request-decision.service.ts, and the state leaf and the reads read them.
-const WRITES_TO_DECISIONS = writesTo('requested_item_decisions', 'material-request-decision.service.ts');
-const READS_DECISIONS = readsFrom('requested_item_decisions', 'services/material-request*.ts');
+// material-request-decision.service.ts, and the state leaf and the reads read them. F011-T2 (#272): their Planned
+// Allocations too.
+const DECISION_TABLES = 'requested_item_decisions|planned_allocations';
+const WRITES_TO_DECISIONS = writesTo(DECISION_TABLES, 'material-request-decision.service.ts');
+const READS_DECISIONS = readsFrom(DECISION_TABLES, 'services/material-request*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';

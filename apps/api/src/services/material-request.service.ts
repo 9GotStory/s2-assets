@@ -2,7 +2,7 @@ import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
 import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
-import { CANCELLABLE_STATES, materialRequestState, requestedItemState, type MaterialRequestState } from './material-request-state.ts';
+import { CANCELLABLE_STATES, materialRequestState, requestedItemState, type MaterialRequestState, type RequestedItemState } from './material-request-state.ts';
 import { requestableMaterialsAskedFor } from './requestable-material-asked-for.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
@@ -50,7 +50,7 @@ export interface MaterialRequestVersion {
 
 // The current state a Cancel is refused with (Q20, P4; #207 start decision 1): the Material Request's version and
 // state, and the Requested Item's state on a Requested Item's Cancel.
-export type CurrentState = { version: number; state: MaterialRequestState; requested_item_state?: MaterialRequestState };
+export type CurrentState = { version: number; state: MaterialRequestState; requested_item_state?: RequestedItemState };
 
 /**
  * A write refused by the state of the Material Request or its Requested Item, at the version the request read (#202
@@ -160,7 +160,7 @@ export const materialRequestStateOf = async (client: pg.PoolClient, id: string):
   (await client.query(`SELECT ${materialRequestState('m')} AS state FROM material_requests m WHERE m.id = $1`, [id])).rows[0].state;
 
 /** The state of the Requested Item `itemId` of the Material Request `requestId`, or null when it has no such one. */
-export const requestedItemStateOf = async (client: pg.PoolClient, requestId: string, itemId: string): Promise<MaterialRequestState | null> =>
+export const requestedItemStateOf = async (client: pg.PoolClient, requestId: string, itemId: string): Promise<RequestedItemState | null> =>
   (await client.query(`SELECT ${requestedItemState('i')} AS state FROM requested_items i WHERE i.id = $1 AND i.material_request_id = $2`, [itemId, requestId])).rows[0]?.state ?? null;
 
 /** Refuses a write at a version other than the one the Material Request has (Q20, P4), with its current state. */
@@ -263,8 +263,8 @@ export class MaterialRequestService {
     });
   }
   /**
-   * F009-T5 (#207): Cancels the Pending Requested Item `itemId` of the Material Request `requestId` that `actorId`
-   * created, with an optional note (MRQ-19, Q12, P4).
+   * F009-T5 (#207): Cancels the Requested Item `itemId` of the Material Request `requestId` that `actorId` created, while
+   * it is Pending or, from F011-T2, ให้จ่าย (#270 P11), with an optional note (MRQ-19, Q12, P4).
    */
   async cancelRequestedItem(actorId: string, requestId: string, itemId: string, input: CancelInput, { retryToken }: { retryToken: string }): Promise<MaterialRequestVersion> {
     const note = normalizeText(input.note, 'note', CANCEL_NOTE_MAX_LENGTH, '');
@@ -286,8 +286,9 @@ export class MaterialRequestService {
   }
 
   /**
-   * F009-T5 (#207): Cancels every Pending Requested Item of the Material Request `requestId` that `actorId` created, in
-   * one transaction with one note and one history entry naming them (MRQ-19, Q12, Q20, P4).
+   * F009-T5 (#207): Cancels every Requested Item of the Material Request `requestId` that `actorId` created that can be
+   * Cancelled, Pending or ให้จ่าย (F011-T2, #270 P11), in one transaction with one note and one history entry naming them
+   * (MRQ-19, Q12, Q20, P4).
    */
   async cancelMaterialRequest(actorId: string, requestId: string, input: CancelInput, { retryToken }: { retryToken: string }): Promise<MaterialRequestVersion> {
     const note = normalizeText(input.note, 'note', CANCEL_NOTE_MAX_LENGTH, '');
@@ -301,7 +302,7 @@ export class MaterialRequestService {
       const current: CurrentState = { version, state: await materialRequestStateOf(client, requestId) };
       refuseStale(current, input.expected_version);
       if (cancellable.rows.length === 0) {
-        throw new StateRefusalError('NOT_CANCELLABLE', 'The Material Request has no Pending Requested Item', current, { version: input.expected_version });
+        throw new StateRefusalError('NOT_CANCELLABLE', 'The Material Request has no Requested Item that can be Cancelled', current, { version: input.expected_version });
       }
       return recordCancel(client, actorId, requestId, 'MATERIAL_REQUEST_CANCELLED', cancellable.rows.map(({ id }: { id: string }) => id), note);
     });

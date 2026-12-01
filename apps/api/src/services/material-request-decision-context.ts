@@ -1,0 +1,74 @@
+import type pg from 'pg';
+import { joinUnitEntry } from './catalog-list-entries.ts';
+import { requestedItemState, type RequestedItemState } from './material-request-state.ts';
+import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
+import { NotFoundError } from './service-errors.ts';
+import { stockMaterialSummariesOf } from './stock-material-read.service.ts';
+
+// F011-T2 (#272): one current Compatible Stock Material as the decide form offers it (#270 P6, Q5): its name and status
+// now, its Base Unit, and how it counts the Request Unit, or null when it does not (#272 start decision SQ4).
+export interface DecisionContextStockMaterial {
+  stock_material_id: string;
+  name: string;
+  is_active: boolean;
+  base_unit: { unit_id: string; name: string };
+  request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+}
+
+// F011-T2 (#272): what the decide form reads (R10): the Material Request's version, the Requested Item, its Requestable
+// Material and its current Compatible Stock Materials by name. Stock figures come in F011-T3, a current plan in F011-T4.
+export interface DecisionContext {
+  material_request_id: string;
+  version: number;
+  requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
+  requestable_material: { id: string; name: string; whole_number_only: boolean };
+  compatible_stock_materials: DecisionContextStockMaterial[];
+}
+
+/**
+ * The decision-context of the Requested Item `itemId` of the Material Request `requestId`, as `client` reads it in the
+ * caller's snapshot, refused as the decide refuses one that does not exist (#270 P5).
+ */
+export async function decisionContextIn(client: pg.PoolClient, requestId: string, itemId: string): Promise<DecisionContext> {
+  const request = await client.query('SELECT m.version FROM material_requests m WHERE m.id = $1', [requestId]);
+  if (request.rows.length === 0) {
+    throw new NotFoundError('Material Request not found');
+  }
+  const items = await client.query(
+    `SELECT i.id, i.position, trim_scale(i.requested_quantity)::text AS requested_quantity, i.request_unit_id, ru.name AS request_unit_name,
+            i.requestable_material_id, ${requestedItemState('i')} AS state
+     FROM requested_items i
+     ${joinUnitEntry('ru', 'i.request_unit_id')}
+     WHERE i.id = $1 AND i.material_request_id = $2`,
+    [itemId, requestId]
+  );
+  const item = items.rows[0];
+  if (!item) {
+    throw new NotFoundError('Requested Item not found');
+  }
+  const requestable = await requestableMaterialForDecision(client, item.requestable_material_id);
+  const stockMaterials = await stockMaterialSummariesOf(client, requestable.compatible_stock_material_ids);
+  return {
+    material_request_id: requestId,
+    version: request.rows[0].version,
+    requested_item: {
+      id: item.id,
+      position: item.position,
+      requested_quantity: item.requested_quantity,
+      request_unit: { unit_id: item.request_unit_id, name: item.request_unit_name },
+      state: item.state,
+    },
+    requestable_material: { id: item.requestable_material_id, name: requestable.name, whole_number_only: requestable.whole_number_only },
+    compatible_stock_materials: stockMaterials.map(({ stock_material_id, name, is_active, units }) => {
+      const base = units.find(({ is_base }) => is_base)!;
+      const unit = units.find(({ unit_id }) => unit_id === item.request_unit_id);
+      return {
+        stock_material_id,
+        name,
+        is_active,
+        base_unit: { unit_id: base.unit_id, name: base.name },
+        request_unit: unit ? { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active } : null,
+      };
+    }),
+  };
+}

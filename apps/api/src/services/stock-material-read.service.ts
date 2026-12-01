@@ -194,6 +194,15 @@ export async function lockedStockMaterialsForStock(client: pg.PoolClient, ids: s
   return new Map(res.rows.map((row: any) => [row.id, row.name]));
 }
 
+/**
+ * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them does (#270 P4). A
+ * Units write locks a Stock Material FOR UPDATE, so it waits for the decide or the decide's Units read, in a later
+ * statement, sees what it wrote. An id with no Stock Material locks nothing.
+ */
+export async function lockStockMaterialsShared(client: pg.PoolClient, ids: string[]): Promise<void> {
+  await client.query('SELECT 1 FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);
+}
+
 // F009-T2 (#204): a Stock Material as a Requestable Material's page lists it among its Compatible Stock Materials.
 export interface StockMaterialSummary {
   stock_material_id: string;
@@ -202,12 +211,17 @@ export interface StockMaterialSummary {
   units: StockMaterialUnit[];
 }
 
-/** F009-T2 (#204): the Stock Materials `ids`, by name, each with its status and its Units (#202 Q19). */
+/**
+ * F009-T2 (#204): the Stock Materials `ids`, by name, each with its status and its Units (#202 Q19). It reads them one
+ * at a time: a PoolClient takes one query at a time (pg 8 deprecates sending another meanwhile; F011-T2).
+ */
 export async function stockMaterialSummariesOf(runner: pg.Pool | pg.PoolClient, ids: string[]): Promise<StockMaterialSummary[]> {
   const res = await runner.query('SELECT id, name, is_active FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY lower(name) ASC, id ASC', [ids]);
-  return Promise.all(
-    res.rows.map(async (row: any) => ({ stock_material_id: row.id, name: row.name, is_active: row.is_active, units: await stockMaterialUnitsOf(runner, row.id) }))
-  );
+  const summaries: StockMaterialSummary[] = [];
+  for (const row of res.rows) {
+    summaries.push({ stock_material_id: row.id, name: row.name, is_active: row.is_active, units: await stockMaterialUnitsOf(runner, row.id) });
+  }
+  return summaries;
 }
 
 // How many Stock Materials name each entry of a list: a Unit as the Base Unit or an Alternate Unit, a Brand or a

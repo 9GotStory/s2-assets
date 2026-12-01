@@ -76,8 +76,8 @@ const CancelForm: React.FC<
 };
 
 /**
- * "ยกเลิก" on a Requested Item's row (F009-T5, #207): Cancels that Pending Requested Item; it stays listed with its
- * Requested Quantity, who Cancelled it, when and why (#202 MRQ-19, Q12, P4).
+ * "ยกเลิก" on a Requested Item's row (F009-T5, #207): Cancels that Requested Item, Pending or ให้จ่าย (F011-T2); it stays
+ * listed with its Requested Quantity, who Cancelled it, when and why (#202 MRQ-19, Q12, P4).
  */
 export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem: RequestedItem }> = ({ requestedItem, ...props }) => (
   <CancelForm
@@ -91,8 +91,8 @@ export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem
 );
 
 /**
- * "ยกเลิกคำขอเบิก" (F009-T5, #207): Cancels every Pending Requested Item of the Material Request at once, with one
- * note (#202 MRQ-19, Q12, P4).
+ * "ยกเลิกคำขอเบิก" (F009-T5, #207): Cancels every Requested Item of the Material Request that is Pending or ให้จ่าย
+ * (F011-T2) at once, with one note (#202 MRQ-19, Q12, P4).
  */
 export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
   // What the Cancel would Cancel: the Requested Items the server offers a Cancel on (#270 Q14, P11).
@@ -104,7 +104,7 @@ export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
       heading={`${CANCEL_MATERIAL_REQUEST_LABEL} ${requestNumberLine(props.materialRequest.request_number)}`}
       saveUrl={`/material-requests/${encodeURIComponent(props.materialRequest.id)}/cancel`}
       noun={MATERIAL_REQUEST_LABEL}
-      notice={`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาทั้ง ${cancellableCount} รายการจะถูกยกเลิก`}
+      notice={`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาหรือให้จ่ายทั้ง ${cancellableCount} รายการจะถูกยกเลิก`}
     />
   );
 };

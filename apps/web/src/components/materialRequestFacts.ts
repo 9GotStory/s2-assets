@@ -2,8 +2,10 @@
 
 import { HISTORY_KIND_LABELS } from './materialFacts';
 
-// The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย (#270 Q12).
-export type MaterialRequestState = 'PENDING' | 'DENIED' | 'CANCELLED';
+// The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย, F011-T2 ให้จ่าย for a
+// Requested Item and พิจารณาแล้ว for a Material Request (#270 Q12).
+export type RequestedItemState = 'PENDING' | 'ALLOWED' | 'DENIED' | 'CANCELLED';
+export type MaterialRequestState = 'PENDING' | 'DECIDED' | 'DENIED' | 'CANCELLED';
 
 // One offered Requestable Material as a Requester finds it (#202 Q18).
 export interface OfferedRequestableMaterial {
@@ -50,7 +52,7 @@ export interface RequestedItem {
   requested_quantity: string;
   request_unit: { unit_id: string; name: string };
   note: string | null;
-  state: MaterialRequestState;
+  state: RequestedItemState;
   // Who Cancelled it, when and why, all null while it is Pending (F009-T5, #202 P4).
   cancelled_by: string | null;
   cancelled_by_username: string | null;
@@ -63,13 +65,50 @@ export interface RequestedItem {
   decision: CurrentDecision | null;
 }
 
-// A Requested Item's current Decision: its number, reason, who made it and when (#270 P6, Q19).
+// A Requested Item's current Decision: its number, reason, who made it and when (#270 P6, Q19). F011-T2 (#272): its
+// Allowed Quantity in the Request Unit, null for ไม่ให้จ่าย, whether it is ให้จ่ายบางส่วน, and, for a reader holding
+// material-request:view, its Planned Allocations.
 export interface CurrentDecision {
   number: number;
+  allowed_quantity: string | null;
+  is_partial: boolean;
   reason: string | null;
   decided_by: string;
   decided_by_username: string;
   decided_at: string;
+  planned_allocations?: PlannedAllocation[];
+}
+
+// F011-T2 (#272): one Planned Allocation (วัสดุที่จะจ่าย): its Stock Material, its quantity in the Request Unit, and the
+// Conversion Snapshot with the Base Quantity (#270 P2).
+export interface PlannedAllocation {
+  stock_material: { id: string; name: string };
+  quantity: string;
+  base_unit: { unit_id: string; name: string };
+  conversion_factor: string;
+  base_quantity: string;
+}
+
+// F011-T2 (#272): what the decide form reads (decision-context): the Requested Item, its Requestable Material and its
+// current Compatible Stock Materials by name, each with how it counts the Request Unit, or null when it does not.
+export interface DecisionContext {
+  material_request_id: string;
+  version: number;
+  requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
+  requestable_material: { id: string; name: string; whole_number_only: boolean };
+  compatible_stock_materials: {
+    stock_material_id: string;
+    name: string;
+    is_active: boolean;
+    base_unit: { unit_id: string; name: string };
+    request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+  }[];
+}
+
+// F011-T2 (#272): one rule a plan broke, naming its field, such as planned_allocations[0].quantity (#270 P5).
+export interface DecisionProblem {
+  field: string;
+  message: string;
 }
 
 // F009-T4 writes CREATED; F009-T5 writes a Requested Item's Cancel and a Material Request's, each naming the Requested
@@ -129,6 +168,14 @@ export const DECIDE_LABEL = 'พิจารณา';
 export const DECISION_LABEL = 'ผลการพิจารณา';
 export const DENIED_LABEL = 'ไม่ให้จ่าย';
 export const DECISION_REASON_LABEL = 'เหตุผล/หมายเหตุ';
+// F011-T2 (#272, #270 Q4, Q12, P3): ให้จ่าย with its Planned Allocations, their sum, and the Material Request's state.
+export const ALLOWED_LABEL = 'ให้จ่าย';
+export const DECIDED_LABEL = 'พิจารณาแล้ว';
+export const PARTIALLY_ALLOWED_LABEL = 'ให้จ่ายบางส่วน';
+export const ALLOWED_QUANTITY_LABEL = 'จำนวนที่ให้จ่าย';
+export const PLANNED_ALLOCATION_LABEL = 'วัสดุที่จะจ่าย';
+// glossary: no entry — the decide form's checkbox, made of the term หยุดใช้ (Inactive)
+export const INCLUDE_INACTIVE_LABEL = 'รวมรายการที่หยุดใช้';
 // glossary: no entry — the decide form's submit, made of the term ผลการพิจารณา (Decision)
 export const SAVE_DECISION_LABEL = 'บันทึกผลการพิจารณา';
 // #270 P12: a reason is at most 500 characters.
@@ -140,6 +187,13 @@ export const MATERIAL_REQUEST_STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี�
 // What each state is called.
 export const MATERIAL_REQUEST_STATE_LABELS: Record<MaterialRequestState, string> = {
   PENDING: PENDING_LABEL,
+  DECIDED: DECIDED_LABEL,
+  DENIED: DENIED_LABEL,
+  CANCELLED: CANCELLED_LABEL,
+};
+export const REQUESTED_ITEM_STATE_LABELS: Record<RequestedItemState, string> = {
+  PENDING: PENDING_LABEL,
+  ALLOWED: ALLOWED_LABEL,
   DENIED: DENIED_LABEL,
   CANCELLED: CANCELLED_LABEL,
 };
