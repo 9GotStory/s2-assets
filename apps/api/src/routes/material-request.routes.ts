@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { isGranted, requireAnyCapability, requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields, requestableMaterialSearchField } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
-import { isValidUuid } from '../services/capability.service.ts';
+import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialRequestReadService } from '../services/material-request-read.service.ts';
-import { NotPendingError, RequestableMaterialNotOfferedError, type MaterialRequestService } from '../services/material-request.service.ts';
+import { NotCancellableError, RequestableMaterialNotOfferedError, type MaterialRequestService } from '../services/material-request.service.ts';
 import type { RequestableMaterialReadService } from '../services/requestable-material-read.service.ts';
 import { MATERIAL_REQUEST_STATES, type MaterialRequestState } from '../services/material-request-state.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
@@ -15,6 +15,7 @@ export interface MaterialRequestRoutesOptions {
   materialRequestService: MaterialRequestService;
   materialRequestReadService: MaterialRequestReadService;
   requestableMaterialReadService: RequestableMaterialReadService;
+  capabilityService: CapabilityService;
 }
 
 // #202 Q10: what creating a Material Request takes; the service checks each value and names the Requested Item by its
@@ -73,7 +74,7 @@ const refusalOf = (err: unknown) => {
     return { ...errorBody(err.statusCode, err.code, err.message), position: err.position };
   }
   // A Cancel refused with the current state and the version it expected (Q20; #207 start decision 1, review decision 1).
-  if (err instanceof StaleBeforeConflictError || err instanceof NotPendingError) {
+  if (err instanceof StaleBeforeConflictError || err instanceof NotCancellableError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
   if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
@@ -101,7 +102,7 @@ const answered = async (statusCode: number, write: () => Promise<unknown>) => {
  * Material Request, "คำขอของฉัน" and a Material Request's page (#202 Q1, Q18, Q19, P5, P9).
  */
 export const materialRequestRoutes: FastifyPluginAsync<MaterialRequestRoutesOptions> = async (fastify, options) => {
-  const { materialRequestService, materialRequestReadService, requestableMaterialReadService } = options;
+  const { materialRequestService, materialRequestReadService, requestableMaterialReadService, capabilityService } = options;
 
   /**
    * GET /offered-requestable-materials
@@ -211,7 +212,8 @@ export const materialRequestRoutes: FastifyPluginAsync<MaterialRequestRoutesOpti
    * GET /material-requests/:id
    * A Material Request with its Requested Items and history (#202 Q19). A holder of material-request:view reads every
    * one, read-only (Q4, F009-T6); without it another person's answers as if it did not exist (P5). Only its Requester
-   * holding material-request:create is offered a Cancel (P9; #207 start decision 2).
+   * holding material-request:create is offered a Cancel (P9; #207 start decision 2), and only a holder of
+   * material-request:decide "พิจารณา" (F011-T1, #270 P6).
    * Protected: requires 'material-request:view' (Supply Officer, Administrator) or 'material-request:create'
    * (Requester) capability (#208 start decision 1)
    */
@@ -222,7 +224,10 @@ export const materialRequestRoutes: FastifyPluginAsync<MaterialRequestRoutesOpti
       return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Request ID must be a valid UUID string'));
     }
     const caller = request.user!.id;
-    const materialRequest = await materialRequestReadService.read(id.trim().toLowerCase(), isGranted(request, 'material-request:create') ? caller : null);
+    const materialRequest = await materialRequestReadService.read(id.trim().toLowerCase(), {
+      mayCancelAs: isGranted(request, 'material-request:create') ? caller : null,
+      mayDecide: await capabilityService.hasCapability(caller, 'material-request:decide'),
+    });
     if (!materialRequest || (!isGranted(request, 'material-request:view') && materialRequest.requested_by !== caller)) {
       return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Request not found'));
     }

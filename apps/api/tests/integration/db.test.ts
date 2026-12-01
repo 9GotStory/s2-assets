@@ -49,6 +49,7 @@ const MIGRATIONS = [
   '0032_opening_balances_stock_movements',
   '0033_source_parties_source_types',
   '0034_material_receipts',
+  '0035_requested_item_decisions',
 ] as const;
 
 describe('Database Migrations Integration', () => {

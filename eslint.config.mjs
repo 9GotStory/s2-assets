@@ -67,6 +67,10 @@ const WRITES_TO_MATERIAL_RECEIPT_TABLES = writesTo(MATERIAL_RECEIPT_TABLES, 'mat
 const READS_MATERIAL_RECEIPT_TABLES = readsFrom(MATERIAL_RECEIPT_TABLES, 'services/material-receipt*.ts');
 const WRITES_TO_STOCK_MOVEMENTS = writesTo('stock_movements', 'stock-movements.ts');
 const READS_STOCK_MOVEMENTS = readsFrom('stock_movements', 'stock-movements.ts and current-stock.ts');
+// F011-T1 (#271): the Decisions of Requested Items belong to the Material Request module; a decide writes them through
+// material-request-decision.service.ts, and the state leaf and the reads read them.
+const WRITES_TO_DECISIONS = writesTo('requested_item_decisions', 'material-request-decision.service.ts');
+const READS_DECISIONS = readsFrom('requested_item_decisions', 'services/material-request*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
@@ -104,6 +108,8 @@ const API_GUARDS = [
   READS_MATERIAL_RECEIPT_TABLES,
   WRITES_TO_STOCK_MOVEMENTS,
   READS_STOCK_MOVEMENTS,
+  WRITES_TO_DECISIONS,
+  READS_DECISIONS,
   LOCK_READS_ITS_ROW,
 ];
 // The rule of a module that owns tables: every guard but those of its own tables (#234 retro: a list per block missed
@@ -383,6 +389,14 @@ export default tseslint.config(
   {
     files: ['apps/api/src/services/stock-movements.ts'],
     rules: apiRuleOwning(WRITES_TO_STOCK_MOVEMENTS, READS_STOCK_MOVEMENTS),
+  },
+  {
+    files: ['apps/api/src/services/material-request*.ts'],
+    rules: apiRuleOwning(READS_DECISIONS),
+  },
+  {
+    files: ['apps/api/src/services/material-request-decision.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_DECISIONS, READS_DECISIONS),
   },
   {
     // #76: data kept across a key change shows one query's values under another's.

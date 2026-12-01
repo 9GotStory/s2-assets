@@ -182,7 +182,7 @@ describe('CapabilityService Unit Tests (T024 - US2)', () => {
     it('gives material:view to the Supply Officer, the Administrator and the Read-only User, and material:manage to the Supply Officer alone', () => {
       expect(KNOWN_ROLES).toContain('SUPPLY_OFFICER');
       expect(Object.isFrozen(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER)).toBe(true);
-      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toEqual(['material:view', 'material:manage', 'material-request:view']);
+      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toEqual(['material:view', 'material:manage', 'material-request:view', 'material-request:decide']);
       for (const role of ['ADMINISTRATOR', 'READ_ONLY']) {
         expect(ROLE_CAPABILITY_MAP[role]).toContain('material:view');
         expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material:manage');
@@ -217,6 +217,16 @@ describe('CapabilityService Unit Tests (T024 - US2)', () => {
         expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material-request:view');
       }
       expect(isKnownCapability('material-request:view')).toBe(true);
+    });
+
+    // F011-T1 (#270 Q2, P8): only the Supply Officer decides a Requested Item; the Administrator reads Decisions through
+    // material-request:view, and no role is added.
+    it('gives material-request:decide to the Supply Officer alone', () => {
+      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toContain('material-request:decide');
+      for (const role of ['SYSTEM_MAINTAINER', 'ADMINISTRATOR', 'READ_ONLY', 'ASSET_CUSTODIAN', 'VERIFICATION_STAFF', 'REQUESTER']) {
+        expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material-request:decide');
+      }
+      expect(isKnownCapability('material-request:decide')).toBe(true);
     });
 
     it('validates UUIDs correctly with isValidUuid', () => {

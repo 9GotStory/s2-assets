@@ -323,12 +323,16 @@ describe('Material Request view (Seam A - F009-T6)', () => {
       expect(owner.can_cancel).toBe(true);
       expect(owner.requested_items.map(({ can_cancel }: any) => can_cancel)).toEqual([true, false]);
 
-      for (const viewer of [officer, admin]) {
+      // F011-T1 (#270 P6): the Supply Officer is offered "พิจารณา" on the Pending one; the Administrator only reads.
+      for (const [viewer, canDecide] of [
+        [officer, [true, false]],
+        [admin, [false, false]],
+      ] as [typeof officer, boolean[]][]) {
         const seen = await requestOf(id, viewer);
         expect(seen).toEqual({
           ...owner,
           can_cancel: false,
-          requested_items: owner.requested_items.map((requested: any) => ({ ...requested, can_cancel: false })),
+          requested_items: owner.requested_items.map((requested: any, index: number) => ({ ...requested, can_cancel: false, can_decide: canDecide[index] })),
         });
         expect(seen).toMatchObject({ requested_by: requester.id, requested_by_username: 'requester_view', note: 'งานประชุมประจำเดือน', state: 'PENDING', version: 2 });
         expect(seen.requested_items[0]).toMatchObject({ requestable_material_id: paper, requested_quantity: '3', note: 'ใช้ที่ห้องประชุม', state: 'PENDING' });
