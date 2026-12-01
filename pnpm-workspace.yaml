@@ -7,4 +7,5 @@ allowBuilds:
   protobufjs: false
   ssh2: false
 overrides:
+  cross-spawn: 7.1.0
   undici: 8.12.2
