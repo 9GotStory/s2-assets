@@ -166,7 +166,7 @@ export class MaterialRequestDecisionService {
       if (itemState !== 'PENDING') {
         throw new StateRefusalError('NOT_PENDING', 'The Requested Item is not Pending', current, { version: input.expected_version });
       }
-      const allocations = plan.length === 0 ? [] : await plannedAllocationsOf(client, itemId, plan, reason);
+      const allocations = plan.length === 0 ? [] : await decidablePlan(client, itemId, plan, reason);
       // Its first Decision: a Pending Requested Item has none, and the pair (Requested Item, number) is unique.
       const decision = await client.query('INSERT INTO requested_item_decisions (requested_item_id, number, reason, decided_by) VALUES ($1, 1, $2, $3) RETURNING id', [
         itemId,
@@ -201,7 +201,7 @@ interface PlannedAllocationRow {
  * the Compatible Stock Materials and the Units are read in statements after those locks (#270 P4). A plan breaking a
  * rule is refused with every problem at once (P5).
  */
-const plannedAllocationsOf = async (client: pg.PoolClient, itemId: string, plan: PlannedEntry[], reason: string | null): Promise<PlannedAllocationRow[]> => {
+const decidablePlan = async (client: pg.PoolClient, itemId: string, plan: PlannedEntry[], reason: string | null): Promise<PlannedAllocationRow[]> => {
   const requested = (await client.query('SELECT requestable_material_id, request_unit_id, requested_quantity FROM requested_items WHERE id = $1', [itemId])).rows[0];
   const requestable = await requestableMaterialForDecision(client, requested.requestable_material_id, { locked: true });
   await lockStockMaterialsShared(client, plan.map(({ stock_material_id }) => stock_material_id));

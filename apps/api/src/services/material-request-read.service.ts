@@ -1,7 +1,7 @@
 import pg from 'pg';
 import type { CapabilityService } from './capability.service.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
-import { allowedQuantity, CANCELLABLE_STATES, materialRequestState, partiallyAllowed, requestedItemState, type MaterialRequestState, type RequestedItemState } from './material-request-state.ts';
+import { allowedQuantity, CANCELLABLE_STATES, currentDecision, materialRequestState, partiallyAllowed, requestedItemState, type MaterialRequestState, type RequestedItemState } from './material-request-state.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
@@ -239,8 +239,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
      FROM requested_items i
      ${joinUnitEntry('ru', 'i.request_unit_id')}
      LEFT JOIN users c ON c.id = i.cancelled_by
-     LEFT JOIN LATERAL (SELECT cd.id, cd.number, cd.reason, cd.decided_by, cd.decided_at FROM requested_item_decisions cd
-                        WHERE cd.requested_item_id = i.id ORDER BY cd.number DESC LIMIT 1) d ON true
+     LEFT JOIN requested_item_decisions d ON d.id = ${currentDecision('i')}
      LEFT JOIN users du ON du.id = d.decided_by
      WHERE i.material_request_id = $1
      ORDER BY i.position ASC`,

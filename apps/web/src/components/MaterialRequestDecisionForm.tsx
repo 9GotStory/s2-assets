@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { formatScaled, scaled } from './exactDecimal';
 import { LoanSaveForm } from './LoanSaveForm';
-import { CONVERSION_FACTOR_LABEL, INACTIVE_LABEL, conversionLine } from './materialFacts';
+import { INACTIVE_LABEL } from './materialFacts';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 import { NO_COMPATIBLE_STOCK_MATERIAL_LABEL, REQUESTABLE_MATERIAL_LABEL } from './requestableMaterialFacts';
 import {
@@ -118,13 +118,13 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
   const amounts = planned.map((choice) => scaled(quantities[choice.stock_material_id]));
   const sum = amounts.some((amount) => amount === null) ? null : amounts.reduce<bigint>((total, amount) => total + amount!, 0n);
   const requested = scaled(context.requested_item.requested_quantity)!;
-  // ให้จ่ายบางส่วน: the sum below what was asked; shown with the plan, which only ให้จ่าย shows.
-  const partial = sum !== null && sum < requested;
+  // ให้จ่ายบางส่วน: a plan whose sum is below what was asked; shown with the plan, which only ให้จ่าย shows.
+  const partial = planned.length > 0 && sum !== null && sum < requested;
   const reasonRequired = outcome === 'DENIED' || partial;
 
   const requestError = (): string | null => {
     if (outcome === 'ALLOWED' && planned.length === 0) {
-      return `กรุณากรอก${ALLOWED_QUANTITY_LABEL}อย่างน้อยหนึ่งรายการ`;
+      return `กรุณากรอก${PLANNED_ALLOCATION_LABEL}อย่างน้อยหนึ่งรายการ`;
     }
     if (reasonRequired && reason.trim() === '') {
       return `กรุณากรอก${DECISION_REASON_LABEL}เมื่อ${outcome === 'DENIED' ? DENIED_LABEL : PARTIALLY_ALLOWED_LABEL}`;
@@ -132,6 +132,8 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
     return null;
   };
 
+  // Called once per send: it also clears the rows' problems and remembers which row went where, since a refusal names a
+  // row by its place in the request sent.
   const requestBody = (): Record<string, unknown> => {
     setProblems({});
     if (outcome === 'DENIED') {
@@ -146,14 +148,17 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
     };
   };
 
-  // NOT_DECIDABLE names each problem's field: one of a row shows on that row, the others above the form (#270 P5).
+  // NOT_DECIDABLE names each problem's field, and a refusal before any lock names its field at the start of its message
+  // (#270 P2): one of a row shows on that row, the others above the form (P5).
   const refusedList = (body: any): React.ReactNode => {
-    if (body?.code !== 'NOT_DECIDABLE') {
+    const named: DecisionProblem[] | null =
+      body?.code === 'NOT_DECIDABLE' ? body.problems : body?.code === 'VALIDATION_FAILED' ? [{ field: body.message, message: body.message }] : null;
+    if (named === null) {
       return null;
     }
     const byRow: Record<string, string> = {};
     const others: string[] = [];
-    for (const problem of body.problems as DecisionProblem[]) {
+    for (const problem of named) {
       const row = /^planned_allocations\[(\d+)\]/.exec(problem.field);
       const id = row === null ? undefined : sentRef.current[Number(row[1])];
       if (id === undefined) {
@@ -250,18 +255,12 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
               )}
               {shown.map((choice) => {
                 const inputId = `requested-item-decide-quantity-${choice.stock_material_id}`;
-                const factor = choice.request_unit?.conversion_factor ?? null;
                 return (
                   <div key={choice.stock_material_id} data-testid="requested-item-decide-row" style={{ marginBottom: '0.75rem' }}>
                     <label htmlFor={inputId} style={fieldLabelStyle}>
                       {choice.name}
                       {!choice.is_active && ` (${INACTIVE_LABEL})`}
                     </label>
-                    {factor !== null && choice.base_unit.unit_id !== unit.unit_id && (
-                      <p style={{ ...noteStyle, margin: '0 0 0.25rem 0' }}>
-                        {CONVERSION_FACTOR_LABEL} {conversionLine(unit.name, factor, choice.base_unit.name)}
-                      </p>
-                    )}
                     <input
                       id={inputId}
                       type="text"

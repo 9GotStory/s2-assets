@@ -241,11 +241,13 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       expect((await requestOf(id, officer)).requested_items.map(({ state }: any) => state)).toEqual(['DENIED', 'DENIED']);
     });
 
-    it('adds no Stock Movement and leaves every Current Stock as it was', async () => {
+    it('adds no Stock Movement and leaves every Current Stock as it was, for ไม่ให้จ่าย and for ให้จ่าย above that Current Stock (MRQ-07, Q7)', async () => {
       const { requestable, stockMaterial } = await offeredIn();
       await openingBalances.confirmed([openingBalances.line(stockMaterial, ream, '7')]);
       const { material_request_id: id, version } = await created([item(requestable, '3')]);
       const itemId = (await requestOf(id)).requested_items[0].id;
+      const { material_request_id: aboveId } = await created([item(requestable, '9')]);
+      const aboveItem = (await requestOf(aboveId)).requested_items[0].id;
       const stockOf = async () => [
         (await api.get(officer, '/stock-materials?limit=100')).json(),
         (await api.get(officer, `/stock-materials/${stockMaterial}`)).json(),
@@ -255,6 +257,10 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       expect(before[1]).toMatchObject({ current_stock: '7', has_stock_movement: true });
 
       expect((await decide(id, itemId, { version })).statusCode).toBe(200);
+      // A plan above the Current Stock of 7 saves: no stock figure takes part in a check.
+      const above = await allow(aboveId, aboveItem, [[stockMaterial, '9']]);
+      expect(above.statusCode).toBe(200);
+      expect(above.json().requested_items[0]).toMatchObject({ state: 'ALLOWED', decision: { allowed_quantity: '9', is_partial: false } });
 
       expect(await stockOf()).toEqual(before);
     });

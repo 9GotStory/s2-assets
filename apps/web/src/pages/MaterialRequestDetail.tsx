@@ -5,7 +5,7 @@ import { useCsrfToken } from '../components/materialQueries';
 import { MaterialRequestCancelForm, RequestedItemCancelForm } from '../components/MaterialRequestCancelForms';
 import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionForm';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
-import { STOCK_MATERIAL_LABEL } from '../components/materialFacts';
+import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import {
   ALLOWED_QUANTITY_LABEL,
   CANCEL_LABEL,
@@ -222,7 +222,9 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                             <thead>
                               <tr>
                                 <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
-                                <th style={headStyle}>{ALLOWED_QUANTITY_LABEL}</th>
+                                <th style={headStyle}>จำนวน</th>
+                                <th style={headStyle}>{CONVERSION_FACTOR_LABEL}</th>
+                                <th style={headStyle}>จำนวน ({BASE_UNIT_LABEL})</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -231,7 +233,13 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                                   <td style={cellStyle}>{allocation.stock_material.name}</td>
                                   <td style={cellStyle}>
                                     {allocation.quantity} {item.request_unit.name}
-                                    {allocation.base_unit.unit_id !== item.request_unit.unit_id && ` (${allocation.base_quantity} ${allocation.base_unit.name})`}
+                                  </td>
+                                  {/* The Conversion Snapshot taken at the Decision (#270 P2); none to show where the Request Unit is the Base Unit. */}
+                                  <td style={cellStyle}>
+                                    {allocation.base_unit.unit_id === item.request_unit.unit_id ? '-' : conversionLine(item.request_unit.name, allocation.conversion_factor, allocation.base_unit.name)}
+                                  </td>
+                                  <td style={cellStyle}>
+                                    {allocation.base_quantity} {allocation.base_unit.name}
                                   </td>
                                 </tr>
                               ))}

@@ -17,8 +17,11 @@ export type MaterialRequestState = (typeof MATERIAL_REQUEST_STATES)[number];
 // once something is issued. A Requested Item that is ไม่ให้จ่าย has nothing to withdraw.
 export const CANCELLABLE_STATES: readonly RequestedItemState[] = ['PENDING', 'ALLOWED'];
 
-/** SQL giving the id of the current Decision of the Requested Item joined as `item`: its highest number (#270 P1). */
-const currentDecision = (item: string): string =>
+/**
+ * SQL giving the id of the current Decision of the Requested Item joined as `item`: its highest number (#270 P1). The
+ * states, the Allowed Quantity and the page's Decision all name it through this one source.
+ */
+export const currentDecision = (item: string): string =>
   `(SELECT cd.id FROM requested_item_decisions cd WHERE cd.requested_item_id = ${item}.id ORDER BY cd.number DESC LIMIT 1)`;
 
 /**

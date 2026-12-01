@@ -334,9 +334,11 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(rows).toHaveCount(1);
     await expect(page.locator('[data-testid="requested-item-decide-no-compatible"]')).toHaveCount(0);
     await expect(page.getByLabel('รวมรายการที่หยุดใช้')).toHaveCount(0);
-    // ให้จ่าย needs one quantity, asked before sending (R13).
+    // Nothing typed is no plan yet, so not ให้จ่ายบางส่วน; ให้จ่าย needs one quantity, asked before sending (R13).
+    await expect(sum).toHaveText('จำนวนที่ให้จ่าย 0 รีม');
+    await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ');
     await page.locator('#requested-item-decide-submit').click();
-    await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกจำนวนที่ให้จ่ายอย่างน้อยหนึ่งรายการ');
+    await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกวัสดุที่จะจ่ายอย่างน้อยหนึ่งรายการ');
     expect(decisions).toEqual([]);
     await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 1 รีม');
@@ -351,7 +353,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(fullDecision).toContainText('โดย officer_decision เมื่อ');
     await expect(fullDecision).not.toContainText('ให้จ่ายบางส่วน');
     await expect(fullDecision).not.toContainText('เหตุผล/หมายเหตุ');
-    await expect(page.locator('[data-testid="requested-item-plan-0"] tbody td')).toHaveText(['แฟ้มเอกสาร (คลัง)', '1 รีม']);
+    await expect(page.locator('[data-testid="requested-item-plan-0"] tbody td')).toHaveText(['แฟ้มเอกสาร (คลัง)', '1 รีม', '-', '1 รีม']);
     await expect(page.locator('#material-request-state')).toHaveText('พิจารณาแล้ว');
 
     // With no current Compatible Stock Material only ไม่ให้จ่าย is offered, beside a link to the Requestable Material (R5).
@@ -373,8 +375,6 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(rows).toHaveCount(2);
     const stock = rows.filter({ hasText: 'กระดาษ A4 (คลัง)' });
     const copier = rows.filter({ hasText: 'กระดาษถ่ายเอกสาร A4' });
-    await expect(copier).toContainText('อัตราแปลง 1 รีม = 500 แผ่น');
-    await expect(stock).not.toContainText('อัตราแปลง');
     await page.getByLabel('รวมรายการที่หยุดใช้').check();
     await expect(rows).toHaveCount(3);
     await page.getByLabel('กระดาษ A4 (สำรอง) (หยุดใช้)', { exact: true }).fill('2');
@@ -388,14 +388,16 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 1.5 รีม (ให้จ่ายบางส่วน)');
     await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ (จำเป็น)');
 
-    // A quantity that is not a number leaves the sum unknown and asks no reason; the server refuses it.
+    // A quantity that is not a number leaves the sum unknown and asks no reason; the server refuses it on its row.
     await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('หนึ่ง');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย - รีม');
     await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ');
     let refused = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(400);
-    await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText(/planned_allocations\[\d\]\.quantity /);
+    await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
+    await expect(copier.getByRole('alert')).toHaveText(/^planned_allocations\[\d\]\.quantity must be a decimal number$/);
+    await expect(stock.getByRole('alert')).toHaveCount(0);
     expect(decisions).toHaveLength(2);
 
     // ให้จ่ายบางส่วน asks its reason before sending (SQ1).
@@ -444,8 +446,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(decision).toContainText('เหตุผล/หมายเหตุ: มีในคลังไม่พอ');
     const plan = page.locator('[data-testid="requested-item-plan-0"] tbody tr');
     await expect(plan).toHaveCount(2);
-    await expect(plan.filter({ hasText: 'กระดาษ A4 (คลัง)' }).locator('td')).toHaveText(['กระดาษ A4 (คลัง)', '2 รีม']);
-    await expect(plan.filter({ hasText: 'กระดาษถ่ายเอกสาร A4' }).locator('td')).toHaveText(['กระดาษถ่ายเอกสาร A4', '1 รีม (500 แผ่น)']);
+    await expect(plan.filter({ hasText: 'กระดาษ A4 (คลัง)' }).locator('td')).toHaveText(['กระดาษ A4 (คลัง)', '2 รีม', '-', '2 รีม']);
+    await expect(plan.filter({ hasText: 'กระดาษถ่ายเอกสาร A4' }).locator('td')).toHaveText(['กระดาษถ่ายเอกสาร A4', '1 รีม', '1 รีม = 500 แผ่น', '500 แผ่น']);
     // ไม่ให้จ่าย has no plan to show.
     await expect(page.locator('[data-testid="requested-item-plan-1"]')).toHaveCount(0);
     await expect(page.locator('#material-request-state')).toHaveText('พิจารณาแล้ว');
