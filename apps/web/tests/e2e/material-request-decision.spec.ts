@@ -28,7 +28,8 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // under รอพิจารณา in "คำขอเบิก" and decides its second Requested Item as ไม่ให้จ่าย with a reason. Journey J2 starts: the
 // Requester sees ไม่ให้จ่าย with the reason, who decided and when, and no Cancel on it. F011-T2 (#272): J1 continues: the
 // first Requested Item is decided ให้จ่ายบางส่วน over two Compatible Stock Materials, and J2 completes: the Requester
-// sees the Allowed Quantity and no Stock Material, and Cancels it.
+// sees the Allowed Quantity and no Stock Material, and Cancels it. Journey F011-T2.3: the decide form's own read when
+// it fails, when the grant goes and when the session goes.
 test.describe.serial('Material Request decision journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -221,6 +222,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#requested-item-decide-form h3')).toHaveText('พิจารณา แฟ้มเอกสาร');
     await expect(page.locator('[data-testid="requested-item-decide-notice"]')).toHaveText('จำนวนที่ขอ 2 รีม');
     await expect(page.locator('#requested-item-decide-allowed')).toBeChecked();
+    // A quantity typed under ให้จ่าย is not sent once ไม่ให้จ่าย is chosen (F011-T2, R13).
+    await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('2');
     await page.locator('#requested-item-decide-denied').check();
     await expect(page.locator('#requested-item-decide-denied')).toBeChecked();
     await expect(page.locator('#requested-item-decide-plan')).toHaveCount(0);
@@ -325,6 +328,12 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('[data-testid="requested-item-decide-0"]').click();
     await expect(page.locator('#requested-item-decide-allowed')).toBeChecked();
     await expect(rows).toHaveCount(1);
+    await expect(page.locator('[data-testid="requested-item-decide-no-compatible"]')).toHaveCount(0);
+    await expect(page.getByLabel('รวมรายการที่หยุดใช้')).toHaveCount(0);
+    // ให้จ่าย needs one quantity, asked before sending (R13).
+    await page.locator('#requested-item-decide-submit').click();
+    await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกจำนวนที่ให้จ่ายอย่างน้อยหนึ่งรายการ');
+    expect(decisions).toEqual([]);
     await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 1 รีม');
     await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ');
@@ -368,27 +377,58 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.getByLabel('รวมรายการที่หยุดใช้').uncheck();
     await expect(rows).toHaveCount(2);
 
-    // Below the Requested Quantity it is ให้จ่ายบางส่วน and needs a reason, asked before sending (SQ1); the hidden row
-    // counts for nothing.
+    // Below the Requested Quantity it is ให้จ่ายบางส่วน and needs a reason; an empty row and the hidden one count for
+    // nothing (R13).
     await page.getByLabel('กระดาษ A4 (คลัง)', { exact: true }).fill('1.5');
+    await expect(page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true })).toHaveValue('');
+    await expect(sum).toHaveText('จำนวนที่ให้จ่าย 1.5 รีม (ให้จ่ายบางส่วน)');
+    await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ (จำเป็น)');
+
+    // A quantity that is not a number leaves the sum unknown and asks no reason; the server refuses it.
+    await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('หนึ่ง');
+    await expect(sum).toHaveText('จำนวนที่ให้จ่าย - รีม');
+    await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ');
+    let refused = page.waitForResponse((res: any) => isDecision(res.request()));
+    await page.locator('#requested-item-decide-submit').click();
+    expect((await refused).status()).toBe(400);
+    await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText(/planned_allocations\[\d\]\.quantity /);
+    expect(decisions).toHaveLength(2);
+
+    // ให้จ่ายบางส่วน asks its reason before sending (SQ1).
     await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 2.5 รีม (ให้จ่ายบางส่วน)');
-    await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ (จำเป็น)');
     await page.locator('#requested-item-decide-submit').click();
     await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกเหตุผล/หมายเหตุเมื่อให้จ่ายบางส่วน');
-    expect(decisions).toHaveLength(1);
+    expect(decisions).toHaveLength(2);
 
     // The server refuses a fraction of กระดาษ A4, which counts in whole numbers, on its row only (#270 P5).
     await page.locator('#requested-item-decide-reason').fill('มีในคลังไม่พอ');
-    saved = page.waitForResponse((res: any) => isDecision(res.request()));
+    refused = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
-    expect((await saved).status()).toBe(409);
+    expect((await refused).status()).toBe(409);
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
-    await expect(stock.getByRole('alert')).toHaveText(/^planned_allocations\[\d\]\.quantity must be a whole number, as its Requestable Material counts in whole numbers$/);
+    const fraction = /^planned_allocations\[\d\]\.quantity must be a whole number, as its Requestable Material counts in whole numbers$/;
+    await expect(stock.getByRole('alert')).toHaveText(fraction);
     await expect(copier.getByRole('alert')).toHaveCount(0);
+    const others = page.locator('[data-testid="requested-item-decide-problems"]');
+    await expect(others).toHaveCount(0);
+    expect(decisions).toHaveLength(3);
+
+    // Above the Requested Quantity it needs no reason, and the server refuses the sum above the form, beside the row.
+    await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('4');
+    await expect(sum).toHaveText('จำนวนที่ให้จ่าย 5.5 รีม');
+    await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ');
+    refused = page.waitForResponse((res: any) => isDecision(res.request()));
+    await page.locator('#requested-item-decide-submit').click();
+    expect((await refused).status()).toBe(409);
+    await expect(others).toHaveText('planned_allocations add up to 5.5, above the Requested Quantity 5');
+    await expect(stock.getByRole('alert')).toHaveText(fraction);
+    await expect(copier.getByRole('alert')).toHaveCount(0);
+    expect(decisions).toHaveLength(4);
 
     // Fixed, the plan saves as ให้จ่ายบางส่วน with its reason, each Stock Material in the Request Unit.
     await page.getByLabel('กระดาษ A4 (คลัง)', { exact: true }).fill('2');
+    await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 3 รีม (ให้จ่ายบางส่วน)');
     saved = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
@@ -402,8 +442,10 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(plan).toHaveCount(2);
     await expect(plan.filter({ hasText: 'กระดาษ A4 (คลัง)' }).locator('td')).toHaveText(['กระดาษ A4 (คลัง)', '2 รีม']);
     await expect(plan.filter({ hasText: 'กระดาษถ่ายเอกสาร A4' }).locator('td')).toHaveText(['กระดาษถ่ายเอกสาร A4', '1 รีม (500 แผ่น)']);
+    // ไม่ให้จ่าย has no plan to show.
+    await expect(page.locator('[data-testid="requested-item-plan-1"]')).toHaveCount(0);
     await expect(page.locator('#material-request-state')).toHaveText('พิจารณาแล้ว');
-    expect(decisions).toHaveLength(3);
+    expect(decisions).toHaveLength(5);
 
     // "คำขอเบิก": พิจารณาแล้ว lists both decided Material Requests; รอพิจารณา keeps only the one still Pending.
     await page.locator('#back-material-request-list-link').click();
@@ -435,6 +477,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     const decision = page.locator('[data-testid="requested-item-decision-0"]');
     await expect(decision).toContainText('จำนวนที่ให้จ่าย 3 รีม (ให้จ่ายบางส่วน)');
     await expect(decision).toContainText('เหตุผล/หมายเหตุ: มีในคลังไม่พอ');
+    await expect(page.locator('[data-testid="requested-item-decision-1"]')).not.toContainText('จำนวนที่ให้จ่าย');
     // The Requester is sent no Planned Allocation, so the page names no Stock Material (P6).
     await expect(page.locator('[data-testid^="requested-item-plan-"]')).toHaveCount(0);
     await expect(page.locator('#material-request-items')).not.toContainText('กระดาษถ่ายเอกสาร');
@@ -453,5 +496,38 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     // Nothing is Pending and nothing ให้จ่าย is left: one Cancelled and one ไม่ให้จ่าย (Q12).
     await expect(page.locator('#material-request-state')).toHaveText('ไม่ให้จ่าย');
     await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
+  });
+
+  test('Journey F011-T2.3: a decide form whose read fails offers to read it again; once the Supply Officer\'s grant goes, opening it fails the page closed, and once the session goes it asks for a sign-in', async ({ page, context }) => {
+    await switchActor(page, context, officerUserId);
+    await openFromAll(page, noCompatibleId);
+    const isContext = (url: URL) => url.pathname.endsWith('/decision-context');
+
+    // A failed read offers ลองใหม่, which reads it again.
+    await page.route(isContext, (route: any) => route.fulfill({ status: 500, body: '{}' }));
+    await page.locator('[data-testid="requested-item-decide-0"]').click();
+    const loadError = page.locator('[data-testid="requested-item-decide-load-error"]');
+    await expect(loadError).toContainText('ไม่สามารถโหลดข้อมูลสำหรับพิจารณาได้');
+    await page.unroute(isContext);
+    await loadError.getByRole('button', { name: 'ลองใหม่' }).click();
+    await expect(page.locator('#requested-item-decide-denied')).toBeChecked();
+    await page.locator('#requested-item-decide-cancel').click();
+    await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
+
+    // The grant goes while the page is open: the form's read is refused, and the page, read again, fails closed (P6).
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('[data-testid="requested-item-decide-0"]').click();
+      await expect(page.locator('#material-request-error')).toContainText('คุณไม่มีสิทธิ์เข้าถึงข้อมูลคำขอเบิก (403 Forbidden)');
+      await expect(loadError).toHaveCount(0);
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
+    // The session goes: the form's read is refused, and the page, read again, asks for a sign-in.
+    await openFromAll(page, noCompatibleId);
+    await context.clearCookies();
+    await page.locator('[data-testid="requested-item-decide-0"]').click();
+    await expect(page).toHaveURL(/\/login$/);
   });
 });

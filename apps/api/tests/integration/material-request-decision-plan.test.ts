@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { withCapabilityAnswer } from './support/capability-helpers.ts';
+import { lockHelpers } from './support/lock-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { materialRequestHelpers } from './support/material-request-helpers.ts';
 import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
@@ -21,8 +22,9 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
   let sheet: string;
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { offeredIn, item, created, requestOf, decide, allow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { offeredIn, item, created, requestOf, decide, allow, cancelRequest } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const { add, end } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
+  const { whileWriting, untilWaitingOnTable } = lockHelpers(() => ({ api }));
 
   type Answer = { statusCode: number; json: () => any; body: string };
 
@@ -404,6 +406,30 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
         expect(res.statusCode).toBe(status);
         expect(res.json()).toMatchObject({ code, message });
       }
+    });
+
+    it('reads in one snapshot: a Cancel that commits while the decision-context is being read shows nowhere in it', async () => {
+      const { requestable } = await offeredIn();
+      const { id, itemId } = await requestFor(requestable, '5');
+      const before = await contextOf(id, itemId);
+      const version = before.json().version;
+      let cancel: Answer | undefined;
+
+      // The read waits at its Requested Item, which names its Request Unit, after it has read the Material Request's
+      // version; a Cancel touches no Unit, so it commits meanwhile.
+      const [read] = await whileWriting(
+        { sql: 'LOCK TABLE units IN ACCESS EXCLUSIVE MODE', params: [] },
+        () => [contextOf(id, itemId)],
+        async () => {
+          await untilWaitingOnTable('units');
+          cancel = await cancelRequest(id, { version, note: 'ระหว่างอ่าน' });
+        }
+      );
+
+      expect(cancel!.statusCode).toBe(200);
+      expect(read.statusCode).toBe(200);
+      expect(read.json()).toEqual(before.json());
+      expect((await contextOf(id, itemId)).json()).toMatchObject({ version: version + 1, requested_item: { state: 'CANCELLED' } });
     });
 
     it('answers only the holder of material-request:decide, refusing the six other roles and anyone without a session, and fails closed when the lookup fails', async () => {

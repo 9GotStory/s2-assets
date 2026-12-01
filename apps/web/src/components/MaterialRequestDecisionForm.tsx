@@ -107,8 +107,9 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [includeInactive, setIncludeInactive] = useState(false);
   const [reason, setReason] = useState('');
-  // The rows a refusal names, by Stock Material: a refusal names a row by its place in the request sent.
-  const [problems, setProblems] = useState<Record<string, string[]>>({});
+  // The problem a refusal names on a row, by Stock Material: a refusal names a row by its place in the request sent, and
+  // the server names at most one problem a row (#270 P5).
+  const [problems, setProblems] = useState<Record<string, string>>({});
   const sentRef = useRef<string[]>([]);
 
   // A row hidden as Inactive is not sent (R13).
@@ -117,7 +118,8 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
   const amounts = planned.map((choice) => scaled(quantities[choice.stock_material_id]));
   const sum = amounts.some((amount) => amount === null) ? null : amounts.reduce<bigint>((total, amount) => total + amount!, 0n);
   const requested = scaled(context.requested_item.requested_quantity)!;
-  const partial = outcome === 'ALLOWED' && sum !== null && sum < requested;
+  // ให้จ่ายบางส่วน: the sum below what was asked; shown with the plan, which only ให้จ่าย shows.
+  const partial = sum !== null && sum < requested;
   const reasonRequired = outcome === 'DENIED' || partial;
 
   const requestError = (): string | null => {
@@ -146,10 +148,10 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
 
   // NOT_DECIDABLE names each problem's field: one of a row shows on that row, the others above the form (#270 P5).
   const refusedList = (body: any): React.ReactNode => {
-    if (body?.code !== 'NOT_DECIDABLE' || !Array.isArray(body.problems)) {
+    if (body?.code !== 'NOT_DECIDABLE') {
       return null;
     }
-    const byRow: Record<string, string[]> = {};
+    const byRow: Record<string, string> = {};
     const others: string[] = [];
     for (const problem of body.problems as DecisionProblem[]) {
       const row = /^planned_allocations\[(\d+)\]/.exec(problem.field);
@@ -157,7 +159,7 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
       if (id === undefined) {
         others.push(problem.message);
       } else {
-        byRow[id] = [...(byRow[id] ?? []), problem.message];
+        byRow[id] = problem.message;
       }
     }
     setProblems(byRow);
@@ -270,11 +272,11 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
                       style={{ ...fieldInputStyle, maxWidth: '10rem', display: 'inline-block', marginRight: '0.5rem' }}
                     />
                     {unit.name}
-                    {(problems[choice.stock_material_id] ?? []).map((message) => (
-                      <p key={message} role="alert" style={problemStyle}>
-                        {message}
+                    {problems[choice.stock_material_id] !== undefined && (
+                      <p role="alert" style={problemStyle}>
+                        {problems[choice.stock_material_id]}
                       </p>
-                    ))}
+                    )}
                   </div>
                 );
               })}

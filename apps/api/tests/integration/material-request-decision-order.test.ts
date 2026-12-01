@@ -11,7 +11,8 @@ import { requestableMaterialHelpers } from './support/requestable-material-helpe
 // the one it tests: a rule after the version expects the version the held write leaves. Each refusal is asserted
 // whole, so the state it names is the one the held write left (#238 retro). Rows D1–D6 and C1–C5 of the lock plan in
 // the #271 start reading. F011-T2 (#272): a decide ให้จ่าย then locks the Requestable Material and the planned Stock
-// Materials FOR SHARE and reads the plan's rules after them, rows D7–D9 and D11–D14 of the #272 start reading.
+// Materials FOR SHARE and reads the plan's rules after them, rows D7–D9 and D11–D14 of the #272 start reading; a
+// decide ไม่ให้จ่าย takes neither lock (D15, R3).
 describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
   let api: ApiHarness;
   let requester: Actor;
@@ -384,6 +385,22 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
       expect(first.statusCode).toBe(200);
       expect(second.json()).toEqual(refusalBody('NOT_PENDING', 'The Requested Item is not Pending', { version: version + 1, state: 'DECIDED', requested_item_state: 'ALLOWED' }, version + 1));
+    });
+  });
+
+  describe('a decide ไม่ให้จ่าย beside a write of the Requestable Material (D15)', () => {
+    // R3: only a plan is checked against the Requestable Material, so ไม่ให้จ่าย takes no lock of it (T1's "No pair").
+    it('D15: does not wait for a write holding the Requestable Material, since ไม่ให้จ่าย plans nothing', async () => {
+      const { requestable } = await offeredIn();
+      const { id, version, itemId } = await pendingItem(requestable, '2');
+      let denied: Promise<Answer> | undefined;
+
+      const [res] = await whileHolding('requestable_materials', requestable, () => [(denied = decide(id, itemId, { version }))], async () => {
+        await denied;
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect((await requestOf(id)).requested_items[0].state).toBe('DENIED');
     });
   });
 });
