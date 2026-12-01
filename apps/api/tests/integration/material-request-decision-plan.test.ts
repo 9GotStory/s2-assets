@@ -127,6 +127,21 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       });
       expect(res.json()).toMatchObject({ state: 'DECIDED' });
     });
+
+    it('keeps each Planned Allocation as it was decided when the Conversion Factor changes afterwards (R6)', async () => {
+      const { requestable } = await offeredIn();
+      const copier = await countedInSheets(requestable);
+      const { id, itemId } = await requestFor(requestable, '2');
+      expect((await allow(id, itemId, [[copier, '2']])).statusCode).toBe(200);
+      const decided = (await requestOf(id, officer)).requested_items[0].decision;
+
+      const units = materials.unitsAsRead(await materials.materialOf(copier));
+      const changed = { ...units, alternate_units: units.alternate_units.map((unit: any) => ({ ...unit, conversion_factor: '400' })) };
+      expect((await materials.replaceUnits(copier, changed)).statusCode).toBe(200);
+
+      expect(decided.planned_allocations).toEqual([expect.objectContaining({ quantity: '2', base_unit: { unit_id: sheet, name: 'แผ่น' }, conversion_factor: '500', base_quantity: '1000' })]);
+      expect((await requestOf(id, officer)).requested_items[0].decision).toEqual(decided);
+    });
   });
 
   describe('the reason (Q8, SQ1)', () => {
@@ -310,7 +325,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
   });
 
   describe('who reads the Planned Allocations (P6)', () => {
-    it('gives them to the Supply Officer and the Administrator, by Stock Material name, and not to the Requester, whose page has no key for them; one holding both roles gets them', async () => {
+    it('gives them to the Supply Officer and the Administrator, and not to the Requester, whose page has no key for them; one holding both roles gets them', async () => {
       const both = await api.actor('requester_officer_plan', 'REQUESTER');
       await api.pool.query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')", [both.id]);
       const { requestable, stockMaterial } = await offeredIn();
