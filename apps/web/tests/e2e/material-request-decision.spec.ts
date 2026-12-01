@@ -504,7 +504,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
   });
 
-  test('Journey F011-T2.3: a decide form whose read fails offers to read it again; once the Supply Officer\'s grant goes, opening it fails the page closed, and once the session goes it asks for a sign-in', async ({ page, context }) => {
+  test('Journey F011-T2.3: a decide form whose read fails offers to read it again, and a refusal naming no field shows its message; once the Supply Officer\'s grant goes, opening it fails the page closed, and once the session goes it asks for a sign-in', async ({ page, context }) => {
     await switchActor(page, context, officerUserId);
     await openFromAll(page, noCompatibleId);
     const isContext = (url: URL) => url.pathname.endsWith('/decision-context');
@@ -517,6 +517,18 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.unroute(isContext);
     await loadError.getByRole('button', { name: 'ลองใหม่' }).click();
     await expect(page.locator('#requested-item-decide-denied')).toBeChecked();
+
+    // A refusal that names no field, such as NOT_PENDING, shows its message above the form. The version is checked first,
+    // so no page reaches it on its own: the route answers it as the server does.
+    const isDecide = (url: URL) => url.pathname.endsWith('/decision');
+    await page.route(isDecide, (route: any) =>
+      route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ statusCode: 409, code: 'NOT_PENDING', message: 'The Requested Item is not Pending' }) }),
+    );
+    await page.locator('#requested-item-decide-reason').fill('ไม่มีวัสดุที่ใช้แทนได้');
+    await page.locator('#requested-item-decide-submit').click();
+    await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('The Requested Item is not Pending');
+    await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toHaveCount(0);
+    await page.unroute(isDecide);
     await page.locator('#requested-item-decide-cancel').click();
     await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
 
@@ -530,8 +542,10 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
     }
 
-    // The session goes: the form's read is refused, and the page, read again, asks for a sign-in.
+    // The session goes: the form's read is refused, and the page, read again, asks for a sign-in. Each signed-in answer
+    // renews the session cookie, so the page's read arrives first, or its answer would bring the cookie back.
     await openFromAll(page, noCompatibleId);
+    await expect(page.locator('[data-testid="requested-item-decide-0"]')).toBeVisible();
     await context.clearCookies();
     await page.locator('[data-testid="requested-item-decide-0"]').click();
     await expect(page).toHaveURL(/\/login$/);
