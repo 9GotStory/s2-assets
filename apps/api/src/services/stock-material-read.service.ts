@@ -211,12 +211,17 @@ export interface StockMaterialSummary {
   units: StockMaterialUnit[];
 }
 
-/** F009-T2 (#204): the Stock Materials `ids`, by name, each with its status and its Units (#202 Q19). */
+/**
+ * F009-T2 (#204): the Stock Materials `ids`, by name, each with its status and its Units (#202 Q19). It reads them one
+ * at a time: a PoolClient takes one query at a time (pg 8 deprecates sending another meanwhile; F011-T2).
+ */
 export async function stockMaterialSummariesOf(runner: pg.Pool | pg.PoolClient, ids: string[]): Promise<StockMaterialSummary[]> {
   const res = await runner.query('SELECT id, name, is_active FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY lower(name) ASC, id ASC', [ids]);
-  return Promise.all(
-    res.rows.map(async (row: any) => ({ stock_material_id: row.id, name: row.name, is_active: row.is_active, units: await stockMaterialUnitsOf(runner, row.id) }))
-  );
+  const summaries: StockMaterialSummary[] = [];
+  for (const row of res.rows) {
+    summaries.push({ stock_material_id: row.id, name: row.name, is_active: row.is_active, units: await stockMaterialUnitsOf(runner, row.id) });
+  }
+  return summaries;
 }
 
 // How many Stock Materials name each entry of a list: a Unit as the Base Unit or an Alternate Unit, a Brand or a

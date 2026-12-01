@@ -874,10 +874,11 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('[data-testid="material-request-history-1"]')).not.toContainText('รายการที่ขอ');
     await expect(page.locator('[data-testid="material-request-history-1"]')).not.toContainText('หมายเหตุ');
 
-    // The whole Material Request's Cancel takes every Requested Item still Pending, and it is Cancelled (MRQ-19, Q12).
+    // The whole Material Request's Cancel takes every Requested Item still Pending, and it is Cancelled (MRQ-19, Q12);
+    // from F011-T2 it names ให้จ่าย too (#270 P11).
     await page.locator('#material-request-cancel-action').click();
     await expect(page.getByRole('heading', { level: 3, name: `ยกเลิกคำขอเบิก เลขที่คำขอ ${saved.request_number}` })).toBeVisible();
-    await expect(page.locator('[data-testid="material-request-cancel-notice"]')).toHaveText('รายการที่ขอที่รอพิจารณาทั้ง 1 รายการจะถูกยกเลิก');
+    await expect(page.locator('[data-testid="material-request-cancel-notice"]')).toHaveText('รายการที่ขอที่รอพิจารณาหรือให้จ่ายทั้ง 1 รายการจะถูกยกเลิก');
     await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveCount(0);
     await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
     await page.getByLabel('หมายเหตุการยกเลิก (ไม่บังคับ)').fill('ไม่ต้องใช้แล้ว');

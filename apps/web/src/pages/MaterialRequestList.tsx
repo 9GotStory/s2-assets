@@ -28,10 +28,11 @@ const SCOPES = {
 
 export type MaterialRequestListScope = keyof typeof SCOPES;
 
-// The state filter (#202 Q19), with ไม่ให้จ่าย (F011-T1, #270 P7).
+// The state filter (#202 Q19), with ไม่ให้จ่าย (F011-T1, #270 P7) and พิจารณาแล้ว (F011-T2).
 const STATE_FILTERS = [
   { value: 'all', label: 'ทั้งหมด' },
   { value: 'pending', label: MATERIAL_REQUEST_STATE_LABELS.PENDING },
+  { value: 'decided', label: MATERIAL_REQUEST_STATE_LABELS.DECIDED },
   { value: 'denied', label: MATERIAL_REQUEST_STATE_LABELS.DENIED },
   { value: 'cancelled', label: MATERIAL_REQUEST_STATE_LABELS.CANCELLED },
 ];
