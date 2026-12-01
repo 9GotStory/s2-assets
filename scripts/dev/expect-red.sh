@@ -154,6 +154,10 @@ INTEGRATION_TESTS = 'apps/api/tests/integration'
 TITLE = re.compile(r'''^\s*(?:it|test)\((['"`])(.*?)\1''')
 NEXT_BLOCK = re.compile(r'^\s*(?:it|test|describe)(?:\.\w+)?\(')
 DECLARATION = re.compile(r'^(\s*)(?:const|let|function|async function)\s+(\w+)')
+# A helper is a function the file declares: `function f`, or a const or let whose value is an arrow, generic or not
+# (`async <R>(`). A value is none: in requestable-material-rename-details, `const write = await makingInactive(...)`
+# ahead of a whileHolding in its test made each later call of a `write` hold.
+HELPER = re.compile(r'^\s*(?:(?:async\s+)?function\s|(?:const|let)\s+\w+\s*(?::[^=]*)?=\s*(?:async\s*)?(?:<[^>]*>\s*)?\()')
 
 def block_end(lines, start, indent=None):
     """The index of the first line from start on that opens a test or describe block or, given a declaration's
@@ -172,7 +176,7 @@ def holding_call(lines):
     """The pattern of a call that holds a write: whileHolding, whileWriting, or a helper of the file that calls one,
     as #271's inTurn does."""
     declarations = [(found.group(2), '\n'.join(lines[i:block_end(lines, i + 1, len(found.group(1)))]))
-                    for i, found in enumerate(map(DECLARATION.match, lines)) if found]
+                    for i, found in enumerate(map(DECLARATION.match, lines)) if found and HELPER.match(lines[i])]
     names, grew = {'whileHolding', 'whileWriting'}, True
     while grew:
         calls, grew = calls_to(names), False
