@@ -212,6 +212,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
       const before = await requestOf(id);
       const url = `/material-requests/${id}/requested-items/${items[0]}/cancel`;
 
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [payload, part] of [
         [{}, 'expected_version'],
         [{ expected_version: 0 }, 'expected_version'],
@@ -329,6 +330,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
       expect(missing.statusCode).toBe(404);
       expect(missing.json()).toMatchObject({ code: 'NOT_FOUND', message: 'Material Request not found' });
       await expectRefused(await cancelRequest('not-a-uuid', { version: 1 }), 400, 'INVALID_ID', 'Material Request ID must be a valid UUID string', id, before);
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [payload, part] of [
         [{}, 'expected_version'],
         [{ expected_version: 0 }, 'expected_version'],

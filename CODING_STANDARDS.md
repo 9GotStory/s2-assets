@@ -37,9 +37,9 @@ and two absence asserts made right after the heading all stayed green with their
 Each refused request breaks the rule under test and nothing else, so the test goes red when that
 rule goes. A cap case sends one entry over the cap, every entry valid and distinct; check it with `scripts/dev/expect-red.sh`, and several rules at once with its `--batch`
 mode, which tabulates which break went red. A loop of refused payloads that asserts only
-the error code hides which rule refused each one; ESLint flags such a loop over a literal array
-(`eslint.config.mjs`, #155), and one from before #155 carries an exemption until a ticket
-touches its file. A loop whose payloads break different rules asserts each rule's own message, since
+the error code hides which rule refused each one; ESLint flags such a loop over a literal array,
+cast with `as` or `satisfies` or not (`eslint.config.mjs`, #155, #271 retro), and one from before
+the rule saw it carries an exemption until a ticket touches its file. A loop whose payloads break different rules asserts each rule's own message, since
 the field name is in all of them: in F008-T7 (#180), an overlong note and a control character were
 both asserted only by "note". In F006-T1 (#126), the filter-cap case sent 101 random UUIDs, which the
 unknown-entry check refused as well, and it stayed green with the cap removed. It now names one

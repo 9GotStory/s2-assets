@@ -944,6 +944,7 @@ describe('Reassign one Asset (Seam A - F003-T2)', () => {
       const body = { kind: 'REASSIGNMENT', ...payload };
       const url = `/assets/${assetId}/assignments`;
 
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [extraBody, headers] of [
         [{}, {}],
         [{ retry_token: '   ' }, {}],
