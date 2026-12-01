@@ -26,6 +26,17 @@ printf '%s, pid %s, since %s UTC, in %s\n' "${0##*/}" "$$" "$(LC_ALL=C date -u +
 
 note() { echo "${0##*/}: $*"; }
 
+# record_pass <test arguments...>: records a job that passed with the tree clean, as one line of the commit, the
+# job and the tests it ran (none: all of them) in ~/.local/state/s2-assets-ci/passes.tsv. A local hook holds the
+# reviewers until HEAD has its pre-run there: in #271 they were sent while the only journey run named an earlier,
+# dirty tree (#271 retro, decision 7300383693). GitHub Actions records nothing.
+record_pass() {
+  [[ -z ${GITHUB_ACTIONS-} && $tested_commit == *', tree clean' ]] || return 0
+  local state=${XDG_STATE_HOME:-$HOME/.local/state}/s2-assets-ci
+  mkdir -p "$state"
+  printf '%s\t%s\t%s\n' "$(git rev-parse HEAD)" "${0##*/}" "$*" >>"$state/passes.tsv"
+}
+
 # A job's results are evidence for one commit only, so its log names that commit first, and the
 # integration and e2e jobs name it again in their last line (#207 retro: a pre-run counts for the HEAD
 # its last line names, clean).

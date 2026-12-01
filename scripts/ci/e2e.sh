@@ -189,4 +189,5 @@ if ((failures > 0)); then
   note "cleanup failed ($failures)" >&2
   exit 1
 fi
+record_pass "$@"
 note "journeys passed at $tested_commit; no test container left behind"
