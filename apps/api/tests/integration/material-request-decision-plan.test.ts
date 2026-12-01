@@ -214,6 +214,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
         [[[stockMaterial, '1'], [other, '1'], [stockMaterial.toUpperCase(), '1']], 'planned_allocations[2].stock_material_id repeats the Stock Material of planned_allocations[0]'],
         [[[stockMaterial, 'หนึ่ง']], 'planned_allocations[0].quantity must be a decimal number'],
         [[[stockMaterial, '0']], 'planned_allocations[0].quantity must be greater than 0'],
+        [[[stockMaterial, '-1']], 'planned_allocations[0].quantity must be greater than 0'],
         [[[stockMaterial, '1.00001']], 'planned_allocations[0].quantity must have at most four decimal places'],
         [[[stockMaterial, '100000000000000']], 'planned_allocations[0].quantity is too large'],
       ] as [[string, string][], string][]) {
