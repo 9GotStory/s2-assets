@@ -136,11 +136,11 @@ const normalizeFacts = (input: CreateMaterialRequestInput) => {
 
 /**
  * Locks the Material Request `id` FOR UPDATE, so that its Cancels and Decisions take turns (#202 P4, #270 P4), and
- * answers its version and Requester, or null when there is none. What a write reads next comes in later statements,
+ * answers its version and Requester, or nothing when there is none. What a write reads next comes in later statements,
  * so that it sees what a write committed while this one waited.
  */
-export const lockedMaterialRequest = async (client: pg.PoolClient, id: string): Promise<{ version: number; requested_by: string } | null> =>
-  (await client.query('SELECT version, requested_by FROM material_requests WHERE id = $1 FOR UPDATE', [id])).rows[0] ?? null;
+export const lockedMaterialRequest = async (client: pg.PoolClient, id: string): Promise<{ version: number; requested_by: string } | undefined> =>
+  (await client.query('SELECT version, requested_by FROM material_requests WHERE id = $1 FOR UPDATE', [id])).rows[0];
 
 // Locks the Material Request `id` that `actorId` created and answers its version; another person's answers as if it did
 // not exist (Q12, P5).

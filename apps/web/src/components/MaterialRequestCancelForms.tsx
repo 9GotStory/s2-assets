@@ -8,6 +8,7 @@ import {
   CANCEL_REQUESTED_ITEM_LABEL,
   CONFIRM_CANCEL_LABEL,
   MATERIAL_REQUEST_LABEL,
+  MATERIAL_REQUEST_STALE_MESSAGE,
   REQUESTED_ITEM_LABEL,
   requestNumberLine,
   type MaterialRequestDetail,
@@ -26,8 +27,6 @@ interface CancelFormProps {
   onPermissionRevoked: (statusCode?: number) => void;
 }
 
-const STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี้เปลี่ยนไปหลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง`;
-
 // One Cancel at the version the page read, with its optional note (#202 P4, P7). The server refuses a note over the
 // limit too; the field stops at it.
 const CancelForm: React.FC<
@@ -45,7 +44,7 @@ const CancelForm: React.FC<
       refusedList={() => null}
       forbiddenMessage={`คุณไม่มีสิทธิ์ยกเลิก${noun}นี้`}
       refusedMessage={`ไม่สามารถยกเลิก${noun}นี้ได้`}
-      staleMessage={STALE_MESSAGE}
+      staleMessage={MATERIAL_REQUEST_STALE_MESSAGE}
       submitLabel={CONFIRM_CANCEL_LABEL}
       dismissLabel="ปิด"
       onRefresh={onRefresh}

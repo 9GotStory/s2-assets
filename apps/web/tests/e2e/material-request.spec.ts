@@ -1016,12 +1016,13 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     const cancelledCount: number = (await (await page.request.get(`${targetBaseUrl}/material-requests?state=cancelled&limit=1`)).json()).total_count;
     await page.goto(`${targetBaseUrl}/material-requests?state=cancelled&offset=${cancelledCount - 1}`);
     await expect(savedRow.locator('td')).toHaveText([saved.request_number, 'requester_request', /\S/, 'ยกเลิกแล้ว', '2 รายการ']);
+    // F011-T1 (#270 Q20, P7): "คำขอเบิก" opens on รอพิจารณา, so that choice needs no state in the URL and ทั้งหมด does.
     await page.locator('#material-request-state-filter').selectOption('pending');
-    await expect(page).toHaveURL(/\/material-requests\?state=pending$/);
+    await expect(page).toHaveURL(/\/material-requests$/);
     await expect(pendingRow).toBeVisible();
     await expect(savedRow).toHaveCount(0);
     await page.locator('#material-request-state-filter').selectOption('all');
-    await expect(page).toHaveURL(/\/material-requests$/);
+    await expect(page).toHaveURL(/\/material-requests\?state=all$/);
 
     // The Pending Material Request's page shows every field, Requested Item and its history, and no Cancel once the
     // session, and with it the CSRF token, has arrived (Q12, P9).

@@ -172,19 +172,35 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
   });
 
   describe('a Requested Item like any other (MRQ-07, Q3, Q5)', () => {
-    it("decides the Supply Officer's own Material Request, the history showing the same person asked and decided", async () => {
+    it("decides the Supply Officer's own Material Request, answering it as its Requester reads it, the history showing the same person asked and decided", async () => {
       const both = await requesterAndOfficer('requester_officer_decide');
-      const { id, version, items } = await pendingRequest(1, both);
+      const { id, version, items } = await pendingRequest(3, both);
 
       const res = await decide(id, items[0], { version, actor: both });
 
       expect(res.statusCode).toBe(200);
       const page = await requestOf(id, both);
-      expect(page.requested_items[0]).toMatchObject({ state: 'DENIED', decision: { decided_by: both.id }, can_decide: false, can_cancel: false });
+      // The answer offers the Cancels as the page does to its Requester holding material-request:create (#270 API
+      // contracts).
+      expect(res.json()).toEqual(page);
+      expect(page.can_cancel).toBe(true);
+      expect(page.requested_items.map(({ state, can_decide, can_cancel }: any) => [state, can_decide, can_cancel])).toEqual([
+        ['DENIED', false, false],
+        ['PENDING', true, true],
+        ['PENDING', true, true],
+      ]);
+      expect(page.requested_items[0].decision).toMatchObject({ decided_by: both.id, decided_by_username: 'requester_officer_decide' });
       expect(page.history.map(({ kind, recorded_by }: any) => [kind, recorded_by])).toEqual([
         ['CREATED', both.id],
         ['REQUESTED_ITEM_DECIDED', both.id],
       ]);
+
+      // Without material-request:create the answer offers no Cancel, though the Material Request is theirs.
+      const withoutCreate = await withCapabilityAnswer(api.app, 'material-request:create', async () => false, () => decide(id, items[1], { version: version + 1, actor: both }));
+      expect(withoutCreate.statusCode).toBe(200);
+      expect(withoutCreate.json().can_cancel).toBe(false);
+      expect(withoutCreate.json().requested_items.map(({ can_cancel }: any) => can_cancel)).toEqual([false, false, false]);
+      expect((await requestOf(id, both)).requested_items.map(({ can_cancel }: any) => can_cancel)).toEqual([false, false, true]);
     });
 
     it('decides a Requested Item whose Requestable Material has gone Inactive, and one whose Requestable Material has no current Compatible Stock Material', async () => {
