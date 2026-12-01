@@ -222,8 +222,6 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#requested-item-decide-form h3')).toHaveText('พิจารณา แฟ้มเอกสาร');
     await expect(page.locator('[data-testid="requested-item-decide-notice"]')).toHaveText('จำนวนที่ขอ 2 รีม');
     await expect(page.locator('#requested-item-decide-allowed')).toBeChecked();
-    // A quantity typed under ให้จ่าย is not sent once ไม่ให้จ่าย is chosen (F011-T2, R13).
-    await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('2');
     await page.locator('#requested-item-decide-denied').check();
     await expect(page.locator('#requested-item-decide-denied')).toBeChecked();
     await expect(page.locator('#requested-item-decide-plan')).toHaveCount(0);
@@ -235,6 +233,10 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกเหตุผล/หมายเหตุเมื่อไม่ให้จ่าย');
     expect(decisions).toEqual([]);
 
+    // A quantity typed under ให้จ่าย is not sent once ไม่ให้จ่าย is chosen again (F011-T2, R13).
+    await page.locator('#requested-item-decide-allowed').check();
+    await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('2');
+    await page.locator('#requested-item-decide-denied').check();
     await page.locator('#requested-item-decide-reason').fill('ไม่อยู่ในแผนจัดซื้อปีนี้\nขอให้ใช้แฟ้มเดิม');
     const saved = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
