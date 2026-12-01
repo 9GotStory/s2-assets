@@ -5,7 +5,8 @@
 #
 # The steps: build the tooling image and assert its Node and pnpm; install the frozen lockfile; lint and
 # scripts/check-aria-labels.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh and
-# scripts/ci/test-other-containers.sh; the API and Web production builds; the API and migration images.
+# scripts/ci/test-other-containers.sh and scripts/ci/test-record-pass.sh; the API and Web production builds;
+# the API and migration images.
 #   --quick          stop after the typecheck and the API unit tests, for the implementation loop and
 #                    .githooks/pre-commit.
 #   --base <rev>     first run `git diff --check`, scripts/check-glossary.sh and scripts/check-migration-text.sh
@@ -46,6 +47,7 @@ finish() {
   if ((status != 0)); then
     note "failed (exit $status)" >&2
   else
+    record_pass $($quick && echo --quick) ${base:+--base "$base"}
     note "passed"
   fi
   exit "$status"
@@ -89,6 +91,8 @@ note "expect-red.sh --batch, in a throwaway repository"
 scripts/dev/test-expect-red.sh
 note "e2e.sh's list of other projects' containers, with a stand-in podman"
 scripts/ci/test-other-containers.sh
+note "common.sh's record of a clean pass, in a throwaway repository"
+scripts/ci/test-record-pass.sh
 note "API production build"
 in_tooling pnpm --filter api run build
 note "Web production build"

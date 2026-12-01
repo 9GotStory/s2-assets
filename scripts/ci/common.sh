@@ -26,15 +26,17 @@ printf '%s, pid %s, since %s UTC, in %s\n' "${0##*/}" "$$" "$(LC_ALL=C date -u +
 
 note() { echo "${0##*/}: $*"; }
 
-# record_pass <test arguments...>: records a job that passed with the tree clean, as one line of the commit, the
-# job and the tests it ran (none: all of them) in ~/.local/state/s2-assets-ci/passes.tsv. A local hook holds the
-# reviewers until HEAD has its pre-run there: in #271 they were sent while the only journey run named an earlier,
-# dirty tree (#271 retro, decision 7300383693). GitHub Actions records nothing.
+# record_pass <arguments...>: records a job that passed, as one line of the commit it started at, the job and the
+# arguments it names (an integration or e2e run: the tests it ran), in $XDG_STATE_HOME/s2-assets-ci/passes.tsv
+# (~/.local/state by default). It records only a run whose tree was clean at its start and at its end, with HEAD
+# unmoved, and nothing on GitHub Actions. A local hook holds the reviewers until HEAD has its pre-run there: in
+# #271 they were sent while the only journey run named an earlier, dirty tree (#271 retro, decision 7300383693).
 record_pass() {
-  [[ -z ${GITHUB_ACTIONS-} && $tested_commit == *', tree clean' ]] || return 0
+  [[ -z ${GITHUB_ACTIONS-} && $tested_commit == *', tree clean' && $(git rev-parse HEAD) == "$tested_head" && -z $(git status --porcelain) ]] \
+    || return 0
   local state=${XDG_STATE_HOME:-$HOME/.local/state}/s2-assets-ci
   mkdir -p "$state"
-  printf '%s\t%s\t%s\n' "$(git rev-parse HEAD)" "${0##*/}" "$*" >>"$state/passes.tsv"
+  printf '%s\t%s\t%s\n' "$tested_head" "${0##*/}" "$*" >>"$state/passes.tsv"
 }
 
 # A job's results are evidence for one commit only, so its log names that commit first, and the
@@ -46,6 +48,7 @@ commit_under_test() {
   echo "$(git rev-parse --short HEAD), tree $([[ -z $changes ]] && echo clean || echo dirty)"
 }
 tested_commit=$(commit_under_test)
+tested_head=$(git rev-parse HEAD)
 note "testing $tested_commit"
 
 # Sets `socket` to the rootless Podman socket that DOCKER_HOST names. When it names no unix socket,

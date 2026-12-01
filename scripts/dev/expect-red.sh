@@ -149,45 +149,52 @@ for raw in diff.splitlines():
 # green, and only the Standards review found it (#271 retro, decision 7300383693). Each order test the change adds is
 # named in some break's "red".
 named = [part for b in breaks for part in b.get('red') or []]
-ORDER_TESTS = 'apps/api/tests/integration'
+INTEGRATION_TESTS = 'apps/api/tests/integration'
+# A test of the plain it( or test( form. An it.each test is not read: no order test uses one.
 TITLE = re.compile(r'''^\s*(?:it|test)\((['"`])(.*?)\1''')
 NEXT_BLOCK = re.compile(r'^\s*(?:it|test|describe)(?:\.\w+)?\(')
 DECLARATION = re.compile(r'^(\s*)(?:const|let|function|async function)\s+(\w+)')
 
-def holders(lines):
-    """whileHolding, whileWriting and each helper of the file that calls one, as #271's inTurn does."""
-    declarations = []
-    for i, text in enumerate(lines):
-        found = DECLARATION.match(text)
-        if found:
-            indent = len(found.group(1))
-            end = next((j for j in range(i + 1, len(lines)) if NEXT_BLOCK.match(lines[j])
-                        or ((d := DECLARATION.match(lines[j])) and len(d.group(1)) <= indent)), len(lines))
-            declarations.append((found.group(2), '\n'.join(lines[i:end])))
+def block_end(lines, start, indent=None):
+    """The index of the first line from start on that opens a test or describe block or, given a declaration's
+    indent, declares something at that indent or less."""
+    for j in range(start, len(lines)):
+        if NEXT_BLOCK.match(lines[j]):
+            return j
+        if indent is not None and (found := DECLARATION.match(lines[j])) and len(found.group(1)) <= indent:
+            return j
+    return len(lines)
+
+def calls_to(names):
+    return re.compile(r'\b(?:' + '|'.join(sorted(names)) + r')\(')
+
+def holding_call(lines):
+    """The pattern of a call that holds a write: whileHolding, whileWriting, or a helper of the file that calls one,
+    as #271's inTurn does."""
+    declarations = [(found.group(2), '\n'.join(lines[i:block_end(lines, i + 1, len(found.group(1)))]))
+                    for i, found in enumerate(map(DECLARATION.match, lines)) if found]
     names, grew = {'whileHolding', 'whileWriting'}, True
     while grew:
-        calls = re.compile(r'\b(?:' + '|'.join(sorted(names)) + r')\(')
-        grew = False
+        calls, grew = calls_to(names), False
         for name, text in declarations:
             if name not in names and calls.search(text):
                 names.add(name)
                 grew = True
-    return re.compile(r'\b(?:' + '|'.join(sorted(names)) + r')\(')
+    return calls_to(names)
 
 # A test is added when its title is not in the file at <base>; a deleted file adds none.
-changed = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=d', base, '--', ORDER_TESTS], capture_output=True, text=True, check=True).stdout.split()
+changed = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=d', base, '--', INTEGRATION_TESTS], capture_output=True, text=True, check=True).stdout.split()
 order_tests = 0
 for path in changed:
     lines = open(path, encoding='utf-8').read().split('\n')
     before = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True, text=True).stdout.split('\n')
     old_titles = {found.group(2) for found in map(TITLE.match, before) if found}
-    holds = holders(lines)
+    holds = holding_call(lines)
     for start, text in enumerate(lines, 1):
         found = TITLE.match(text)
         if not found or found.group(2) in old_titles:
             continue
-        end = next((i for i in range(start, len(lines)) if NEXT_BLOCK.match(lines[i])), len(lines))
-        if not holds.search('\n'.join(lines[start - 1:end])):
+        if not holds.search('\n'.join(lines[start - 1:block_end(lines, start)])):
             continue
         order_tests += 1
         if not any(part in found.group(2) for part in named):
@@ -215,11 +222,11 @@ for b in breaks:
 if uncovered or misplaced:
     print('\n'.join(uncovered + misplaced))
     sys.exit(1)
-orders = f'{order_tests} added order test(s) named in "red"'
+order_note = f'{order_tests} added order test(s) named in "red"'
 if added_lines == 0:
-    print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; {orders}; every old text occurs once")
+    print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; {order_note}; every old text occurs once")
 else:
-    print(f'expect-red.sh: every added branch line has a break, {orders}, and every old text occurs once')
+    print(f'expect-red.sh: every added branch line has a break, {order_note}, and every old text occurs once')
 EOF
 fi
 
