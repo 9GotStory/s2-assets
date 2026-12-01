@@ -105,7 +105,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       deniedId,
       deniedItem,
       { expected_version: 1, outcome: 'DENIED', reason: 'ยังมีแฟ้มเหลือที่หน่วยงาน' },
-      { mayCancelAs: null, mayDecide: true },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
       retry()
     );
     const pending = await requests.create(

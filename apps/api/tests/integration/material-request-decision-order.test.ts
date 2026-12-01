@@ -211,7 +211,7 @@ describe('Decision order (Seam A - F011-T1)', () => {
       );
 
       expect(first.statusCode).toBe(200);
-      expect(second.json()).toEqual(refusalBody('NOT_CANCELLABLE', 'The Material Request has no Pending Requested Item', { version: version + 1, state: 'DENIED' }, version + 1));
+      expect(second.json()).toEqual(refusalBody('NOT_CANCELLABLE', 'The Material Request has no Requested Item that can be Cancelled', { version: version + 1, state: 'DENIED' }, version + 1));
     });
 
     it('C5: waits for a decide and then is refused as stale', async () => {

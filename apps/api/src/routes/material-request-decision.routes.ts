@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
-import { type MaterialRequestDecisionService } from '../services/material-request-decision.service.ts';
+import { DecisionNotDecidableError, type MaterialRequestDecisionService } from '../services/material-request-decision.service.ts';
 import { viewerOf } from '../services/material-request-read.service.ts';
 import { StateRefusalError } from '../services/material-request.service.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
@@ -15,12 +15,13 @@ export interface MaterialRequestDecisionRoutesOptions {
 }
 
 // F011-T1 (#271): a decide, at the version of the Material Request the request read, with its outcome and reason
-// (#270 P4). ไม่ให้จ่าย is the only outcome until F011-T2 adds ALLOWED with its Planned Allocations. No field dates it:
-// a Decision is dated at the time of the write (Q9).
+// (#270 P4). F011-T2 (#272): ให้จ่าย (ALLOWED) with its Planned Allocations, each a Stock Material and a quantity in the
+// Request Unit as a decimal string (Q4, #175 P1). No field dates it: a Decision is dated at the time of the write (Q9).
 const DecideSchema = z
   .object({
     expected_version: z.number().int().positive(),
-    outcome: z.enum(['DENIED']),
+    outcome: z.enum(['ALLOWED', 'DENIED']),
+    planned_allocations: z.array(z.object({ stock_material_id: z.string(), quantity: z.string() }).strict()).optional(),
     reason: z.string().nullable().optional(),
     retry_token: z.string().optional(),
   })
@@ -31,6 +32,10 @@ const refusalOf = (err: unknown) => {
   // Refused with the current state and the version it expected (#270 P5, Q21).
   if (err instanceof StaleBeforeConflictError || err instanceof StateRefusalError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
+  }
+  // Every problem of the plan at once, each naming its field, as Feature 010's NOT_CONFIRMABLE (F011-T2, #270 P5).
+  if (err instanceof DecisionNotDecidableError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), problems: err.problems };
   }
   if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
     return errorBody(err.statusCode, err.code, err.message);

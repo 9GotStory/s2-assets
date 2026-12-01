@@ -101,7 +101,16 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
         ...before.requested_items[1],
         state: 'DENIED',
         can_decide: false,
-        decision: { number: 1, reason: 'ไม่มีงบประมาณ\nไตรมาสนี้', decided_by: officer.id, decided_by_username: 'officer_decide', decided_at: expect.any(String) },
+        decision: {
+          number: 1,
+          allowed_quantity: null,
+          is_partial: false,
+          reason: 'ไม่มีงบประมาณ\nไตรมาสนี้',
+          decided_by: officer.id,
+          decided_by_username: 'officer_decide',
+          decided_at: expect.any(String),
+          planned_allocations: [],
+        },
       });
       // Decided At is the time of the write (Q9).
       expect(Date.parse(second.decision.decided_at)).toBeGreaterThanOrEqual(startedAt - 1000);
@@ -149,17 +158,23 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       expect((await requestOf(id, officer)).requested_items[0].decision.reason).toBe('ไม่มี\tงบ\nขอบคุณ');
     });
 
-    it('refuses ให้จ่าย until F011-T2, a plan or a date beside ไม่ให้จ่าย, and an expected version that is not a positive whole number', async () => {
+    it('refuses an outcome other than ให้จ่าย and ไม่ให้จ่าย, a Planned Allocation without its two fields or with another, a date, and an expected version that is not a positive whole number', async () => {
       const { id, version, items } = await pendingRequest(1);
       const before = await requestOf(id, officer);
       const url = `/material-requests/${id}/requested-items/${items[0]}/decision`;
       const base = { expected_version: version, outcome: 'DENIED', reason: 'ไม่มีงบประมาณ' };
+      const allowed = { ...base, outcome: 'ALLOWED' };
+      const stockMaterial = crypto.randomUUID();
 
       // Each payload breaks one rule, named by its own message.
       for (const [payload, problem] of [
-        [{ ...base, outcome: 'ALLOWED' }, 'outcome: Invalid input: expected "DENIED"'],
-        [{ ...base, outcome: undefined }, 'outcome: Invalid input: expected "DENIED"'],
-        [{ ...base, planned_allocations: [] }, ': Unrecognized key: "planned_allocations"'],
+        [{ ...base, outcome: 'PARTIAL' }, 'outcome: Invalid option: expected one of "ALLOWED"|"DENIED"'],
+        [{ ...base, outcome: undefined }, 'outcome: Invalid option: expected one of "ALLOWED"|"DENIED"'],
+        [{ ...allowed, planned_allocations: [{ stock_material_id: stockMaterial }] }, 'planned_allocations.0.quantity: Invalid input: expected string, received undefined'],
+        [{ ...allowed, planned_allocations: [{ quantity: '1' }] }, 'planned_allocations.0.stock_material_id: Invalid input: expected string, received undefined'],
+        [{ ...allowed, planned_allocations: [{ stock_material_id: stockMaterial, quantity: 1 }] }, 'planned_allocations.0.quantity: Invalid input: expected string, received number'],
+        [{ ...allowed, planned_allocations: [{ stock_material_id: stockMaterial, quantity: '1', unit_id: stockMaterial }] }, 'planned_allocations.0: Unrecognized key: "unit_id"'],
+        [{ ...allowed, planned_allocations: {} }, 'planned_allocations: Invalid input: expected array, received object'],
         [{ ...base, decided_at: '2026-01-01T00:00:00Z' }, ': Unrecognized key: "decided_at"'],
         [{ ...base, expected_version: undefined }, 'expected_version: Invalid input: expected number, received undefined'],
         [{ ...base, expected_version: 0 }, 'expected_version: Too small: expected number to be >0'],
@@ -297,18 +312,23 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
   });
 
   describe('what each reader sees (Q2, Q19, P6)', () => {
-    it('gives the Requester, the Administrator and the Supply Officer the same Decision, and offers "พิจารณา" only to the Supply Officer while a Requested Item is Pending', async () => {
+    it('gives the Requester, the Administrator and the Supply Officer the same Decision, its Planned Allocations only to the two holding material-request:view, and offers "พิจารณา" only to the Supply Officer while a Requested Item is Pending', async () => {
       const { id, version, items } = await pendingRequest(3);
       expect((await decide(id, items[1], { version, reason: 'ไม่อยู่ในรายการจัดซื้อ' })).statusCode).toBe(200);
       expect((await cancelItem(id, items[2], { version: version + 1 })).statusCode).toBe(200);
 
       const seenBy = await Promise.all([requestOf(id, officer), requestOf(id, admin), requestOf(id, requester)]);
 
-      const decision = { number: 1, reason: 'ไม่อยู่ในรายการจัดซื้อ', decided_by: officer.id, decided_by_username: 'officer_decide', decided_at: expect.any(String) };
-      for (const page of seenBy) {
+      const decision = { number: 1, allowed_quantity: null, is_partial: false, reason: 'ไม่อยู่ในรายการจัดซื้อ', decided_by: officer.id, decided_by_username: 'officer_decide', decided_at: expect.any(String) };
+      // ไม่ให้จ่าย has no Planned Allocation; the Requester, who does not hold material-request:view, gets no key for them (P6).
+      for (const [page, seen] of [
+        [seenBy[0], { ...decision, planned_allocations: [] }],
+        [seenBy[1], { ...decision, planned_allocations: [] }],
+        [seenBy[2], decision],
+      ]) {
         expect(page.requested_items.map(({ state, decision: current }: any) => [state, current])).toEqual([
           ['PENDING', null],
-          ['DENIED', decision],
+          ['DENIED', seen],
           ['CANCELLED', null],
         ]);
         expect(page.history.map(({ kind, requested_item_ids, recorded_by_username }: any) => [kind, requested_item_ids, recorded_by_username])).toEqual([
@@ -321,7 +341,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       expect(byOfficer.requested_items.map(({ can_decide }: any) => can_decide)).toEqual([true, false, false]);
       expect(byAdmin.requested_items.map(({ can_decide }: any) => can_decide)).toEqual([false, false, false]);
       expect(byRequester.requested_items.map(({ can_decide }: any) => can_decide)).toEqual([false, false, false]);
-      expect(byRequester.requested_items[1].decision).toEqual(byOfficer.requested_items[1].decision);
+      expect(byRequester.requested_items[1].decision.decided_at).toBe(byOfficer.requested_items[1].decision.decided_at);
     });
   });
 
@@ -387,7 +407,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
         const everyRow = (await api.get(actor, url)).json().items;
         expect(everyRow.filter(({ id }: any) => ids.has(id))).toHaveLength(made.length);
       }
-      const unknown = await api.get(owner, '/my-material-requests?state=decided');
+      const unknown = await api.get(owner, '/my-material-requests?state=allowed');
       expect(unknown.statusCode).toBe(400);
       expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('state') });
     });
@@ -450,8 +470,8 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
 
       const res = await cancelRequest(id, { version: version + 2 });
 
-      await expectRefused(res, 409, 'NOT_CANCELLABLE', 'The Material Request has no Pending Requested Item', id, before, requester);
-      expect(res.json()).toEqual(refusalBody('NOT_CANCELLABLE', 'The Material Request has no Pending Requested Item', { version: version + 2, state: 'DENIED' }, version + 2));
+      await expectRefused(res, 409, 'NOT_CANCELLABLE', 'The Material Request has no Requested Item that can be Cancelled', id, before, requester);
+      expect(res.json()).toEqual(refusalBody('NOT_CANCELLABLE', 'The Material Request has no Requested Item that can be Cancelled', { version: version + 2, state: 'DENIED' }, version + 2));
     });
   });
 

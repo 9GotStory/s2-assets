@@ -194,6 +194,15 @@ export async function lockedStockMaterialsForStock(client: pg.PoolClient, ids: s
   return new Map(res.rows.map((row: any) => [row.id, row.name]));
 }
 
+/**
+ * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them does (#270 P4). A
+ * Units write locks a Stock Material FOR UPDATE, so it waits for the decide or the decide's Units read, in a later
+ * statement, sees what it wrote. An id with no Stock Material locks nothing.
+ */
+export async function lockStockMaterialsShared(client: pg.PoolClient, ids: string[]): Promise<void> {
+  await client.query('SELECT 1 FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);
+}
+
 // F009-T2 (#204): a Stock Material as a Requestable Material's page lists it among its Compatible Stock Materials.
 export interface StockMaterialSummary {
   stock_material_id: string;

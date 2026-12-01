@@ -45,12 +45,14 @@ export function lockHelpers(context: () => { api: ApiHarness }) {
   };
 
   // Waits until `count` statements wait on a lock of the whole table `table`, as a read waits behind `LOCK TABLE`
-  // (F009-T5: a read stopped partway, so that a write commits between its statements).
+  // (F009-T5: a read stopped partway, so that a write commits between its statements). It reads the waiting lock, not
+  // the statement's text, which pg_stat_activity cuts at 1024 bytes (F011-T2: the page's Requested Items query names
+  // `units` past that).
   const untilWaitingOnTable = async (table: string, count = 1): Promise<void> => {
     const waiters = async (): Promise<number> => {
       const res = await context().api.pool.query(
-        `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'relation' AND query ~ $1`,
-        [`\\m${table}\\M`]
+        `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'relation' AND NOT granted AND relation = $1::regclass`,
+        [table]
       );
       return res.rows[0].n;
     };
