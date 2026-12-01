@@ -237,6 +237,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-allowed').check();
     await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('2');
     await page.locator('#requested-item-decide-denied').check();
+    // ไม่ให้จ่าย still needs its reason, though what was typed adds up to the Requested Quantity.
+    await expect(page.locator('label[for="requested-item-decide-reason"]')).toHaveText('เหตุผล/หมายเหตุ (จำเป็น)');
     await page.locator('#requested-item-decide-reason').fill('ไม่อยู่ในแผนจัดซื้อปีนี้\nขอให้ใช้แฟ้มเดิม');
     const saved = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
