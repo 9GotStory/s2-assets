@@ -93,7 +93,11 @@
 # Product Owner decision names what it does; otherwise write the test that turns it red (#210 retro). In #212,
 # 85458cf deleted the key's trim, which decision 7253261853 implied ("the secret the plugin already signs cookies
 # with"), and only the Spec review found it. A page's line has a reason only when no journey can reach it: a Seam A test covers the
-# API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It also lists each break whose old text, its edits applied in order, does not occur
+# API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It lists
+# each test added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or through a helper
+# of its file, an order test, when no
+# break names it in "red": a break that moves a read ahead of its lock turns it red, and no branch line marks that read
+# (#271 retro). It also lists each break whose old text, its edits applied in order, does not occur
 # exactly once, which --batch would answer with ERROR. Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
@@ -140,6 +144,54 @@ for raw in diff.splitlines():
                 uncovered.append(f'{path}:{line}: {stripped[:140]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
+# An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
+# of its lock, and no branch line marks that read. In #271 none of 79 breaks did, so D1-D6 and C1-C5 had only been seen
+# green, and only the Standards review found it (#271 retro, decision 7300383693). Each order test the change adds is
+# named in some break's "red".
+named = [part for b in breaks for part in b.get('red') or []]
+ORDER_TESTS = 'apps/api/tests/integration'
+TITLE = re.compile(r'''^\s*(?:it|test)\((['"`])(.*?)\1''')
+NEXT_BLOCK = re.compile(r'^\s*(?:it|test|describe)(?:\.\w+)?\(')
+DECLARATION = re.compile(r'^(\s*)(?:const|let|function|async function)\s+(\w+)')
+
+def holders(lines):
+    """whileHolding, whileWriting and each helper of the file that calls one, as #271's inTurn does."""
+    declarations = []
+    for i, text in enumerate(lines):
+        found = DECLARATION.match(text)
+        if found:
+            indent = len(found.group(1))
+            end = next((j for j in range(i + 1, len(lines)) if NEXT_BLOCK.match(lines[j])
+                        or ((d := DECLARATION.match(lines[j])) and len(d.group(1)) <= indent)), len(lines))
+            declarations.append((found.group(2), '\n'.join(lines[i:end])))
+    names, grew = {'whileHolding', 'whileWriting'}, True
+    while grew:
+        calls = re.compile(r'\b(?:' + '|'.join(sorted(names)) + r')\(')
+        grew = False
+        for name, text in declarations:
+            if name not in names and calls.search(text):
+                names.add(name)
+                grew = True
+    return re.compile(r'\b(?:' + '|'.join(sorted(names)) + r')\(')
+
+# A test is added when its title is not in the file at <base>; a deleted file adds none.
+changed = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=d', base, '--', ORDER_TESTS], capture_output=True, text=True, check=True).stdout.split()
+order_tests = 0
+for path in changed:
+    lines = open(path, encoding='utf-8').read().split('\n')
+    before = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True, text=True).stdout.split('\n')
+    old_titles = {found.group(2) for found in map(TITLE.match, before) if found}
+    holds = holders(lines)
+    for start, text in enumerate(lines, 1):
+        found = TITLE.match(text)
+        if not found or found.group(2) in old_titles:
+            continue
+        end = next((i for i in range(start, len(lines)) if NEXT_BLOCK.match(lines[i])), len(lines))
+        if not holds.search('\n'.join(lines[start - 1:end])):
+            continue
+        order_tests += 1
+        if not any(part in found.group(2) for part in named):
+            uncovered.append(f'{path}:{start}: an order test no break names in "red": {found.group(2)[:120]}')
 # Each break's old text occurs exactly once, its edits applied in order as --batch applies them, so that no break of
 # the batch ends in ERROR (#210 retro).
 misplaced = []
@@ -163,10 +215,11 @@ for b in breaks:
 if uncovered or misplaced:
     print('\n'.join(uncovered + misplaced))
     sys.exit(1)
+orders = f'{order_tests} added order test(s) named in "red"'
 if added_lines == 0:
-    print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; every old text occurs once")
+    print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; {orders}; every old text occurs once")
 else:
-    print('expect-red.sh: every added branch line has a break, and every old text occurs once')
+    print(f'expect-red.sh: every added branch line has a break, {orders}, and every old text occurs once')
 EOF
 fi
 

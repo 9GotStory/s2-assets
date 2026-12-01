@@ -51,6 +51,9 @@ git config core.hooksPath "$tmp/no-hooks"
 for file in README.md a.txt b.txt apps/api/tests/integration/same.test.ts apps/api/tests/integration/changed.test.ts; do
   echo "the old line of $file" >"$file"
 done
+# An order test from before the change, which --uncovered leaves out (#271 retro).
+printf '%s\n' "it('C9: an order test from before', async () => {" '  await whileHolding(decide, cancel);' '});' \
+  >apps/api/tests/integration/old-order.test.ts
 git add -A
 git commit -q -m base
 base=$(git rev-parse HEAD)
@@ -241,6 +244,60 @@ run --uncovered "$base" "$tmp/quick.json"
 check '--uncovered lists a branch an e2e support helper adds' 1 'apps/web/tests/e2e/support/held.ts:2: if (held.delete(route)) {'
 run --uncovered "$base" "$tmp/helper.json"
 check '--uncovered takes a break of the helper as cover' 0 'every added branch line has a break'
+
+# --uncovered lists an order test the change adds that no break names in "red": in #271 none of 79 breaks moved a read
+# ahead of its lock, and no branch line marked one (#271 retro, decision 7300383693).
+# #271's D2 queued its writes through a helper of its file, inTurn, which calls whileHolding. A helper that holds
+# nothing stays out, before a helper that holds or last; C9 was there at the base; a deleted test file adds no test.
+cat >apps/api/tests/integration/old-order.test.ts <<'TESTS'
+describe('order', () => {
+  const read = async (text) => {
+    return page(text);
+  };
+  const twice = async (first, second) => {
+    return inTurn(first, second);
+  };
+  const inTurn = async (first, second) => {
+    const held = 1;
+    return whileHolding(first, second);
+  };
+  const label = (text) => {
+    return text;
+  };
+  it('C9: an order test from before', async () => {
+    await whileHolding(decide, cancel);
+  });
+  it('D1: waits for a decide and then is refused as stale', async () => {
+    await whileHolding(decide, cancel);
+  });
+  it('C1: waits for an update and then is refused', async () => {
+    await whileWriting('requested_items', cancel);
+  });
+  it('D2: waits through the helper', async () => {
+    await inTurn(decide, cancel);
+  });
+  it('D3: waits through two helpers', async () => {
+    await twice(decide, cancel);
+  });
+  it('reads the page', async () => {
+    await read(label('page'));
+  });
+});
+TESTS
+git rm -q apps/api/tests/integration/same.test.ts
+git add apps/api/tests/integration/old-order.test.ts
+git commit -q -m 'order tests'
+run --uncovered "$base" "$tmp/helper.json"
+check '--uncovered lists the order tests no break names' 1 \
+  'apps/api/tests/integration/old-order.test.ts:18: an order test no break names in "red": D1: waits for a decide' \
+  'apps/api/tests/integration/old-order.test.ts:21: an order test no break names in "red": C1: waits for an update' \
+  'apps/api/tests/integration/old-order.test.ts:24: an order test no break names in "red": D2: waits through the helper' \
+  'apps/api/tests/integration/old-order.test.ts:27: an order test no break names in "red": D3: waits through two helpers' \
+  '!C9: an order test' '!reads the page'
+breaks order "[{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]},
+  {\"name\": \"O-lock\", \"file\": \"apps/api/tests/integration/old-order.test.ts\", \"old\": \"    await read(label('page'));\", \"new\": \"\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]}]"
+run --uncovered "$base" "$tmp/order.json"
+check '--uncovered takes a break naming each order test in "red" as cover' 0 '4 added order test(s) named in "red"'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
