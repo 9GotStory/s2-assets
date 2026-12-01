@@ -23,21 +23,26 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
   let ream: string;
 
   const { unitNamed } = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { offeredIn, offered, item, created, requestOf, cancelItem, cancelRequest, decide } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { offeredIn, item, created, requestOf, cancelItem, cancelRequest, decide, allow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const { requestableOf, end, inactivate } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
 
   type Answer = { statusCode: number; json: () => any; body: string };
 
   // A Material Request of `count` Pending Requested Items by `actor`: its id, version and Requested Item ids.
+  // Each asks for 2 of a Requestable Material offered with one Compatible Stock Material, `stockMaterials` in the same
+  // order (F011-T2).
   const pendingRequest = async (count = 2, actor: Actor = requester) => {
     const items = [];
+    const stockMaterials: string[] = [];
     for (let i = 0; i < count; i += 1) {
-      items.push(item(await offered()));
+      const { requestable, stockMaterial } = await offeredIn();
+      items.push(item(requestable));
+      stockMaterials.push(stockMaterial);
     }
     const { material_request_id: id, version } = await created(items, {}, actor);
     const page = await requestOf(id, actor);
-    return { id, version, items: page.requested_items.map(({ id: itemId }: any) => itemId) as string[] };
+    return { id, version, items: page.requested_items.map(({ id: itemId }: any) => itemId) as string[], stockMaterials };
   };
 
   // A refused write: `status` with Feature 002's shape of `code` and a message holding `part`, and the Material Request
@@ -256,8 +261,8 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
   });
 
   describe('refused (Q14, Q21, P4, P5)', () => {
-    it('refuses a Requested Item that is ไม่ให้จ่าย, and one Cancelled, at the version the Material Request has, with the current states', async () => {
-      const { id, version, items } = await pendingRequest(3);
+    it('refuses a Requested Item that is ไม่ให้จ่าย, one Cancelled and one ให้จ่าย, at the version the Material Request has, with the current states', async () => {
+      const { id, version, items, stockMaterials } = await pendingRequest(3);
       expect((await decide(id, items[0], { version })).statusCode).toBe(200);
       expect((await cancelItem(id, items[1], { version: version + 1 })).statusCode).toBe(200);
       const before = await requestOf(id, officer);
@@ -268,6 +273,14 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       const cancelled = await decide(id, items[1], { version: version + 2 });
       await expectRefused(cancelled, 409, 'NOT_PENDING', 'The Requested Item is not Pending', id, before);
       expect(cancelled.json()).toEqual(refusalBody('NOT_PENDING', 'The Requested Item is not Pending', { version: version + 2, state: 'PENDING', requested_item_state: 'CANCELLED' }, version + 2));
+
+      // F011-T2: once the last is ให้จ่าย, the Material Request is พิจารณาแล้ว; neither outcome decides it again.
+      expect((await allow(id, items[2], [[stockMaterials[2], '2']], { version: version + 2 })).statusCode).toBe(200);
+      const allowedBefore = await requestOf(id, officer);
+      for (const res of [await allow(id, items[2], [[stockMaterials[2], '1']], { version: version + 3, reason: 'น้อยลง' }), await decide(id, items[2], { version: version + 3 })]) {
+        await expectRefused(res, 409, 'NOT_PENDING', 'The Requested Item is not Pending', id, allowedBefore);
+        expect(res.json()).toEqual(refusalBody('NOT_PENDING', 'The Requested Item is not Pending', { version: version + 3, state: 'DECIDED', requested_item_state: 'ALLOWED' }, version + 3));
+      }
     });
 
     it('refuses a version other than the one the Material Request has, with the current state', async () => {
@@ -346,7 +359,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
   });
 
   describe('states (Q12, P3, P7)', () => {
-    it('gives each Requested Item and Material Request its state in every combination of Pending, ไม่ให้จ่าย and Cancelled, in the page, both lists and each filter', async () => {
+    it('gives each Requested Item and Material Request its state in every combination of Pending, ให้จ่าย, ไม่ให้จ่าย and Cancelled, in the page, both lists and each filter', async () => {
       const owner = await api.actor('requester_decide_states', 'REQUESTER');
       // Each Material Request's Requested Items in the states it is brought to, and the state it then has.
       const combinations: [string[], string][] = [
@@ -359,6 +372,12 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
         [['DENIED', 'DENIED'], 'DENIED'],
         [['CANCELLED', 'CANCELLED'], 'CANCELLED'],
         [['PENDING', 'DENIED', 'CANCELLED'], 'PENDING'],
+        // F011-T2 (#270 Q12): พิจารณาแล้ว once none is Pending and any is ให้จ่าย.
+        [['ALLOWED'], 'DECIDED'],
+        [['PENDING', 'ALLOWED'], 'PENDING'],
+        [['ALLOWED', 'DENIED'], 'DECIDED'],
+        [['ALLOWED', 'CANCELLED'], 'DECIDED'],
+        [['DENIED', 'ALLOWED', 'CANCELLED'], 'DECIDED'],
       ];
       const made: { id: string; state: string }[] = [];
       for (const [itemStates, state] of combinations) {
@@ -367,6 +386,10 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
         for (const [index, itemState] of itemStates.entries()) {
           if (itemState === 'DENIED') {
             expect((await decide(request.id, request.items[index], { version })).statusCode).toBe(200);
+            version += 1;
+          }
+          if (itemState === 'ALLOWED') {
+            expect((await allow(request.id, request.items[index], [[request.stockMaterials[index], '2']], { version })).statusCode).toBe(200);
             version += 1;
           }
           if (itemState === 'CANCELLED') {
@@ -390,7 +413,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
           .map(({ id, state }: any) => [id, state])
           .sort();
       };
-      for (const filter of ['pending', 'denied', 'cancelled', 'all']) {
+      for (const filter of ['pending', 'decided', 'denied', 'cancelled', 'all']) {
         const expected = made
           .filter(({ state }) => filter === 'all' || state === filter.toUpperCase())
           .map(({ id, state }) => [id, state])
@@ -413,17 +436,20 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
     });
 
     it('counts in the Pending count of a Requestable Material only its Requested Items with no Decision and no Cancel (Q12)', async () => {
-      const requestable = await offered();
+      const { requestable, stockMaterial } = await offeredIn();
       const requests = [];
-      for (let i = 0; i < 3; i += 1) {
+      for (let i = 0; i < 4; i += 1) {
         const { material_request_id: id, version } = await created([item(requestable)]);
         requests.push({ id, version, item: (await requestOf(id)).requested_items[0].id });
       }
-      expect((await requestableOf(requestable)).pending_requested_item_count).toBe(3);
+      expect((await requestableOf(requestable)).pending_requested_item_count).toBe(4);
 
       expect((await decide(requests[0].id, requests[0].item, { version: requests[0].version })).statusCode).toBe(200);
-      expect((await requestableOf(requestable)).pending_requested_item_count).toBe(2);
+      expect((await requestableOf(requestable)).pending_requested_item_count).toBe(3);
       expect((await cancelItem(requests[1].id, requests[1].item, { version: requests[1].version })).statusCode).toBe(200);
+      expect((await requestableOf(requestable)).pending_requested_item_count).toBe(2);
+      // F011-T2: nor one that is ให้จ่าย.
+      expect((await allow(requests[2].id, requests[2].item, [[stockMaterial, '1']], { version: requests[2].version, reason: 'มีไม่พอ' })).statusCode).toBe(200);
       expect((await requestableOf(requestable)).pending_requested_item_count).toBe(1);
     });
   });
@@ -458,6 +484,41 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       expect(page.requested_items.map(({ state }: any) => state)).toEqual(['CANCELLED', 'DENIED', 'CANCELLED']);
       expect(page.requested_items[1]).toEqual(decided);
       expect(page).toMatchObject({ state: 'DENIED', version: version + 2, can_cancel: false });
+      expect(page.history.at(-1)).toMatchObject({ kind: 'MATERIAL_REQUEST_CANCELLED', requested_item_ids: [items[0], items[2]], note: 'ไม่ใช้แล้ว' });
+    });
+
+    it('Cancels a Requested Item that is ให้จ่าย, which keeps its Decision on the page and in the history (F011-T2, P11)', async () => {
+      const { id, version, items, stockMaterials } = await pendingRequest(2);
+      expect((await allow(id, items[0], [[stockMaterials[0], '1']], { version, reason: 'มีไม่พอ' })).statusCode).toBe(200);
+      const allowed = await requestOf(id);
+      expect(allowed.requested_items.map(({ state, can_cancel }: any) => [state, can_cancel])).toEqual([
+        ['ALLOWED', true],
+        ['PENDING', true],
+      ]);
+
+      expect((await cancelItem(id, items[0], { version: version + 1, note: 'ได้จากที่อื่นแล้ว' })).statusCode).toBe(200);
+
+      const page = await requestOf(id);
+      expect(page.requested_items[0]).toMatchObject({ state: 'CANCELLED', can_cancel: false, can_decide: false, cancel_note: 'ได้จากที่อื่นแล้ว', decision: allowed.requested_items[0].decision });
+      expect(page).toMatchObject({ state: 'PENDING', version: version + 2 });
+      expect(page.history.map(({ kind, requested_item_ids }: any) => [kind, requested_item_ids])).toEqual([
+        ['CREATED', null],
+        ['REQUESTED_ITEM_DECIDED', [items[0]]],
+        ['REQUESTED_ITEM_CANCELLED', [items[0]]],
+      ]);
+    });
+
+    it('Cancels with the Material Request its Pending and ให้จ่าย Requested Items, naming them, and leaves the one that is ไม่ให้จ่าย (F011-T2, P11)', async () => {
+      const { id, version, items, stockMaterials } = await pendingRequest(3);
+      expect((await allow(id, items[0], [[stockMaterials[0], '2']], { version })).statusCode).toBe(200);
+      expect((await decide(id, items[1], { version: version + 1 })).statusCode).toBe(200);
+      expect(await requestOf(id)).toMatchObject({ state: 'PENDING', can_cancel: true });
+
+      expect((await cancelRequest(id, { version: version + 2, note: 'ไม่ใช้แล้ว' })).statusCode).toBe(200);
+
+      const page = await requestOf(id);
+      expect(page.requested_items.map(({ state }: any) => state)).toEqual(['CANCELLED', 'DENIED', 'CANCELLED']);
+      expect(page).toMatchObject({ state: 'DENIED', version: version + 3, can_cancel: false });
       expect(page.history.at(-1)).toMatchObject({ kind: 'MATERIAL_REQUEST_CANCELLED', requested_item_ids: [items[0], items[2]], note: 'ไม่ใช้แล้ว' });
     });
 

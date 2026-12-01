@@ -2,10 +2,11 @@ import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
 import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
+import { decisionContextIn, type DecisionContext } from './material-request-decision-context.ts';
 import { materialRequestDetailIn, type MaterialRequestDetail, type MaterialRequestViewer } from './material-request-read.service.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale, requestedItemStateOf, StateRefusalError, type CurrentState } from './material-request.service.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
-import { commitOnce } from './retryable-write.ts';
+import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError } from './service-errors.ts';
 import { lockStockMaterialsShared, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { draftQuantityOf, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
@@ -101,14 +102,34 @@ const planOf = (input: DecideInput): PlannedEntry[] => {
 
 /**
  * F011-T1 (#271): the Supply Officer's Decision (ผลการพิจารณา) on one Requested Item, made with "พิจารณา" (#270 MRQ-06,
- * MRQ-13, MRQ-16, Q1, Q11). F011-T2 (#272): ให้จ่าย with its Planned Allocations. It moves no stock and holds none back
- * (MRQ-07): it writes no Stock Movement. The reads are in material-request-read.service.ts.
+ * MRQ-13, MRQ-16, Q1, Q11). F011-T2 (#272): ให้จ่าย with its Planned Allocations, and what the decide form reads. It
+ * moves no stock and holds none back (MRQ-07): it writes no Stock Movement. The page's reads are in
+ * material-request-read.service.ts.
  */
 export class MaterialRequestDecisionService {
   private readonly db: pg.Pool | any;
 
   constructor(options: { db: pg.Pool | any }) {
     this.db = options.db;
+  }
+
+  /**
+   * F011-T2 (#272): the decision-context of the Requested Item `itemId` of the Material Request `requestId`, its reads in
+   * one snapshot (R10).
+   */
+  async context(requestId: string, itemId: string): Promise<DecisionContext> {
+    const client: pg.PoolClient = await this.db.connect();
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const context = await decisionContextIn(client, requestId, itemId);
+      await client.query('COMMIT');
+      return context;
+    } catch (err) {
+      await rollbackQuietly(client);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /**
@@ -127,7 +148,10 @@ export class MaterialRequestDecisionService {
   ): Promise<MaterialRequestDetail> {
     const reason = reasonOf(input.reason, input.outcome);
     const plan = planOf(input);
-    const payload = { material_request_id: requestId, requested_item_id: itemId, expected_version: input.expected_version, reason };
+    // The plan as one fingerprint whatever the order of its rows or the spelling of its numbers; the outcome follows from
+    // it (R11).
+    const planned = [...plan].sort((a, b) => a.stock_material_id.localeCompare(b.stock_material_id)).map(({ stock_material_id, quantity }) => ({ stock_material_id, quantity }));
+    const payload = { material_request_id: requestId, requested_item_id: itemId, expected_version: input.expected_version, reason, planned_allocations: planned };
     return commitOnce(this.db, { actorId, operation: 'requested-item:decide', retryToken, payload, explicitContinuation: false }, async (client) => {
       const stored = await lockedMaterialRequest(client, requestId);
       if (!stored) {

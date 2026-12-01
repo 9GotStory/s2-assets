@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
+import { withCapabilityAnswer } from './support/capability-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { materialRequestHelpers } from './support/material-request-helpers.ts';
 import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
@@ -14,6 +15,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
   let requester: Actor;
   let officer: Actor;
   let readonly: Actor;
+  let admin: Actor;
   // The Unit the Requestable Materials here are asked for in, and a smaller one some Stock Materials count in.
   let ream: string;
   let sheet: string;
@@ -63,6 +65,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
     requester = await api.actor('requester_plan', 'REQUESTER');
     officer = await api.actor('officer_plan', 'SUPPLY_OFFICER');
     readonly = await api.actor('readonly_plan', 'READ_ONLY');
+    admin = await api.actor('admin_plan', 'ADMINISTRATOR');
     ream = await materials.unitNamed('รีม');
     sheet = await materials.unitNamed('แผ่น');
   }, 120_000);
@@ -301,6 +304,157 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       expect(res.json().requested_items[0].decision.planned_allocations.map(({ quantity, base_quantity }: any) => [quantity, base_quantity]).sort()).toEqual(
         [['0.0002', '0.0001'], ['1', '1'], ['1', '3'], ['1', '99999999999999']].sort()
       );
+    });
+  });
+
+  describe('who reads the Planned Allocations (P6)', () => {
+    it('gives them to the Supply Officer and the Administrator, by Stock Material name, and not to the Requester, whose page has no key for them; one holding both roles gets them', async () => {
+      const both = await api.actor('requester_officer_plan', 'REQUESTER');
+      await api.pool.query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')", [both.id]);
+      const { requestable, stockMaterial } = await offeredIn();
+      const { material_request_id: id } = await created([item(requestable, '5')], {}, both);
+      const itemId = (await requestOf(id, both)).requested_items[0].id;
+      expect((await allow(id, itemId, [[stockMaterial, '5']])).statusCode).toBe(200);
+
+      const [byOfficer, byAdmin, byBoth] = await Promise.all([requestOf(id, officer), requestOf(id, admin), requestOf(id, both)]);
+      expect(byOfficer.requested_items[0].decision.planned_allocations).toHaveLength(1);
+      expect(byAdmin.requested_items[0].decision).toEqual(byOfficer.requested_items[0].decision);
+      expect(byBoth.requested_items[0].decision).toEqual(byOfficer.requested_items[0].decision);
+      const { planned_allocations: _plan, ...seenByAll } = byOfficer.requested_items[0].decision;
+      const requesterOf = (await created([item(requestable, '5')])).material_request_id;
+      const requesterItem = (await requestOf(requesterOf)).requested_items[0].id;
+      expect((await allow(requesterOf, requesterItem, [[stockMaterial, '5']])).statusCode).toBe(200);
+      const byRequester = (await requestOf(requesterOf, requester)).requested_items[0].decision;
+      expect(byRequester).not.toHaveProperty('planned_allocations');
+      expect(Object.keys(byRequester).sort()).toEqual(Object.keys(seenByAll).sort());
+      expect(byRequester).toMatchObject({ allowed_quantity: '5', is_partial: false });
+    });
+
+    // The reader holds material-request:create too and reads their own Material Request, which needs no view.
+    it('gives them only while the reader holds material-request:view, and fails closed when the lookup fails', async () => {
+      const both = await api.actor('requester_officer_plan_gate', 'REQUESTER');
+      await api.pool.query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')", [both.id]);
+      const { requestable, stockMaterial } = await offeredIn();
+      const { material_request_id: id } = await created([item(requestable, '5')], {}, both);
+      const itemId = (await requestOf(id, both)).requested_items[0].id;
+      expect((await allow(id, itemId, [[stockMaterial, '5']])).statusCode).toBe(200);
+      const read = () => api.get(both, `/material-requests/${id}`);
+
+      expect((await read()).json().requested_items[0].decision.planned_allocations).toHaveLength(1);
+      const denied = await withCapabilityAnswer(api.app, 'material-request:view', async () => false, read);
+      expect(denied.statusCode).toBe(200);
+      expect(denied.json().requested_items[0].decision).not.toHaveProperty('planned_allocations');
+      const failed = await withCapabilityAnswer(api.app, 'material-request:view', async () => { throw new Error('lookup failed'); }, read);
+      expect(failed.statusCode).toBe(500);
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+    });
+  });
+
+  describe('what the decide form reads (decision-context, R10)', () => {
+    const contextOf = (id: string, itemId: string, actor: Actor = officer) => api.get(actor, `/material-requests/${id}/requested-items/${itemId}/decision-context`);
+
+    it('gives the Supply Officer the Requested Item, its Requestable Material and its current Compatible Stock Materials by name, an Inactive one included, each with its Base Unit and how it counts the Request Unit', async () => {
+      const name = `กระดาษ A4 ${crypto.randomUUID().slice(0, 6)}`;
+      const { requestable, stockMaterial: ended } = await offeredIn(ream, { name, wholeNumberOnly: false });
+      const copier = await countedInSheets(requestable, { name: 'ข กระดาษถ่ายเอกสาร', wholeNumberOnly: false });
+      const reams = await compatible(requestable, { name: 'ก กระดาษ A4 (คลัง)' });
+      const spare = await compatible(requestable, { name: 'ค กระดาษสำรอง' });
+      expect((await materials.inactivate(spare, { expected_version: (await materials.materialOf(spare)).version })).statusCode).toBe(200);
+      const without = await countedInSheets(requestable, { name: 'ง กระดาษไม่มีรีม' });
+      expect((await end(requestable, ended)).statusCode).toBe(200);
+      const { id, itemId } = await requestFor(requestable, '2.5');
+      // Unreachable through the API (#272 start decision SQ4).
+      await api.pool.query('DELETE FROM stock_material_units WHERE stock_material_id = $1 AND unit_id = $2', [without, ream]);
+
+      const res = await contextOf(id, itemId);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      const reamUnit = { unit_id: ream, name: 'รีม' };
+      const sheetUnit = { unit_id: sheet, name: 'แผ่น' };
+      expect(res.json()).toEqual({
+        material_request_id: id,
+        version: 1,
+        requested_item: { id: itemId, position: 0, requested_quantity: '2.5', request_unit: reamUnit, state: 'PENDING' },
+        requestable_material: { id: requestable, name, whole_number_only: false },
+        compatible_stock_materials: [
+          { stock_material_id: reams, name: 'ก กระดาษ A4 (คลัง)', is_active: true, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true } },
+          { stock_material_id: copier, name: 'ข กระดาษถ่ายเอกสาร', is_active: true, base_unit: sheetUnit, request_unit: { conversion_factor: '500', whole_number_only: false, is_active: true } },
+          { stock_material_id: spare, name: 'ค กระดาษสำรอง', is_active: false, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true } },
+          { stock_material_id: without, name: 'ง กระดาษไม่มีรีม', is_active: true, base_unit: sheetUnit, request_unit: null },
+        ],
+      });
+      // Once decided, it gives the Requested Item's state and the version now.
+      expect((await allow(id, itemId, [[copier, '2.5']])).statusCode).toBe(200);
+      expect((await contextOf(id, itemId)).json()).toMatchObject({ version: 2, requested_item: { state: 'ALLOWED' } });
+    });
+
+    it('answers 404 as the decide does, and 400 for an id that is not a UUID', async () => {
+      const { requestable } = await offeredIn();
+      const { id, itemId } = await requestFor(requestable, '5');
+      const other = await requestFor(requestable, '5');
+
+      for (const [res, status, code, message] of [
+        [await contextOf(crypto.randomUUID(), itemId), 404, 'NOT_FOUND', 'Material Request not found'],
+        [await contextOf(id, crypto.randomUUID()), 404, 'NOT_FOUND', 'Requested Item not found'],
+        [await contextOf(id, other.itemId), 404, 'NOT_FOUND', 'Requested Item not found'],
+        [await contextOf('not-a-uuid', itemId), 400, 'INVALID_ID', 'Material Request ID must be a valid UUID string'],
+        [await contextOf(id, 'not-a-uuid'), 400, 'INVALID_ID', 'Requested Item ID must be a valid UUID string'],
+      ] as [Answer, number, string, string][]) {
+        expect(res.statusCode).toBe(status);
+        expect(res.json()).toMatchObject({ code, message });
+      }
+    });
+
+    it('answers only the holder of material-request:decide, refusing the six other roles and anyone without a session, and fails closed when the lookup fails', async () => {
+      const { requestable } = await offeredIn();
+      const { id, itemId } = await requestFor(requestable, '5');
+      const others = await Promise.all(
+        (['ADMINISTRATOR', 'READ_ONLY', 'ASSET_CUSTODIAN', 'VERIFICATION_STAFF', 'SYSTEM_MAINTAINER', 'REQUESTER'] as const).map((role) => api.actor(`context_${role.toLowerCase()}`, role))
+      );
+
+      for (const other of others) {
+        const res = await contextOf(id, itemId, other);
+        expect(res.statusCode).toBe(403);
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      }
+      const anonymous = await api.app.inject({ method: 'GET', url: `/material-requests/${id}/requested-items/${itemId}/decision-context` });
+      expect([401, 403]).toContain(anonymous.statusCode);
+      const denied = await withCapabilityAnswer(api.app, 'material-request:decide', async () => false, () => contextOf(id, itemId));
+      expect(denied.statusCode).toBe(403);
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      const failed = await withCapabilityAnswer(api.app, 'material-request:decide', async () => { throw new Error('lookup failed'); }, () => contextOf(id, itemId));
+      expect(failed.statusCode).toBe(500);
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect((await contextOf(id, itemId)).statusCode).toBe(200);
+    });
+  });
+
+  describe('retry token (Q21, R11)', () => {
+    it('answers the same plan in another order with the first answer, and refuses one quantity or one Stock Material changed, writing nothing', async () => {
+      const { requestable, stockMaterial } = await offeredIn();
+      const second = await compatible(requestable);
+      const third = await compatible(requestable);
+      const { id, itemId } = await requestFor(requestable, '5');
+      const token = crypto.randomUUID();
+      const first = await allow(id, itemId, [[stockMaterial, '2'], [second, '3']], { version: 1, token });
+      expect(first.statusCode).toBe(200);
+      const before = await requestOf(id, officer);
+
+      const replay = await allow(id, itemId, [[second, '3.000'], [stockMaterial.toUpperCase(), '2']], { version: 1, token });
+      expect(replay.statusCode).toBe(200);
+      expect(replay.json()).toEqual(first.json());
+
+      for (const plan of [
+        [[stockMaterial, '2'], [second, '2']],
+        [[stockMaterial, '2'], [third, '3']],
+        [[stockMaterial, '5']],
+      ] as [string, string][][]) {
+        const res = await allow(id, itemId, plan, { version: 1, token, reason: null });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
+      }
+      expect(await requestOf(id, officer)).toEqual(before);
     });
   });
 });
