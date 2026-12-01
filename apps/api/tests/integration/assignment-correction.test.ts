@@ -502,6 +502,7 @@ describe('Correct or void an assignment fact (Seam A - F003-T3)', () => {
 
         const other = await reassignedInThreeDimensions('กติกาการย้าย 2');
         const otherBefore = await assignmentOf(other.assetId);
+        // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
         for (const [target, version, changes] of [
           [other, 2, { location: { new: valueOf(null) } }],
           [other, 2, { location: { new: {} } }],
@@ -976,6 +977,7 @@ describe('Correct or void an assignment fact (Seam A - F003-T3)', () => {
       const body = { action: 'VOID', expected_assignment_version: 2, reason: 'ผิด' };
       const before = await assignmentOf(assetId);
 
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [extraBody, headers] of [
         [{}, {}],
         [{ retry_token: '   ' }, {}],

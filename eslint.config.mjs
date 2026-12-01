@@ -128,10 +128,11 @@ const ABSENCE = `ExpressionStatement:matches(${matcher('toHaveCount')}[expressio
 
 // #155 retro: a loop of refused payloads that asserts only a 400 or VALIDATION_FAILED stays green when
 // another rule refuses one of them. Each payload names the rule that refuses it, in the message or details.
-// A loop over a named array goes unseen.
+// A loop over a named array goes unseen. An array cast with `as` or `satisfies` counts as written: #271's
+// `[...] as [Record<string, unknown>, string][]` passed this rule, asserting only each field's name (#271 retro).
 const REFUSAL_LOOP_NAMES_NO_RULE = {
   selector:
-    "ForOfStatement[right.type='ArrayExpression']:has(:matches(Literal[value=400], Literal[value='VALIDATION_FAILED'])):not(:has(Identifier[name=/^(message|details)$/]))",
+    "ForOfStatement:matches([right.type='ArrayExpression'], [right.expression.type='ArrayExpression']):has(:matches(Literal[value=400], Literal[value='VALIDATION_FAILED'])):not(:has(Identifier[name=/^(message|details)$/]))",
   message: 'Assert which rule refused each payload, by its message or details: a code alone stays green when another rule refuses it (CODING_STANDARDS.md, #155).',
 };
 

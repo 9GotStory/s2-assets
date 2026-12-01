@@ -71,4 +71,5 @@ if ((${#found[@]})); then
   note "findings, or a failed scan, in: ${found[*]}" >&2
   exit 1
 fi
+record_pass
 note "passed; no HIGH or CRITICAL finding"

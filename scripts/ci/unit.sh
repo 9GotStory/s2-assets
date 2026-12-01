@@ -19,3 +19,4 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/work" -w
 [[ $(sha256sum pnpm-lock.yaml) == "$lockfile" ]] || { note "pnpm install changed pnpm-lock.yaml" >&2; exit 1; }
 
 api_unit_tests "$@"
+record_pass "$@"

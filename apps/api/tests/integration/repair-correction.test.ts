@@ -477,6 +477,7 @@ describe('Repair Correction (Seam A - F005-T6)', () => {
       const cascaded = await outcomeTarget(withRecord.repairRecordId);
       await voided(withRecord.repairRecordId, RECORD);
 
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [repairRecordId, target] of [
         [outcomeOnly.repairRecordId, outcome],
         [withRecord.repairRecordId, cascaded],

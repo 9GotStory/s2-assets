@@ -453,6 +453,7 @@ describe('Initial Assignment (Seam A - F003-T1)', () => {
         { item_key: '6f1c5a52-5d0f-4b2a-9c1e-000000000003', name: 'ชุดที่ไม่ควรลงทะเบียน 1' },
         { item_key: '6f1c5a52-5d0f-4b2a-9c1e-000000000004', name: 'ชุดที่ไม่ควรลงทะเบียน 2' },
       ];
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [token, shared] of [
         ['ia-bulk-2', { location_id: closed.id, effective_date: '2026-11-05' }],
         ['ia-bulk-3', { location_id: closed.id }],
