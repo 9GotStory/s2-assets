@@ -76,5 +76,30 @@ export function materialRequestHelpers(context: () => { api: ApiHarness; request
     });
   };
 
-  return { offeredIn, offered, createRequest, item, created, requestOf, cancelItem, cancelRequest };
+  // What a decide takes besides its target (F011-T1): the version it expects (the page's now unless given), the outcome
+  // (DENIED unless given), the reason (one a ไม่ให้จ่าย may carry unless given), a token and the actor (`officer`
+  // unless given).
+  interface DecideOptions {
+    version?: number;
+    outcome?: string;
+    reason?: string | null;
+    token?: string;
+    actor?: Actor;
+  }
+
+  const decideBody = async (requestId: string, { version, outcome = 'DENIED', reason = 'ไม่มีงบประมาณ' }: DecideOptions, actor: Actor) => ({
+    expected_version: version ?? (await requestOf(requestId, actor)).version,
+    outcome,
+    reason,
+  });
+
+  // Decides the Requested Item `itemId` of the Material Request `requestId` (F011-T1, #270 P4).
+  const decide = async (requestId: string, itemId: string, options: DecideOptions = {}) => {
+    const actor = options.actor ?? context().officer;
+    return context().api.post(actor, `/material-requests/${requestId}/requested-items/${itemId}/decision`, await decideBody(requestId, options, actor), {
+      'x-retry-token': options.token ?? crypto.randomUUID(),
+    });
+  };
+
+  return { offeredIn, offered, createRequest, item, created, requestOf, cancelItem, cancelRequest, decide };
 }

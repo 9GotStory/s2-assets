@@ -2,8 +2,8 @@
 
 import { HISTORY_KIND_LABELS } from './materialFacts';
 
-// The states of a Requested Item and a Material Request in Feature 009 (#202 Q13).
-export type MaterialRequestState = 'PENDING' | 'CANCELLED';
+// The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย (#270 Q12).
+export type MaterialRequestState = 'PENDING' | 'DENIED' | 'CANCELLED';
 
 // One offered Requestable Material as a Requester finds it (#202 Q18).
 export interface OfferedRequestableMaterial {
@@ -58,11 +58,23 @@ export interface RequestedItem {
   cancel_note: string | null;
   // Whether the page offers its Cancel (P9).
   can_cancel: boolean;
+  // F011-T1 (#270 P6): whether the page offers "พิจารณา", and its current Decision, null while it has none.
+  can_decide: boolean;
+  decision: CurrentDecision | null;
+}
+
+// A Requested Item's current Decision: its number, reason, who made it and when (#270 P6, Q19).
+export interface CurrentDecision {
+  number: number;
+  reason: string | null;
+  decided_by: string;
+  decided_by_username: string;
+  decided_at: string;
 }
 
 // F009-T4 writes CREATED; F009-T5 writes a Requested Item's Cancel and a Material Request's, each naming the Requested
-// Items it Cancelled.
-export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED';
+// Items it Cancelled; F011-T1 a Requested Item decided, naming it (#270 P9).
+export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED';
 
 export interface MaterialRequestHistoryEntry {
   version: number;
@@ -112,10 +124,23 @@ export const CONFIRM_CANCEL_LABEL = 'ยืนยันการยกเลิ�
 export const CANCEL_NOTE_LABEL = 'หมายเหตุการยกเลิก';
 // P7: a Cancel's note is at most 500 characters.
 export const CANCEL_NOTE_MAX_LENGTH = 500;
+// F011-T1 (#270 Q1, Q8): "พิจารณา" on a Pending Requested Item, its outcome ไม่ให้จ่าย, and the reason the Requester sees.
+export const DECIDE_LABEL = 'พิจารณา';
+export const DECISION_LABEL = 'ผลการพิจารณา';
+export const DENIED_LABEL = 'ไม่ให้จ่าย';
+export const DECISION_REASON_LABEL = 'เหตุผล/หมายเหตุ';
+// glossary: no entry — the decide form's submit, made of the term ผลการพิจารณา (Decision)
+export const SAVE_DECISION_LABEL = 'บันทึกผลการพิจารณา';
+// #270 P12: a reason is at most 500 characters.
+export const DECISION_REASON_MAX_LENGTH = 500;
+
+// What a write refused as stale says on the Material Request page (F009-T5, F011-T1).
+export const MATERIAL_REQUEST_STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี้เปลี่ยนไปหลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง`;
 
 // What each state is called.
 export const MATERIAL_REQUEST_STATE_LABELS: Record<MaterialRequestState, string> = {
   PENDING: PENDING_LABEL,
+  DENIED: DENIED_LABEL,
   CANCELLED: CANCELLED_LABEL,
 };
 
@@ -124,6 +149,7 @@ export const MATERIAL_REQUEST_HISTORY_KIND_LABELS: Record<MaterialRequestHistory
   CREATED: HISTORY_KIND_LABELS.CREATED,
   REQUESTED_ITEM_CANCELLED: CANCEL_REQUESTED_ITEM_LABEL,
   MATERIAL_REQUEST_CANCELLED: CANCEL_MATERIAL_REQUEST_LABEL,
+  REQUESTED_ITEM_DECIDED: DECIDE_LABEL,
 };
 
 // "รายการที่ขอที่ 2": the Requested Item at the zero-based `position`, as a refusal names it.
