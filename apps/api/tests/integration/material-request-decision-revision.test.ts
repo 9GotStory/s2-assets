@@ -248,6 +248,13 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         earlier_decisions: [{ number: 1, allowed_quantity: '5', is_partial: false, reason: null, planned_allocations: [await inReams(stockMaterial, '5')] }],
       });
       expect(replanned.json().requested_items[0].decision.planned_allocations).toEqual(expect.arrayContaining([await inReams(stockMaterial, '2'), await inReams(second, '1')]));
+
+      // An earlier ให้จ่ายบางส่วน keeps its Allowed Quantity and its mark (R11).
+      const deniedAgain = await revise(other.id, other.itemId, { version: other.version + 2, reason: 'งดจ่าย' });
+      expect(deniedAgain.json().requested_items[0].earlier_decisions.map(({ number, allowed_quantity, is_partial, reason }: any) => ({ number, allowed_quantity, is_partial, reason }))).toEqual([
+        { number: 2, allowed_quantity: '3', is_partial: true, reason: 'แบ่งจากสองคลัง' },
+        { number: 1, allowed_quantity: '5', is_partial: false, reason: null },
+      ]);
     });
 
     it('needs a reason on every revise, also one that gives all that was asked: one left out, null, empty or blank is refused, writing nothing', async () => {
@@ -299,11 +306,15 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       const replanned = await reviseAllow(id, itemId, [[stockMaterial, '2'], [copier, '1']], { version: version + 2, reason: 'มีไม่พอ จ่ายเท่าที่มี' });
       expect(replanned.statusCode).toBe(200);
       expect(replanned.json().requested_items[0].decision).toMatchObject({ number: 3, allowed_quantity: '3', reason: 'มีไม่พอ จ่ายเท่าที่มี' });
+      // A row left out changes the plan too.
+      const fewer = await reviseAllow(id, itemId, [[stockMaterial, '2']], { version: version + 3, reason: 'มีไม่พอ จ่ายเท่าที่มี' });
+      expect(fewer.statusCode).toBe(200);
+      expect(fewer.json().requested_items[0].decision).toMatchObject({ number: 4, allowed_quantity: '2', reason: 'มีไม่พอ จ่ายเท่าที่มี' });
 
       // Listed after the problems of the plan.
       expect((await end(requestable, stockMaterial, { version: (await requestableOf(requestable)).version })).statusCode).toBe(200);
       const endedBefore = await requestOf(id, officer);
-      await expectNotDecidable(await reviseAllow(id, itemId, [[stockMaterial, '2'], [copier, '1']], { version: version + 3, reason: 'มีไม่พอ จ่ายเท่าที่มี' }), id, endedBefore, [
+      await expectNotDecidable(await reviseAllow(id, itemId, [[stockMaterial, '2']], { version: version + 4, reason: 'มีไม่พอ จ่ายเท่าที่มี' }), id, endedBefore, [
         { field: 'planned_allocations[0].stock_material_id', message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
         NOTHING_CHANGED,
       ]);
@@ -745,6 +756,9 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       const full = await requestFor(requestable, '5');
       expect((await allow(full.id, full.itemId, [[stockMaterial, '5']], { version: full.version })).statusCode).toBe(200);
       expect((await contextOf(full.id, full.itemId)).decision).toEqual({ reason: null, planned_allocations: [{ stock_material_id: stockMaterial, quantity: '5' }] });
+      // Revised, it gives the current Decision's plan alone.
+      expect((await reviseAllow(full.id, full.itemId, [[second, '2']], { version: full.version + 1, reason: 'ใช้อีกคลัง' })).statusCode).toBe(200);
+      expect((await contextOf(full.id, full.itemId)).decision).toEqual({ reason: 'ใช้อีกคลัง', planned_allocations: [{ stock_material_id: second, quantity: '2' }] });
     });
   });
 });

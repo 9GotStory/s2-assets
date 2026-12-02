@@ -14,7 +14,7 @@ import { SessionService } from '../../../api/src/services/session.service.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { RequestableMaterialService } from '../../../api/src/services/requestable-material.service.ts';
 import { MaterialRequestService } from '../../../api/src/services/material-request.service.ts';
-import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
+import { MaterialRequestDecisionService, type DecideInput } from '../../../api/src/services/material-request-decision.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
@@ -59,8 +59,10 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
   let folderStockId: string;
   let copierId: string;
   let noRequestUnitId: string;
-  // F011-T4: a Material Request whose one Requested Item is ให้จ่าย from the Inactive กระดาษ A4 (สำรอง), with a reason.
-  let spareRequestId: string;
+  // F011-T4: a Material Request of แฟ้มเอกสาร ไม่ให้จ่าย and กระดาษ A4 ให้จ่าย from the Inactive กระดาษ A4 (สำรอง) with a
+  // reason, and one of กระดาษ A4 ให้จ่าย in full from กระดาษ A4 (คลัง) with no reason.
+  let reviseRequestId: string;
+  let paperAllowedId: string;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -181,17 +183,33 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     // F011-T3 (#273 SQ3): once asked for, กระดาษต่อเนื่อง (ไม่มีรีม) loses รีม through a change no API makes (#272 SQ4).
     ({ material_request_id: noRequestUnitId } = await requests.create(requesterUserId, { requested_items: [{ requestable_material_id: continuous, requested_quantity: '1' }] }, retry()));
     await pool.query('DELETE FROM stock_material_units WHERE stock_material_id = $1 AND unit_id = $2', [continuousStock.stock_material_id, ream.id]);
-    // F011-T4: an Inactive Stock Material is still planned (#270 Q5).
-    ({ material_request_id: spareRequestId } = await requests.create(requesterUserId, { requested_items: [{ requestable_material_id: paper, requested_quantity: '2' }] }, retry()));
-    const spareItem = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [spareRequestId])).rows[0].id;
-    await new MaterialRequestDecisionService({ db: pool }).decide(
-      officerUserId,
-      spareRequestId,
-      spareItem,
-      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spare.stock_material_id, quantity: '2' }], reason: 'ใช้กระดาษสำรองที่เหลือ' },
-      { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
-      retry()
+    // F011-T4: decided Material Requests to revise; an Inactive Stock Material is still planned (#270 Q5).
+    const decided = async (items: { requestable_material_id: string; requested_quantity: string }[], decisions: Omit<DecideInput, 'expected_version'>[]) => {
+      const { material_request_id: id } = await requests.create(requesterUserId, { requested_items: items }, retry());
+      const itemIds = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1 ORDER BY position', [id])).rows.map(({ id: itemId }) => itemId);
+      for (const [index, decision] of decisions.entries()) {
+        await new MaterialRequestDecisionService({ db: pool }).decide(
+          officerUserId,
+          id,
+          itemIds[index],
+          { expected_version: index + 1, ...decision },
+          { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+          retry()
+        );
+      }
+      return id;
+    };
+    reviseRequestId = await decided(
+      [
+        { requestable_material_id: folder, requested_quantity: '1' },
+        { requestable_material_id: paper, requested_quantity: '2' },
+      ],
+      [
+        { outcome: 'DENIED', reason: 'ยังมีแฟ้มเหลือที่หน่วยงาน' },
+        { outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spare.stock_material_id, quantity: '2' }], reason: 'ใช้กระดาษสำรองที่เหลือ' },
+      ]
     );
+    paperAllowedId = await decided([{ requestable_material_id: paper, requested_quantity: '1' }], [{ outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: paperStock, quantity: '1' }] }]);
 
     const testProxy: Record<string, any> = {};
     for (const [route, opts] of Object.entries(repositoryProxyConfig)) {
@@ -691,7 +709,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page).toHaveURL(/\/login$/);
   });
 
-  test('Journey F011-T4.1: the Supply Officer revises J1\'s แฟ้มเอกสาร from ไม่ให้จ่าย to ให้จ่าย, the form opening with the current Decision and stopping a revise with no reason, sees ให้จ่าย with the earlier ไม่ให้จ่าย under it and the Material Request พิจารณาแล้ว, and the form opens again with what was saved; an Administrator reads both Decisions and is offered no write; a revise whose plan holds an Inactive Stock Material opens with its box ticked and, saved unchanged, is refused', async ({ page, context }) => {
+  test('Journey F011-T4.1: the Supply Officer revises J1\'s แฟ้มเอกสาร from ไม่ให้จ่าย to ให้จ่าย, the form opening with the current Decision and stopping a revise with no reason, sees ให้จ่าย with the earlier ไม่ให้จ่าย under it and the Material Request พิจารณาแล้ว, and the form opens again with what was saved; an Administrator reads both Decisions and is offered no write; a revise of ให้จ่าย in full with no reason is stopped without one; a revise whose read fails is read again, opens with the box of its Inactive Stock Material ticked, is refused saved unchanged and saves with less, the earlier ให้จ่าย and its plan under it; once the grant goes, its save is refused and the form closes', async ({ page, context }) => {
     await switchActor(page, context, officerUserId);
     const revisions: string[] = [];
     page.on('request', (req: any) => {
@@ -744,11 +762,16 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(decision).toContainText('จำนวนที่ให้จ่าย 2 รีม');
     await expect(decision).not.toContainText('ให้จ่ายบางส่วน');
     await expect(decision).toContainText('เหตุผล/หมายเหตุ: ได้งบประมาณเพิ่มแล้ว');
-    await expect(page.locator('[data-testid="requested-item-plan-1"] tbody tr td')).toHaveText(['แฟ้มเอกสาร (คลัง)', '2 รีม', '-', '2 รีม']);
+    // The Requested Item's state names the current Decision's outcome.
+    await expect(decision).not.toContainText('ผลการพิจารณา:');
+    const plan = page.getByRole('table', { name: 'วัสดุที่จะจ่าย แฟ้มเอกสาร', exact: true });
+    await expect(plan).toHaveAttribute('data-testid', 'requested-item-plan-1');
+    await expect(plan.locator('tbody tr td')).toHaveText(['แฟ้มเอกสาร (คลัง)', '2 รีม', '-', '2 รีม']);
     const earlier = page.locator('[data-testid="requested-item-earlier-decisions-1"]');
     await expect(earlier).toContainText('ผลการพิจารณาก่อนหน้า');
     const denied = page.locator('[data-testid="requested-item-earlier-decision-1-0"]');
     await expect(denied).toContainText('ผลการพิจารณา: ไม่ให้จ่าย');
+    await expect(denied).not.toContainText('จำนวนที่ให้จ่าย');
     await expect(denied).toContainText('โดย officer_decision เมื่อ');
     await expect(denied).toContainText('เหตุผล/หมายเหตุ: ไม่อยู่ในแผนจัดซื้อปีนี้\nขอให้ใช้แฟ้มเดิม');
     await expect(page.locator('[data-testid^="requested-item-earlier-plan-"]')).toHaveCount(0);
@@ -778,17 +801,39 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('[data-testid^="requested-item-revise-"]')).toHaveCount(0);
     await expect(page.locator('[data-testid^="requested-item-cancel-"]')).toHaveCount(0);
 
-    // A plan holding the Inactive กระดาษ A4 (สำรอง) opens with its box ticked and its quantity; saved unchanged, it is
-    // refused as changing nothing (#274 SQ3).
+    // A plan of กระดาษ A4 (คลัง) alone keeps the Inactive กระดาษ A4 (สำรอง) behind its box; ให้จ่าย in full with no reason
+    // opens with none and is stopped without one.
     await switchActor(page, context, officerUserId);
-    await openFromAll(page, spareRequestId);
-    await expect(page.locator('[data-testid="requested-item-plan-0"]')).toContainText('กระดาษ A4 (สำรอง)');
-    const before = await page.locator('[data-testid="requested-item-decision-0"]').textContent();
+    await openFromAll(page, paperAllowedId);
     await page.locator('[data-testid="requested-item-revise-0"]').click();
+    await expect(page.locator('#requested-item-decide-allowed')).toBeChecked();
+    await expect(page.locator('#requested-item-decide-include-inactive')).not.toBeChecked();
+    await expect(page.getByLabel('กระดาษ A4 (สำรอง) (หยุดใช้)', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel('กระดาษ A4 (คลัง)', { exact: true })).toHaveValue('1');
+    await expect(reason).toHaveValue('');
+    await page.locator('#requested-item-decide-submit').click();
+    await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกเหตุผล/หมายเหตุเมื่อแก้ผลการพิจารณา');
+    await page.locator('#requested-item-decide-cancel').click();
+    expect(revisions).toHaveLength(1);
+
+    // Its read failing, the form offers to read it again. A plan holding the Inactive กระดาษ A4 (สำรอง) then opens with
+    // its box ticked and its quantity; saved unchanged, it is refused as changing nothing (#274 SQ3); with less, it saves
+    // as ให้จ่ายบางส่วน, the earlier ให้จ่าย with its plan under it.
+    await openFromAll(page, reviseRequestId);
+    await expect(page.locator('[data-testid="requested-item-plan-1"]')).toContainText('กระดาษ A4 (สำรอง)');
+    const isContext = (url: URL) => url.pathname.endsWith('/decision-context');
+    await page.route(isContext, (route: any) => route.fulfill({ status: 500, body: '{}' }));
+    await page.locator('[data-testid="requested-item-revise-1"]').click();
+    await expect(page.getByRole('heading', { level: 3 })).toHaveText('แก้ผลการพิจารณา กระดาษ A4');
+    const loadError = page.locator('[data-testid="requested-item-decide-load-error"]');
+    await expect(loadError).toContainText('ไม่สามารถโหลดข้อมูลสำหรับแก้ผลการพิจารณาได้');
+    await page.unroute(isContext);
+    await loadError.getByRole('button', { name: 'ลองใหม่' }).click();
     await expect(page.locator('#requested-item-decide-form h3')).toHaveText('แก้ผลการพิจารณา กระดาษ A4');
     await expect(page.locator('#requested-item-decide-allowed')).toBeChecked();
     await expect(page.locator('#requested-item-decide-include-inactive')).toBeChecked();
-    await expect(page.getByLabel('กระดาษ A4 (สำรอง) (หยุดใช้)', { exact: true })).toHaveValue('2');
+    const spare = page.getByLabel('กระดาษ A4 (สำรอง) (หยุดใช้)', { exact: true });
+    await expect(spare).toHaveValue('2');
     await expect(page.getByLabel('กระดาษ A4 (คลัง)', { exact: true })).toHaveValue('');
     await expect(reason).toHaveValue('ใช้กระดาษสำรองที่เหลือ');
     const refused = page.waitForResponse(isRevision);
@@ -798,9 +843,44 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('[data-testid="requested-item-decide-problems"]')).toHaveText(
       'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them'
     );
-    await page.locator('#requested-item-decide-cancel').click();
-    await expect(page.locator('[data-testid="requested-item-decision-0"]')).toHaveText(before!);
     await expect(page.locator('[data-testid^="requested-item-earlier-decisions-"]')).toHaveCount(0);
-    expect(revisions).toHaveLength(2);
+    await spare.fill('1');
+    const lessSaved = page.waitForResponse(isRevision);
+    await page.locator('#requested-item-decide-submit').click();
+    expect((await lessSaved).status()).toBe(200);
+    await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
+    await expect(page.locator('[data-testid="requested-item-decision-1"]')).toContainText('จำนวนที่ให้จ่าย 1 รีม (ให้จ่ายบางส่วน)');
+    const allowed = page.locator('[data-testid="requested-item-earlier-decision-1-0"]');
+    await expect(allowed).toContainText('ผลการพิจารณา: ให้จ่าย\nจำนวนที่ให้จ่าย 2 รีม');
+    await expect(allowed).toContainText('เหตุผล/หมายเหตุ: ใช้กระดาษสำรองที่เหลือ');
+    const earlierPlan = page.getByRole('table', { name: 'วัสดุที่จะจ่าย กระดาษ A4 (ผลการพิจารณาก่อนหน้า 1)', exact: true });
+    await expect(earlierPlan).toHaveAttribute('data-testid', 'requested-item-earlier-plan-1-0');
+    await expect(earlierPlan.locator('tbody tr td')).toHaveText(['กระดาษ A4 (สำรอง)', '2 รีม', '-', '2 รีม']);
+    // The other Requested Item, ไม่ให้จ่าย, is left as it was.
+    await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('ไม่ให้จ่าย');
+    await expect(page.locator('[data-testid="requested-item-earlier-decisions-0"]')).toHaveCount(0);
+    expect(revisions).toHaveLength(3);
+
+    // The grant goes while its form is open: the save is refused, and the page, read again by one who may still read it,
+    // offers no "แก้ผลการพิจารณา" and closes the form (P6).
+    await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'ADMINISTRATOR') ON CONFLICT DO NOTHING`, [officerUserId]);
+    try {
+      await page.locator('[data-testid="requested-item-revise-0"]').click();
+      await expect(page.locator('#requested-item-decide-form h3')).toHaveText('แก้ผลการพิจารณา แฟ้มเอกสาร');
+      await expect(reason).toHaveValue('ยังมีแฟ้มเหลือที่หน่วยงาน');
+      await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+      await reason.fill('ยังมีแฟ้มเหลือ');
+      const forbidden = page.waitForResponse(isRevision);
+      await page.locator('#requested-item-decide-submit').click();
+      expect((await forbidden).status()).toBe(403);
+      await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
+      await expect(page.locator('[data-testid^="requested-item-revise-"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="requested-item-earlier-decision-1-0"]')).toContainText('ผลการพิจารณา: ให้จ่าย');
+      await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('ไม่ให้จ่าย');
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER') ON CONFLICT DO NOTHING`, [officerUserId]);
+      await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'ADMINISTRATOR'`, [officerUserId]);
+    }
+    expect(revisions).toHaveLength(4);
   });
 });

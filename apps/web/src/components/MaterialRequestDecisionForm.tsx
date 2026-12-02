@@ -141,9 +141,10 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
   const action = revise ? REVISE_DECISION_LABEL : DECIDE_LABEL;
   const choices = context.compatible_stock_materials;
   const unit = context.requested_item.request_unit;
-  // F011-T4 (#274 R12): a revise opens with the current Decision's outcome, quantities and reason. A planned Stock
-  // Material that is no longer a current Compatible Stock Material has no row, so it is not sent.
-  const current = revise ? context.decision : null;
+  // F011-T4 (#274 R12): a revise opens with the current Decision's outcome, quantities and reason; a Pending Requested
+  // Item has none, so a decide opens empty. A planned Stock Material that is no longer a current Compatible Stock
+  // Material has no row, so it is not sent.
+  const current = context.decision;
   const [outcome, setOutcome] = useState<'ALLOWED' | 'DENIED'>(choices.length > 0 && (current === null || current.planned_allocations.length > 0) ? 'ALLOWED' : 'DENIED');
   const [quantities, setQuantities] = useState<Record<string, string>>(() =>
     Object.fromEntries((current?.planned_allocations ?? []).map(({ stock_material_id, quantity }) => [stock_material_id, quantity]))
