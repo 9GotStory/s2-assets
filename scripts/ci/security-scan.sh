@@ -38,8 +38,10 @@ finish() {
 trap finish EXIT
 
 note "building $API_IMAGE and $MIGRATION_IMAGE"
-podman build --quiet -f deploy/podman/api.Containerfile -t "$API_IMAGE" . >/dev/null
-podman build --quiet -f deploy/podman/migration.Containerfile -t "$MIGRATION_IMAGE" . >/dev/null
+# --no-cache, as on CI's fresh runner: a cached `apk upgrade` layer keeps the Alpine packages of an earlier build,
+# so a local scan would report a fix Alpine has already published (#273 retro 1).
+podman build --quiet --no-cache -f deploy/podman/api.Containerfile -t "$API_IMAGE" . >/dev/null
+podman build --quiet --no-cache -f deploy/podman/migration.Containerfile -t "$MIGRATION_IMAGE" . >/dev/null
 podman save --quiet "$API_IMAGE" -o "$scan_dir/api-image.tar"
 podman save --quiet "$MIGRATION_IMAGE" -o "$scan_dir/migration-image.tar"
 cp pnpm-lock.yaml .trivyignore.yaml "$scan_dir/"
