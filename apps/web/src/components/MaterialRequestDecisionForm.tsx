@@ -1,12 +1,13 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { formatScaled, scaled } from './exactDecimal';
+import { formatScaled, formatScaledProduct, productAbove, scaled, scaledProduct } from './exactDecimal';
 import { LoanSaveForm } from './LoanSaveForm';
-import { INACTIVE_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, LOW_STOCK_LABEL, conversionLine, currentStockLine } from './materialFacts';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 import { NO_COMPATIBLE_STOCK_MATERIAL_LABEL, REQUESTABLE_MATERIAL_LABEL } from './requestableMaterialFacts';
 import {
+  ABOVE_CURRENT_STOCK_WARNING,
   ALLOWED_LABEL,
   ALLOWED_QUANTITY_LABEL,
   DECIDE_LABEL,
@@ -16,12 +17,14 @@ import {
   DENIED_LABEL,
   INCLUDE_INACTIVE_LABEL,
   MATERIAL_REQUEST_STALE_MESSAGE,
+  NO_STOCK_MOVEMENT_WARNING,
   PARTIALLY_ALLOWED_LABEL,
   PLANNED_ALLOCATION_LABEL,
   REQUESTED_ITEM_LABEL,
   REQUESTED_QUANTITY_LABEL,
   SAVE_DECISION_LABEL,
   type DecisionContext,
+  type DecisionContextStockMaterial,
   type DecisionProblem,
   type MaterialRequestDetail,
   type RequestedItem,
@@ -42,6 +45,25 @@ interface DecideFormProps {
 const radioStyle: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem', color: '#111827', marginRight: '1rem' };
 const noteStyle: React.CSSProperties = { fontSize: '0.875rem', color: '#4b5563', margin: '0 0 1rem 0' };
 const problemStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' };
+const stockStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#4b5563', margin: '0 0 0.25rem 0' };
+const lowStockStyle: React.CSSProperties = { marginLeft: '0.5rem', padding: '0.125rem 0.5rem', backgroundColor: '#fee2e2', color: '#991b1b', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' };
+const warningStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#92400e', margin: '0.25rem 0 0 0' };
+
+/**
+ * F011-T3 (#273 start decision SQ1): the warning on a row whose quantity `typed` is `baseQuantity` in the Base Unit: none
+ * until a quantity is typed; one when its Stock Material has no Stock Movement; one when it is above the Current Stock.
+ * Neither stops the save (Q7, MRQ-22).
+ */
+const warningOf = (choice: DecisionContextStockMaterial, typed: string, baseQuantity: bigint | null): string | null => {
+  if (typed === '') {
+    return null;
+  }
+  if (!choice.has_stock_movement) {
+    return NO_STOCK_MOVEMENT_WARNING;
+  }
+  // With a Stock Movement there is a Current Stock (current-stock.ts).
+  return baseQuantity !== null && productAbove(baseQuantity, choice.current_stock!) ? ABOVE_CURRENT_STOCK_WARNING : null;
+};
 
 /**
  * "พิจารณา" on a Pending Requested Item (F011-T1, #271): the Supply Officer's Decision at the version the page read.
@@ -255,12 +277,36 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
               )}
               {shown.map((choice) => {
                 const inputId = `requested-item-decide-quantity-${choice.stock_material_id}`;
+                // F011-T3 (#273): the Request Unit's Conversion Factor on this Stock Material, unknown when it no longer
+                // counts that Unit, a state only the database reaches (#272 SQ4, #273 SQ3); and what is typed in the
+                // Base Unit, worked out exactly (Q20, P14).
+                const factor = choice.request_unit?.conversion_factor ?? null;
+                const typed = (quantities[choice.stock_material_id] ?? '').trim();
+                const baseQuantity = factor === null ? null : scaledProduct(typed, factor);
+                const warning = warningOf(choice, typed, baseQuantity);
                 return (
                   <div key={choice.stock_material_id} data-testid="requested-item-decide-row" style={{ marginBottom: '0.75rem' }}>
                     <label htmlFor={inputId} style={fieldLabelStyle}>
                       {choice.name}
                       {!choice.is_active && ` (${INACTIVE_LABEL})`}
                     </label>
+                    {/* คงเหลือ as the Stock Material page shows it, never 0 with no Stock Movement (MRQ-14, Q6), and อัตราแปลง
+                        unless the Base Unit is the Request Unit (#273 SQ2). */}
+                    <p style={stockStyle}>
+                      <span data-testid="requested-item-decide-current-stock">
+                        {CURRENT_STOCK_LABEL} {currentStockLine(choice, choice.base_unit.name)}
+                      </span>
+                      {choice.low_stock && (
+                        <span data-testid="requested-item-decide-low-stock" style={lowStockStyle}>
+                          {LOW_STOCK_LABEL}
+                        </span>
+                      )}
+                      {factor !== null && choice.base_unit.unit_id !== unit.unit_id && (
+                        <span data-testid="requested-item-decide-conversion" style={{ marginLeft: '0.75rem' }}>
+                          {CONVERSION_FACTOR_LABEL} {conversionLine(unit.name, factor, choice.base_unit.name)}
+                        </span>
+                      )}
+                    </p>
                     <input
                       id={inputId}
                       type="text"
@@ -271,6 +317,16 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
                       style={{ ...fieldInputStyle, maxWidth: '10rem', display: 'inline-block', marginRight: '0.5rem' }}
                     />
                     {unit.name}
+                    {typed !== '' && (
+                      <span data-testid="requested-item-decide-base-quantity" style={{ ...stockStyle, marginLeft: '0.75rem' }}>
+                        จำนวน ({BASE_UNIT_LABEL}) {baseQuantity === null ? '-' : formatScaledProduct(baseQuantity)} {choice.base_unit.name}
+                      </span>
+                    )}
+                    {warning !== null && (
+                      <p data-testid="requested-item-decide-warning" role="status" style={warningStyle}>
+                        {warning}
+                      </p>
+                    )}
                     {problems[choice.stock_material_id] !== undefined && (
                       <p role="alert" style={problemStyle}>
                         {problems[choice.stock_material_id]}

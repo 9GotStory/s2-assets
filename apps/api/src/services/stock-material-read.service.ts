@@ -224,6 +224,21 @@ export async function stockMaterialSummariesOf(runner: pg.Pool | pg.PoolClient, 
   return summaries;
 }
 
+/**
+ * F011-T3 (#273): the stock figures of the Stock Materials `ids`, by id, from the one SQL source the list and page read
+ * (current-stock.ts), for the decide form (#270 Q6, Q20). An id with no Stock Material is left out.
+ */
+export async function stockFiguresOfStockMaterials(runner: pg.Pool | pg.PoolClient, ids: string[]): Promise<Map<string, StockFigures>> {
+  const res = await runner.query(
+    `SELECT m.id, trim_scale(f.current_stock)::text AS current_stock, f.has_stock_movement, ${lowStock('f', 'm.minimum_stock')} AS low_stock
+     FROM stock_materials m
+     CROSS JOIN LATERAL ${stockFiguresOf('m.id')} f
+     WHERE m.id = ANY($1::uuid[])`,
+    [ids]
+  );
+  return new Map(res.rows.map(({ id, current_stock, has_stock_movement, low_stock }: any) => [id, { current_stock, has_stock_movement, low_stock }]));
+}
+
 // How many Stock Materials name each entry of a list: a Unit as the Base Unit or an Alternate Unit, a Brand or a
 // Material Category as its own; those naming none count under no entry's id.
 const USAGE_QUERIES: Record<StockMaterialListKind, string> = {

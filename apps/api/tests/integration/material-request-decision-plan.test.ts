@@ -390,16 +390,18 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       expect(res.headers['cache-control']).toBe('no-store');
       const reamUnit = { unit_id: ream, name: 'รีม' };
       const sheetUnit = { unit_id: sheet, name: 'แผ่น' };
+      // F011-T3: none has a Stock Movement (material-request-decision-stock-context.test.ts).
+      const noStock = { current_stock: null, has_stock_movement: false, low_stock: false };
       expect(res.json()).toEqual({
         material_request_id: id,
         version: 1,
         requested_item: { id: itemId, position: 0, requested_quantity: '2.5', request_unit: reamUnit, state: 'PENDING' },
         requestable_material: { id: requestable, name, whole_number_only: false },
         compatible_stock_materials: [
-          { stock_material_id: reams, name: 'ก กระดาษ A4 (คลัง)', is_active: true, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true } },
-          { stock_material_id: copier, name: 'ข กระดาษถ่ายเอกสาร', is_active: true, base_unit: sheetUnit, request_unit: { conversion_factor: '500', whole_number_only: false, is_active: true } },
-          { stock_material_id: spare, name: 'ค กระดาษสำรอง', is_active: false, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true } },
-          { stock_material_id: without, name: 'ง กระดาษไม่มีรีม', is_active: true, base_unit: sheetUnit, request_unit: null },
+          { stock_material_id: reams, name: 'ก กระดาษ A4 (คลัง)', is_active: true, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true }, ...noStock },
+          { stock_material_id: copier, name: 'ข กระดาษถ่ายเอกสาร', is_active: true, base_unit: sheetUnit, request_unit: { conversion_factor: '500', whole_number_only: false, is_active: true }, ...noStock },
+          { stock_material_id: spare, name: 'ค กระดาษสำรอง', is_active: false, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true }, ...noStock },
+          { stock_material_id: without, name: 'ง กระดาษไม่มีรีม', is_active: true, base_unit: sheetUnit, request_unit: null, ...noStock },
         ],
       });
       // Once decided, it gives the Requested Item's state and the version now.

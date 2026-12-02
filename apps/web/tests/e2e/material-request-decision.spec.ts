@@ -15,6 +15,7 @@ import { CatalogListService } from '../../../api/src/services/catalog-list.servi
 import { RequestableMaterialService } from '../../../api/src/services/requestable-material.service.ts';
 import { MaterialRequestService } from '../../../api/src/services/material-request.service.ts';
 import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
+import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
 
@@ -50,6 +51,12 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
   let fullId: string;
   let noCompatibleId: string;
   let envelopeId: string;
+  // F011-T3: J1's Stock Materials, and a Material Request whose one Compatible Stock Material no longer counts its
+  // Request Unit.
+  let paperStockId: string;
+  let folderStockId: string;
+  let copierId: string;
+  let noRequestUnitId: string;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -101,21 +108,49 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       await requestables.addCompatibleStockMaterial(officerUserId, requestableId, { stock_material_id: stockMaterialId, expected_version: 1 }, retry());
       return { requestableId, stockMaterialId };
     };
-    const { requestableId: paper } = await offered('กระดาษ A4');
-    const { requestableId: folder } = await offered('แฟ้มเอกสาร');
+    const { requestableId: paper, stockMaterialId: paperStock } = await offered('กระดาษ A4');
+    const { requestableId: folder, stockMaterialId: folderStock } = await offered('แฟ้มเอกสาร');
+    paperStockId = paperStock;
+    folderStockId = folderStock;
     const envelope = await offered('ซองเอกสาร');
     envelopeId = envelope.requestableId;
     // F011-T2: กระดาษ A4 is also kept as copier paper counted in แผ่น, 500 to the รีม, and as a spare now Inactive.
     const sheet = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'แผ่น' }, retry());
     const copier = await stockMaterials.create(
       officerUserId,
-      { name: 'กระดาษถ่ายเอกสาร A4', base_unit: { unit_id: sheet.id }, alternate_units: [{ unit_id: ream.id, conversion_factor: '500' }] },
+      { name: 'กระดาษถ่ายเอกสาร A4', base_unit: { unit_id: sheet.id }, alternate_units: [{ unit_id: ream.id, conversion_factor: '500' }], minimum_stock: '1000' },
       retry()
     );
     await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: copier.stock_material_id, expected_version: 2 }, retry());
     const spare = await stockMaterials.create(officerUserId, { name: 'กระดาษ A4 (สำรอง)', base_unit: { unit_id: ream.id } }, retry());
     await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: spare.stock_material_id, expected_version: 3 }, retry());
     await stockMaterials.inactivate(officerUserId, spare.stock_material_id, { expected_version: 1 }, retry());
+    copierId = copier.stock_material_id;
+    // F011-T3: กระดาษต่อเนื่อง, asked for in รีม, kept as กระดาษต่อเนื่อง (ไม่มีรีม), counted in แผ่น with รีม at 500.
+    const { requestable_material_id: continuous } = await requestables.create(officerUserId, { name: 'กระดาษต่อเนื่อง', request_unit_id: ream.id }, retry());
+    const continuousStock = await stockMaterials.create(
+      officerUserId,
+      { name: 'กระดาษต่อเนื่อง (ไม่มีรีม)', base_unit: { unit_id: sheet.id }, alternate_units: [{ unit_id: ream.id, conversion_factor: '500' }] },
+      retry()
+    );
+    await requestables.addCompatibleStockMaterial(officerUserId, continuous, { stock_material_id: continuousStock.stock_material_id, expected_version: 1 }, retry());
+    // F011-T3: กระดาษ A4 (คลัง) holds 10 รีม; the copier paper 300 แผ่น, below its Minimum Stock of 1000 แผ่น; กระดาษต่อเนื่อง
+    // (ไม่มีรีม) 100 แผ่น. แฟ้มเอกสาร (คลัง) and the spare have no Stock Movement.
+    const openingBalances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: openingBalanceId } = await openingBalances.create(
+      officerUserId,
+      {
+        as_of_date: '2026-09-30',
+        source: 'สมุดคุมวัสดุ',
+        lines: [
+          { stock_material_id: paperStock, unit_id: ream.id, quantity: '10' },
+          { stock_material_id: copierId, unit_id: sheet.id, quantity: '300' },
+          { stock_material_id: continuousStock.stock_material_id, unit_id: sheet.id, quantity: '100' },
+        ],
+      },
+      retry()
+    );
+    await openingBalances.confirm(officerUserId, openingBalanceId, { expected_version: 1 }, retry());
 
     const requests = new MaterialRequestService({ db: pool });
     const denied = await requests.create(requesterUserId, { requested_items: [{ requestable_material_id: folder, requested_quantity: '1' }] }, retry());
@@ -138,6 +173,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     ({ material_request_id: fullId } = await requests.create(requesterUserId, { requested_items: [{ requestable_material_id: folder, requested_quantity: '1' }] }, retry()));
     ({ material_request_id: noCompatibleId } = await requests.create(requesterUserId, { requested_items: [{ requestable_material_id: envelopeId, requested_quantity: '1' }] }, retry()));
     await requestables.endCompatibleStockMaterial(officerUserId, envelopeId, envelope.stockMaterialId, { expected_version: 2 }, retry());
+    // F011-T3 (#273 SQ3): once asked for, กระดาษต่อเนื่อง (ไม่มีรีม) loses รีม through a change no API makes (#272 SQ4).
+    ({ material_request_id: noRequestUnitId } = await requests.create(requesterUserId, { requested_items: [{ requestable_material_id: continuous, requested_quantity: '1' }] }, retry()));
+    await pool.query('DELETE FROM stock_material_units WHERE stock_material_id = $1 AND unit_id = $2', [continuousStock.stock_material_id, ream.id]);
 
     const testProxy: Record<string, any> = {};
     for (const [route, opts] of Object.entries(repositoryProxyConfig)) {
@@ -174,11 +212,32 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
   const isAllMaterialRequests = (res: any) => new URL(res.url()).pathname === '/material-requests';
   const isMyMaterialRequests = (res: any) => new URL(res.url()).pathname === '/my-material-requests';
   const isDecision = (req: any) => req.method() === 'POST' && req.url().endsWith('/decision');
+  // F011-T3 (#273): what a row of the decide form shows of its stock, its quantity in the Base Unit, and its warning.
+  const CURRENT_STOCK = '[data-testid="requested-item-decide-current-stock"]';
+  const LOW_STOCK = '[data-testid="requested-item-decide-low-stock"]';
+  const CONVERSION = '[data-testid="requested-item-decide-conversion"]';
+  const BASE_QUANTITY = '[data-testid="requested-item-decide-base-quantity"]';
+  const WARNING = '[data-testid="requested-item-decide-warning"]';
+  const ABOVE_CURRENT_STOCK = 'มากกว่าคงเหลือ — บันทึกได้ จะตรวจคงเหลืออีกครั้งตอนจ่ายจริง';
+  const NO_STOCK_MOVEMENT = 'ยังไม่มีรายการเคลื่อนไหว — บันทึกได้ จะตรวจคงเหลืออีกครั้งตอนจ่ายจริง';
+  // F011-T3: the Stock Material list shows J1's คงเหลือ as beforeAll confirmed it (#270 J1).
+  const expectJ1Stock = async (page: any) => {
+    await openDashboard(page, isAllMaterialRequests);
+    await page.locator('#nav-stock-material-list').click();
+    await expect(page).toHaveURL(/\/stock-materials$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'วัสดุ' })).toBeVisible();
+    const cell = (id: string) => page.locator(`[data-testid="stock-material-current-stock-${id}"]`);
+    await expect(cell(paperStockId)).toHaveText('10 รีม');
+    await expect(cell(copierId)).toHaveText('300 แผ่นต่ำกว่าขั้นต่ำ');
+    await expect(cell(folderStockId)).toHaveText('ยังไม่มีรายการเคลื่อนไหว');
+  };
   // F011-T2 adds พิจารณาแล้ว (#270 Q12).
   const STATE_FILTER_LABELS = ['ทั้งหมด', 'รอพิจารณา', 'พิจารณาแล้ว', 'ไม่ให้จ่าย', 'ยกเลิกแล้ว'];
 
-  test('Journey F011-T1.1: a Supply Officer finds a Material Request under รอพิจารณา in "คำขอเบิก", opens it and decides its second Requested Item as ไม่ให้จ่าย, giving the reason it asks for, and finds it under ไม่ให้จ่าย once nothing is Pending', async ({ page, context }) => {
+  test('Journey F011-T1.1: a Supply Officer reads คงเหลือ in the Stock Material list, finds a Material Request under รอพิจารณา in "คำขอเบิก", opens it and decides its second Requested Item as ไม่ให้จ่าย, giving the reason it asks for, and finds it under ไม่ให้จ่าย once nothing is Pending', async ({ page, context }) => {
     await loginAs(context, officerUserId);
+    // F011-T3: J1 starts from the คงเหลือ the Stock Material list shows before any Decision.
+    await expectJ1Stock(page);
     await openDashboard(page, isAllMaterialRequests);
     await page.locator('#nav-all-material-request-list').click();
 
@@ -318,7 +377,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await sessionChecked;
   };
 
-  test('Journey F011-T2.1: the Supply Officer decides a Requested Item ให้จ่าย in full with no reason, finds only ไม่ให้จ่าย where no Compatible Stock Material is left, then decides กระดาษ A4 ให้จ่ายบางส่วน over two Stock Materials, an Inactive third behind its box, fixing the row the server refuses, and finds the Material Request under พิจารณาแล้ว', async ({ page, context }) => {
+  test('Journey F011-T2.1: the Supply Officer decides a Requested Item ให้จ่าย in full with no reason, finds only ไม่ให้จ่าย where no Compatible Stock Material is left, then decides กระดาษ A4 ให้จ่ายบางส่วน over two Stock Materials, an Inactive third behind its box, seeing each one\'s คงเหลือ and its quantity in the Base Unit, saving past the warning on a row above คงเหลือ, fixing the row the server refuses, finds the Material Request under พิจารณาแล้ว, and the Stock Material list shows the same คงเหลือ', async ({ page, context }) => {
     await switchActor(page, context, officerUserId);
     const decisions: string[] = [];
     page.on('request', (req: any) => {
@@ -334,6 +393,14 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#requested-item-decide-allowed')).toBeChecked();
     await expect(rows).toHaveCount(1);
     await expect(page.locator('[data-testid="requested-item-decide-no-compatible"]')).toHaveCount(0);
+    // F011-T3: แฟ้มเอกสาร (คลัง) has no Stock Movement, so no คงเหลือ to show, never 0 (Q6); it counts in รีม, so no
+    // อัตราแปลง (SQ2); with nothing typed it shows no quantity in the Base Unit and no warning (SQ1).
+    const folderRow = rows.filter({ hasText: 'แฟ้มเอกสาร (คลัง)' });
+    await expect(folderRow.locator(CURRENT_STOCK)).toHaveText('คงเหลือ ยังไม่มีรายการเคลื่อนไหว');
+    await expect(folderRow.locator(LOW_STOCK)).toHaveCount(0);
+    await expect(folderRow.locator(CONVERSION)).toHaveCount(0);
+    await expect(folderRow.locator(BASE_QUANTITY)).toHaveCount(0);
+    await expect(folderRow.locator(WARNING)).toHaveCount(0);
     await expect(page.getByLabel('รวมรายการที่หยุดใช้')).toHaveCount(0);
     // Nothing typed is no plan yet, so not ให้จ่ายบางส่วน; ให้จ่าย needs one quantity, asked before sending (R13).
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 0 รีม');
@@ -341,8 +408,17 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-submit').click();
     await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกวัสดุที่จะจ่ายอย่างน้อยหนึ่งรายการ');
     expect(decisions).toEqual([]);
+    // F011-T3: spaces alone are nothing typed, as for the plan: no quantity in the Base Unit and no warning (SQ1).
+    await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('  ');
+    await expect(page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true })).toHaveValue('  ');
+    await expect(sum).toHaveText('จำนวนที่ให้จ่าย 0 รีม');
+    await expect(folderRow.locator(BASE_QUANTITY)).toHaveCount(0);
+    await expect(folderRow.locator(WARNING)).toHaveCount(0);
     await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 1 รีม');
+    // Typed, it shows in the Base Unit and warns that its Stock Material has no Stock Movement; it still saves (Q7).
+    await expect(folderRow.locator(BASE_QUANTITY)).toHaveText('จำนวน (หน่วยนับหลัก) 1 รีม');
+    await expect(folderRow.locator(WARNING)).toHaveText(NO_STOCK_MOVEMENT);
     await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ');
     let saved = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
@@ -376,15 +452,35 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(rows).toHaveCount(2);
     const stock = rows.filter({ hasText: 'กระดาษ A4 (คลัง)' });
     const copier = rows.filter({ hasText: 'กระดาษถ่ายเอกสาร A4' });
+    // F011-T3: คงเหลือ in each Base Unit, ต่ำกว่าขั้นต่ำ on the copier paper alone, and อัตราแปลง only where the Base Unit is
+    // not รีม (Q20, SQ2).
+    await expect(stock.locator(CURRENT_STOCK)).toHaveText('คงเหลือ 10 รีม');
+    await expect(stock.locator(LOW_STOCK)).toHaveCount(0);
+    await expect(stock.locator(CONVERSION)).toHaveCount(0);
+    await expect(copier.locator(CURRENT_STOCK)).toHaveText('คงเหลือ 300 แผ่น');
+    await expect(copier.locator(LOW_STOCK)).toHaveText('ต่ำกว่าขั้นต่ำ');
+    await expect(copier.locator(CONVERSION)).toHaveText('อัตราแปลง 1 รีม = 500 แผ่น');
     await page.getByLabel('รวมรายการที่หยุดใช้').check();
     await expect(rows).toHaveCount(3);
+    const spareRow = rows.filter({ hasText: 'กระดาษ A4 (สำรอง)' });
+    await expect(spareRow.locator(CURRENT_STOCK)).toHaveText('คงเหลือ ยังไม่มีรายการเคลื่อนไหว');
     await page.getByLabel('กระดาษ A4 (สำรอง) (หยุดใช้)', { exact: true }).fill('2');
+    await expect(spareRow.locator(WARNING)).toHaveText(NO_STOCK_MOVEMENT);
     await page.getByLabel('รวมรายการที่หยุดใช้').uncheck();
     await expect(rows).toHaveCount(2);
+
+    // F011-T3: at its คงเหลือ a row does not warn; above it, it does (SQ1).
+    await page.getByLabel('กระดาษ A4 (คลัง)', { exact: true }).fill('10');
+    await expect(stock.locator(BASE_QUANTITY)).toHaveText('จำนวน (หน่วยนับหลัก) 10 รีม');
+    await expect(stock.locator(WARNING)).toHaveCount(0);
+    await page.getByLabel('กระดาษ A4 (คลัง)', { exact: true }).fill('11');
+    await expect(stock.locator(WARNING)).toHaveText(ABOVE_CURRENT_STOCK);
 
     // Below the Requested Quantity it is ให้จ่ายบางส่วน and needs a reason; an empty row and the hidden one count for
     // nothing (R13).
     await page.getByLabel('กระดาษ A4 (คลัง)', { exact: true }).fill('1.5');
+    await expect(stock.locator(BASE_QUANTITY)).toHaveText('จำนวน (หน่วยนับหลัก) 1.5 รีม');
+    await expect(stock.locator(WARNING)).toHaveCount(0);
     await expect(page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true })).toHaveValue('');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 1.5 รีม (ให้จ่ายบางส่วน)');
     await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ (จำเป็น)');
@@ -392,6 +488,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     // A quantity that is not a number leaves the sum unknown and asks no reason; the server refuses it on its row.
     await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('หนึ่ง');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย - รีม');
+    await expect(copier.locator(BASE_QUANTITY)).toHaveText('จำนวน (หน่วยนับหลัก) - แผ่น');
+    await expect(copier.locator(WARNING)).toHaveCount(0);
     await expect(reasonLabel).toHaveText('เหตุผล/หมายเหตุ');
     let refused = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
@@ -404,6 +502,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     // ให้จ่ายบางส่วน asks its reason before sending (SQ1).
     await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 2.5 รีม (ให้จ่ายบางส่วน)');
+    // F011-T3: 1 รีม is 500 แผ่น, above its คงเหลือ of 300 แผ่น (SQ1).
+    await expect(copier.locator(BASE_QUANTITY)).toHaveText('จำนวน (หน่วยนับหลัก) 500 แผ่น');
+    await expect(copier.locator(WARNING)).toHaveText(ABOVE_CURRENT_STOCK);
     await page.locator('#requested-item-decide-submit').click();
     await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกเหตุผล/หมายเหตุเมื่อให้จ่ายบางส่วน');
     expect(decisions).toHaveLength(2);
@@ -421,6 +522,10 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(others).toHaveCount(0);
     expect(decisions).toHaveLength(3);
 
+    // F011-T3: the quantity in the Base Unit is worked out exactly, never in floating point (Q20, P14).
+    await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('2.0003');
+    await expect(copier.locator(BASE_QUANTITY)).toHaveText('จำนวน (หน่วยนับหลัก) 1000.15 แผ่น');
+
     // Above the Requested Quantity it needs no reason, and the server refuses the sum above the form, beside the row.
     await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('4');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 5.5 รีม');
@@ -433,10 +538,13 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(copier.getByRole('alert')).toHaveCount(0);
     expect(decisions).toHaveLength(4);
 
-    // Fixed, the plan saves as ให้จ่ายบางส่วน with its reason, each Stock Material in the Request Unit.
+    // Fixed, the plan saves as ให้จ่ายบางส่วน with its reason, each Stock Material in the Request Unit, past the warning on
+    // the copier paper above its คงเหลือ (Q7, MRQ-22).
     await page.getByLabel('กระดาษ A4 (คลัง)', { exact: true }).fill('2');
     await page.getByLabel('กระดาษถ่ายเอกสาร A4', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 3 รีม (ให้จ่ายบางส่วน)');
+    await expect(stock.locator(WARNING)).toHaveCount(0);
+    await expect(copier.locator(WARNING)).toHaveText(ABOVE_CURRENT_STOCK);
     saved = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
     expect((await saved).status()).toBe(200);
@@ -467,6 +575,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await filter.selectOption('pending');
     await expect(page.locator(`[data-testid="material-request-row-${noCompatibleId}"]`)).toBeVisible();
     await expect(pendingRow).toHaveCount(0);
+
+    // F011-T3: after both Decisions of J1 the Stock Material list shows the same คงเหลือ (MRQ-07, Q7).
+    await expectJ1Stock(page);
   });
 
   test('Journey F011-T2.2: the Requester sees พิจารณาแล้ว, the Allowed Quantity ให้จ่ายบางส่วน with its reason and no Stock Material, Cancels the Requested Item that is ให้จ่าย, and the Material Request is then ไม่ให้จ่าย', async ({ page, context }) => {
@@ -505,7 +616,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
   });
 
-  test('Journey F011-T2.3: a decide form whose read fails offers to read it again, and a refusal naming no field shows its message; once the Supply Officer\'s grant goes, opening it fails the page closed, and once the session goes it asks for a sign-in', async ({ page, context }) => {
+  test('Journey F011-T2.3: a decide form whose read fails offers to read it again, and a refusal naming no field shows its message, and a row whose Stock Material no longer counts the Request Unit shows no อัตราแปลง and no quantity in the Base Unit; once the Supply Officer\'s grant goes, opening it fails the page closed, and once the session goes it asks for a sign-in', async ({ page, context }) => {
     await switchActor(page, context, officerUserId);
     await openFromAll(page, noCompatibleId);
     const isContext = (url: URL) => url.pathname.endsWith('/decision-context');
@@ -530,6 +641,20 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('The Requested Item is not Pending');
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toHaveCount(0);
     await page.unroute(isDecide);
+    await page.locator('#requested-item-decide-cancel').click();
+    await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
+
+    // F011-T3 (#273 SQ3): a Compatible Stock Material that no longer counts the Request Unit, which only a change in the
+    // database reaches (#272 SQ4), shows its คงเหลือ but no อัตราแปลง, and what is typed has no quantity in the Base Unit,
+    // so no warning above its คงเหลือ.
+    await openFromAll(page, noRequestUnitId);
+    await page.locator('[data-testid="requested-item-decide-0"]').click();
+    const noRequestUnitRow = page.locator('[data-testid="requested-item-decide-row"]');
+    await expect(noRequestUnitRow.locator(CURRENT_STOCK)).toHaveText('คงเหลือ 100 แผ่น');
+    await expect(noRequestUnitRow.locator(CONVERSION)).toHaveCount(0);
+    await page.getByLabel('กระดาษต่อเนื่อง (ไม่มีรีม)', { exact: true }).fill('1');
+    await expect(noRequestUnitRow.locator(BASE_QUANTITY)).toHaveText('จำนวน (หน่วยนับหลัก) - แผ่น');
+    await expect(noRequestUnitRow.locator(WARNING)).toHaveCount(0);
     await page.locator('#requested-item-decide-cancel').click();
     await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
 
