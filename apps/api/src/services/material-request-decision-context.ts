@@ -3,11 +3,12 @@ import { joinUnitEntry } from './catalog-list-entries.ts';
 import { requestedItemState, type RequestedItemState } from './material-request-state.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { NotFoundError } from './service-errors.ts';
-import { stockMaterialSummariesOf } from './stock-material-read.service.ts';
+import { stockFiguresOfStockMaterials, stockMaterialSummariesOf, type StockFigures } from './stock-material-read.service.ts';
 
 // F011-T2 (#272): one current Compatible Stock Material as the decide form offers it (#270 P6, Q5): its name and status
-// now, its Base Unit, and how it counts the Request Unit, or null when it does not (#272 start decision SQ4).
-export interface DecisionContextStockMaterial {
+// now, its Base Unit, and how it counts the Request Unit, or null when it does not (#272 start decision SQ4). F011-T3
+// (#273): and its stock as the Stock Material page shows it (#270 Q6, Q20): never "0" while it has no Stock Movement.
+export interface DecisionContextStockMaterial extends StockFigures {
   stock_material_id: string;
   name: string;
   is_active: boolean;
@@ -16,7 +17,8 @@ export interface DecisionContextStockMaterial {
 }
 
 // F011-T2 (#272): what the decide form reads (R10): the Material Request's version, the Requested Item, its Requestable
-// Material and its current Compatible Stock Materials by name. Stock figures come in F011-T3, a current plan in F011-T4.
+// Material and its current Compatible Stock Materials by name, with their stock from F011-T3; a current plan comes in
+// F011-T4.
 export interface DecisionContext {
   material_request_id: string;
   version: number;
@@ -48,6 +50,7 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
   }
   const requestable = await requestableMaterialForDecision(client, item.requestable_material_id);
   const stockMaterials = await stockMaterialSummariesOf(client, requestable.compatible_stock_material_ids);
+  const figures = await stockFiguresOfStockMaterials(client, requestable.compatible_stock_material_ids);
   return {
     material_request_id: requestId,
     version: request.rows[0].version,
@@ -68,6 +71,7 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
         is_active,
         base_unit: { unit_id: base.unit_id, name: base.name },
         request_unit: unit ? { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active } : null,
+        ...figures.get(stock_material_id)!,
       };
     }),
   };
