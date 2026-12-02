@@ -4,6 +4,8 @@
 #
 #   scripts/dev/merge-pr.sh <pull request number> <headRefOid>
 #
+# First it refuses a task branch checked out in another worktree: step 3 could not delete it once the merge
+# had happened, so the run would fail after a merge nothing undoes (#272 retro 3).
 # 0. scripts/ci/require-ci-gate.sh, the check the Claude Code hook runs before a `gh pr merge` typed as a
 #    command: the hook does not see the merge this script runs, so the script asks it first.
 # 1. `gh pr merge --merge --match-head-commit <headRefOid> --delete-branch`, which also deletes the task
@@ -34,6 +36,15 @@ pr=$1
 head_oid=$2
 
 read -r base branch < <(gh pr view "$pr" --repo "$REPO" --json baseRefName,headRefName -q '[.baseRefName, .headRefName] | join(" ")')
+
+# The branch checked out in this worktree is fine: step 3 checks out the integration branch before it deletes it.
+here=$(git rev-parse --show-toplevel)
+elsewhere=$(git worktree list --porcelain | awk -v ref="branch refs/heads/$branch" '/^worktree / { path = substr($0, 10) } $0 == ref { print path }')
+if [[ -n $elsewhere && $elsewhere != "$here" ]]; then
+  note "FAIL: $branch is checked out in the worktree $elsewhere, so step 3 could not delete it after the merge:" \
+    "remove that worktree (git worktree remove $elsewhere) and run this again"
+  exit 1
+fi
 
 state_of() { gh pr view "$pr" --repo "$REPO" --json state -q .state; }
 
