@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
-import { requestedItemState, type RequestedItemState } from './material-request-state.ts';
+import { currentDecision, requestedItemState, type RequestedItemState } from './material-request-state.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { NotFoundError } from './service-errors.ts';
 import { stockFiguresOfStockMaterials, stockMaterialSummariesOf, type StockFigures } from './stock-material-read.service.ts';
@@ -17,14 +17,15 @@ export interface DecisionContextStockMaterial extends StockFigures {
 }
 
 // F011-T2 (#272): what the decide form reads (R10): the Material Request's version, the Requested Item, its Requestable
-// Material and its current Compatible Stock Materials by name, with their stock from F011-T3; a current plan comes in
-// F011-T4.
+// Material and its current Compatible Stock Materials by name, with their stock from F011-T3. F011-T4 (#274 R10): the
+// current Decision's reason and Planned Allocations, from which the revise form starts; null while it has none.
 export interface DecisionContext {
   material_request_id: string;
   version: number;
   requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
   requestable_material: { id: string; name: string; whole_number_only: boolean };
   compatible_stock_materials: DecisionContextStockMaterial[];
+  decision: { reason: string | null; planned_allocations: { stock_material_id: string; quantity: string }[] } | null;
 }
 
 /**
@@ -51,6 +52,16 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
   const requestable = await requestableMaterialForDecision(client, item.requestable_material_id);
   const stockMaterials = await stockMaterialSummariesOf(client, requestable.compatible_stock_material_ids);
   const figures = await stockFiguresOfStockMaterials(client, requestable.compatible_stock_material_ids);
+  // F011-T4: the current Decision, one row per Planned Allocation, or one row with no Stock Material for ไม่ให้จ่าย.
+  const decision = await client.query(
+    `SELECT d.reason, pa.stock_material_id, trim_scale(pa.quantity)::text AS quantity
+     FROM requested_items i
+     JOIN requested_item_decisions d ON d.id = ${currentDecision('i')}
+     LEFT JOIN planned_allocations pa ON pa.decision_id = d.id
+     WHERE i.id = $1
+     ORDER BY pa.stock_material_id`,
+    [itemId]
+  );
   return {
     material_request_id: requestId,
     version: request.rows[0].version,
@@ -79,5 +90,12 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
         low_stock,
       };
     }),
+    decision:
+      decision.rows.length === 0
+        ? null
+        : {
+            reason: decision.rows[0].reason,
+            planned_allocations: decision.rows.filter(({ stock_material_id }) => stock_material_id !== null).map(({ stock_material_id, quantity }) => ({ stock_material_id, quantity })),
+          },
   };
 }

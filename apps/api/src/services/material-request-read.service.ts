@@ -1,7 +1,19 @@
 import pg from 'pg';
 import type { CapabilityService } from './capability.service.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
-import { allowedQuantity, CANCELLABLE_STATES, currentDecision, materialRequestState, partiallyAllowed, requestedItemState, type MaterialRequestState, type RequestedItemState } from './material-request-state.ts';
+import {
+  allowedQuantity,
+  CANCELLABLE_STATES,
+  currentDecision,
+  decisionAllowedQuantity,
+  decisionPartiallyAllowed,
+  materialRequestState,
+  partiallyAllowed,
+  requestedItemState,
+  REVISABLE_STATES,
+  type MaterialRequestState,
+  type RequestedItemState,
+} from './material-request-state.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
@@ -54,15 +66,21 @@ export interface RequestedItem {
   can_cancel: boolean;
   // F011-T1 (#270 P6): whether the page offers "พิจารณา": while it is Pending, to a holder of material-request:decide.
   can_decide: boolean;
+  // F011-T4 (#270 P6, Q13): whether the page offers "แก้ผลการพิจารณา": while it is ให้จ่าย or ไม่ให้จ่าย, to a holder of
+  // material-request:decide.
+  can_revise: boolean;
   // Its current Decision, the one with the highest number, or null while it has none (#270 P1, P6, Q19).
-  decision: CurrentDecision | null;
+  decision: Decision | null;
+  // F011-T4 (#270 P6, Q19): for a holder of material-request:view, every Decision before the current one, newest first;
+  // for anyone else the key is absent.
+  earlier_decisions?: Decision[];
 }
 
-// F011-T1 (#270 P6, Q19): a Requested Item's current Decision as everyone who reads the page sees it: its number, its
-// reason, who made it and when. F011-T2 (#272): its Allowed Quantity in the Request Unit, null for ไม่ให้จ่าย, whether
-// it is ให้จ่ายบางส่วน, and for a holder of material-request:view its Planned Allocations; for anyone else the key is
-// absent (P6).
-export interface CurrentDecision {
+// F011-T1 (#270 P6, Q19): a Requested Item's Decision as everyone who reads the page sees it: its number, its reason,
+// who made it and when. F011-T2 (#272): its Allowed Quantity in the Request Unit, null for ไม่ให้จ่าย, whether it is
+// ให้จ่ายบางส่วน, and for a holder of material-request:view its Planned Allocations; for anyone else the key is absent
+// (P6). F011-T4 (#274): an earlier Decision in the same shape.
+export interface Decision {
   number: number;
   allowed_quantity: string | null;
   is_partial: boolean;
@@ -102,10 +120,10 @@ export const viewerOf = async (capabilities: Pick<CapabilityService, 'hasCapabil
 });
 
 // One entry of a Material Request's history: created, one of T5's Cancels with the Requested Items it cancelled, or a
-// Requested Item decided (F011-T1, #270 P9) naming it.
+// Requested Item decided (F011-T1, #270 P9) or its Decision revised (F011-T4) naming it.
 export interface MaterialRequestHistoryEntry {
   version: number;
-  kind: 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED';
+  kind: 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED';
   requested_item_ids: string[] | null;
   note: string | null;
   recorded_by: string;
@@ -246,8 +264,12 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
     [id]
   );
   const names = await requestableMaterialNamesOf(client, items.rows.map(({ requestable_material_id }: any) => requestable_material_id));
-  // Only a holder of material-request:view reads the Planned Allocations (F011-T2, #270 P6).
-  const plans = viewer.mayViewPlan ? await plannedAllocationsOf(client, items.rows.map(({ decision_id }: any) => decision_id)) : null;
+  // Only a holder of material-request:view reads the earlier Decisions (F011-T4) and every Decision's Planned Allocations
+  // (F011-T2, #270 P6).
+  const earlier = viewer.mayViewPlan ? await earlierDecisionsOf(client, id) : null;
+  const plans = viewer.mayViewPlan
+    ? await plannedAllocationsOf(client, [...items.rows.map(({ decision_id }: any) => decision_id), ...earlier!.map(({ decision_id }) => decision_id)])
+    : null;
   const history = await client.query(
     `SELECT h.version, h.kind, h.requested_item_ids, h.note, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
      FROM material_request_history h
@@ -277,23 +299,56 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
       cancel_note: item.cancel_note,
       can_cancel: mayCancel && CANCELLABLE_STATES.includes(item.state),
       can_decide: viewer.mayDecide && item.state === 'PENDING',
-      decision:
-        item.decision_number === null
-          ? null
-          : {
-              number: item.decision_number,
-              allowed_quantity: item.allowed_quantity,
-              is_partial: item.is_partial,
-              reason: item.decision_reason,
-              decided_by: item.decided_by,
-              decided_by_username: item.decided_by_username,
-              decided_at: new Date(item.decided_at).toISOString(),
-              ...(plans === null ? {} : { planned_allocations: plans.get(item.decision_id) ?? [] }),
-            },
+      can_revise: viewer.mayDecide && REVISABLE_STATES.includes(item.state),
+      decision: item.decision_id === null ? null : decisionOf(item, plans),
+      ...(earlier === null ? {} : { earlier_decisions: earlier.filter(({ requested_item_id }) => requested_item_id === item.id).map((row) => decisionOf(row, plans)) }),
     })),
     history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
   };
 };
+
+// One Decision as it is read: its id, number, reason, who made it and when, its Allowed Quantity and whether it is
+// ให้จ่ายบางส่วน (#270 P1, P3).
+interface DecisionRow {
+  decision_id: string;
+  decision_number: number;
+  decision_reason: string | null;
+  decided_by: string;
+  decided_by_username: string;
+  decided_at: Date | string;
+  allowed_quantity: string | null;
+  is_partial: boolean;
+}
+
+// A Decision as the page gives it, with its Planned Allocations when `plans` holds them (P6).
+const decisionOf = (row: DecisionRow, plans: Map<string, PlannedAllocation[]> | null): Decision => ({
+  number: row.decision_number,
+  allowed_quantity: row.allowed_quantity,
+  is_partial: row.is_partial,
+  reason: row.decision_reason,
+  decided_by: row.decided_by,
+  decided_by_username: row.decided_by_username,
+  decided_at: new Date(row.decided_at).toISOString(),
+  ...(plans === null ? {} : { planned_allocations: plans.get(row.decision_id) ?? [] }),
+});
+
+/**
+ * F011-T4 (#274): every Decision of the Requested Items of the Material Request `id` before their current one, newest
+ * first (#270 P1, P6, Q13).
+ */
+const earlierDecisionsOf = async (client: pg.PoolClient, id: string): Promise<(DecisionRow & { requested_item_id: string })[]> =>
+  (
+    await client.query(
+      `SELECT d.requested_item_id, d.id AS decision_id, d.number AS decision_number, d.reason AS decision_reason, d.decided_by, u.username AS decided_by_username, d.decided_at,
+              trim_scale(${decisionAllowedQuantity('d.id')})::text AS allowed_quantity, ${decisionPartiallyAllowed('d.id', 'i')} AS is_partial
+       FROM requested_item_decisions d
+       JOIN requested_items i ON i.id = d.requested_item_id
+       JOIN users u ON u.id = d.decided_by
+       WHERE i.material_request_id = $1 AND d.id <> ${currentDecision('i')}
+       ORDER BY d.number DESC`,
+      [id]
+    )
+  ).rows;
 
 /**
  * F011-T2 (#272): the Planned Allocations of the Decisions `decisionIds`, by Decision, each Stock Material and Base Unit

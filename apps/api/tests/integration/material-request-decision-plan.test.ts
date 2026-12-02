@@ -403,6 +403,8 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
           { stock_material_id: spare, name: 'ค กระดาษสำรอง', is_active: false, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true }, ...noStock },
           { stock_material_id: without, name: 'ง กระดาษไม่มีรีม', is_active: true, base_unit: sheetUnit, request_unit: null, ...noStock },
         ],
+        // F011-T4: a Pending Requested Item has no Decision to start a revise from.
+        decision: null,
       });
       // Once decided, it gives the Requested Item's state and the version now.
       expect((await allow(id, itemId, [[copier, '2.5']])).statusCode).toBe(200);

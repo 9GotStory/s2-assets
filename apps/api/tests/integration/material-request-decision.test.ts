@@ -106,6 +106,8 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
         ...before.requested_items[1],
         state: 'DENIED',
         can_decide: false,
+        // F011-T4: the Supply Officer may revise it.
+        can_revise: true,
         decision: {
           number: 1,
           allowed_quantity: null,

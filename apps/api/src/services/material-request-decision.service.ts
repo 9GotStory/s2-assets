@@ -4,6 +4,7 @@ import { normalizeQuantity } from './base-quantity.ts';
 import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
 import { decisionContextIn, type DecisionContext } from './material-request-decision-context.ts';
 import { materialRequestDetailIn, type MaterialRequestDetail, type MaterialRequestViewer } from './material-request-read.service.ts';
+import { currentDecision, REVISABLE_STATES } from './material-request-state.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale, requestedItemStateOf, StateRefusalError, type CurrentState } from './material-request.service.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
@@ -70,6 +71,15 @@ const reasonOf = (value: unknown, outcome: DecideInput['outcome']): string | nul
   return reason;
 };
 
+// F011-T4 (#274): a Decision Revision's reason, required whatever its plan (#270 Q13; start decision SQ2).
+const revisionReasonOf = (value: unknown): string => {
+  const reason = normalizeText(value, 'reason', DECISION_REASON_MAX_LENGTH, '');
+  if (reason === null) {
+    throw new ValidationError('reason is required on a Decision Revision');
+  }
+  return reason;
+};
+
 // A decimal string already checked, or as PostgreSQL stores it, as a count of ten-thousandths.
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
@@ -102,8 +112,9 @@ const planOf = (input: DecideInput): PlannedEntry[] => {
 
 /**
  * F011-T1 (#271): the Supply Officer's Decision (ผลการพิจารณา) on one Requested Item, made with "พิจารณา" (#270 MRQ-06,
- * MRQ-13, MRQ-16, Q1, Q11). F011-T2 (#272): ให้จ่าย with its Planned Allocations, and what the decide form reads. It
- * moves no stock and holds none back (MRQ-07): it writes no Stock Movement. The page's reads are in
+ * MRQ-13, MRQ-16, Q1, Q11). F011-T2 (#272): ให้จ่าย with its Planned Allocations, and what the decide form reads.
+ * F011-T4 (#274): the Decision Revision ("แก้ผลการพิจารณา", Q13). It moves no stock and holds none back (MRQ-07): it
+ * writes no Stock Movement. The page's reads are in
  * material-request-read.service.ts.
  */
 export class MaterialRequestDecisionService {
@@ -148,42 +159,132 @@ export class MaterialRequestDecisionService {
   ): Promise<MaterialRequestDetail> {
     const reason = reasonOf(input.reason, input.outcome);
     const plan = planOf(input);
-    // The plan as one fingerprint whatever the order of its rows or the spelling of its numbers; the outcome follows from
-    // it (R11).
-    const planned = [...plan].sort((a, b) => a.stock_material_id.localeCompare(b.stock_material_id)).map(({ stock_material_id, quantity }) => ({ stock_material_id, quantity }));
-    const payload = { material_request_id: requestId, requested_item_id: itemId, expected_version: input.expected_version, reason, planned_allocations: planned };
+    const payload = { material_request_id: requestId, requested_item_id: itemId, expected_version: input.expected_version, reason, planned_allocations: fingerprintOf(plan) };
     return commitOnce(this.db, { actorId, operation: 'requested-item:decide', retryToken, payload, explicitContinuation: false }, async (client) => {
-      const stored = await lockedMaterialRequest(client, requestId);
-      if (!stored) {
-        throw new NotFoundError('Material Request not found');
-      }
-      const itemState = await requestedItemStateOf(client, requestId, itemId);
-      if (itemState === null) {
-        throw new NotFoundError('Requested Item not found');
-      }
-      const current: CurrentState = { version: stored.version, state: await materialRequestStateOf(client, requestId), requested_item_state: itemState };
+      const current = await lockedState(client, requestId, itemId);
       refuseStale(current, input.expected_version);
-      if (itemState !== 'PENDING') {
+      if (current.requested_item_state !== 'PENDING') {
         throw new StateRefusalError('NOT_PENDING', 'The Requested Item is not Pending', current, { version: input.expected_version });
       }
-      const allocations = plan.length === 0 ? [] : await decidablePlan(client, itemId, plan, reason);
+      const { allocations, problems } = await decidablePlan(client, itemId, plan, reason);
+      refuseProblems(problems);
       // Its first Decision: a Pending Requested Item has none, and the pair (Requested Item, number) is unique.
-      const decision = await client.query('INSERT INTO requested_item_decisions (requested_item_id, number, reason, decided_by) VALUES ($1, 1, $2, $3) RETURNING id', [
-        itemId,
-        reason,
-        actorId,
-      ]);
-      for (const allocation of allocations) {
-        await client.query(
-          'INSERT INTO planned_allocations (decision_id, stock_material_id, quantity, base_unit_id, conversion_factor, base_quantity) VALUES ($1, $2, $3, $4, $5, $6)',
-          [decision.rows[0].id, allocation.stock_material_id, allocation.quantity, allocation.base_unit_id, allocation.conversion_factor, allocation.base_quantity]
-        );
-      }
+      await recordDecision(client, actorId, itemId, 1, reason, allocations);
       await recordHistory(client, actorId, requestId, 'REQUESTED_ITEM_DECIDED', [itemId], null);
       return (await materialRequestDetailIn(client, requestId, viewer))!;
     });
   }
+
+  /**
+   * F011-T4 (#274): replaces the current Decision of the Requested Item `itemId` of the Material Request `requestId`,
+   * which is ให้จ่าย or ไม่ให้จ่าย, with a new one by `actorId` ("แก้ผลการพิจารณา", #270 MRQ-30, MRQ-34, Q13), and answers
+   * the Material Request as `viewer` reads it after the write. It takes the decide's body and locks, always with a
+   * reason (SQ2), under today's plan rules (Q18), and is refused when it changes neither the plan nor the reason (P4,
+   * SQ3). The earlier Decisions stay as they were made (Q22); any Supply Officer may revise any Decision (Q13).
+   */
+  async revise(
+    actorId: string,
+    requestId: string,
+    itemId: string,
+    input: DecideInput,
+    viewer: MaterialRequestViewer,
+    { retryToken }: { retryToken: string }
+  ): Promise<MaterialRequestDetail> {
+    const reason = revisionReasonOf(input.reason);
+    const plan = planOf(input);
+    const payload = { material_request_id: requestId, requested_item_id: itemId, expected_version: input.expected_version, reason, planned_allocations: fingerprintOf(plan) };
+    return commitOnce(this.db, { actorId, operation: 'requested-item:revise-decision', retryToken, payload, explicitContinuation: false }, async (client) => {
+      const current = await lockedState(client, requestId, itemId);
+      refuseStale(current, input.expected_version);
+      if (!REVISABLE_STATES.includes(current.requested_item_state!)) {
+        throw new StateRefusalError('NOT_DECIDED', 'The Requested Item is neither allowed nor denied', current, { version: input.expected_version });
+      }
+      const decision = await currentDecisionOf(client, itemId);
+      const { allocations, problems } = await decidablePlan(client, itemId, plan, reason);
+      // Nothing changed (SQ3): the same Stock Materials with the same quantities, and the same reason.
+      if (reason === decision.reason && samePlan(plan, decision.plan)) {
+        problems.push({ field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' });
+      }
+      refuseProblems(problems);
+      await recordDecision(client, actorId, itemId, decision.number + 1, reason, allocations);
+      await recordHistory(client, actorId, requestId, 'DECISION_REVISED', [itemId], null);
+      return (await materialRequestDetailIn(client, requestId, viewer))!;
+    });
+  }
 }
+
+// The plan as one retry fingerprint whatever the order of its rows or the spelling of its numbers; the outcome follows
+// from it (#272 R11).
+const fingerprintOf = (plan: PlannedEntry[]) =>
+  [...plan].sort((a, b) => a.stock_material_id.localeCompare(b.stock_material_id)).map(({ stock_material_id, quantity }) => ({ stock_material_id, quantity }));
+
+/**
+ * Locks the Material Request `requestId` as a Cancel does, then reads its version and state and the state of its
+ * Requested Item `itemId` in statements after the lock (#270 Q21, P4); refused as not found when either is missing.
+ */
+const lockedState = async (client: pg.PoolClient, requestId: string, itemId: string): Promise<CurrentState> => {
+  const stored = await lockedMaterialRequest(client, requestId);
+  if (!stored) {
+    throw new NotFoundError('Material Request not found');
+  }
+  const itemState = await requestedItemStateOf(client, requestId, itemId);
+  if (itemState === null) {
+    throw new NotFoundError('Requested Item not found');
+  }
+  return { version: stored.version, state: await materialRequestStateOf(client, requestId), requested_item_state: itemState };
+};
+
+/**
+ * F011-T4 (#274): the current Decision of the decided Requested Item `itemId`, read after the Material Request lock the
+ * caller holds: its number and reason, and its plan by Stock Material as counts of ten-thousandths (#270 P1).
+ */
+const currentDecisionOf = async (client: pg.PoolClient, itemId: string): Promise<{ number: number; reason: string | null; plan: Map<string, bigint> }> => {
+  const res = await client.query(
+    `SELECT d.number, d.reason, pa.stock_material_id, trim_scale(pa.quantity)::text AS quantity
+     FROM requested_items i
+     JOIN requested_item_decisions d ON d.id = ${currentDecision('i')}
+     LEFT JOIN planned_allocations pa ON pa.decision_id = d.id
+     WHERE i.id = $1`,
+    [itemId]
+  );
+  const plan = new Map<string, bigint>();
+  for (const row of res.rows) {
+    if (row.stock_material_id !== null) {
+      plan.set(row.stock_material_id, scaledOf(row.quantity));
+    }
+  }
+  return { number: res.rows[0].number, reason: res.rows[0].reason, plan };
+};
+
+// Whether the plan `plan` names the Stock Materials of `current`, each with the same quantity (SQ3).
+const samePlan = (plan: PlannedEntry[], current: Map<string, bigint>): boolean =>
+  plan.length === current.size && plan.every(({ stock_material_id, scaled }) => current.get(stock_material_id) === scaled);
+
+// Refuses a plan with `problems`, every one at once (#270 P5).
+const refuseProblems = (problems: DecisionProblem[]): void => {
+  if (problems.length > 0) {
+    throw new DecisionNotDecidableError(problems);
+  }
+};
+
+/**
+ * Records the Decision numbered `number` of the Requested Item `itemId` by `actorId`, dated at the time of the write
+ * (Q9), with `reason` and its Planned Allocations `allocations` (#270 P1, P2).
+ */
+const recordDecision = async (client: pg.PoolClient, actorId: string, itemId: string, number: number, reason: string | null, allocations: PlannedAllocationRow[]): Promise<void> => {
+  const decision = await client.query('INSERT INTO requested_item_decisions (requested_item_id, number, reason, decided_by) VALUES ($1, $2, $3, $4) RETURNING id', [
+    itemId,
+    number,
+    reason,
+    actorId,
+  ]);
+  for (const allocation of allocations) {
+    await client.query(
+      'INSERT INTO planned_allocations (decision_id, stock_material_id, quantity, base_unit_id, conversion_factor, base_quantity) VALUES ($1, $2, $3, $4, $5, $6)',
+      [decision.rows[0].id, allocation.stock_material_id, allocation.quantity, allocation.base_unit_id, allocation.conversion_factor, allocation.base_quantity]
+    );
+  }
+};
 
 // A Planned Allocation as it is stored: its Stock Material, its quantity in the Request Unit, and the Conversion
 // Snapshot of that Unit with the Base Quantity (#270 P2, Q16; #272 start decision SQ3).
@@ -198,10 +299,18 @@ interface PlannedAllocationRow {
 /**
  * The plan `plan` of the Requested Item `itemId`, with the reason `reason`, as it will be stored, read under the Material
  * Request lock the caller holds: the Requestable Material and then the planned Stock Materials are locked FOR SHARE, and
- * the Compatible Stock Materials and the Units are read in statements after those locks (#270 P4). A plan breaking a
- * rule is refused with every problem at once (P5).
+ * the Compatible Stock Materials and the Units are read in statements after those locks (#270 P4); and every rule it
+ * breaks, for the caller to refuse at once (P5). ไม่ให้จ่าย plans nothing, so it locks and reads nothing.
  */
-const decidablePlan = async (client: pg.PoolClient, itemId: string, plan: PlannedEntry[], reason: string | null): Promise<PlannedAllocationRow[]> => {
+const decidablePlan = async (
+  client: pg.PoolClient,
+  itemId: string,
+  plan: PlannedEntry[],
+  reason: string | null
+): Promise<{ allocations: PlannedAllocationRow[]; problems: DecisionProblem[] }> => {
+  if (plan.length === 0) {
+    return { allocations: [], problems: [] };
+  }
   const requested = (await client.query('SELECT requestable_material_id, request_unit_id, requested_quantity FROM requested_items WHERE id = $1', [itemId])).rows[0];
   const requestable = await requestableMaterialForDecision(client, requested.requestable_material_id, { locked: true });
   await lockStockMaterialsShared(client, plan.map(({ stock_material_id }) => stock_material_id));
@@ -249,8 +358,5 @@ const decidablePlan = async (client: pg.PoolClient, itemId: string, plan: Planne
   if (allowed < requestedQuantity && reason === null) {
     problems.push({ field: 'reason', message: `reason is required when the Allowed Quantity ${formatDecimal(allowed)} is below the Requested Quantity ${formatDecimal(requestedQuantity)}` });
   }
-  if (problems.length > 0) {
-    throw new DecisionNotDecidableError(problems);
-  }
-  return allocations;
+  return { allocations, problems };
 };

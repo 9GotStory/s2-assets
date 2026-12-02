@@ -58,11 +58,12 @@ export type CurrentState = { version: number; state: MaterialRequestState; reque
  * the stale check has passed, so the two versions agree. Its code names the rule:
  * - NOT_CANCELLABLE: a Cancel of a Requested Item that cannot be Cancelled, or of a Material Request none of whose
  *   Requested Items can (F009-T5, #207); it was NOT_PENDING until F011-T1 let a Requested Item be decided;
- * - NOT_PENDING: a decide of a Requested Item that is not Pending, Cancelled ones included (F011-T1, #271; Q14).
+ * - NOT_PENDING: a decide of a Requested Item that is not Pending, Cancelled ones included (F011-T1, #271; Q14);
+ * - NOT_DECIDED: a Decision Revision of a Requested Item that is Pending or Cancelled (F011-T4, #274; Q13).
  */
 export class StateRefusalError extends Error {
   statusCode = 409;
-  code: 'NOT_CANCELLABLE' | 'NOT_PENDING';
+  code: 'NOT_CANCELLABLE' | 'NOT_PENDING' | 'NOT_DECIDED';
   current_values: CurrentState;
   expected_values: { version: number };
 
@@ -178,7 +179,7 @@ export const recordHistory = async (
   client: pg.PoolClient,
   actorId: string,
   id: string,
-  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED',
+  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED',
   ids: string[],
   note: string | null
 ): Promise<MaterialRequestVersion> => {
