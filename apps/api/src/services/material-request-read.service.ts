@@ -2,13 +2,11 @@ import pg from 'pg';
 import type { CapabilityService } from './capability.service.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import {
-  allowedQuantity,
   CANCELLABLE_STATES,
   currentDecision,
   decisionAllowedQuantity,
   decisionPartiallyAllowed,
   materialRequestState,
-  partiallyAllowed,
   requestedItemState,
   REVISABLE_STATES,
   type MaterialRequestState,
@@ -236,6 +234,11 @@ export class MaterialRequestReadService {
  * The Material Request page as `client` reads it for `viewer`, or null when there is none: `read` in its own snapshot,
  * and a decide in its transaction, whose answer it is (F011-T1, #270 API contracts).
  */
+// The columns of the Decision joined as `d`, of the Requested Item joined as `i`, made by the user joined as `du`, as a
+// DecisionRow reads them: the current Decision's (#270 P1, P3) and an earlier one's (F011-T4) alike.
+const DECISION_COLUMNS = `d.id AS decision_id, d.number AS decision_number, d.reason AS decision_reason, d.decided_by, du.username AS decided_by_username, d.decided_at,
+  trim_scale(${decisionAllowedQuantity('d.id')})::text AS allowed_quantity, ${decisionPartiallyAllowed('d.id', 'i')} AS is_partial`;
+
 export const materialRequestDetailIn = async (client: pg.PoolClient, id: string, viewer: MaterialRequestViewer): Promise<MaterialRequestDetail | null> => {
   const res = await client.query(
     `SELECT m.id, m.request_number::text, m.requested_by, u.username AS requested_by_username, m.recorded_at, m.note, m.version,
@@ -252,8 +255,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
   const items = await client.query(
     `SELECT i.id, i.position, i.requestable_material_id, trim_scale(i.requested_quantity)::text AS requested_quantity, ru.id AS request_unit_id, ru.name AS request_unit_name, i.note,
             ${requestedItemState('i')} AS state, i.cancelled_by, c.username AS cancelled_by_username, i.cancelled_at, i.cancel_note,
-            d.id AS decision_id, d.number AS decision_number, d.reason AS decision_reason, d.decided_by, du.username AS decided_by_username, d.decided_at,
-            trim_scale(${allowedQuantity('i')})::text AS allowed_quantity, ${partiallyAllowed('i')} AS is_partial
+            ${DECISION_COLUMNS}
      FROM requested_items i
      ${joinUnitEntry('ru', 'i.request_unit_id')}
      LEFT JOIN users c ON c.id = i.cancelled_by
@@ -267,9 +269,8 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
   // Only a holder of material-request:view reads the earlier Decisions (F011-T4) and every Decision's Planned Allocations
   // (F011-T2, #270 P6).
   const earlier = viewer.mayViewPlan ? await earlierDecisionsOf(client, id) : null;
-  const plans = viewer.mayViewPlan
-    ? await plannedAllocationsOf(client, [...items.rows.map(({ decision_id }: any) => decision_id), ...earlier!.map(({ decision_id }) => decision_id)])
-    : null;
+  const plans =
+    earlier === null ? null : await plannedAllocationsOf(client, [...items.rows.map(({ decision_id }: any) => decision_id), ...earlier.map(({ decision_id }) => decision_id)]);
   const history = await client.query(
     `SELECT h.version, h.kind, h.requested_item_ids, h.note, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
      FROM material_request_history h
@@ -339,11 +340,10 @@ const decisionOf = (row: DecisionRow, plans: Map<string, PlannedAllocation[]> | 
 const earlierDecisionsOf = async (client: pg.PoolClient, id: string): Promise<(DecisionRow & { requested_item_id: string })[]> =>
   (
     await client.query(
-      `SELECT d.requested_item_id, d.id AS decision_id, d.number AS decision_number, d.reason AS decision_reason, d.decided_by, u.username AS decided_by_username, d.decided_at,
-              trim_scale(${decisionAllowedQuantity('d.id')})::text AS allowed_quantity, ${decisionPartiallyAllowed('d.id', 'i')} AS is_partial
+      `SELECT d.requested_item_id, ${DECISION_COLUMNS}
        FROM requested_item_decisions d
        JOIN requested_items i ON i.id = d.requested_item_id
-       JOIN users u ON u.id = d.decided_by
+       JOIN users du ON du.id = d.decided_by
        WHERE i.material_request_id = $1 AND d.id <> ${currentDecision('i')}
        ORDER BY d.number DESC`,
       [id]

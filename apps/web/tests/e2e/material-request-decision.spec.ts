@@ -206,8 +206,18 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       ],
       [
         { outcome: 'DENIED', reason: 'ยังมีแฟ้มเหลือที่หน่วยงาน' },
-        { outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spare.stock_material_id, quantity: '2' }], reason: 'ใช้กระดาษสำรองที่เหลือ' },
+        { outcome: 'DENIED', reason: 'รอตรวจกระดาษสำรอง' },
       ]
+    );
+    // กระดาษ A4 is revised once already, so the journey's revise leaves two earlier Decisions, newest first (#274 R13).
+    const paperItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1 ORDER BY position OFFSET 1 LIMIT 1', [reviseRequestId])).rows[0].id;
+    await new MaterialRequestDecisionService({ db: pool }).revise(
+      officerUserId,
+      reviseRequestId,
+      paperItemId,
+      { expected_version: 3, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spare.stock_material_id, quantity: '2' }], reason: 'ใช้กระดาษสำรองที่เหลือ' },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+      retry()
     );
     paperAllowedId = await decided([{ requestable_material_id: paper, requested_quantity: '1' }], [{ outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: paperStock, quantity: '1' }] }]);
 
@@ -843,7 +853,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('[data-testid="requested-item-decide-problems"]')).toHaveText(
       'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them'
     );
-    await expect(page.locator('[data-testid^="requested-item-earlier-decisions-"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid^="requested-item-earlier-decision-1-"]')).toHaveCount(1);
     await spare.fill('1');
     const lessSaved = page.waitForResponse(isRevision);
     await page.locator('#requested-item-decide-submit').click();
@@ -853,9 +863,14 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     const allowed = page.locator('[data-testid="requested-item-earlier-decision-1-0"]');
     await expect(allowed).toContainText('ผลการพิจารณา: ให้จ่าย\nจำนวนที่ให้จ่าย 2 รีม');
     await expect(allowed).toContainText('เหตุผล/หมายเหตุ: ใช้กระดาษสำรองที่เหลือ');
-    const earlierPlan = page.getByRole('table', { name: 'วัสดุที่จะจ่าย กระดาษ A4 (ผลการพิจารณาก่อนหน้า 1)', exact: true });
+    const earlierPlan = page.getByRole('table', { name: 'วัสดุที่จะจ่าย กระดาษ A4 (ผลการพิจารณาก่อนหน้า 2)', exact: true });
     await expect(earlierPlan).toHaveAttribute('data-testid', 'requested-item-earlier-plan-1-0');
     await expect(earlierPlan.locator('tbody tr td')).toHaveText(['กระดาษ A4 (สำรอง)', '2 รีม', '-', '2 รีม']);
+    // The first Decision comes after it, newest first (R13).
+    const first = page.locator('[data-testid="requested-item-earlier-decision-1-1"]');
+    await expect(first).toContainText('ผลการพิจารณา: ไม่ให้จ่าย');
+    await expect(first).toContainText('เหตุผล/หมายเหตุ: รอตรวจกระดาษสำรอง');
+    await expect(page.locator('[data-testid="requested-item-earlier-plan-1-1"]')).toHaveCount(0);
     // The other Requested Item, ไม่ให้จ่าย, is left as it was.
     await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('ไม่ให้จ่าย');
     await expect(page.locator('[data-testid="requested-item-earlier-decisions-0"]')).toHaveCount(0);

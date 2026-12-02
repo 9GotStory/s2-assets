@@ -422,13 +422,16 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       ];
       const [decisionsBefore, allocationsBefore] = await rowsOf();
 
-      expect((await revise(id, itemId, { version: version + 1, reason: 'งดจ่าย' })).statusCode).toBe(200);
-      expect((await reviseAllow(id, itemId, [[stockMaterial, '4']], { version: version + 2, reason: 'ให้สี่รีม' })).statusCode).toBe(200);
+      expect((await reviseAllow(id, itemId, [[stockMaterial, '4']], { version: version + 1, reason: 'ให้สี่รีม' })).statusCode).toBe(200);
+      const [decisionsBetween, allocationsBetween] = await rowsOf();
+      expect(decisionsBetween.slice(0, 1)).toEqual(decisionsBefore);
+      expect(allocationsBetween.slice(0, 1)).toEqual(allocationsBefore);
+      expect((await revise(id, itemId, { version: version + 2, reason: 'งดจ่าย' })).statusCode).toBe(200);
 
       const [decisions, allocations] = await rowsOf();
       expect(decisions.map(({ number }: any) => number)).toEqual([1, 2, 3]);
-      expect(decisions[0]).toEqual(decisionsBefore[0]);
-      expect(allocations.slice(0, 1)).toEqual(allocationsBefore);
+      expect(decisions.slice(0, 2)).toEqual(decisionsBetween);
+      expect(allocations).toEqual(allocationsBetween);
       expect(allocations).toHaveLength(2);
     });
 
@@ -486,6 +489,13 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         await expectRefused(res, 409, 'STALE_BEFORE_CONFLICT', STALE, id, before);
         expect(res.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 1, state: 'PENDING', requested_item_state: itemId === items[0] ? 'DENIED' : 'PENDING' }, stale));
       }
+
+      // Of two revises read at the same version, the first saves and the second is refused.
+      expect((await revise(id, items[0], { version: version + 1, reason: 'แก้' })).statusCode).toBe(200);
+      const afterFirst = await requestOf(id, officer);
+      const second = await revise(id, items[0], { version: version + 1, reason: 'แก้อีกครั้ง' });
+      await expectRefused(second, 409, 'STALE_BEFORE_CONFLICT', STALE, id, afterFirst);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 2, state: 'PENDING', requested_item_state: 'DENIED' }, version + 1));
     });
 
     it('answers 404 for a Material Request that does not exist or a Requested Item not of it, and 400 for an id that is not a UUID', async () => {
@@ -666,7 +676,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         headers: { 'content-type': 'application/json', 'x-retry-token': crypto.randomUUID() },
         payload: { expected_version: version + 1, outcome: 'DENIED', reason: 'แก้' },
       });
-      expect([401, 403]).toContain(anonymous.statusCode);
+      expect(anonymous.statusCode).toBe(403);
+      expect(anonymous.json().error).toMatchObject({ code: 'CSRF_TOKEN_INVALID', message: 'Permission denied' });
       expect(await requestOf(id, officer)).toEqual(before);
       expect((await revise(id, items[0], { version: version + 1, reason: 'แก้' })).statusCode).toBe(200);
     });
@@ -716,10 +727,13 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         payload: { expected_version: version + 1, outcome: 'DENIED', reason: 'แก้' },
       });
       expect(noToken.statusCode).toBe(403);
+      expect(noToken.json().error).toMatchObject({ code: 'CSRF_TOKEN_INVALID', message: 'Permission denied' });
       expect(await requestOf(id, officer)).toEqual(before);
 
       await api.pool.query('UPDATE users SET is_active = false WHERE id = $1', [leaving.id]);
-      expect([401, 403]).toContain((await revise(id, items[0], { version: version + 1, reason: 'แก้', actor: leaving })).statusCode);
+      const inactive = await revise(id, items[0], { version: version + 1, reason: 'แก้', actor: leaving });
+      expect(inactive.statusCode).toBe(403);
+      expect(inactive.json().error).toMatchObject({ code: 'USER_DISABLED', message: 'Permission denied' });
       expect(await requestOf(id, officer)).toEqual(before);
     });
   });

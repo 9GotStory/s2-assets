@@ -54,14 +54,8 @@ export const materialRequestState = (request: string): string =>
  */
 export const decisionAllowedQuantity = (decision: string): string => `(SELECT sum(pa.quantity) FROM planned_allocations pa WHERE pa.decision_id = ${decision})`;
 
-/** SQL giving the Allowed Quantity of the Requested Item joined as `item`: its current Decision's (#270 P1, P3). */
-export const allowedQuantity = (item: string): string => decisionAllowedQuantity(currentDecision(item));
-
 /**
  * SQL that holds when the Decision whose id is `decision`, of the Requested Item joined as `item`, is ให้จ่ายบางส่วน: its
  * Allowed Quantity below what the Requested Item asked (#270 P3).
  */
 export const decisionPartiallyAllowed = (decision: string, item: string): string => `COALESCE(${decisionAllowedQuantity(decision)} < ${item}.requested_quantity, false)`;
-
-/** SQL that holds when the Requested Item joined as `item` is ให้จ่ายบางส่วน: by its current Decision (#270 P3). */
-export const partiallyAllowed = (item: string): string => decisionPartiallyAllowed(currentDecision(item), item);

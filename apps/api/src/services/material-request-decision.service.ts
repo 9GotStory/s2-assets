@@ -2,9 +2,9 @@ import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
 import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
-import { decisionContextIn, type DecisionContext } from './material-request-decision-context.ts';
+import { currentDecisionOf, decisionContextIn, type DecisionContext, type PlannedEntry as StoredEntry } from './material-request-decision-context.ts';
 import { materialRequestDetailIn, type MaterialRequestDetail, type MaterialRequestViewer } from './material-request-read.service.ts';
-import { currentDecision, REVISABLE_STATES } from './material-request-state.ts';
+import { REVISABLE_STATES } from './material-request-state.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale, requestedItemStateOf, StateRefusalError, type CurrentState } from './material-request.service.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
@@ -199,10 +199,11 @@ export class MaterialRequestDecisionService {
       if (!REVISABLE_STATES.includes(current.requested_item_state!)) {
         throw new StateRefusalError('NOT_DECIDED', 'The Requested Item is neither allowed nor denied', current, { version: input.expected_version });
       }
-      const decision = await currentDecisionOf(client, itemId);
+      // A Requested Item ให้จ่าย or ไม่ให้จ่าย has a current Decision.
+      const decision = (await currentDecisionOf(client, itemId))!;
       const { allocations, problems } = await decidablePlan(client, itemId, plan, reason);
       // Nothing changed (SQ3): the same Stock Materials with the same quantities, and the same reason.
-      if (reason === decision.reason && samePlan(plan, decision.plan)) {
+      if (reason === decision.reason && samePlan(plan, decision.planned_allocations)) {
         problems.push({ field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' });
       }
       refuseProblems(problems);
@@ -234,31 +235,12 @@ const lockedState = async (client: pg.PoolClient, requestId: string, itemId: str
   return { version: stored.version, state: await materialRequestStateOf(client, requestId), requested_item_state: itemState };
 };
 
-/**
- * F011-T4 (#274): the current Decision of the decided Requested Item `itemId`, read after the Material Request lock the
- * caller holds: its number and reason, and its plan by Stock Material as counts of ten-thousandths (#270 P1).
- */
-const currentDecisionOf = async (client: pg.PoolClient, itemId: string): Promise<{ number: number; reason: string | null; plan: Map<string, bigint> }> => {
-  const res = await client.query(
-    `SELECT d.number, d.reason, pa.stock_material_id, trim_scale(pa.quantity)::text AS quantity
-     FROM requested_items i
-     JOIN requested_item_decisions d ON d.id = ${currentDecision('i')}
-     LEFT JOIN planned_allocations pa ON pa.decision_id = d.id
-     WHERE i.id = $1`,
-    [itemId]
-  );
-  const plan = new Map<string, bigint>();
-  for (const row of res.rows) {
-    if (row.stock_material_id !== null) {
-      plan.set(row.stock_material_id, scaledOf(row.quantity));
-    }
-  }
-  return { number: res.rows[0].number, reason: res.rows[0].reason, plan };
+// Whether the plan `plan` names the Stock Materials of the stored plan `current`, each with the same quantity, compared
+// exactly (SQ3).
+const samePlan = (plan: PlannedEntry[], current: StoredEntry[]): boolean => {
+  const quantities = new Map(current.map(({ stock_material_id, quantity }) => [stock_material_id, scaledOf(quantity)]));
+  return plan.length === quantities.size && plan.every(({ stock_material_id, scaled }) => quantities.get(stock_material_id) === scaled);
 };
-
-// Whether the plan `plan` names the Stock Materials of `current`, each with the same quantity (SQ3).
-const samePlan = (plan: PlannedEntry[], current: Map<string, bigint>): boolean =>
-  plan.length === current.size && plan.every(({ stock_material_id, scaled }) => current.get(stock_material_id) === scaled);
 
 // Refuses a plan with `problems`, every one at once (#270 P5).
 const refuseProblems = (problems: DecisionProblem[]): void => {
