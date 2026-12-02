@@ -1,6 +1,6 @@
 // What the API answers about the Requester's Material Requests (F009-T4), and their labels from GLOSSARY.md (#202, Web).
 
-import { HISTORY_KIND_LABELS } from './materialFacts';
+import { CURRENT_STOCK_LABEL, HISTORY_KIND_LABELS, NO_STOCK_MOVEMENT_LABEL, type StockFigures } from './materialFacts';
 
 // The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย, F011-T2 ให้จ่าย for a
 // Requested Item and พิจารณาแล้ว for a Material Request (#270 Q12).
@@ -90,19 +90,20 @@ export interface PlannedAllocation {
 }
 
 // F011-T2 (#272): what the decide form reads (decision-context): the Requested Item, its Requestable Material and its
-// current Compatible Stock Materials by name, each with how it counts the Request Unit, or null when it does not.
+// current Compatible Stock Materials by name, each with how it counts the Request Unit, or null when it does not, and
+// from F011-T3 (#273) its stock as the Stock Material page shows it.
 export interface DecisionContext {
   material_request_id: string;
   version: number;
   requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
   requestable_material: { id: string; name: string; whole_number_only: boolean };
-  compatible_stock_materials: {
+  compatible_stock_materials: ({
     stock_material_id: string;
     name: string;
     is_active: boolean;
     base_unit: { unit_id: string; name: string };
     request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
-  }[];
+  } & StockFigures)[];
 }
 
 // F011-T2 (#272): one rule a plan broke, naming its field, such as planned_allocations[0].quantity (#270 P5).
@@ -180,6 +181,11 @@ export const INCLUDE_INACTIVE_LABEL = 'รวมรายการที่ห�
 export const SAVE_DECISION_LABEL = 'บันทึกผลการพิจารณา';
 // #270 P12: a reason is at most 500 characters.
 export const DECISION_REASON_MAX_LENGTH = 500;
+// F011-T3 (#273 start decision SQ1): a row of the plan above its คงเหลือ, or on a Stock Material with no Stock Movement,
+// warns and still saves; Current Stock is checked when material is really issued (MRQ-22, Q7).
+const SAVES_ANYWAY = `บันทึกได้ จะตรวจ${CURRENT_STOCK_LABEL}อีกครั้งตอนจ่ายจริง`;
+export const ABOVE_CURRENT_STOCK_WARNING = `มากกว่า${CURRENT_STOCK_LABEL} — ${SAVES_ANYWAY}`;
+export const NO_STOCK_MOVEMENT_WARNING = `${NO_STOCK_MOVEMENT_LABEL} — ${SAVES_ANYWAY}`;
 
 // What a write refused as stale says on the Material Request page (F009-T5, F011-T1).
 export const MATERIAL_REQUEST_STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี้เปลี่ยนไปหลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง`;
