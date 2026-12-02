@@ -31,3 +31,7 @@ export const scaledProduct = (text: string, factor: string): bigint | null => {
 
 // A count of 10^-8 from `scaledProduct` as a decimal string, without trailing zeros and never rounded.
 export const formatScaledProduct = (value: bigint): string => formatAt(value, 8);
+
+// Whether `product`, a count of 10^-8 from `scaledProduct`, is above `text`, a decimal string of at most four places as
+// the API writes one, never below zero: a Current Stock never goes below nothing (GLOSSARY.md, Material Receipt).
+export const productAbove = (product: bigint, text: string): boolean => product > scaled(text)! * DECIMAL_SCALE;

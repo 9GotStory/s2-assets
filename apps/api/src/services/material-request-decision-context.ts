@@ -65,13 +65,18 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
     compatible_stock_materials: stockMaterials.map(({ stock_material_id, name, is_active, units }) => {
       const base = units.find(({ is_base }) => is_base)!;
       const unit = units.find(({ unit_id }) => unit_id === item.request_unit_id);
+      // Both reads see one snapshot (context()'s REPEATABLE READ), so each Stock Material has its figures; one missing
+      // fails the read here rather than answering a row without its stock.
+      const { current_stock, has_stock_movement, low_stock } = figures.get(stock_material_id)!;
       return {
         stock_material_id,
         name,
         is_active,
         base_unit: { unit_id: base.unit_id, name: base.name },
         request_unit: unit ? { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active } : null,
-        ...figures.get(stock_material_id)!,
+        current_stock,
+        has_stock_movement,
+        low_stock,
       };
     }),
   };

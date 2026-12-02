@@ -89,21 +89,25 @@ export interface PlannedAllocation {
   base_quantity: string;
 }
 
+// F011-T2 (#272): one current Compatible Stock Material as the decide form offers it: its name and status, its Base Unit,
+// and how it counts the Request Unit, or null when it does not; from F011-T3 (#273) its stock as the Stock Material page
+// shows it.
+export interface DecisionContextStockMaterial extends StockFigures {
+  stock_material_id: string;
+  name: string;
+  is_active: boolean;
+  base_unit: { unit_id: string; name: string };
+  request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+}
+
 // F011-T2 (#272): what the decide form reads (decision-context): the Requested Item, its Requestable Material and its
-// current Compatible Stock Materials by name, each with how it counts the Request Unit, or null when it does not, and
-// from F011-T3 (#273) its stock as the Stock Material page shows it.
+// current Compatible Stock Materials by name.
 export interface DecisionContext {
   material_request_id: string;
   version: number;
   requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
   requestable_material: { id: string; name: string; whole_number_only: boolean };
-  compatible_stock_materials: ({
-    stock_material_id: string;
-    name: string;
-    is_active: boolean;
-    base_unit: { unit_id: string; name: string };
-    request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
-  } & StockFigures)[];
+  compatible_stock_materials: DecisionContextStockMaterial[];
 }
 
 // F011-T2 (#272): one rule a plan broke, naming its field, such as planned_allocations[0].quantity (#270 P5).

@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { DECIMAL_SCALE, formatScaled, formatScaledProduct, scaled, scaledProduct } from './exactDecimal';
+import { formatScaled, formatScaledProduct, productAbove, scaled, scaledProduct } from './exactDecimal';
 import { LoanSaveForm } from './LoanSaveForm';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, LOW_STOCK_LABEL, conversionLine, currentStockLine } from './materialFacts';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
@@ -24,6 +24,7 @@ import {
   REQUESTED_QUANTITY_LABEL,
   SAVE_DECISION_LABEL,
   type DecisionContext,
+  type DecisionContextStockMaterial,
   type DecisionProblem,
   type MaterialRequestDetail,
   type RequestedItem,
@@ -48,22 +49,20 @@ const stockStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#4b5563
 const lowStockStyle: React.CSSProperties = { marginLeft: '0.5rem', padding: '0.125rem 0.5rem', backgroundColor: '#fee2e2', color: '#991b1b', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' };
 const warningStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#92400e', margin: '0.25rem 0 0 0' };
 
-type CompatibleStockMaterial = DecisionContext['compatible_stock_materials'][number];
-
 /**
  * F011-T3 (#273 start decision SQ1): the warning on a row whose quantity `typed` is `baseQuantity` in the Base Unit: none
  * until a quantity is typed; one when its Stock Material has no Stock Movement; one when it is above the Current Stock.
  * Neither stops the save (Q7, MRQ-22).
  */
-const warningOf = (choice: CompatibleStockMaterial, typed: string, baseQuantity: bigint | null): string | null => {
+const warningOf = (choice: DecisionContextStockMaterial, typed: string, baseQuantity: bigint | null): string | null => {
   if (typed === '') {
     return null;
   }
   if (!choice.has_stock_movement) {
     return NO_STOCK_MOVEMENT_WARNING;
   }
-  // With a Stock Movement there is a Current Stock (current-stock.ts), a decimal string of at most four places.
-  return baseQuantity !== null && baseQuantity > scaled(choice.current_stock!)! * DECIMAL_SCALE ? ABOVE_CURRENT_STOCK_WARNING : null;
+  // With a Stock Movement there is a Current Stock (current-stock.ts).
+  return baseQuantity !== null && productAbove(baseQuantity, choice.current_stock!) ? ABOVE_CURRENT_STOCK_WARNING : null;
 };
 
 /**
