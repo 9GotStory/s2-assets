@@ -385,6 +385,20 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       ] as [Answer, string][]) {
         await expectRefused(res, 400, 'VALIDATION_FAILED', message, id, before);
       }
+      // Nothing sends a Requested Item back to Pending: a revise has no outcome for it (R2).
+      await expectRefused(
+        await api.post(
+          officer,
+          `/material-requests/${id}/requested-items/${items[0]}/decision-revision`,
+          { expected_version: version + 1, outcome: 'PENDING', reason: 'กลับไปรอพิจารณา' },
+          { 'x-retry-token': crypto.randomUUID() }
+        ),
+        400,
+        'VALIDATION_FAILED',
+        'outcome: Invalid option: expected one of "ALLOWED"|"DENIED"',
+        id,
+        before
+      );
     });
 
     it('leaves every earlier Decision and Planned Allocation as it was made', async () => {

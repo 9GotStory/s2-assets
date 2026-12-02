@@ -22,6 +22,7 @@ import {
   PLANNED_ALLOCATION_LABEL,
   REQUESTED_ITEM_LABEL,
   REQUESTED_QUANTITY_LABEL,
+  REVISE_DECISION_LABEL,
   SAVE_DECISION_LABEL,
   type DecisionContext,
   type DecisionContextStockMaterial,
@@ -33,6 +34,9 @@ import {
 interface DecideFormProps {
   materialRequest: MaterialRequestDetail;
   requestedItem: RequestedItem;
+  // F011-T4 (#274 R12): "แก้ผลการพิจารณา" of a decided Requested Item, which starts from its current Decision, always
+  // needs a reason and saves to the revise route; "พิจารณา" of a Pending one otherwise.
+  revise?: boolean;
   // The session's CSRF token: the page offers the form only once it is in hand (#135).
   csrfToken: string;
   // Reads the Material Request again and returns whether it could.
@@ -73,6 +77,7 @@ const warningOf = (choice: DecisionContextStockMaterial, typed: string, baseQuan
  */
 export const RequestedItemDecideForm: React.FC<DecideFormProps> = (props) => {
   const { materialRequest, requestedItem, onPermissionRevoked } = props;
+  const action = props.revise ? REVISE_DECISION_LABEL : DECIDE_LABEL;
   const context = useQuery<DecisionContext, Error & { status?: number }>({
     queryKey: ['decision-context', materialRequest.id, requestedItem.id, materialRequest.version],
     queryFn: async ({ signal }) => {
@@ -98,11 +103,11 @@ export const RequestedItemDecideForm: React.FC<DecideFormProps> = (props) => {
     return (
       <div style={{ border: '1px solid #e5e7eb', borderRadius: '6px', padding: '1rem', marginBottom: '1rem' }}>
         <h3 style={{ marginTop: 0, marginBottom: '0.75rem', fontSize: '1rem', fontWeight: 600, color: '#111827' }}>
-          {DECIDE_LABEL} {requestedItem.requestable_material_name}
+          {action} {requestedItem.requestable_material_name}
         </h3>
         {context.isError ? (
           <div role="alert" data-testid="requested-item-decide-load-error" style={noteStyle}>
-            ไม่สามารถโหลดข้อมูลสำหรับ{DECIDE_LABEL}ได้{' '}
+            ไม่สามารถโหลดข้อมูลสำหรับ{action}ได้{' '}
             <button type="button" onClick={() => void context.refetch()}>
               ลองใหม่
             </button>{' '}
@@ -122,13 +127,30 @@ export const RequestedItemDecideForm: React.FC<DecideFormProps> = (props) => {
 };
 
 // The decide form once its decision-context is read.
-const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ materialRequest, requestedItem, context, csrfToken, onRefresh, onSaved, onCancel, onPermissionRevoked }) => {
+const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
+  materialRequest,
+  requestedItem,
+  revise = false,
+  context,
+  csrfToken,
+  onRefresh,
+  onSaved,
+  onCancel,
+  onPermissionRevoked,
+}) => {
+  const action = revise ? REVISE_DECISION_LABEL : DECIDE_LABEL;
   const choices = context.compatible_stock_materials;
   const unit = context.requested_item.request_unit;
-  const [outcome, setOutcome] = useState<'ALLOWED' | 'DENIED'>(choices.length > 0 ? 'ALLOWED' : 'DENIED');
-  const [quantities, setQuantities] = useState<Record<string, string>>({});
-  const [includeInactive, setIncludeInactive] = useState(false);
-  const [reason, setReason] = useState('');
+  // F011-T4 (#274 R12): a revise opens with the current Decision's outcome, quantities and reason. A planned Stock
+  // Material that is no longer a current Compatible Stock Material has no row, so it is not sent.
+  const current = revise ? context.decision : null;
+  const [outcome, setOutcome] = useState<'ALLOWED' | 'DENIED'>(choices.length > 0 && (current === null || current.planned_allocations.length > 0) ? 'ALLOWED' : 'DENIED');
+  const [quantities, setQuantities] = useState<Record<string, string>>(() =>
+    Object.fromEntries((current?.planned_allocations ?? []).map(({ stock_material_id, quantity }) => [stock_material_id, quantity]))
+  );
+  // Ticked when the current plan holds an Inactive one, so that its row shows.
+  const [includeInactive, setIncludeInactive] = useState(() => choices.some((choice) => !choice.is_active && quantities[choice.stock_material_id] !== undefined));
+  const [reason, setReason] = useState(current?.reason ?? '');
   // The problem a refusal names on a row, by Stock Material: a refusal names a row by its place in the request sent, and
   // the server names at most one problem a row (#270 P5).
   const [problems, setProblems] = useState<Record<string, string>>({});
@@ -142,14 +164,15 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
   const requested = scaled(context.requested_item.requested_quantity)!;
   // ให้จ่ายบางส่วน: a plan whose sum is below what was asked; shown with the plan, which only ให้จ่าย shows.
   const partial = planned.length > 0 && sum !== null && sum < requested;
-  const reasonRequired = outcome === 'DENIED' || partial;
+  // A revise always needs a reason (Q13, #274 SQ2).
+  const reasonRequired = revise || outcome === 'DENIED' || partial;
 
   const requestError = (): string | null => {
     if (outcome === 'ALLOWED' && planned.length === 0) {
       return `กรุณากรอก${PLANNED_ALLOCATION_LABEL}อย่างน้อยหนึ่งรายการ`;
     }
     if (reasonRequired && reason.trim() === '') {
-      return `กรุณากรอก${DECISION_REASON_LABEL}เมื่อ${outcome === 'DENIED' ? DENIED_LABEL : PARTIALLY_ALLOWED_LABEL}`;
+      return `กรุณากรอก${DECISION_REASON_LABEL}เมื่อ${revise ? REVISE_DECISION_LABEL : outcome === 'DENIED' ? DENIED_LABEL : PARTIALLY_ALLOWED_LABEL}`;
     }
     return null;
   };
@@ -207,13 +230,13 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({ 
   return (
     <LoanSaveForm
       idPrefix="requested-item-decide"
-      heading={`${DECIDE_LABEL} ${requestedItem.requestable_material_name}`}
-      saveUrl={`/material-requests/${encodeURIComponent(materialRequest.id)}/requested-items/${encodeURIComponent(requestedItem.id)}/decision`}
+      heading={`${action} ${requestedItem.requestable_material_name}`}
+      saveUrl={`/material-requests/${encodeURIComponent(materialRequest.id)}/requested-items/${encodeURIComponent(requestedItem.id)}/${revise ? 'decision-revision' : 'decision'}`}
       csrfToken={csrfToken}
       requestError={requestError}
       requestBody={requestBody}
       refusedList={refusedList}
-      forbiddenMessage={`คุณไม่มีสิทธิ์${DECIDE_LABEL}${REQUESTED_ITEM_LABEL}นี้`}
+      forbiddenMessage={`คุณไม่มีสิทธิ์${action}${REQUESTED_ITEM_LABEL}นี้`}
       refusedMessage={`ไม่สามารถบันทึก${DECISION_LABEL}นี้ได้`}
       staleMessage={MATERIAL_REQUEST_STALE_MESSAGE}
       submitLabel={SAVE_DECISION_LABEL}
