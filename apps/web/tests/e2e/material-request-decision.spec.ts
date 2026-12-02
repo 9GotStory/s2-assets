@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
+import { signOutAfterRead } from './support/sign-out.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
@@ -542,11 +543,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
     }
 
-    // The session goes: the form's read is refused, and the page, read again, asks for a sign-in. Each signed-in answer
-    // renews the session cookie, so the page's read arrives first, or its answer would bring the cookie back.
+    // The session goes: the form's read is refused, and the page, read again, asks for a sign-in.
     await openFromAll(page, noCompatibleId);
-    await expect(page.locator('[data-testid="requested-item-decide-0"]')).toBeVisible();
-    await context.clearCookies();
+    await signOutAfterRead(page.locator('[data-testid="requested-item-decide-0"]'));
     await page.locator('[data-testid="requested-item-decide-0"]').click();
     await expect(page).toHaveURL(/\/login$/);
   });

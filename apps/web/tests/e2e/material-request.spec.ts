@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { delaySessionCheck } from './support/session-check.ts';
+import { signOutAfterRead } from './support/sign-out.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
@@ -422,7 +423,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     // A save after the session ended signs the Supply Officer out.
     await page.reload();
     await page.locator(`[data-testid="compatible-stock-material-end-${copyPaperId}"]`).click();
-    await context.clearCookies();
+    await signOutAfterRead(page.locator('#compatible-stock-material-end-submit'));
     await page.locator('#compatible-stock-material-end-submit').click();
     await expect(page).toHaveURL(/\/login$/);
 
@@ -793,13 +794,13 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('[data-testid="material-request-refused-item"]')).toHaveText('รายการที่ขอที่ 2: วัสดุสำหรับขอเบิกนี้ไม่เปิดให้ขอเบิกแล้ว');
 
     // A save after the session ended signs the Requester out; so does a search, and opening the form.
-    await context.clearCookies();
+    await signOutAfterRead(page.locator('[data-testid="material-request-refused-item"]'));
     await page.locator('#material-request-submit').click();
     await expect(page).toHaveURL(/\/login$/);
     await switchActor(page, context, requesterId);
     await page.goto(`${targetBaseUrl}/my-material-requests/new`);
-    await expect(page.locator('#material-request-form')).toBeVisible();
-    await context.clearCookies();
+    // The form shows once the grant is read; the Requestable Materials it offers are read after that.
+    await signOutAfterRead(page.locator('#material-request-choices li, #material-request-choices-empty').first());
     // A new search, so that it is read and not taken from the last.
     await page.locator('#material-request-search').fill('กระดาษ');
     await page.locator('#material-request-search-submit').click();
