@@ -5662,6 +5662,79 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     expect(await countEvidence(ref)).toBe(1);
   });
 
+  test('Journey T7.18 (#287): a focus return whose session check answers during Retry leaves Retry to finish', async ({
+    page,
+    context,
+  }) => {
+    const actorA = await seedCustodianActor('a2_late_check');
+    const acqId = await seedAcquisitionFor(actorA, 'PO-T7-A2-LATE-CHECK');
+    const alert = page.locator('[data-testid="uncertain-mutation-alert"]');
+    const retry = page.locator('[data-testid="retry-mutation-btn"]');
+    await loginAs(context, actorA);
+    await page.goto(`${targetBaseUrl}/acquisitions/${acqId}`);
+
+    // Retry waits three times: on its read of the Actor's grants, on its own session check and on its POST. In each
+    // round the session check of a focus return answers while Retry waits at one of them. That answer names the same
+    // Actor, so Retry goes on; the code before #287 cancelled it, and the alert stayed.
+    const pathOf = (req: any) => new URL(req.url()).pathname;
+    const stages: Array<[string, (req: any) => boolean]> = [
+      ['grant read', (req) => pathOf(req) === '/evidence' && new URL(req.url()).searchParams.get('limit') === '1'],
+      ['own session check', (req) => pathOf(req) === '/auth/session-check'],
+      ['POST', (req) => isEvidenceMutation(req)],
+    ];
+    for (const [stage, isStage] of stages) {
+      const ref = `A2 late check ${stage} ${Date.now()}`;
+      await page.locator('[data-testid="add-evidence-btn"]').click();
+      await page.locator('[data-testid="create-ref-text-input"]').fill(ref);
+      const lost = await loseNextCreateDelivery(page);
+      await page.locator('[data-testid="create-evidence-submit-btn"]').click();
+      expect((await lost.committed).status).toBe(201);
+      await lost.unroute();
+      await expect(alert).toBeVisible();
+
+      // The focus return's session check waits; its read of the Acquisition answers, so Retry is enabled.
+      const focusCheck = deferred<any>();
+      const stageRequest = deferred<any>();
+      let held: any = null;
+      let retrying = false;
+      const matcher = (url: URL) => url.pathname === '/auth/session-check' || url.pathname === '/evidence';
+      const handler = async (route: any) => {
+        if (!held && pathOf(route.request()) === '/auth/session-check') {
+          held = route;
+          focusCheck.resolve(route);
+          return;
+        }
+        if (retrying && isStage(route.request())) {
+          retrying = false;
+          stageRequest.resolve(route);
+          return;
+        }
+        await route.fallback();
+      };
+      await page.route(matcher, handler);
+      const reread = page.waitForResponse((r: any) => pathOf(r.request()) === `/acquisitions/${acqId}`);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      const checkRoute = await focusCheck.promise;
+      await reread;
+      await expect(retry).toBeEnabled();
+
+      retrying = true;
+      await retry.click();
+      const stageRoute = await stageRequest.promise;
+      const answered = page.waitForResponse((r: any) => r.request() === checkRoute.request());
+      await checkRoute.fallback();
+      await answered;
+      // The page applies the answer within milliseconds; the wait keeps the old code red.
+      await page.waitForTimeout(500);
+      // The code before #287 had cancelled the held request by now.
+      await stageRoute.fallback().catch(() => {});
+      await page.unroute(matcher, handler);
+
+      await expect(alert, stage).toHaveCount(0);
+      expect(await countEvidence(ref), stage).toBe(1);
+    }
+  });
+
   // T4 (#25, D7-A / D3): reference lists and Asset reference context through the real SPA.
   test('Journey T4.1: an Administrator maintains the flat reference lists; other viewers read them without controls', async ({ page, context }) => {
     await loginAs(context, adminUserId);
