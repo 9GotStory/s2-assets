@@ -17,6 +17,10 @@ export type MaterialRequestState = (typeof MATERIAL_REQUEST_STATES)[number];
 // once something is issued. A Requested Item that is ไม่ให้จ่าย has nothing to withdraw.
 export const CANCELLABLE_STATES: readonly RequestedItemState[] = ['PENDING', 'ALLOWED'];
 
+// The states in which a Requested Item's Decision can be revised (F011-T4, #270 Q13): ให้จ่าย and ไม่ให้จ่าย. A Pending one
+// has none, and a Cancelled one is never decided again (Q14).
+export const REVISABLE_STATES: readonly RequestedItemState[] = ['ALLOWED', 'DENIED'];
+
 /**
  * SQL giving the id of the current Decision of the Requested Item joined as `item`: its highest number (#270 P1). The
  * states, the Allowed Quantity and the page's Decision all name it through this one source.
@@ -45,10 +49,13 @@ export const materialRequestState = (request: string): string =>
     FROM (SELECT ${requestedItemState('i')} AS state FROM requested_items i WHERE i.material_request_id = ${request}.id) si)`;
 
 /**
- * SQL giving the Allowed Quantity of the Requested Item joined as `item`, in its Request Unit: the sum of its current
- * Decision's Planned Allocations, null when it has none (#270 P1, P3).
+ * SQL giving the Allowed Quantity of the Decision whose id is `decision`, in its Requested Item's Request Unit: the sum of
+ * its Planned Allocations, null when it has none (#270 P1, P3). F011-T4 (#274): an earlier Decision's too.
  */
-export const allowedQuantity = (item: string): string => `(SELECT sum(pa.quantity) FROM planned_allocations pa WHERE pa.decision_id = ${currentDecision(item)})`;
+export const decisionAllowedQuantity = (decision: string): string => `(SELECT sum(pa.quantity) FROM planned_allocations pa WHERE pa.decision_id = ${decision})`;
 
-/** SQL that holds when the Requested Item joined as `item` is ให้จ่ายบางส่วน: its Allowed Quantity below what it asked (#270 P3). */
-export const partiallyAllowed = (item: string): string => `COALESCE(${allowedQuantity(item)} < ${item}.requested_quantity, false)`;
+/**
+ * SQL that holds when the Decision whose id is `decision`, of the Requested Item joined as `item`, is ให้จ่ายบางส่วน: its
+ * Allowed Quantity below what the Requested Item asked (#270 P3).
+ */
+export const decisionPartiallyAllowed = (decision: string, item: string): string => `COALESCE(${decisionAllowedQuantity(decision)} < ${item}.requested_quantity, false)`;

@@ -62,13 +62,17 @@ export interface RequestedItem {
   can_cancel: boolean;
   // F011-T1 (#270 P6): whether the page offers "พิจารณา", and its current Decision, null while it has none.
   can_decide: boolean;
-  decision: CurrentDecision | null;
+  // F011-T4 (#274): whether the page offers "แก้ผลการพิจารณา", and, for a reader holding material-request:view, the
+  // Decisions before the current one, newest first.
+  can_revise: boolean;
+  decision: Decision | null;
+  earlier_decisions?: Decision[];
 }
 
-// A Requested Item's current Decision: its number, reason, who made it and when (#270 P6, Q19). F011-T2 (#272): its
+// One Decision of a Requested Item: its number, reason, who made it and when (#270 P6, Q19). F011-T2 (#272): its
 // Allowed Quantity in the Request Unit, null for ไม่ให้จ่าย, whether it is ให้จ่ายบางส่วน, and, for a reader holding
 // material-request:view, its Planned Allocations.
-export interface CurrentDecision {
+export interface Decision {
   number: number;
   allowed_quantity: string | null;
   is_partial: boolean;
@@ -101,13 +105,15 @@ export interface DecisionContextStockMaterial extends StockFigures {
 }
 
 // F011-T2 (#272): what the decide form reads (decision-context): the Requested Item, its Requestable Material and its
-// current Compatible Stock Materials by name.
+// current Compatible Stock Materials by name. F011-T4 (#274 R10): the current Decision's reason and plan, from which the
+// revise form starts, null while there is none.
 export interface DecisionContext {
   material_request_id: string;
   version: number;
   requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
   requestable_material: { id: string; name: string; whole_number_only: boolean };
   compatible_stock_materials: DecisionContextStockMaterial[];
+  decision: { reason: string | null; planned_allocations: { stock_material_id: string; quantity: string }[] } | null;
 }
 
 // F011-T2 (#272): one rule a plan broke, naming its field, such as planned_allocations[0].quantity (#270 P5).
@@ -117,8 +123,8 @@ export interface DecisionProblem {
 }
 
 // F009-T4 writes CREATED; F009-T5 writes a Requested Item's Cancel and a Material Request's, each naming the Requested
-// Items it Cancelled; F011-T1 a Requested Item decided, naming it (#270 P9).
-export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED';
+// Items it Cancelled; F011-T1 a Requested Item decided, naming it (#270 P9); F011-T4 its Decision revised, naming it.
+export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED';
 
 export interface MaterialRequestHistoryEntry {
   version: number;
@@ -185,6 +191,10 @@ export const INCLUDE_INACTIVE_LABEL = 'รวมรายการที่ห�
 export const SAVE_DECISION_LABEL = 'บันทึกผลการพิจารณา';
 // #270 P12: a reason is at most 500 characters.
 export const DECISION_REASON_MAX_LENGTH = 500;
+// F011-T4 (#274 R12–R14, #270 Q13): "แก้ผลการพิจารณา" on a decided Requested Item, and the Decisions before the current one.
+export const REVISE_DECISION_LABEL = 'แก้ผลการพิจารณา';
+// glossary: no entry — made of the term ผลการพิจารณา (Decision)
+export const EARLIER_DECISIONS_LABEL = 'ผลการพิจารณาก่อนหน้า';
 // F011-T3 (#273 start decision SQ1): a row of the plan above its คงเหลือ, or on a Stock Material with no Stock Movement,
 // warns and still saves; Current Stock is checked when material is really issued (MRQ-22, Q7).
 const SAVES_ANYWAY = `บันทึกได้ จะตรวจ${CURRENT_STOCK_LABEL}อีกครั้งตอนจ่ายจริง`;
@@ -214,6 +224,7 @@ export const MATERIAL_REQUEST_HISTORY_KIND_LABELS: Record<MaterialRequestHistory
   REQUESTED_ITEM_CANCELLED: CANCEL_REQUESTED_ITEM_LABEL,
   MATERIAL_REQUEST_CANCELLED: CANCEL_MATERIAL_REQUEST_LABEL,
   REQUESTED_ITEM_DECIDED: DECIDE_LABEL,
+  DECISION_REVISED: REVISE_DECISION_LABEL,
 };
 
 // "รายการที่ขอที่ 2": the Requested Item at the zero-based `position`, as a refusal names it.

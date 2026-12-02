@@ -12,7 +12,8 @@ import { requestableMaterialHelpers } from './support/requestable-material-helpe
 // whole, so the state it names is the one the held write left (#238 retro). Rows D1–D6 and C1–C5 of the lock plan in
 // the #271 start reading. F011-T2 (#272): a decide ให้จ่าย then locks the Requestable Material and the planned Stock
 // Materials FOR SHARE and reads the plan's rules after them, rows D7–D9 and D11–D14 of the #272 start reading; a
-// decide ไม่ให้จ่าย takes neither lock (D15, R3).
+// decide ไม่ให้จ่าย takes neither lock (D15, R3). F011-T4 (#274): a revise takes the decide's locks, rows O1–O22 of the
+// #274 start reading.
 describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
   let api: ApiHarness;
   let requester: Actor;
@@ -24,7 +25,13 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
   const { unitNamed } = materials;
-  const { offered, offeredIn, item, created, requestOf, cancelItem, cancelRequest, decide, allow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { offered, offeredIn, item, created, requestOf, cancelItem, cancelRequest, decide, allow, revise, reviseAllow } = materialRequestHelpers(() => ({
+    api,
+    requester,
+    officer,
+    reader: readonly,
+    requestUnit: ream,
+  }));
   const { requestableOf, add, end, changeDetails } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const { whileHolding, untilWaiting } = lockHelpers(() => ({ api }));
 
@@ -401,6 +408,352 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
       expect(res.statusCode).toBe(200);
       expect((await requestOf(id)).requested_items[0].state).toBe('DENIED');
+    });
+  });
+
+  // F011-T4 (#274): a revise takes the decide's locks and reads after them (rows O1–O22 of the #274 start reading,
+  // decision SQ4); a Cancel and a decide read what a revise leaves.
+  const NOT_DECIDED = 'The Requested Item is neither allowed nor denied';
+  const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' };
+
+  // A Requested Item asking for 2 of a Requestable Material offered with one Compatible Stock Material, decided
+  // ไม่ให้จ่าย, or ให้จ่าย in full when `allowed`: its Material Request, the version the decide left, its id and the Stock
+  // Material.
+  const decidedItem = async ({ allowed = false } = {}) => {
+    const { requestable, stockMaterial } = await offeredIn();
+    const { id, version, itemId } = await pendingItem(requestable, '2');
+    const res = allowed ? await allow(id, itemId, [[stockMaterial, '2']], { version }) : await decide(id, itemId, { version });
+    expect(res.statusCode).toBe(200);
+    return { requestable, stockMaterial, id, version: version + 1, itemId };
+  };
+
+  // Two Requested Items, the first decided ไม่ให้จ่าย and the second still Pending: the version the decide left.
+  const oneDecided = async () => {
+    const { id, version, items } = await pendingRequest();
+    expect((await decide(id, items[0], { version })).statusCode).toBe(200);
+    return { id, version: version + 1, items };
+  };
+
+  describe('a revise queued behind another write: the version (O1–O4)', () => {
+    it('O1: waits for a decide of another Requested Item and then is refused as stale', async () => {
+      const { id, version, items } = await oneDecided();
+
+      const [first, second] = await inTurn(
+        id,
+        () => decide(id, items[1], { version }),
+        () => revise(id, items[0], { version, reason: 'แก้', actor: otherOfficer })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 1, state: 'DENIED', requested_item_state: 'DENIED' }, version));
+    });
+
+    it('O2: waits for a Cancel of another Requested Item and then is refused as stale', async () => {
+      const { id, version, items } = await oneDecided();
+
+      const [first, second] = await inTurn(
+        id,
+        () => cancelItem(id, items[1], { version }),
+        () => revise(id, items[0], { version, reason: 'แก้' })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 1, state: 'DENIED', requested_item_state: 'DENIED' }, version));
+    });
+
+    it('O3: waits for a Cancel of the Material Request and then is refused as stale', async () => {
+      const { id, version, items } = await oneDecided();
+
+      const [first, second] = await inTurn(
+        id,
+        () => cancelRequest(id, { version }),
+        () => revise(id, items[0], { version, reason: 'แก้' })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 1, state: 'DENIED', requested_item_state: 'DENIED' }, version));
+    });
+
+    it('O4: waits for a revise of another Requested Item and then is refused as stale', async () => {
+      const { stockMaterial, requestable } = await offeredIn();
+      const { material_request_id: id, version } = await created([item(await offered()), item(requestable, '2')]);
+      const items = (await requestOf(id)).requested_items.map(({ id: itemId }: any) => itemId);
+      expect((await decide(id, items[0], { version })).statusCode).toBe(200);
+      expect((await decide(id, items[1], { version: version + 1 })).statusCode).toBe(200);
+
+      const [first, second] = await inTurn(
+        id,
+        () => reviseAllow(id, items[1], [[stockMaterial, '2']], { version: version + 2, actor: otherOfficer }),
+        () => revise(id, items[0], { version: version + 2, reason: 'แก้' })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 3, state: 'DECIDED', requested_item_state: 'DENIED' }, version + 2));
+    });
+  });
+
+  describe('a revise queued behind another write: the Requested Item is decided (O5–O7)', () => {
+    it('O5: waits for a Cancel of the same Requested Item ให้จ่าย and then is refused as not decided', async () => {
+      const { id, version, itemId } = await decidedItem({ allowed: true });
+
+      const [first, second] = await inTurn(
+        id,
+        () => cancelItem(id, itemId, { version }),
+        () => revise(id, itemId, { version: version + 1, reason: 'งดจ่าย' })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('NOT_DECIDED', NOT_DECIDED, { version: version + 1, state: 'CANCELLED', requested_item_state: 'CANCELLED' }, version + 1));
+    });
+
+    it('O6: waits for a Cancel of the Material Request taking its ให้จ่าย Requested Item and then is refused as not decided', async () => {
+      const { id, version, itemId } = await decidedItem({ allowed: true });
+
+      const [first, second] = await inTurn(
+        id,
+        () => cancelRequest(id, { version }),
+        () => revise(id, itemId, { version: version + 1, reason: 'งดจ่าย' })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('NOT_DECIDED', NOT_DECIDED, { version: version + 1, state: 'CANCELLED', requested_item_state: 'CANCELLED' }, version + 1));
+    });
+
+    it('O7: waits for the first decide of a Pending Requested Item and then revises it as Decision 2', async () => {
+      const { requestable } = await offeredIn();
+      const { id, version, itemId } = await pendingItem(requestable, '2');
+
+      const [first, second] = await inTurn(
+        id,
+        () => decide(id, itemId, { version, reason: 'ครั้งแรก' }),
+        () => revise(id, itemId, { version: version + 1, reason: 'ครั้งที่สอง', actor: otherOfficer })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.statusCode).toBe(200);
+      expect(second.json().requested_items[0]).toMatchObject({
+        decision: { number: 2, reason: 'ครั้งที่สอง', decided_by: otherOfficer.id },
+        earlier_decisions: [{ number: 1, reason: 'ครั้งแรก', decided_by: officer.id }],
+      });
+    });
+  });
+
+  describe('a revise queued behind a revise of the same Requested Item: the current Decision (O8–O9)', () => {
+    it('O8: waits for a revise to the plan and reason it sends and then is refused as changing nothing', async () => {
+      const { stockMaterial, id, version, itemId } = await decidedItem({ allowed: true });
+
+      const [first, second] = await inTurn(
+        id,
+        () => reviseAllow(id, itemId, [[stockMaterial, '1']], { version, reason: 'มีไม่พอ' }),
+        () => reviseAllow(id, itemId, [[stockMaterial, '1']], { version: version + 1, reason: 'มีไม่พอ', actor: otherOfficer })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(notDecidable([NOTHING_CHANGED]));
+      expect((await requestOf(id)).requested_items[0].decision).toMatchObject({ number: 2, decided_by: officer.id });
+    });
+
+    it('O9: waits for a revise and then revises after it as Decision 3', async () => {
+      const { id, version, itemId } = await decidedItem();
+
+      const [first, second] = await inTurn(
+        id,
+        () => revise(id, itemId, { version, reason: 'ครั้งที่สอง' }),
+        () => revise(id, itemId, { version: version + 1, reason: 'ครั้งที่สาม', actor: otherOfficer })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.statusCode).toBe(200);
+      expect(second.json().requested_items[0]).toMatchObject({
+        decision: { number: 3, reason: 'ครั้งที่สาม' },
+        earlier_decisions: [{ number: 2, reason: 'ครั้งที่สอง' }, { number: 1 }],
+      });
+    });
+  });
+
+  describe('a revise ให้จ่าย queued behind a write of what its plan reads (O10–O15)', () => {
+    it('O10: waits for the planned Compatible Stock Material being ended and then refuses it on its row', async () => {
+      const { requestable, stockMaterial, id, version, itemId } = await decidedItem();
+      const { version: requestableVersion } = await requestableOf(requestable);
+
+      const [ended, res] = await decideAfter('requestable_materials', requestable, () => end(requestable, stockMaterial, { version: requestableVersion }), () =>
+        reviseAllow(id, itemId, [[stockMaterial, '2']], { version })
+      );
+
+      expect(ended.statusCode).toBe(200);
+      expect(res.json()).toEqual(
+        notDecidable([{ field: 'planned_allocations[0].stock_material_id', message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' }])
+      );
+    });
+
+    it('O11: waits for a Stock Material being added as a Compatible Stock Material and then plans it', async () => {
+      const { requestable, id, version, itemId } = await decidedItem();
+      const added = await materials.created({ base_unit: { unit_id: ream } });
+      const { version: requestableVersion } = await requestableOf(requestable);
+
+      const [adding, res] = await decideAfter('requestable_materials', requestable, () => add(requestable, added, { version: requestableVersion }), () =>
+        reviseAllow(id, itemId, [[added, '2']], { version })
+      );
+
+      expect(adding.statusCode).toBe(200);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().requested_items[0].decision.planned_allocations.map(({ stock_material }: any) => stock_material.id)).toEqual([added]);
+    });
+
+    it('O12: waits for the Requestable Material turning whole-number only and then refuses the fraction on its row', async () => {
+      const { requestable } = await offeredIn(ream, { wholeNumberOnly: false });
+      const planned = await compatible(requestable, { base_unit: { unit_id: ream, whole_number_only: false } });
+      const { id, version, itemId } = await pendingItem(requestable, '3');
+      expect((await decide(id, itemId, { version })).statusCode).toBe(200);
+      const { version: requestableVersion } = await requestableOf(requestable);
+
+      const [changed, res] = await decideAfter('requestable_materials', requestable, () => changeDetails(requestable, { whole_number_only: true }, { version: requestableVersion }), () =>
+        reviseAllow(id, itemId, [[planned, '2.5']], { version: version + 1 })
+      );
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.json()).toEqual(
+        notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number, as its Requestable Material counts in whole numbers' }])
+      );
+    });
+
+    // A Units write of the planned Stock Material counted in แผ่น, queued ahead of a revise of a ไม่ให้จ่าย Requested Item
+    // asking for `quantity` รีม to plan `planned` of it.
+    const reviseAfterUnits = async (factor: string, quantity: string, change: { alternate?: Record<string, unknown>; base?: Record<string, unknown> }, planned: string) => {
+      const { requestable } = await offeredIn(ream, { wholeNumberOnly: false });
+      const stockMaterial = await compatible(requestable, inSheets(factor));
+      const { id, version, itemId } = await pendingItem(requestable, quantity);
+      expect((await decide(id, itemId, { version })).statusCode).toBe(200);
+      const units = await unitsChanged(stockMaterial, change);
+      return decideAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, units), () => reviseAllow(id, itemId, [[stockMaterial, planned]], { version: version + 1 }));
+    };
+
+    it('O13: waits for a Units write turning the Request Unit whole-number only on the Stock Material and then refuses the fraction', async () => {
+      const [changed, res] = await reviseAfterUnits('500', '2.5', { alternate: { whole_number_only: true } }, '2.5');
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.json()).toEqual(notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number in its Unit' }]));
+    });
+
+    it('O14: waits for a Units write changing the Conversion Factor and then keeps the plan at the new factor', async () => {
+      const [changed, res] = await reviseAfterUnits('500', '2', { alternate: { conversion_factor: '400' } }, '2');
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().requested_items[0].decision.planned_allocations).toEqual([
+        expect.objectContaining({ quantity: '2', base_unit: { unit_id: sheet, name: 'แผ่น' }, conversion_factor: '400', base_quantity: '800' }),
+      ]);
+    });
+
+    it('O15: waits for a Units write turning the Base Unit whole-number only and then refuses a Base Quantity that is not whole', async () => {
+      // A whole-number Base Unit takes only a whole Conversion Factor, so 0.5 รีม at 3 แผ่น gives 1.5 แผ่น.
+      const [changed, res] = await reviseAfterUnits('3', '0.5', { base: { whole_number_only: true } }, '0.5');
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.json()).toEqual(
+        notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' }])
+      );
+    });
+  });
+
+  describe('a Cancel queued behind a revise (O16–O21)', () => {
+    it('O16: a Requested Item Cancel waits for a revise of it to ไม่ให้จ่าย and then is refused as not cancellable', async () => {
+      const { id, version, itemId } = await decidedItem({ allowed: true });
+
+      const [first, second] = await inTurn(
+        id,
+        () => revise(id, itemId, { version, reason: 'งดจ่าย' }),
+        () => cancelItem(id, itemId, { version: version + 1 })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(
+        refusalBody('NOT_CANCELLABLE', 'The Requested Item is DENIED and cannot be Cancelled', { version: version + 1, state: 'DENIED', requested_item_state: 'DENIED' }, version + 1)
+      );
+    });
+
+    it('O17: a Requested Item Cancel waits for a revise of it to ให้จ่าย and then Cancels it', async () => {
+      const { stockMaterial, id, version, itemId } = await decidedItem();
+
+      const [first, second] = await inTurn(
+        id,
+        () => reviseAllow(id, itemId, [[stockMaterial, '2']], { version }),
+        () => cancelItem(id, itemId, { version: version + 1 })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.statusCode).toBe(200);
+      expect((await requestOf(id)).requested_items[0]).toMatchObject({ state: 'CANCELLED', decision: { number: 2, allowed_quantity: '2' } });
+    });
+
+    it('O18: a Material Request Cancel waits for a revise of its only cancellable Requested Item to ไม่ให้จ่าย and then is refused as not cancellable', async () => {
+      const { id, version, itemId } = await decidedItem({ allowed: true });
+
+      const [first, second] = await inTurn(
+        id,
+        () => revise(id, itemId, { version, reason: 'งดจ่าย' }),
+        () => cancelRequest(id, { version: version + 1 })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('NOT_CANCELLABLE', 'The Material Request has no Requested Item that can be Cancelled', { version: version + 1, state: 'DENIED' }, version + 1));
+    });
+
+    it('O19: a Material Request Cancel waits for a revise to ให้จ่าย and then Cancels and names that Requested Item', async () => {
+      const { stockMaterial, id, version, itemId } = await decidedItem();
+
+      const [first, second] = await inTurn(
+        id,
+        () => reviseAllow(id, itemId, [[stockMaterial, '2']], { version }),
+        () => cancelRequest(id, { version: version + 1, note: 'ไม่ใช้แล้ว' })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.statusCode).toBe(200);
+      const page = await requestOf(id);
+      expect([page.state, page.requested_items[0].state]).toEqual(['CANCELLED', 'CANCELLED']);
+      expect(page.history.at(-1)).toMatchObject({ kind: 'MATERIAL_REQUEST_CANCELLED', requested_item_ids: [itemId] });
+    });
+
+    it('O20: a Requested Item Cancel waits for a revise of another Requested Item and then is refused as stale', async () => {
+      const { id, version, items } = await oneDecided();
+
+      const [first, second] = await inTurn(
+        id,
+        () => revise(id, items[0], { version, reason: 'แก้' }),
+        () => cancelItem(id, items[1], { version })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 1, state: 'PENDING', requested_item_state: 'PENDING' }, version));
+    });
+
+    it('O21: a Material Request Cancel waits for a revise and then is refused as stale', async () => {
+      const { id, version, items } = await oneDecided();
+
+      const [first, second] = await inTurn(
+        id,
+        () => revise(id, items[0], { version, reason: 'แก้' }),
+        () => cancelRequest(id, { version })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 1, state: 'PENDING' }, version));
+    });
+  });
+
+  describe('a decide queued behind a revise (O22)', () => {
+    it('O22: waits for a revise of another Requested Item and then is refused as stale', async () => {
+      const { id, version, items } = await oneDecided();
+
+      const [first, second] = await inTurn(
+        id,
+        () => revise(id, items[0], { version, reason: 'แก้' }),
+        () => decide(id, items[1], { version, actor: otherOfficer })
+      );
+
+      expect(first.statusCode).toBe(200);
+      expect(second.json()).toEqual(refusalBody('STALE_BEFORE_CONFLICT', STALE, { version: version + 1, state: 'PENDING', requested_item_state: 'PENDING' }, version));
     });
   });
 });

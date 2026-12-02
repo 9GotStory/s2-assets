@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { errorBody, parseWrite } from './write-request.ts';
@@ -27,7 +27,10 @@ const DecideSchema = z
   })
   .strict();
 
-// The answer to a refused decide, or null for an error that is not a refusal.
+// A write of the Decision service that takes the decide's body: the decide, and the revise (F011-T4).
+type DecisionWrite = MaterialRequestDecisionService['decide'];
+
+// The answer to a refused decide or revise, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
   // Refused with the current state and the version it expected (#270 P5, Q21).
   if (err instanceof StaleBeforeConflictError || err instanceof StateRefusalError) {
@@ -49,14 +52,9 @@ const refusalOf = (err: unknown) => {
 export const materialRequestDecisionRoutes: FastifyPluginAsync<MaterialRequestDecisionRoutesOptions> = async (fastify, options) => {
   const { materialRequestDecisionService, capabilityService } = options;
 
-  /**
-   * POST /material-requests/:id/requested-items/:requestedItemId/decision
-   * Decides one Pending Requested Item of any person's Material Request ("พิจารณา") at the version the request read,
-   * as ไม่ให้จ่าย with a reason or, from F011-T2, ให้จ่าย with its Planned Allocations (#270 MRQ-06, MRQ-31–MRQ-33, Q3,
-   * Q4, Q8, Q11, P4), and answers the Material Request as its page reads it.
-   * Protected: requires 'material-request:decide' capability (Supply Officer)
-   */
-  fastify.post('/material-requests/:id/requested-items/:requestedItemId/decision', { preHandler: [requireCapability('material-request:decide')] }, async (request, reply) => {
+  // A decide or, from F011-T4, a revise of the Requested Item the request names, with the decide's body (#270 API
+  // contracts), answered with the Material Request as the caller's page reads it, or with its refusal.
+  const answerWrite = (write: DecisionWrite) => async (request: FastifyRequest, reply: FastifyReply) => {
     const { id, requestedItemId } = request.params as { id: string; requestedItemId: string };
     if (!isValidUuid(id)) {
       return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Request ID must be a valid UUID string'));
@@ -64,16 +62,16 @@ export const materialRequestDecisionRoutes: FastifyPluginAsync<MaterialRequestDe
     if (!isValidUuid(requestedItemId)) {
       return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Requested Item ID must be a valid UUID string'));
     }
-    const write = parseWrite(DecideSchema, request);
-    if ('refusal' in write) {
-      return reply.status(400).send(write.refusal);
+    const parsed = parseWrite(DecideSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
     }
-    const { retry_token: _retryToken, ...input } = write.data;
+    const { retry_token: _retryToken, ...input } = parsed.data;
     const caller = request.user!.id;
     // The page as the caller reads it (#270 API contracts).
     const viewer = await viewerOf(capabilityService, caller);
     try {
-      const detail = await materialRequestDecisionService.decide(caller, id.trim().toLowerCase(), requestedItemId.trim().toLowerCase(), input, viewer, { retryToken: write.retryToken });
+      const detail = await write(caller, id.trim().toLowerCase(), requestedItemId.trim().toLowerCase(), input, viewer, { retryToken: parsed.retryToken });
       return reply.status(200).send(detail);
     } catch (err) {
       const refusal = refusalOf(err);
@@ -82,7 +80,33 @@ export const materialRequestDecisionRoutes: FastifyPluginAsync<MaterialRequestDe
       }
       return reply.status(refusal.statusCode).send(refusal);
     }
-  });
+  };
+
+  /**
+   * POST /material-requests/:id/requested-items/:requestedItemId/decision
+   * Decides one Pending Requested Item of any person's Material Request ("พิจารณา") at the version the request read,
+   * as ไม่ให้จ่าย with a reason or, from F011-T2, ให้จ่าย with its Planned Allocations (#270 MRQ-06, MRQ-31–MRQ-33, Q3,
+   * Q4, Q8, Q11, P4), and answers the Material Request as its page reads it.
+   * Protected: requires 'material-request:decide' capability (Supply Officer)
+   */
+  fastify.post(
+    '/material-requests/:id/requested-items/:requestedItemId/decision',
+    { preHandler: [requireCapability('material-request:decide')] },
+    answerWrite((...args) => materialRequestDecisionService.decide(...args))
+  );
+
+  /**
+   * POST /material-requests/:id/requested-items/:requestedItemId/decision-revision
+   * F011-T4 (#274): replaces the Decision of a Requested Item that is ให้จ่าย or ไม่ให้จ่าย ("แก้ผลการพิจารณา") with the
+   * decide's body, always with a reason, at the version the request read (#270 MRQ-30, MRQ-34, Q13, Q18, P4, P5), and
+   * answers the Material Request as its page reads it.
+   * Protected: requires 'material-request:decide' capability (Supply Officer)
+   */
+  fastify.post(
+    '/material-requests/:id/requested-items/:requestedItemId/decision-revision',
+    { preHandler: [requireCapability('material-request:decide')] },
+    answerWrite((...args) => materialRequestDecisionService.revise(...args))
+  );
 
   /**
    * GET /material-requests/:id/requested-items/:requestedItemId/decision-context

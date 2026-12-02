@@ -22,7 +22,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
   let sheet: string;
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { offeredIn, item, created, requestOf, decide, allow, cancelRequest } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { offeredIn, item, created, requestOf, decide, allow, reviseAllow, cancelRequest } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const { add, end } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const { whileWriting, untilWaitingOnTable } = lockHelpers(() => ({ api }));
 
@@ -349,19 +349,22 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
     });
 
     // The reader holds material-request:create too and reads their own Material Request, which needs no view.
-    it('gives them only while the reader holds material-request:view, and fails closed when the lookup fails', async () => {
+    it('gives them, and the earlier Decisions (F011-T4), only while the reader holds material-request:view, and fails closed when the lookup fails', async () => {
       const both = await api.actor('requester_officer_plan_gate', 'REQUESTER');
       await api.pool.query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')", [both.id]);
       const { requestable, stockMaterial } = await offeredIn();
       const { material_request_id: id } = await created([item(requestable, '5')], {}, both);
       const itemId = (await requestOf(id, both)).requested_items[0].id;
       expect((await allow(id, itemId, [[stockMaterial, '5']])).statusCode).toBe(200);
+      expect((await reviseAllow(id, itemId, [[stockMaterial, '4']])).statusCode).toBe(200);
       const read = () => api.get(both, `/material-requests/${id}`);
 
       expect((await read()).json().requested_items[0].decision.planned_allocations).toHaveLength(1);
+      expect((await read()).json().requested_items[0].earlier_decisions).toHaveLength(1);
       const denied = await withCapabilityAnswer(api.app, 'material-request:view', async () => false, read);
       expect(denied.statusCode).toBe(200);
       expect(denied.json().requested_items[0].decision).not.toHaveProperty('planned_allocations');
+      expect(denied.json().requested_items[0]).not.toHaveProperty('earlier_decisions');
       const failed = await withCapabilityAnswer(api.app, 'material-request:view', async () => { throw new Error('lookup failed'); }, read);
       expect(failed.statusCode).toBe(500);
       expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
@@ -403,6 +406,8 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
           { stock_material_id: spare, name: 'ค กระดาษสำรอง', is_active: false, base_unit: reamUnit, request_unit: { conversion_factor: '1', whole_number_only: true, is_active: true }, ...noStock },
           { stock_material_id: without, name: 'ง กระดาษไม่มีรีม', is_active: true, base_unit: sheetUnit, request_unit: null, ...noStock },
         ],
+        // F011-T4: a Pending Requested Item has no Decision to start a revise from.
+        decision: null,
       });
       // Once decided, it gives the Requested Item's state and the version now.
       expect((await allow(id, itemId, [[copier, '2.5']])).statusCode).toBe(200);
