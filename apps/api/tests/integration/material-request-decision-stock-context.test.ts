@@ -100,7 +100,7 @@ describe('Stock context of the decide form (Seam A - F011-T3)', () => {
     }
   });
 
-  it('saves a Decision at the version the form read after a Material Receipt changed the Current Stock it showed, and the form then reads the new Current Stock (Q7, Q21)', async () => {
+  it('saves a Decision above the Current Stock at the version the form read after a Material Receipt changed that Current Stock, and the form then reads the new Current Stock (Q7, Q21)', async () => {
     const requestable = await requestableIn(ream);
     const stockMaterial = await compatible(requestable, `กระดาษ A4 ${crypto.randomUUID().slice(0, 6)}`);
     await openingBalances.confirmed([openingBalances.line(stockMaterial, ream, '2')]);
@@ -108,11 +108,11 @@ describe('Stock context of the decide form (Seam A - F011-T3)', () => {
     const read = (await contextOf(id, itemId)).json();
     expect(read).toMatchObject({ version: 1, compatible_stock_materials: [{ stock_material_id: stockMaterial, current_stock: '2' }] });
 
-    await receipts.received([receipts.line(stockMaterial, ream, '3')]);
+    await receipts.received([receipts.line(stockMaterial, ream, '1')]);
     const saved = await allow(id, itemId, [[stockMaterial, '5']], { version: read.version });
 
     expect(saved.statusCode).toBe(200);
     expect(saved.json().requested_items[0]).toMatchObject({ state: 'ALLOWED', decision: { allowed_quantity: '5', is_partial: false } });
-    expect((await contextOf(id, itemId)).json()).toMatchObject({ version: 2, compatible_stock_materials: [{ stock_material_id: stockMaterial, current_stock: '5' }] });
+    expect((await contextOf(id, itemId)).json()).toMatchObject({ version: 2, compatible_stock_materials: [{ stock_material_id: stockMaterial, current_stock: '3' }] });
   });
 });

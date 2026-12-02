@@ -22,11 +22,11 @@ const formatAt = (value: bigint, places: number): string => {
 // A count of ten-thousandths as a decimal string, without trailing zeros, as the API writes a quantity.
 export const formatScaled = (value: bigint): string => formatAt(value, 4);
 
-// The product of two decimal strings of at most four places, as a count of 10^-8, which holds it exactly; null when
-// either is not one.
-export const scaledProduct = (a: string, b: string): bigint | null => {
-  const [x, y] = [scaled(a), scaled(b)];
-  return x === null || y === null ? null : x * y;
+// `text` times `factor`, a decimal string of at most four places as the API writes one, as a count of 10^-8, which holds
+// the product exactly; null when `text` is not such a decimal string.
+export const scaledProduct = (text: string, factor: string): bigint | null => {
+  const quantity = scaled(text);
+  return quantity === null ? null : quantity * scaled(factor)!;
 };
 
 // A count of 10^-8 from `scaledProduct` as a decimal string, without trailing zeros and never rounded.

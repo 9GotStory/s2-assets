@@ -408,6 +408,12 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-submit').click();
     await expect(page.locator('[data-testid="requested-item-decide-form-error"]')).toContainText('กรุณากรอกวัสดุที่จะจ่ายอย่างน้อยหนึ่งรายการ');
     expect(decisions).toEqual([]);
+    // F011-T3: spaces alone are nothing typed, as for the plan: no quantity in the Base Unit and no warning (SQ1).
+    await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('  ');
+    await expect(page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true })).toHaveValue('  ');
+    await expect(sum).toHaveText('จำนวนที่ให้จ่าย 0 รีม');
+    await expect(folderRow.locator(BASE_QUANTITY)).toHaveCount(0);
+    await expect(folderRow.locator(WARNING)).toHaveCount(0);
     await page.getByLabel('แฟ้มเอกสาร (คลัง)', { exact: true }).fill('1');
     await expect(sum).toHaveText('จำนวนที่ให้จ่าย 1 รีม');
     // Typed, it shows in the Base Unit and warns that its Stock Material has no Stock Movement; it still saves (Q7).
