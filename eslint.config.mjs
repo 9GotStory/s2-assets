@@ -200,6 +200,11 @@ const E2E_GUARDS = [
     message: 'Take delaySessionCheck and endSessionDelay from tests/e2e/support/session-check.ts, the one session delay of every journey (#233 retro).',
   },
   {
+    // #272 retro 4: cookies cleared while the page's read was in flight came back with its answer (Journey F011-T2.3).
+    selector: "CallExpression[callee.property.name='clearCookies']",
+    message: "Sign out with signOutOnceRead from tests/e2e/support/sign-out.ts, which waits for the page's read first: each signed-in answer renews the session cookie (#272 retro 4).",
+  },
+  {
     selector: `${URL_STEP} + :not(:has(${URL_WAIT})), ${URL_STEP}:last-child`,
     message: 'Wait for the URL a filter select or a back link changes with toHaveURL in the next statement: the page acts on the URL it last showed (#209 retro).',
   },

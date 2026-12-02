@@ -1628,6 +1628,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     context,
   }) => {
     // Clear cookies to simulate unauthenticated user
+    // eslint-disable-next-line no-restricted-syntax -- no page has opened, so no read can bring the cookie back
     await context.clearCookies();
 
     // Attempt direct navigation to /assets/search
@@ -3108,6 +3109,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     expect(res.status()).toBe(201);
     const a = await res.json();
 
+    // eslint-disable-next-line no-restricted-syntax -- no page has opened; switchActor sets the next session
     await context.clearCookies();
     await switchActor(page, context, readonlyUserId);
     await page.goto(`${targetBaseUrl}/acquisitions/${a.id}`);
@@ -3196,6 +3198,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await page.locator('#submit-acquisition-btn').click();
 
     // 3. Switch cookies to Read-only actor
+    // eslint-disable-next-line no-restricted-syntax -- the switch races the POST in flight on purpose
     await context.clearCookies();
     await loginAs(context, readonlyUserId);
 

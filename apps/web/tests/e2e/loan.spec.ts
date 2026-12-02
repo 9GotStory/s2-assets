@@ -874,6 +874,7 @@ test.describe.serial('Loan journeys: Real SPA -> Composed API -> PostgreSQL (Sea
       late.done = new Promise<void>((resolve, reject) => {
         setTimeout(() => {
           late.startedAt = Date.now();
+          // eslint-disable-next-line no-restricted-syntax -- it plays a request's late cookie write after a switch (#260)
           const write = value === undefined ? context.clearCookies({ name: 'session' }) : addCookies([{ name: 'session', value, url: targetBaseUrl }]);
           write.then(resolve, reject);
         }, ms);
