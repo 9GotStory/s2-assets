@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
-import { signOutOnceRead } from './support/sign-out.ts';
+import { signOutAfterRead } from './support/sign-out.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
@@ -545,7 +545,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
 
     // The session goes: the form's read is refused, and the page, read again, asks for a sign-in.
     await openFromAll(page, noCompatibleId);
-    await signOutOnceRead(context, page.locator('[data-testid="requested-item-decide-0"]'));
+    await signOutAfterRead(page.locator('[data-testid="requested-item-decide-0"]'));
     await page.locator('[data-testid="requested-item-decide-0"]').click();
     await expect(page).toHaveURL(/\/login$/);
   });

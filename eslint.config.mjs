@@ -202,7 +202,7 @@ const E2E_GUARDS = [
   {
     // #272 retro 4: cookies cleared while the page's read was in flight came back with its answer (Journey F011-T2.3).
     selector: "CallExpression[callee.property.name='clearCookies']",
-    message: "Sign out with signOutOnceRead from tests/e2e/support/sign-out.ts, which waits for the page's read first: each signed-in answer renews the session cookie (#272 retro 4).",
+    message: "Sign out with signOutAfterRead from tests/e2e/support/sign-out.ts, which waits for the answers in flight first: each signed-in answer renews the session cookie (#272 retro 4).",
   },
   {
     selector: `${URL_STEP} + :not(:has(${URL_WAIT})), ${URL_STEP}:last-child`,

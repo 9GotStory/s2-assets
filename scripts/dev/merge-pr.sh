@@ -42,7 +42,8 @@ here=$(git rev-parse --show-toplevel)
 elsewhere=$(git worktree list --porcelain | awk -v ref="branch refs/heads/$branch" '/^worktree / { path = substr($0, 10) } $0 == ref { print path }')
 if [[ -n $elsewhere && $elsewhere != "$here" ]]; then
   note "FAIL: $branch is checked out in the worktree $elsewhere, so step 3 could not delete it after the merge:" \
-    "remove that worktree (git worktree remove $elsewhere) and run this again"
+    "remove that worktree (git worktree remove $(printf %q "$elsewhere"), or git worktree prune when its directory is gone)" \
+    "and run this again"
   exit 1
 fi
 
