@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Runs the four jobs that CI Gate requires, in its order, locally, and reports them for a pull
-# request's Evidence. Two steps of CI's browser job stay in CI, because only CI starts their Compose
-# stack: auth.spec.ts (e2e.sh --auth) and the HTTP smoke test.
+# Runs the four jobs that CI Gate requires locally, and reports them for a pull request's Evidence.
+# Two steps of CI's browser job stay in CI, because only CI starts their Compose stack: auth.spec.ts
+# (e2e.sh --auth) and the HTTP smoke test.
 #
 #   scripts/ci/all.sh [--base <rev>]
 #
 #   --base <rev>  passed to quality.sh, for `git diff --check` and the glossary check against <rev>.
 #
-# Every job runs, so one failure does not hide another. Each job's log goes in a new temporary
-# directory. The output ends with a Markdown table of the results, and the exit status is non-zero
+# security-scan.sh runs first (#272 retro 2). Its result changes with the advisory databases as well
+# as with the code, and it takes about a minute. When it fails, the run stops there, because its fix
+# changes the tree the other jobs would test: a lockfile, a Containerfile or an exception. Once it
+# passes, every other job runs, so one failure does not hide another. Each job's log goes in a new
+# temporary directory. The output ends with a Markdown table of the results, and the exit status is non-zero
 # when any job failed. Each job takes the host's job lock itself (common.sh), so this script sources
 # nothing from there: holding the lock here would leave the first job waiting for it.
 #
@@ -71,13 +74,20 @@ run_job() {
 quality_args=()
 [[ -z $base ]] || quality_args=(--base "$base")
 
-run_job quality '^quality\.sh: diff checks against .* passed|^ *Tests +' scripts/ci/quality.sh "${quality_args[@]}"
-run_job integration '^ *(Test Files|Tests) +' scripts/ci/integration.sh
-run_job e2e '^ *[0-9]+ (passed|failed|flaky|skipped|did not run)' scripts/ci/e2e.sh
 run_job security 'no HIGH or CRITICAL finding|findings, or a failed scan|within 14 days' scripts/ci/security-scan.sh
+if ((status == 0)); then
+  run_job quality '^quality\.sh: diff checks against .* passed|^ *Tests +' scripts/ci/quality.sh "${quality_args[@]}"
+  run_job integration '^ *(Test Files|Tests) +' scripts/ci/integration.sh
+  run_job e2e '^ *[0-9]+ (passed|failed|flaky|skipped|did not run)' scripts/ci/e2e.sh
+else
+  for job in "scripts/ci/quality.sh ${quality_args[*]}" scripts/ci/integration.sh scripts/ci/e2e.sh; do
+    rows+=("| \`${job% }\` | not run | security-scan.sh failed first, and its fix changes the tree these would test |")
+  done
+  echo 'all.sh: security failed, so quality, integration and e2e are not run'
+fi
 
 # Each job logs the commit it tested as its first line.
-tested=$(sed -n 's/^quality\.sh: testing //p' "$log_dir/quality.log" | head -1)
+tested=$(sed -n 's/^security-scan\.sh: testing //p' "$log_dir/security.log" | head -1)
 ended_on=$(snapshot)
 
 echo
