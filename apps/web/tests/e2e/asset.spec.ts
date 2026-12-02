@@ -5673,17 +5673,17 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     const acqId = await seedAcquisitionFor(actorA, 'PO-T7-A2-LATE-CHECK');
     const alert = page.locator('[data-testid="uncertain-mutation-alert"]');
     const retry = page.locator('[data-testid="retry-mutation-btn"]');
+    await installDecoderBarrier(page);
     await loginAs(context, actorA);
     await page.goto(`${targetBaseUrl}/acquisitions/${acqId}`);
 
     // Retry waits three times: on its read of the Actor's grants, on its own session check and on its POST. In each
-    // round the session check of a focus return answers while Retry waits at one of them. That answer names the same
-    // Actor, so Retry goes on; the code before #287 cancelled it, and the alert stayed.
-    const pathOf = (req: any) => new URL(req.url()).pathname;
-    const stages: Array<[string, (req: any) => boolean]> = [
-      ['grant read', (req) => pathOf(req) === '/evidence' && new URL(req.url()).searchParams.get('limit') === '1'],
-      ['own session check', (req) => pathOf(req) === '/auth/session-check'],
-      ['POST', (req) => isEvidenceMutation(req)],
+    // round the session check of a focus return reaches the page while Retry waits at one of them. That answer names
+    // the same Actor, so Retry goes on; the code before #287 cancelled it, and the alert stayed.
+    const stages: Array<[string, (url: URL, method: string) => boolean]> = [
+      ['grant read', (url) => url.pathname === '/evidence' && url.searchParams.get('limit') === '1'],
+      ['own session check', (url) => url.pathname === '/auth/session-check'],
+      ['POST', (url, method) => method === 'POST' && url.pathname === '/evidence'],
     ];
     for (const [stage, isStage] of stages) {
       const ref = `A2 late check ${stage} ${Date.now()}`;
@@ -5695,44 +5695,43 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
       await lost.unroute();
       await expect(alert).toBeVisible();
 
-      // The focus return's session check waits; its read of the Acquisition answers, so Retry is enabled.
-      const focusCheck = deferred<any>();
-      const stageRequest = deferred<any>();
-      let held: any = null;
-      let retrying = false;
-      const matcher = (url: URL) => url.pathname === '/auth/session-check' || url.pathname === '/evidence';
+      // The focus return's session check answers, and the page gets the body only when the step lets it go. Its read
+      // of the Acquisition answers, so Retry is enabled.
+      await page.evaluate(() => {
+        (window as any).__e2eBodyBarrier = { method: 'GET', path: '/auth/session-check', mode: 'hold' };
+      });
+      const reread = page.waitForResponse((r: any) => new URL(r.url()).pathname === `/acquisitions/${acqId}`);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await reread;
+      await expect.poll(() => page.evaluate(() => (window as any).__e2eBodyBarrier)).toBeNull();
+      await expect(retry).toBeEnabled();
+
+      let heldStage: any = null;
+      const matcher = (url: URL) => url.pathname === '/evidence' || url.pathname === '/auth/session-check';
       const handler = async (route: any) => {
-        if (!held && pathOf(route.request()) === '/auth/session-check') {
-          held = route;
-          focusCheck.resolve(route);
-          return;
-        }
-        if (retrying && isStage(route.request())) {
-          retrying = false;
-          stageRequest.resolve(route);
+        const request = route.request();
+        if (!heldStage && isStage(new URL(request.url()), request.method())) {
+          heldStage = route;
           return;
         }
         await route.fallback();
       };
       await page.route(matcher, handler);
-      const reread = page.waitForResponse((r: any) => pathOf(r.request()) === `/acquisitions/${acqId}`);
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      const checkRoute = await focusCheck.promise;
-      await reread;
-      await expect(retry).toBeEnabled();
-
-      retrying = true;
+      const replay = page
+        .waitForResponse((r: any) => isEvidenceMutation(r.request()), { timeout: 10_000 })
+        .catch(() => null);
       await retry.click();
-      const stageRoute = await stageRequest.promise;
-      const answered = page.waitForResponse((r: any) => r.request() === checkRoute.request());
-      await checkRoute.fallback();
-      await answered;
-      // The page applies the answer within milliseconds; the wait keeps the old code red.
-      await page.waitForTimeout(500);
+      await expect.poll(() => heldStage !== null, { message: `Retry reaches its ${stage}` }).toBe(true);
+      await releaseHeldBody(page);
       // The code before #287 had cancelled the held request by now.
-      await stageRoute.fallback().catch(() => {});
+      await heldStage.fallback().catch(() => {});
       await page.unroute(matcher, handler);
 
+      // The alert hides while the replay's POST is out, so its absence counts only once the page has the answer.
+      const answer = await replay;
+      expect(answer?.ok(), `Retry's POST after the ${stage} is answered`).toBe(true);
+      await answer!.finished();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await expect(alert, stage).toHaveCount(0);
       expect(await countEvidence(ref), stage).toBe(1);
     }
