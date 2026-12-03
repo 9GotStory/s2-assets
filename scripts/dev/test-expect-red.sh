@@ -8,7 +8,8 @@
 #   - the scope of --uncovered: an e2e support helper, and a change that adds no line in it;
 #   - the order tests --uncovered lists: one that holds through a helper of its file, one from before the base, and one
 #     a break names in "red" (#271 retro);
-#   - "says": the round a break is aimed at, and the table's Error: column (#287 retro).
+#   - "says": the round a break is aimed at, and the table's Error: column (#287 retro);
+#   - a RED whose first Error: line is a 500 the break's "says" does not name (#275 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -48,6 +49,11 @@ stand_in "$tmp/rounds.sh" 'printf "  ✘  1 [chromium] › tests/e2e/r.spec.ts �
 stand_in "$tmp/pnpm-only.sh" 'printf "  ✘  1 [chromium] › tests/e2e/p.spec.ts › Journey P1: no message (1.0s)\nError: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL\n"; exit 1'
 # Passes, with an Error: line in what it logged.
 stand_in "$tmp/green-log.sh" 'echo "Error: a logged error"; exit 0'
+# Fails as vitest prints a status assertion that received a 500, then one of another status; passes, with a 500's
+# assertion in what it logged.
+stand_in "$tmp/crash.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 500 to be 200 // Object.is equality\n"; exit 1'
+stand_in "$tmp/refused.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\n"; exit 1'
+stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Object.is equality"; exit 0'
 
 export XDG_CACHE_HOME=$tmp/cache
 cache=$XDG_CACHE_HOME/s2-assets-expect-red
@@ -107,6 +113,14 @@ breaks says "[$(says_of says-round 'grant read' "$tmp/rounds.sh" 'Journey R1:'),
   $(says_of says-green 'grant read' "$tmp/green-log.sh" 'Journey G1:')]"
 breaks says-blank "[$(says_of says-blank ' ' "$tmp/rounds.sh" 'Journey R1:')]"
 breaks says-number "[$(says_of says-number ' ' "$tmp/rounds.sh" 'Journey R1:' | sed 's/"says": " "/"says": 3/')]"
+# crash_of <name> <stand-in> [<says>]: a break of the test "the rule holds", with "says" when one is given (#275 retro).
+crash_of() {
+  python3 -I -c 'import json, sys; n, t, *s = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": [t], "red": ["the rule holds"], **({"says": s[0]} if s else {})}))' "$@"
+}
+breaks crash "[$(crash_of crash-500 "$tmp/crash.sh"),
+  $(crash_of crash-500-says "$tmp/crash.sh" 'expected 500 to be 200'),
+  $(crash_of crash-409 "$tmp/refused.sh")]"
+breaks crash-green "[$(crash_of crash-green "$tmp/green-500.sh")]"
 
 note() { echo "${0##*/}: $*"; }
 failures=0
@@ -203,6 +217,13 @@ check '"says" names the round that failed, or another' 1 '| says-round | RED | '
   '| says-green | STAYED GREEN | ' '!| a logged error |' '!ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL |' \
   '| Break | Result | First failing test, or the last output | First Error: line |'
 check_left_behind '"says"'
+run --batch "$tmp/crash.json"
+check 'a RED by a 500 that "says" does not name' 1 \
+  '| crash-500 | RED BY 500 | the route answered 500' ' | expected 500 to be 200 // Object.is equality |' \
+  '| crash-500-says | RED | ' '| crash-409 | RED | '
+check_left_behind 'a RED by a 500'
+run --batch "$tmp/crash-green.json"
+check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \

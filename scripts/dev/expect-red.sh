@@ -34,7 +34,7 @@
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
 # line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
-# RED ELSEWHERE, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
+# RED ELSEWHERE or RED BY 500, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
 # to the running break and waits for it to restore its files and its test run to clean up, then ends the
 # batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
 # after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
@@ -84,6 +84,10 @@
 # stages, and two breaks that turned its first stage red showed nothing of the other two. The table's last column
 # is each failed break's first Error: line, so the round is read there rather than in the kept results, of which
 # e2e.sh keeps three (#287 retro).
+#
+# A break whose first Error: line received a 500 ("expected 500 to be 200") is RED BY 500: the route failed, not the
+# rule its test checks. In #275 a break that dropped "AND i.id <> ${exceptItem}" left the query's $3 unused, and the
+# query failed for that alone. Keep the parameters a break of a query leaves, or name the 500 in "says" when the break aims at one.
 #
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
@@ -409,12 +413,17 @@ def run_breaks(applier):
         # The tests it names failed, but at another round than the one "says" names (#287 retro).
         says = b.get('says')
         other_round = result == 'RED' and not passed and says is not None and not any(says in error for error in errors)
+        # A first Error: line that received a 500 shows the break failed the route, not the rule its test checks: a
+        # break of a query that left one of its parameters unused (#275 retro). "says" names a 500 a break aims at.
+        crashed = result == 'RED' and says is None and bool(errors) and errors[0].startswith('expected 500 to be ')
         if passed:
             # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
             result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
         elif other_round:
             result = 'RED ELSEWHERE'
-        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'ERROR': 2}[result])
+        elif crashed:
+            result = 'RED BY 500'
+        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'RED BY 500': 1, 'ERROR': 2}[result])
         # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
         notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
         if other_round:
@@ -423,6 +432,8 @@ def run_breaks(applier):
             detail = f'not {", ".join(passed)}, but {failed[0]}'
         elif passed:
             detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
+        elif crashed:
+            detail = f'the route answered 500: keep the break\'s query parameters, or name the 500 in "says"; at {failed[0] if failed else "its test"}'
         else:
             detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
         detail = detail[:160]
