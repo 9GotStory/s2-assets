@@ -89,6 +89,12 @@ const OWN_COMPARED_NAME = sqlText(
   'Compare names with comparedName from compared-name.ts, the one source of the expression (#181).',
   'i'
 );
+// #276 retro: a current Compatible Stock Material has one SQL source, currentlyCompatible in
+// requestable-material-for-decision.ts (CODING_STANDARDS, a derived condition); #276 shipped a copy to review.
+const OWN_CURRENT_COMPATIBLE = sqlText(
+  '\\bis_current\\b',
+  'Use currentlyCompatible from requestable-material-for-decision.ts, the one source of a current Compatible Stock Material (#276).'
+);
 const apiSyntaxRule = (...guards) => ({ 'no-restricted-syntax': ['error', NO_PROMISED_REPLY, OWN_COMPARED_NAME, ...guards] });
 // What every module of apps/api/src keeps, but for the modules that own a table.
 const API_GUARDS = [
@@ -113,6 +119,7 @@ const API_GUARDS = [
   WRITES_TO_DECISIONS,
   READS_DECISIONS,
   LOCK_READS_ITS_ROW,
+  OWN_CURRENT_COMPATIBLE,
 ];
 // The rule of a module that owns tables: every guard but those of its own tables (#234 retro: a list per block missed
 // each table added after it).
@@ -411,6 +418,18 @@ export default tseslint.config(
   {
     files: ['apps/api/src/services/material-request-decision.service.ts'],
     rules: apiRuleOwning(WRITES_TO_DECISIONS, READS_DECISIONS),
+  },
+  {
+    // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the
+    // offered and Request Unit reads, and the one source itself.
+    files: [
+      'apps/api/src/services/requestable-material.service.ts',
+      'apps/api/src/services/requestable-material-read.service.ts',
+      'apps/api/src/services/requestable-material-offered.ts',
+      'apps/api/src/services/requestable-material-request-units.ts',
+      'apps/api/src/services/requestable-material-for-decision.ts',
+    ],
+    rules: apiRuleOwning(OWN_CURRENT_COMPATIBLE),
   },
   {
     // #76: data kept across a key change shows one query's values under another's.
