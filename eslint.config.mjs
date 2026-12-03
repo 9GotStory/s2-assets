@@ -67,6 +67,12 @@ const WRITES_TO_MATERIAL_RECEIPT_TABLES = writesTo(MATERIAL_RECEIPT_TABLES, 'mat
 const READS_MATERIAL_RECEIPT_TABLES = readsFrom(MATERIAL_RECEIPT_TABLES, 'services/material-receipt*.ts');
 const WRITES_TO_STOCK_MOVEMENTS = writesTo('stock_movements', 'stock-movements.ts');
 const READS_STOCK_MOVEMENTS = readsFrom('stock_movements', 'stock-movements.ts and current-stock.ts');
+// F011-T1 (#271): the Decisions of Requested Items belong to the Material Request module; a decide writes them through
+// material-request-decision.service.ts, and the state leaf and the reads read them. F011-T2 (#272): their Planned
+// Allocations too.
+const DECISION_TABLES = 'requested_item_decisions|planned_allocations';
+const WRITES_TO_DECISIONS = writesTo(DECISION_TABLES, 'material-request-decision.service.ts');
+const READS_DECISIONS = readsFrom(DECISION_TABLES, 'services/material-request*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
@@ -82,6 +88,12 @@ const OWN_COMPARED_NAME = sqlText(
   'regexp_replace\\s*\\(\\s*btrim',
   'Compare names with comparedName from compared-name.ts, the one source of the expression (#181).',
   'i'
+);
+// #276 retro: a current Compatible Stock Material has one SQL source, currentlyCompatible in
+// requestable-material-for-decision.ts (CODING_STANDARDS, a derived condition); #276 shipped a copy to review.
+const OWN_CURRENT_COMPATIBLE = sqlText(
+  '\\bis_current\\b',
+  'Use currentlyCompatible from requestable-material-for-decision.ts, the one source of a current Compatible Stock Material (#276).'
 );
 const apiSyntaxRule = (...guards) => ({ 'no-restricted-syntax': ['error', NO_PROMISED_REPLY, OWN_COMPARED_NAME, ...guards] });
 // What every module of apps/api/src keeps, but for the modules that own a table.
@@ -104,7 +116,10 @@ const API_GUARDS = [
   READS_MATERIAL_RECEIPT_TABLES,
   WRITES_TO_STOCK_MOVEMENTS,
   READS_STOCK_MOVEMENTS,
+  WRITES_TO_DECISIONS,
+  READS_DECISIONS,
   LOCK_READS_ITS_ROW,
+  OWN_CURRENT_COMPATIBLE,
 ];
 // The rule of a module that owns tables: every guard but those of its own tables (#234 retro: a list per block missed
 // each table added after it).
@@ -122,10 +137,11 @@ const ABSENCE = `ExpressionStatement:matches(${matcher('toHaveCount')}[expressio
 
 // #155 retro: a loop of refused payloads that asserts only a 400 or VALIDATION_FAILED stays green when
 // another rule refuses one of them. Each payload names the rule that refuses it, in the message or details.
-// A loop over a named array goes unseen.
+// A loop over a named array goes unseen. An array cast with `as` or `satisfies` counts as written: #271's
+// `[...] as [Record<string, unknown>, string][]` passed this rule, asserting only each field's name (#271 retro).
 const REFUSAL_LOOP_NAMES_NO_RULE = {
   selector:
-    "ForOfStatement[right.type='ArrayExpression']:has(:matches(Literal[value=400], Literal[value='VALIDATION_FAILED'])):not(:has(Identifier[name=/^(message|details)$/]))",
+    "ForOfStatement:matches([right.type='ArrayExpression'], [right.expression.type='ArrayExpression']):has(:matches(Literal[value=400], Literal[value='VALIDATION_FAILED'])):not(:has(Identifier[name=/^(message|details)$/]))",
   message: 'Assert which rule refused each payload, by its message or details: a code alone stays green when another rule refuses it (CODING_STANDARDS.md, #155).',
 };
 
@@ -191,8 +207,19 @@ const E2E_GUARDS = [
     message: 'Take delaySessionCheck and endSessionDelay from tests/e2e/support/session-check.ts, the one session delay of every journey (#233 retro).',
   },
   {
+    // #272 retro 4: cookies cleared while the page's read was in flight came back with its answer (Journey F011-T2.3).
+    selector: "CallExpression[callee.property.name='clearCookies']",
+    message: "Sign out with signOutAfterRead from tests/e2e/support/sign-out.ts, which waits for the answers in flight first: each signed-in answer renews the session cookie (#272 retro 4).",
+  },
+  {
     selector: `${URL_STEP} + :not(:has(${URL_WAIT})), ${URL_STEP}:last-child`,
     message: 'Wait for the URL a filter select or a back link changes with toHaveURL in the next statement: the page acts on the URL it last showed (#209 retro).',
+  },
+  {
+    // #287 retro 3: T7.18 first waited 500 ms for the page to apply a held session check, and review replaced the wait
+    // with the DECODER barrier (installDecoderBarrier, releaseHeldBody in asset.spec.ts).
+    selector: "CallExpression[callee.property.name='waitForTimeout']",
+    message: 'Wait for the event itself: a response (waitForResponse, then finished()), a held read (holdRead) or a held body (the DECODER barrier); a fixed wait passes on a slow host for the wrong reason. A window that proves nothing comes takes an eslint-disable-next-line naming that (#287 retro).',
   },
 ];
 
@@ -383,6 +410,26 @@ export default tseslint.config(
   {
     files: ['apps/api/src/services/stock-movements.ts'],
     rules: apiRuleOwning(WRITES_TO_STOCK_MOVEMENTS, READS_STOCK_MOVEMENTS),
+  },
+  {
+    files: ['apps/api/src/services/material-request*.ts'],
+    rules: apiRuleOwning(READS_DECISIONS),
+  },
+  {
+    files: ['apps/api/src/services/material-request-decision.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_DECISIONS, READS_DECISIONS),
+  },
+  {
+    // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the
+    // offered and Request Unit reads, and the one source itself.
+    files: [
+      'apps/api/src/services/requestable-material.service.ts',
+      'apps/api/src/services/requestable-material-read.service.ts',
+      'apps/api/src/services/requestable-material-offered.ts',
+      'apps/api/src/services/requestable-material-request-units.ts',
+      'apps/api/src/services/requestable-material-for-decision.ts',
+    ],
+    rules: apiRuleOwning(OWN_CURRENT_COMPATIBLE),
   },
   {
     // #76: data kept across a key change shows one query's values under another's.

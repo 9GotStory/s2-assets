@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { delaySessionCheck } from './support/session-check.ts';
+import { signOutAfterRead } from './support/sign-out.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
@@ -380,6 +381,8 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await page.goto(pageUrl);
     await page.locator(`[data-testid="compatible-stock-material-end-${copyPaperId}"]`).click();
     await expect(page.locator('[data-testid="compatible-stock-material-end-notice"]')).toContainText('เพิ่มกลับได้ภายหลัง');
+    // F011-T6 (#276 SQ4): the count is shown when no ให้จ่าย Requested Item plans it too.
+    await expect(page.locator('[data-testid="compatible-stock-material-end-allowed-count"]')).toHaveText('มีรายการที่ขอ 0 รายการที่ให้จ่ายโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน');
     // Every form but a Cancel's keeps "ยกเลิก" for closing it (#207 start decision 3).
     await expect(page.locator('#compatible-stock-material-end-cancel')).toHaveText('ยกเลิก');
     await expect(page.locator('#compatible-stock-material-add-action')).toHaveCount(0);
@@ -422,7 +425,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     // A save after the session ended signs the Supply Officer out.
     await page.reload();
     await page.locator(`[data-testid="compatible-stock-material-end-${copyPaperId}"]`).click();
-    await context.clearCookies();
+    await signOutAfterRead(page.locator('#compatible-stock-material-end-submit'));
     await page.locator('#compatible-stock-material-end-submit').click();
     await expect(page).toHaveURL(/\/login$/);
 
@@ -793,13 +796,13 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('[data-testid="material-request-refused-item"]')).toHaveText('รายการที่ขอที่ 2: วัสดุสำหรับขอเบิกนี้ไม่เปิดให้ขอเบิกแล้ว');
 
     // A save after the session ended signs the Requester out; so does a search, and opening the form.
-    await context.clearCookies();
+    await signOutAfterRead(page.locator('[data-testid="material-request-refused-item"]'));
     await page.locator('#material-request-submit').click();
     await expect(page).toHaveURL(/\/login$/);
     await switchActor(page, context, requesterId);
     await page.goto(`${targetBaseUrl}/my-material-requests/new`);
-    await expect(page.locator('#material-request-form')).toBeVisible();
-    await context.clearCookies();
+    // The form shows once the grant is read; the Requestable Materials it offers are read after that.
+    await signOutAfterRead(page.locator('#material-request-choices li, #material-request-choices-empty').first());
     // A new search, so that it is read and not taken from the last.
     await page.locator('#material-request-search').fill('กระดาษ');
     await page.locator('#material-request-search-submit').click();
@@ -874,10 +877,11 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('[data-testid="material-request-history-1"]')).not.toContainText('รายการที่ขอ');
     await expect(page.locator('[data-testid="material-request-history-1"]')).not.toContainText('หมายเหตุ');
 
-    // The whole Material Request's Cancel takes every Requested Item still Pending, and it is Cancelled (MRQ-19, Q12).
+    // The whole Material Request's Cancel takes every Requested Item still Pending, and it is Cancelled (MRQ-19, Q12);
+    // from F011-T2 it names ให้จ่าย too (#270 P11).
     await page.locator('#material-request-cancel-action').click();
     await expect(page.getByRole('heading', { level: 3, name: `ยกเลิกคำขอเบิก เลขที่คำขอ ${saved.request_number}` })).toBeVisible();
-    await expect(page.locator('[data-testid="material-request-cancel-notice"]')).toHaveText('รายการที่ขอที่รอพิจารณาทั้ง 1 รายการจะถูกยกเลิก');
+    await expect(page.locator('[data-testid="material-request-cancel-notice"]')).toHaveText('รายการที่ขอที่รอพิจารณาหรือให้จ่ายทั้ง 1 รายการจะถูกยกเลิก');
     await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveCount(0);
     await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
     await page.getByLabel('หมายเหตุการยกเลิก (ไม่บังคับ)').fill('ไม่ต้องใช้แล้ว');
@@ -1016,12 +1020,13 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     const cancelledCount: number = (await (await page.request.get(`${targetBaseUrl}/material-requests?state=cancelled&limit=1`)).json()).total_count;
     await page.goto(`${targetBaseUrl}/material-requests?state=cancelled&offset=${cancelledCount - 1}`);
     await expect(savedRow.locator('td')).toHaveText([saved.request_number, 'requester_request', /\S/, 'ยกเลิกแล้ว', '2 รายการ']);
+    // F011-T1 (#270 Q20, P7): "คำขอเบิก" opens on รอพิจารณา, so that choice needs no state in the URL and ทั้งหมด does.
     await page.locator('#material-request-state-filter').selectOption('pending');
-    await expect(page).toHaveURL(/\/material-requests\?state=pending$/);
+    await expect(page).toHaveURL(/\/material-requests$/);
     await expect(pendingRow).toBeVisible();
     await expect(savedRow).toHaveCount(0);
     await page.locator('#material-request-state-filter').selectOption('all');
-    await expect(page).toHaveURL(/\/material-requests$/);
+    await expect(page).toHaveURL(/\/material-requests\?state=all$/);
 
     // The Pending Material Request's page shows every field, Requested Item and its history, and no Cancel once the
     // session, and with it the CSRF token, has arrived (Q12, P9).

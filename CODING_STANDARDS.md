@@ -32,14 +32,20 @@ or a value from the read: just after the heading, `toHaveCount(0)` passes before
 search or filter step needs a row it leaves out. In F010-T3 (#234), a search over a list of one row
 and two absence asserts made right after the heading all stayed green with their code broken.
 
+After an action that sends a request, the absence waits for that request's answer: while the request
+is out, the page may hide the thing for a reason of its own. The uncertain-mutation alert hides while
+Retry's replay POST is out, so in #287 a `toHaveCount(0)` right after the Retry click stayed green
+under a break that brought the alert back once the replay answered. Wait for the replay's response
+and its `finished()`, then two frames, and assert the absence after them.
+
 ## A refusal test sends a request only its rule refuses
 
 Each refused request breaks the rule under test and nothing else, so the test goes red when that
 rule goes. A cap case sends one entry over the cap, every entry valid and distinct; check it with `scripts/dev/expect-red.sh`, and several rules at once with its `--batch`
 mode, which tabulates which break went red. A loop of refused payloads that asserts only
-the error code hides which rule refused each one; ESLint flags such a loop over a literal array
-(`eslint.config.mjs`, #155), and one from before #155 carries an exemption until a ticket
-touches its file. A loop whose payloads break different rules asserts each rule's own message, since
+the error code hides which rule refused each one; ESLint flags such a loop over a literal array,
+cast with `as` or `satisfies` or not (`eslint.config.mjs`, #155, #271 retro), and one from before
+the rule saw it carries an exemption until a ticket touches its file. A loop whose payloads break different rules asserts each rule's own message, since
 the field name is in all of them: in F008-T7 (#180), an overlong note and a control character were
 both asserted only by "note". In F006-T1 (#126), the filter-cap case sent 101 random UUIDs, which the
 unknown-entry check refused as well, and it stayed green with the cap removed. It now names one
@@ -90,7 +96,10 @@ Without it, the rule can move ahead of the lock and every test stays green. In F
 Repair Source check read the Loan Return after the Asset lock that a Loan Correction also takes; no test
 failed when the check was moved before it, and only the Spec review found the gap.
 
-The test goes red when the read moves ahead of the lock: check it with `scripts/dev/expect-red.sh`. A
+The test goes red when the read moves ahead of the lock: check it with `scripts/dev/expect-red.sh`, whose
+`--uncovered` lists each order test the change adds when no break names it in "red". An order test calls
+`whileHolding` or `whileWriting`, itself or through a helper of its file. In F011-T1 (#271), none of 79
+breaks moved a read ahead of the Material Request lock, and only the Standards review found it. A
 write that creates a fact reads nothing of it before the lock, so moving its read changes no answer;
 test the order on a write that changes a fact that already exists. In F005-T7 (#105), the Repair Conflict
 tests of a Repair Start and a Loan start stayed green with the check moved ahead of the lock; those of the

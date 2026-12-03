@@ -1,5 +1,6 @@
 // F010-T3 (#234): what the Material Receipt (รายการรับวัสดุ) pages show and send, and their labels (GLOSSARY.md, Material
 // Stock; #231 Q4–Q11, Q24, Q25).
+import { scaled } from './exactDecimal';
 import type { LineStockMovement } from './openingBalanceFacts';
 
 // F010-T7 (#238): a Received one whose whole Material Receipt is voided (ยกเลิกรายการ) is ยกเลิกแล้ว.
@@ -153,15 +154,7 @@ export interface ReceiptCorrectionFacts {
 export const receiptNumberLine = (number: string | null): string => (number === null ? '-' : `${RECEIPT_NUMBER_LABEL} ${number}`);
 
 // Every quantity and price is a decimal string of at most four places (#175 P1), so an amount has at most eight.
-const PRICE_SCALE = 10_000n;
 const AMOUNT_PLACES = 8;
-const DECIMAL = /^(\d+)(?:\.(\d{1,4}))?$/;
-
-// A decimal string of at most four places as a count of ten-thousandths, or null when it is not one.
-const scaled = (text: string): bigint | null => {
-  const match = DECIMAL.exec(text.trim());
-  return match === null ? null : BigInt(match[1]) * PRICE_SCALE + BigInt((match[2] ?? '').padEnd(4, '0'));
-};
 
 /**
  * A line's amount, the quantity times the Unit Price, as a count of 10^-8, worked out exactly and never rounded; null

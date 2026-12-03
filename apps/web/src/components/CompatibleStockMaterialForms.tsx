@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { AllowedCountNotice } from './AllowedCountNotice';
 import { LoanSaveForm } from './LoanSaveForm';
 import { PendingCountNotice } from './PendingCountNotice';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
@@ -193,6 +194,8 @@ export const CompatibleStockMaterialEndForm: React.FC<CompatibleStockMaterialFor
       <>
         {/* F009-T7 (#209 start decision 3): ending the last current one shows the Pending count, active or Inactive. */}
         {requestable.compatible_stock_materials.filter((entry) => entry.is_current).length === 1 && <PendingCountNotice requestable={requestable} idPrefix="compatible-stock-material-end" />}
+        {/* F011-T6 (#276 R11): ending any one shows how many ให้จ่าย Requested Items plan it, 0 included. */}
+        <AllowedCountNotice count={compatible.allowed_requested_item_count} idPrefix="compatible-stock-material-end" />
         <p data-testid="compatible-stock-material-end-notice" style={{ fontSize: '0.875rem', color: '#4b5563', margin: '0 0 1rem 0' }}>
           รายการนี้จะยังแสดงเป็นเลิกแล้วพร้อมประวัติ และเพิ่มกลับได้ภายหลัง
         </p>

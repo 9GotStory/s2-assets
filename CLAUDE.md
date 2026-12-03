@@ -98,8 +98,10 @@ locally and record each job's exact result in the pull request: that record is i
 `main` or `feature/*`, the merge waits for CI Gate (`scripts/ci/require-ci-gate.sh`):
 `scripts/dev/await-ci.sh <n>` waits for the run and prints the head to merge with. When GitHub has
 created no run for the head 5 minutes after the pull request opened, it says so: close and reopen. A change
-that touches only documentation needs only `git diff --check <base>...HEAD`. In both, `<base>` is
-the integration-branch commit the task started from.
+that touches only documentation needs only `git diff --check <base>...HEAD`. A change to only
+`deploy/podman/api.Containerfile` or `deploy/podman/migration.Containerfile` needs only
+`scripts/ci/quality.sh --base <base>` and `scripts/ci/security-scan.sh`: no other job builds those images.
+In each, `<base>` is the integration-branch commit the task started from.
 
 ## Agent skills
 

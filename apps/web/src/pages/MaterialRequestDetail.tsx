@@ -3,24 +3,49 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useCsrfToken } from '../components/materialQueries';
 import { MaterialRequestCancelForm, RequestedItemCancelForm } from '../components/MaterialRequestCancelForms';
+import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionForm';
+import { catalogChangeNoticeStyle } from '../components/PendingCountNotice';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
+import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import {
+  ALLOWED_LABEL,
+  ALLOWED_QUANTITY_LABEL,
   CANCEL_LABEL,
   CANCEL_MATERIAL_REQUEST_LABEL,
+  DECIDE_LABEL,
+  DECISION_LABEL,
+  DECISION_REASON_LABEL,
+  DENIED_LABEL,
+  EARLIER_DECISIONS_LABEL,
   MATERIAL_REQUEST_HISTORY_KIND_LABELS,
   MATERIAL_REQUEST_LABEL,
   MATERIAL_REQUEST_STATE_LABELS,
   MY_MATERIAL_REQUESTS_LABEL,
+  PARTIALLY_ALLOWED_LABEL,
+  PLAN_WARNING,
+  PLANNED_ALLOCATION_LABEL,
   REQUEST_NUMBER_LABEL,
   REQUESTED_ITEM_LABEL,
+  REQUESTED_ITEM_STATE_LABELS,
   REQUESTED_QUANTITY_LABEL,
   REQUESTER_LABEL,
+  REVISE_DECISION_LABEL,
+  catalogMarks,
   requestNumberLine,
+  type Decision,
   type MaterialRequestDetail as RequestDetail,
   type MaterialRequestHistoryEntry,
+  type RequestedItem,
 } from '../components/materialRequestFacts';
 
 const THAI_DATE_TIME = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+
+// F011-T2 (#272, #270 P3): the Allowed Quantity of a Decision that is ให้จ่าย in the Request Unit, marked when it is
+// below the Requested Quantity; nothing for ไม่ให้จ่าย.
+const allowedLine = (item: RequestedItem, decision: Decision): string =>
+  decision.allowed_quantity === null
+    ? ''
+    : `${ALLOWED_QUANTITY_LABEL} ${decision.allowed_quantity} ${item.request_unit.name}${decision.is_partial ? ` (${PARTIALLY_ALLOWED_LABEL})` : ''}\n`;
 
 // Another person's Material Request answers 404, as if it did not exist (#202 P5).
 const LOAD_ERRORS: Record<number, string> = {
@@ -35,9 +60,74 @@ const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.5rem 0.7
 const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
 const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#6b7280', marginTop: '0.25rem', whiteSpace: 'pre-line' };
 const actionStyle: React.CSSProperties = { padding: '0.375rem 0.75rem', backgroundColor: '#ffffff', color: '#991b1b', border: '1px solid #fca5a5', borderRadius: '6px', fontSize: '0.8125rem', fontWeight: 500, cursor: 'pointer' };
+const decideStyle: React.CSSProperties = { ...actionStyle, color: '#1e40af', border: '1px solid #93c5fd' };
+const warningStyle: React.CSSProperties = { ...catalogChangeNoticeStyle, fontSize: '0.8125rem', padding: '0.375rem 0.5rem', margin: '0.375rem 0 0 0' };
 
-// Which Cancel form is open: one Requested Item's, or the whole Material Request's.
-type CancelAction = { kind: 'requested-item'; requestedItemId: string } | { kind: 'material-request' };
+// Which form is open: one Requested Item's Cancel, the whole Material Request's Cancel, or one Requested Item's
+// "พิจารณา" (F011-T1) or "แก้ผลการพิจารณา" (F011-T4).
+type PageAction =
+  | { kind: 'cancel-item'; requestedItemId: string }
+  | { kind: 'cancel-request' }
+  | { kind: 'decide'; requestedItemId: string }
+  | { kind: 'revise'; requestedItemId: string };
+
+// One Decision of a Requested Item: its Allowed Quantity, who made it, when and why (#270 Q19), and, only for a reader
+// holding material-request:view, its Planned Allocations with the Conversion Snapshot (F011-T2, #270 P2, P6). An
+// earlier Decision also names its outcome, which the Requested Item's state names for the current one (F011-T4, R13).
+const DecisionFacts: React.FC<{ item: RequestedItem; decision: Decision; testId: string; planTestId: string; earlier?: boolean }> = ({
+  item,
+  decision,
+  testId,
+  planTestId,
+  earlier = false,
+}) => (
+  <>
+    <div data-testid={testId} style={factStyle}>
+      {earlier && `${DECISION_LABEL}: ${decision.allowed_quantity === null ? DENIED_LABEL : ALLOWED_LABEL}\n`}
+      {allowedLine(item, decision)}
+      โดย {decision.decided_by_username} เมื่อ <time dateTime={decision.decided_at}>{THAI_DATE_TIME.format(new Date(decision.decided_at))}</time>
+      {decision.reason !== null && `\n${DECISION_REASON_LABEL}: ${decision.reason}`}
+    </div>
+    {decision.planned_allocations !== undefined && decision.planned_allocations.length > 0 && (
+      <table
+        data-testid={planTestId}
+        aria-label={`${PLANNED_ALLOCATION_LABEL} ${item.requestable_material_name}${earlier ? ` (${EARLIER_DECISIONS_LABEL} ${decision.number})` : ''}`}
+        style={{ borderCollapse: 'collapse', marginTop: '0.375rem' }}
+      >
+        <caption style={{ ...factStyle, textAlign: 'left', marginTop: 0 }}>{PLANNED_ALLOCATION_LABEL}</caption>
+        <thead>
+          <tr>
+            <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
+            <th style={headStyle}>จำนวน</th>
+            <th style={headStyle}>{CONVERSION_FACTOR_LABEL}</th>
+            <th style={headStyle}>จำนวน ({BASE_UNIT_LABEL})</th>
+          </tr>
+        </thead>
+        <tbody>
+          {decision.planned_allocations.map((allocation) => (
+            <tr key={allocation.stock_material.id}>
+              {/* F011-T6 (#276 R12): "(เลิกแล้ว)" and "(หยุดใช้)" from today's catalog; the Decision itself stays as made. */}
+              <td style={cellStyle}>
+                {allocation.stock_material.name}
+                {catalogMarks(allocation)}
+              </td>
+              <td style={cellStyle}>
+                {allocation.quantity} {item.request_unit.name}
+              </td>
+              {/* The Conversion Snapshot taken at the Decision (#270 P2); none to show where the Request Unit is the Base Unit. */}
+              <td style={cellStyle}>
+                {allocation.base_unit.unit_id === item.request_unit.unit_id ? '-' : conversionLine(item.request_unit.name, allocation.conversion_factor, allocation.base_unit.name)}
+              </td>
+              <td style={cellStyle}>
+                {allocation.base_quantity} {allocation.base_unit.name}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </>
+);
 
 // A history entry: its kind, the Requested Items a Cancel named under their names now, its note, and who recorded it
 // when (#202 P4).
@@ -62,7 +152,7 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // Opened from "คำขอเบิก", the page leads back to it; otherwise to "คำขอของฉัน" (#208 start decision 2).
   const [params] = useSearchParams();
   const back = params.get('from') === 'all' ? { to: '/material-requests', label: MATERIAL_REQUEST_LABEL } : { to: '/my-material-requests', label: MY_MATERIAL_REQUESTS_LABEL };
-  const [cancelAction, setCancelAction] = useState<CancelAction | null>(null);
+  const [action, setAction] = useState<PageAction | null>(null);
 
   const request = useQuery<RequestDetail, Error & { status?: number }>({
     queryKey: ['material-request', id],
@@ -87,22 +177,26 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // A failed read hides what an earlier one showed: a lost grant fails closed.
   const detail = request.isError ? undefined : request.data;
   const isForbidden = request.error?.status === 403 || request.error?.status === 404 || request.error?.status === 400;
-  // Each Cancel waits for the token: a request sent without it is refused as if the grant were gone (#135). The page
-  // offers a Cancel from `can_cancel` alone (P9), so the token is read for every viewer.
+  // Each write waits for the token: a request sent without it is refused as if the grant were gone (#135). The page
+  // offers a Cancel from `can_cancel` alone (P9), "พิจารณา" from `can_decide` alone (#270 P6) and "แก้ผลการพิจารณา" from
+  // `can_revise` alone (#274), so the token is read for every viewer.
   const session = useCsrfToken(true);
   const csrfToken = session.data ?? null;
-  // The open form's target while it can still be Cancelled: a read after a stale save closes the form otherwise.
-  const cancelling = cancelAction?.kind === 'requested-item' ? detail?.requested_items.find((requested) => requested.id === cancelAction.requestedItemId && requested.can_cancel) : undefined;
-  const cancellingAll = cancelAction?.kind === 'material-request' && detail?.can_cancel === true;
-  // The actions show while no Cancel form is open.
-  const offersCancel = csrfToken !== null && cancelling === undefined && !cancellingAll;
+  // The open form's target while it still offers that write: a read after a save or a stale one closes the form otherwise.
+  const cancelling = action?.kind === 'cancel-item' ? detail?.requested_items.find((requested) => requested.id === action.requestedItemId && requested.can_cancel) : undefined;
+  const cancellingAll = action?.kind === 'cancel-request' && detail?.can_cancel === true;
+  const deciding = action?.kind === 'decide' ? detail?.requested_items.find((requested) => requested.id === action.requestedItemId && requested.can_decide) : undefined;
+  const revising = action?.kind === 'revise' ? detail?.requested_items.find((requested) => requested.id === action.requestedItemId && requested.can_revise) : undefined;
+  // The actions show while no form is open.
+  const offersAction = csrfToken !== null && cancelling === undefined && !cancellingAll && deciding === undefined && revising === undefined;
   const formHandlers = {
     onRefresh: async () => (await request.refetch()).isSuccess,
-    // The read after a Cancel closes its form: what it Cancelled is no longer Pending.
+    // A save closes its form after the page is read again; a revised Requested Item may still be revised (F011-T4).
     onSaved: async () => {
       await request.refetch();
+      setAction(null);
     },
-    onCancel: () => setCancelAction(null),
+    onCancel: () => setAction(null),
     onPermissionRevoked: () => void request.refetch(),
   };
 
@@ -180,21 +274,78 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                         {item.requested_quantity} {item.request_unit.name}
                       </td>
                       <td style={{ ...cellStyle, whiteSpace: 'pre-line' }}>{item.note ?? '-'}</td>
-                      {/* The state, who Cancelled it, when and why (#202 P4), and its Cancel. */}
+                      {/* The state, who Cancelled it, when and why (#202 P4), its Decision with who made it, when and why
+                          (#270 Q19), the earlier Decisions (#274), and its Cancel, "พิจารณา" and "แก้ผลการพิจารณา". */}
                       <td style={cellStyle}>
-                        <div>{MATERIAL_REQUEST_STATE_LABELS[item.state]}</div>
+                        <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
+                        {item.decision !== null && (
+                          <DecisionFacts item={item} decision={item.decision} testId={`requested-item-decision-${item.position}`} planTestId={`requested-item-plan-${item.position}`} />
+                        )}
+                        {/* F011-T6 (#276 SQ1): a ให้จ่าย Requested Item whose plan names an ended or Inactive Stock Material,
+                            for a reader holding material-request:view. */}
+                        {item.has_plan_warning && (
+                          <p data-testid={`requested-item-plan-warning-${item.position}`} role="status" style={warningStyle}>
+                            {PLAN_WARNING}
+                          </p>
+                        )}
+                        {/* F011-T4 (#274 R13): only a reader holding material-request:view is sent the earlier Decisions,
+                            newest first. */}
+                        {item.earlier_decisions !== undefined && item.earlier_decisions.length > 0 && (
+                          <section
+                            data-testid={`requested-item-earlier-decisions-${item.position}`}
+                            aria-label={`${EARLIER_DECISIONS_LABEL} ${item.requestable_material_name}`}
+                            style={{ marginTop: '0.5rem', paddingLeft: '0.5rem', borderLeft: '2px solid #e5e7eb' }}
+                          >
+                            <div style={{ ...factStyle, fontWeight: 600, color: '#4b5563' }}>{EARLIER_DECISIONS_LABEL}</div>
+                            <ol style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+                              {item.earlier_decisions.map((earlier, index) => (
+                                <li key={earlier.number} style={{ marginTop: '0.375rem' }}>
+                                  <DecisionFacts
+                                    item={item}
+                                    decision={earlier}
+                                    testId={`requested-item-earlier-decision-${item.position}-${index}`}
+                                    planTestId={`requested-item-earlier-plan-${item.position}-${index}`}
+                                    earlier
+                                  />
+                                </li>
+                              ))}
+                            </ol>
+                          </section>
+                        )}
                         {item.cancelled_at !== null && (
                           <div data-testid={`requested-item-cancelled-${item.position}`} style={factStyle}>
                             โดย {item.cancelled_by_username} เมื่อ <time dateTime={item.cancelled_at}>{THAI_DATE_TIME.format(new Date(item.cancelled_at))}</time>
                             {item.cancel_note !== null && `\nหมายเหตุ: ${item.cancel_note}`}
                           </div>
                         )}
-                        {offersCancel && item.can_cancel && (
+                        {offersAction && item.can_decide && (
+                          <button
+                            type="button"
+                            data-testid={`requested-item-decide-${item.position}`}
+                            aria-label={`${DECIDE_LABEL} ${item.requestable_material_name}`}
+                            onClick={() => setAction({ kind: 'decide', requestedItemId: item.id })}
+                            style={{ ...decideStyle, marginTop: '0.375rem', marginRight: '0.375rem' }}
+                          >
+                            {DECIDE_LABEL}
+                          </button>
+                        )}
+                        {offersAction && item.can_revise && (
+                          <button
+                            type="button"
+                            data-testid={`requested-item-revise-${item.position}`}
+                            aria-label={`${REVISE_DECISION_LABEL} ${item.requestable_material_name}`}
+                            onClick={() => setAction({ kind: 'revise', requestedItemId: item.id })}
+                            style={{ ...decideStyle, marginTop: '0.375rem', marginRight: '0.375rem' }}
+                          >
+                            {REVISE_DECISION_LABEL}
+                          </button>
+                        )}
+                        {offersAction && item.can_cancel && (
                           <button
                             type="button"
                             data-testid={`requested-item-cancel-${item.position}`}
                             aria-label={`${CANCEL_LABEL} ${item.requestable_material_name}`}
-                            onClick={() => setCancelAction({ kind: 'requested-item', requestedItemId: item.id })}
+                            onClick={() => setAction({ kind: 'cancel-item', requestedItemId: item.id })}
                             style={{ ...actionStyle, marginTop: '0.375rem' }}
                           >
                             {CANCEL_LABEL}
@@ -207,12 +358,22 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </table>
             </div>
 
-            {offersCancel && detail.can_cancel && (
-              <button type="button" id="material-request-cancel-action" onClick={() => setCancelAction({ kind: 'material-request' })} style={{ ...actionStyle, marginTop: '0.75rem' }}>
+            {offersAction && detail.can_cancel && (
+              <button type="button" id="material-request-cancel-action" onClick={() => setAction({ kind: 'cancel-request' })} style={{ ...actionStyle, marginTop: '0.75rem' }}>
                 {CANCEL_MATERIAL_REQUEST_LABEL}
               </button>
             )}
-            {/* A new read starts a form again from what it shows, so a Cancel never carries a version read before it. */}
+            {/* A new read starts a form again from what it shows, so a write never carries a version read before it. */}
+            {csrfToken !== null && deciding && (
+              <div style={{ marginTop: '1rem' }}>
+                <RequestedItemDecideForm key={detail.version} materialRequest={detail} requestedItem={deciding} csrfToken={csrfToken} {...formHandlers} />
+              </div>
+            )}
+            {csrfToken !== null && revising && (
+              <div style={{ marginTop: '1rem' }}>
+                <RequestedItemDecideForm key={detail.version} materialRequest={detail} requestedItem={revising} revise csrfToken={csrfToken} {...formHandlers} />
+              </div>
+            )}
             {csrfToken !== null && cancelling && (
               <div style={{ marginTop: '1rem' }}>
                 <RequestedItemCancelForm key={detail.version} materialRequest={detail} requestedItem={cancelling} csrfToken={csrfToken} {...formHandlers} />
@@ -242,6 +403,10 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * Requested Quantity, Request Unit as recorded, note and state, and its history; there is no edit (#202 MRQ-04, Q11, Q19).
  * F009-T5 (#207): "ยกเลิก" on each Pending Requested Item and "ยกเลิกคำขอเบิก" on the whole, each with an optional note,
  * and who Cancelled each Requested Item, when and why (MRQ-19, Q12, P4).
+ * F011-T1 (#271): "พิจารณา" on each Pending Requested Item for a holder of material-request:decide, and each Decision
+ * with who made it, when and its reason, for every reader (#270 Q19, Q20, P6, P14).
+ * F011-T4 (#274): "แก้ผลการพิจารณา" on each decided Requested Item that is not Cancelled for the same holder, and the
+ * earlier Decisions under the current one for a holder of material-request:view (#270 Q13, Q19).
  */
 export const MaterialRequestDetail: React.FC = () => {
   const { id = '' } = useParams();

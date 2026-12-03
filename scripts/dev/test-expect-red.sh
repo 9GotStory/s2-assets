@@ -5,7 +5,11 @@
 #   - --worktree's refusals, isolation and removal;
 #   - a stop by INT, TERM or HUP, during a break and during the checkout;
 #   - a worktree that cannot be checked out, or cannot be removed, in each of the removal's outcomes;
-#   - the scope of --uncovered: an e2e support helper, and a change that adds no line in it.
+#   - the scope of --uncovered: an e2e support helper, and a change that adds no line in it;
+#   - the order tests --uncovered lists: one that holds through a helper of its file, one from before the base, and one
+#     a break names in "red" (#271 retro);
+#   - "says": the round a break is aimed at, and the table's Error: column (#287 retro);
+#   - a RED whose first Error: line is a 500 the break's "says" does not name (#275 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -39,6 +43,17 @@ stand_in "$tmp/isolated.sh" '[ "$PWD" != "$1" ] && grep -q BROKEN README.md && !
 stand_in "$tmp/slow.sh" "trap 'sleep 1; exit 130' INT; : >'$tmp/ready'; sleep 30"
 stand_in "$tmp/protect.sh" 'mkdir -p locked && touch locked/f && chmod a-w locked'
 stand_in "$tmp/lock.sh" 'git worktree lock --reason "test-expect-red.sh" "$PWD"'
+# Fails as Playwright prints a journey of rounds that failed at its round "grant read", then as pnpm ends the run.
+stand_in "$tmp/rounds.sh" 'printf "  ✘  1 [chromium] › tests/e2e/r.spec.ts › Journey R1: three rounds (1.0s)\n\n    Error: grant read\n\nError: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL\n"; exit 1'
+# Fails with no message of its own: pnpm's line is the only Error: line.
+stand_in "$tmp/pnpm-only.sh" 'printf "  ✘  1 [chromium] › tests/e2e/p.spec.ts › Journey P1: no message (1.0s)\nError: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL\n"; exit 1'
+# Passes, with an Error: line in what it logged.
+stand_in "$tmp/green-log.sh" 'echo "Error: a logged error"; exit 0'
+# Fails as vitest prints a status assertion that received a 500, then one of another status; passes, with a 500's
+# assertion in what it logged.
+stand_in "$tmp/crash.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 500 to be 200 // Object.is equality\n"; exit 1'
+stand_in "$tmp/refused.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\n"; exit 1'
+stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Object.is equality"; exit 0'
 
 export XDG_CACHE_HOME=$tmp/cache
 cache=$XDG_CACHE_HOME/s2-assets-expect-red
@@ -51,6 +66,9 @@ git config core.hooksPath "$tmp/no-hooks"
 for file in README.md a.txt b.txt apps/api/tests/integration/same.test.ts apps/api/tests/integration/changed.test.ts; do
   echo "the old line of $file" >"$file"
 done
+# An order test from before the change, which --uncovered leaves out (#271 retro).
+printf '%s\n' "it('C9: an order test from before', async () => {" '  await whileHolding(decide, cancel);' '});' \
+  >apps/api/tests/integration/old-order.test.ts
 git add -A
 git commit -q -m base
 base=$(git rev-parse HEAD)
@@ -84,6 +102,25 @@ breaks slow "[$(break_of slow README.md "$tmp/slow.sh"), $(break_of after README
 breaks protect "[$(break_of protect README.md "$tmp/protect.sh")]"
 breaks lock "[$(break_of lock README.md "$tmp/lock.sh")]"
 breaks quick "[$(break_of quick README.md true)]"
+# says_of <name> <says> <stand-in> <journey>: a break aimed at a round, as "says" names it (#287 retro).
+says_of() {
+  python3 -I -c 'import json, sys; n, s, t, r = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": [t], "red": [r], "says": s}))' "$@"
+}
+breaks says "[$(says_of says-round 'grant read' "$tmp/rounds.sh" 'Journey R1:'),
+  $(says_of says-other-round POST "$tmp/rounds.sh" 'Journey R1:'),
+  $(says_of says-other-journey POST "$tmp/rounds.sh" 'Journey R9:'),
+  $(says_of says-no-line POST "$tmp/pnpm-only.sh" 'Journey P1:'),
+  $(says_of says-green 'grant read' "$tmp/green-log.sh" 'Journey G1:')]"
+breaks says-blank "[$(says_of says-blank ' ' "$tmp/rounds.sh" 'Journey R1:')]"
+breaks says-number "[$(says_of says-number ' ' "$tmp/rounds.sh" 'Journey R1:' | sed 's/"says": " "/"says": 3/')]"
+# crash_of <name> <stand-in> [<says>]: a break of the test "the rule holds", with "says" when one is given (#275 retro).
+crash_of() {
+  python3 -I -c 'import json, sys; n, t, *s = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": [t], "red": ["the rule holds"], **({"says": s[0]} if s else {})}))' "$@"
+}
+breaks crash "[$(crash_of crash-500 "$tmp/crash.sh"),
+  $(crash_of crash-500-says "$tmp/crash.sh" 'expected 500 to be 200'),
+  $(crash_of crash-409 "$tmp/refused.sh")]"
+breaks crash-green "[$(crash_of crash-green "$tmp/green-500.sh")]"
 
 note() { echo "${0##*/}: $*"; }
 failures=0
@@ -168,6 +205,25 @@ run --batch "$tmp/named.json" --changed-since HEAD
 check '--changed-since HEAD keeps none' 2 'kept 0 of the 2 breaks and skipped 2' 'the options select none of the 2 breaks'
 run --batch "$tmp/web.json"
 check 'a web break that names no journey' 2 'name the journey of each web break in "red"' 'W-no-red'
+run --batch "$tmp/says-blank.json"
+check 'a blank "says"' 2 'give "says" the text of the Error: line the round prints: says-blank'
+run --batch "$tmp/says-number.json"
+check 'a "says" that is no text' 2 'give "says" the text of the Error: line the round prints: says-number'
+run --batch "$tmp/says.json"
+check '"says" names the round that failed, or another' 1 '| says-round | RED | ' ' | grant read |' \
+  '| says-other-round | RED ELSEWHERE | not "POST", but grant read | grant read |' \
+  '| says-other-journey | RED ELSEWHERE | not Journey R9:, but ' \
+  '| says-no-line | RED ELSEWHERE | not "POST", but no Error: line |  |' \
+  '| says-green | STAYED GREEN | ' '!| a logged error |' '!ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL |' \
+  '| Break | Result | First failing test, or the last output | First Error: line |'
+check_left_behind '"says"'
+run --batch "$tmp/crash.json"
+check 'a RED by a 500 that "says" does not name' 1 \
+  '| crash-500 | RED BY 500 | the route answered 500' ' | expected 500 to be 200 // Object.is equality |' \
+  '| crash-500-says | RED | ' '| crash-409 | RED | '
+check_left_behind 'a RED by a 500'
+run --batch "$tmp/crash-green.json"
+check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \
@@ -241,6 +297,66 @@ run --uncovered "$base" "$tmp/quick.json"
 check '--uncovered lists a branch an e2e support helper adds' 1 'apps/web/tests/e2e/support/held.ts:2: if (held.delete(route)) {'
 run --uncovered "$base" "$tmp/helper.json"
 check '--uncovered takes a break of the helper as cover' 0 'every added branch line has a break'
+
+# --uncovered lists an order test the change adds that no break names in "red": in #271 none of 79 breaks moved a read
+# ahead of its lock, and no branch line marked one (#271 retro, decision 7300383693).
+# #271's D2 queued its writes through a helper of its file, inTurn, which calls whileHolding. The helpers are an
+# arrow, a generic arrow and a function. A helper that holds nothing stays out, before a helper that holds or last; a
+# test that holds nothing stays out, before an order test or last; a value (D1's write) is no helper, though a later
+# test calls a write; C9 was there at the base; a deleted test file adds no test.
+cat >apps/api/tests/integration/old-order.test.ts <<'TESTS'
+describe('order', () => {
+  const read = async (text) => {
+    return page(text);
+  };
+  async function twice(first, second) {
+    return inTurn(first, second);
+  }
+  const inTurn = async <R>(first, second) => {
+    const held = 1;
+    return whileHolding(first, second);
+  };
+  const label = (text) => {
+    return text;
+  };
+  it('C9: an order test from before', async () => {
+    await whileHolding(decide, cancel);
+  });
+  it('counts the rows', async () => {
+    await read(label('rows'));
+  });
+  it('D1: waits for a decide and then is refused as stale', async () => {
+    const write = label('decide');
+    await whileHolding(write, cancel);
+  });
+  it('C1: waits for an update and then is refused', async () => {
+    await whileWriting('requested_items', cancel);
+  });
+  it('D2: waits through the helper', async () => {
+    await inTurn(decide, cancel);
+  });
+  it('D3: waits through two helpers', async () => {
+    await twice(decide, cancel);
+  });
+  it('reads the page', async () => {
+    await read(write(label('page')));
+  });
+});
+TESTS
+git rm -q apps/api/tests/integration/same.test.ts
+git add apps/api/tests/integration/old-order.test.ts
+git commit -q -m 'order tests'
+run --uncovered "$base" "$tmp/helper.json"
+check '--uncovered lists the order tests no break names' 1 \
+  'apps/api/tests/integration/old-order.test.ts:21: an order test no break names in "red": D1: waits for a decide' \
+  'apps/api/tests/integration/old-order.test.ts:25: an order test no break names in "red": C1: waits for an update' \
+  'apps/api/tests/integration/old-order.test.ts:28: an order test no break names in "red": D2: waits through the helper' \
+  'apps/api/tests/integration/old-order.test.ts:31: an order test no break names in "red": D3: waits through two helpers' \
+  '!C9: an order test' '!counts the rows' '!reads the page'
+breaks order "[{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]},
+  {\"name\": \"O-lock\", \"file\": \"apps/api/tests/integration/old-order.test.ts\", \"old\": \"    await read(write(label('page')));\", \"new\": \"\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]}]"
+run --uncovered "$base" "$tmp/order.json"
+check '--uncovered takes a break naming each order test in "red" as cover' 0 '4 added order test(s) named in "red"'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed

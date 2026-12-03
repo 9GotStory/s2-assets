@@ -1628,6 +1628,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     context,
   }) => {
     // Clear cookies to simulate unauthenticated user
+    // eslint-disable-next-line no-restricted-syntax -- no page has opened, so no read can bring the cookie back
     await context.clearCookies();
 
     // Attempt direct navigation to /assets/search
@@ -1834,6 +1835,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     // 5. Now release the obsolete Request 1 session check (which returns 401)
     resolveFirstSessionCheck();
     // Allow any event loop cycles to process
+    // eslint-disable-next-line no-restricted-syntax -- a window in which the released obsolete session check must not redirect or clear the results
     await page.waitForTimeout(500);
 
     // 6. Assert obsolete 401 does NOT redirect to /login and does NOT clear Request 2's results
@@ -1925,6 +1927,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await expect(page).toHaveURL(`${targetBaseUrl}/dashboard`);
 
     // Wait for microtask / obsolete continuation
+    // eslint-disable-next-line no-restricted-syntax -- a window in which the obsolete completion must not navigate to /login
     await page.waitForTimeout(1000);
 
     // 3. In unpatched code, the obsolete completion navigates to /login
@@ -1977,6 +1980,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await page.locator('#detail-boundary-back-link').click();
 
     // Wait for microtask / obsolete continuation
+    // eslint-disable-next-line no-restricted-syntax -- a window in which the obsolete completion must not navigate to /login
     await page.waitForTimeout(1000);
 
     // 3. In unpatched code, the obsolete completion navigates to /login
@@ -3108,6 +3112,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     expect(res.status()).toBe(201);
     const a = await res.json();
 
+    // eslint-disable-next-line no-restricted-syntax -- no page has opened; switchActor sets the next session
     await context.clearCookies();
     await switchActor(page, context, readonlyUserId);
     await page.goto(`${targetBaseUrl}/acquisitions/${a.id}`);
@@ -3196,6 +3201,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await page.locator('#submit-acquisition-btn').click();
 
     // 3. Switch cookies to Read-only actor
+    // eslint-disable-next-line no-restricted-syntax -- the switch races the POST in flight on purpose
     await context.clearCookies();
     await loginAs(context, readonlyUserId);
 
@@ -3222,6 +3228,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
 
     // 5. Release the old successful POST response while the new verification remains held
     resolvePost();
+    // eslint-disable-next-line no-restricted-syntax -- a window in which the released obsolete POST must not supersede the held verification
     await page.waitForTimeout(100);
 
     // 6. Assert: obsolete submit completion CANNOT supersede current verification or navigate!
@@ -3295,6 +3302,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
 
     // Release held submit response
     resolveSubmit();
+    // eslint-disable-next-line no-restricted-syntax -- a window in which the released submit must not redirect back
     await page.waitForTimeout(100);
 
     // Ensure we deterministically remain on dashboard and obsolete completion did not redirect back
@@ -4472,6 +4480,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await page.evaluate(() => (window as any).leadReleaseBody?.());
 
     // Wait to confirm zero late POST requests
+    // eslint-disable-next-line no-restricted-syntax -- a window in which no late POST may come
     await page.waitForTimeout(500);
     expect(latePostCount).toBe(0);
 
@@ -4768,6 +4777,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     // 10. Release Actor A's held delivery response
     releaseDelivery.resolve(true);
     await page.unroute('**/evidence');
+    // eslint-disable-next-line no-restricted-syntax -- a window in which Actor A's released delivery must not reach Actor B's panel
     await page.waitForTimeout(200);
 
     // Assert Actor B remains completely unpoisoned:
@@ -4921,6 +4931,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     // 7. Release held delivery while EvidencePanel for acquisition was unmounted
     releaseDelivery.resolve(true);
     await page.unroute('**/evidence');
+    // eslint-disable-next-line no-restricted-syntax -- a window in which the delivery released while the panel was unmounted must not act on it
     await page.waitForTimeout(200);
 
     // 8. Client-side navigate back to acquisition page

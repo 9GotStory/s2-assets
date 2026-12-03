@@ -34,7 +34,7 @@
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
 # line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
-# RED ELSEWHERE, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
+# RED ELSEWHERE or RED BY 500, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
 # to the running break and waits for it to restore its files and its test run to clean up, then ends the
 # batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
 # after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
@@ -77,6 +77,18 @@
 # that names none: a serial spec stops at its first failure, so a flake before the break's journey read
 # as RED. In F010-T7 (#238 retro) "OBF factor no unit" was RED at T2.1, then went red at T7.2 when run again.
 #
+# A test that runs its rounds in turn stops at its first failing round, so a break aimed at a later round names that
+# round in "says": the text of the Error: line the round prints when it fails. The break is RED only when an Error:
+# line holds it, and RED ELSEWHERE when the test failed at another round. Give each round's expect its round as the
+# message, as expect(alert, stage), which Playwright prints as "Error: <stage>". In #287 Journey T7.18 ran three
+# stages, and two breaks that turned its first stage red showed nothing of the other two. The table's last column
+# is each failed break's first Error: line, so the round is read there rather than in the kept results, of which
+# e2e.sh keeps three (#287 retro).
+#
+# A break whose first Error: line received a 500 ("expected 500 to be 200") is RED BY 500: the route failed, not the
+# rule its test checks. In #275 a break that dropped "AND i.id <> ${exceptItem}" left the query's $3 unused, and the
+# query failed for that alone. Keep the parameters a break of a query leaves, or name the 500 in "says" when the break aims at one.
+#
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
 # test.describe.serial whose later journeys build on what earlier ones left, so the pattern also matches
@@ -93,7 +105,11 @@
 # Product Owner decision names what it does; otherwise write the test that turns it red (#210 retro). In #212,
 # 85458cf deleted the key's trim, which decision 7253261853 implied ("the secret the plugin already signs cookies
 # with"), and only the Spec review found it. A page's line has a reason only when no journey can reach it: a Seam A test covers the
-# API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It also lists each break whose old text, its edits applied in order, does not occur
+# API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It lists
+# each test added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or through a helper
+# of its file, an order test, when no
+# break names it in "red": a break that moves a read ahead of its lock turns it red, and no branch line marks that read
+# (#271 retro). It also lists each break whose old text, its edits applied in order, does not occur
 # exactly once, which --batch would answer with ERROR. Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
@@ -140,6 +156,65 @@ for raw in diff.splitlines():
                 uncovered.append(f'{path}:{line}: {stripped[:140]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
+# An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
+# of its lock, and no branch line marks that read. In #271 none of 79 breaks did, so D1-D6 and C1-C5 had only been seen
+# green, and only the Standards review found it (#271 retro, decision 7300383693). Each order test the change adds is
+# named in some break's "red".
+named = [part for b in breaks for part in b.get('red') or []]
+INTEGRATION_TESTS = 'apps/api/tests/integration'
+# A test of the plain it( or test( form. An it.each test is not read: no order test uses one.
+TITLE = re.compile(r'''^\s*(?:it|test)\((['"`])(.*?)\1''')
+NEXT_BLOCK = re.compile(r'^\s*(?:it|test|describe)(?:\.\w+)?\(')
+DECLARATION = re.compile(r'^(\s*)(?:const|let|function|async function)\s+(\w+)')
+# A helper is a function the file declares: `function f`, or a const or let whose value is an arrow, generic or not
+# (`async <R>(`). A value is none: in requestable-material-rename-details, `const write = await makingInactive(...)`
+# ahead of a whileHolding in its test made each later call of a `write` hold.
+HELPER = re.compile(r'^\s*(?:(?:async\s+)?function\s|(?:const|let)\s+\w+\s*(?::[^=]*)?=\s*(?:async\s*)?(?:<[^>]*>\s*)?\()')
+
+def block_end(lines, start, indent=None):
+    """The index of the first line from start on that opens a test or describe block or, given a declaration's
+    indent, declares something at that indent or less."""
+    for j in range(start, len(lines)):
+        if NEXT_BLOCK.match(lines[j]):
+            return j
+        if indent is not None and (found := DECLARATION.match(lines[j])) and len(found.group(1)) <= indent:
+            return j
+    return len(lines)
+
+def calls_to(names):
+    return re.compile(r'\b(?:' + '|'.join(sorted(names)) + r')\(')
+
+def holding_call(lines):
+    """The pattern of a call that holds a write: whileHolding, whileWriting, or a helper of the file that calls one,
+    as #271's inTurn does."""
+    declarations = [(found.group(2), '\n'.join(lines[i:block_end(lines, i + 1, len(found.group(1)))]))
+                    for i, found in enumerate(map(DECLARATION.match, lines)) if found and HELPER.match(lines[i])]
+    names, grew = {'whileHolding', 'whileWriting'}, True
+    while grew:
+        calls, grew = calls_to(names), False
+        for name, text in declarations:
+            if name not in names and calls.search(text):
+                names.add(name)
+                grew = True
+    return calls_to(names)
+
+# A test is added when its title is not in the file at <base>; a deleted file adds none.
+changed = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=d', base, '--', INTEGRATION_TESTS], capture_output=True, text=True, check=True).stdout.split()
+order_tests = 0
+for path in changed:
+    lines = open(path, encoding='utf-8').read().split('\n')
+    before = subprocess.run(['git', 'show', f'{base}:{path}'], capture_output=True, text=True).stdout.split('\n')
+    old_titles = {found.group(2) for found in map(TITLE.match, before) if found}
+    holds = holding_call(lines)
+    for start, text in enumerate(lines, 1):
+        found = TITLE.match(text)
+        if not found or found.group(2) in old_titles:
+            continue
+        if not holds.search('\n'.join(lines[start - 1:block_end(lines, start)])):
+            continue
+        order_tests += 1
+        if not any(part in found.group(2) for part in named):
+            uncovered.append(f'{path}:{start}: an order test no break names in "red": {found.group(2)[:120]}')
 # Each break's old text occurs exactly once, its edits applied in order as --batch applies them, so that no break of
 # the batch ends in ERROR (#210 retro).
 misplaced = []
@@ -163,10 +238,11 @@ for b in breaks:
 if uncovered or misplaced:
     print('\n'.join(uncovered + misplaced))
     sys.exit(1)
+order_note = f'{order_tests} added order test(s) named in "red"'
 if added_lines == 0:
-    print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; every old text occurs once")
+    print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; {order_note}; every old text occurs once")
 else:
-    print('expect-red.sh: every added branch line has a break, and every old text occurs once')
+    print(f'expect-red.sh: every added branch line has a break, {order_note}, and every old text occurs once')
 EOF
 fi
 
@@ -305,6 +381,10 @@ if not breaks:
 unnamed = [b['name'] for b in breaks if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red')]
 if unnamed:
     usage(f'name the journey of each web break in "red", as "Journey F010-T7.2:": {", ".join(unnamed)}')
+# "says" holds the text of the round's Error: line (#287 retro).
+unsaid = [b['name'] for b in breaks if 'says' in b and not (isinstance(b['says'], str) and b['says'].strip())]
+if unsaid:
+    usage(f'give "says" the text of the Error: line the round prints: {", ".join(unsaid)}')
 if in_worktree:
     # Each break edits the worktree's copy of its files, so a path from outside the tree would edit the original.
     outside = [b['name'] for b in breaks if any(os.path.isabs(e['file']) or os.path.normpath(e['file']).split(os.sep)[0] == '..' for e in edits_of(b))]
@@ -324,24 +404,42 @@ def run_breaks(applier):
         out = re.sub(r'\x1b\[[0-9;]*m', '', out)
         # The first failing test, as Vitest (×) or Playwright (✘) names it; pnpm's own failure line is not one.
         failed = [m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', out, re.M) if 'pnpm recursive exec' not in m.group(1)]
+        # Each failure's message: Playwright prints an expect's own message as "Error: <message>", vitest an
+        # AssertionError. pnpm's ERR_PNPM_ line says only that the run failed.
+        errors = [m.group(1).strip() for m in re.finditer(r'^\s*[A-Za-z]*Error: (.+)$', out, re.M) if not m.group(1).startswith('ERR_PNPM')]
         result = {0: 'RED', 1: 'STAYED GREEN'}.get(status, 'ERROR')
         # Each test the break names must be among the failures, not only the first.
         passed = [name for name in b.get('red', []) if not any(name in test for test in failed)] if result == 'RED' else []
+        # The tests it names failed, but at another round than the one "says" names (#287 retro).
+        says = b.get('says')
+        other_round = result == 'RED' and not passed and says is not None and not any(says in error for error in errors)
+        # A first Error: line that received a 500 shows the break failed the route, not the rule its test checks: a
+        # break of a query that left one of its parameters unused (#275 retro). "says" names a 500 a break aims at.
+        crashed = result == 'RED' and says is None and bool(errors) and errors[0].startswith('expected 500 to be ')
         if passed:
             # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
             result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
-        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'ERROR': 2}[result])
+        elif other_round:
+            result = 'RED ELSEWHERE'
+        elif crashed:
+            result = 'RED BY 500'
+        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'RED BY 500': 1, 'ERROR': 2}[result])
         # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
         notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
-        if result == 'RED ELSEWHERE':
+        if other_round:
+            detail = f'not "{says}", but {errors[0] if errors else "no Error: line"}'
+        elif result == 'RED ELSEWHERE':
             detail = f'not {", ".join(passed)}, but {failed[0]}'
         elif passed:
             detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
+        elif crashed:
+            detail = f'the route answered 500: keep the break\'s query parameters, or name the 500 in "says"; at {failed[0] if failed else "its test"}'
         else:
             detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
         detail = detail[:160]
         note(f"{b['name']}: {result}")
-        rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} |")
+        first_error = (errors[0][:120] if errors and result != 'STAYED GREEN' else '').replace('|', '¦')
+        rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} | {first_error} |")
     return rows, worst
 
 def make_worktree(head):
@@ -397,8 +495,8 @@ if stopped:
     sys.exit(128 + stopped)
 if worktree:
     print(f'Breaks run at HEAD {head}, in a worktree:')
-print('| Break | Result | First failing test, or the last output |')
-print('|---|---|---|')
+print('| Break | Result | First failing test, or the last output | First Error: line |')
+print('|---|---|---|---|')
 print('\n'.join(rows))
 sys.exit(worst if removed else 2)
 EOF

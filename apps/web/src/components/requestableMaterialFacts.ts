@@ -62,6 +62,8 @@ export interface CompatibleStockMaterial {
   is_active: boolean;
   is_current: boolean;
   units: StockMaterialUnit[];
+  // F011-T6 (#276 R2): how many Requested Items of this Requestable Material that are ให้จ่าย plan it.
+  allowed_requested_item_count: number;
 }
 
 // F009-T2: a Stock Material a Supply Officer may choose, and whether its active Units include the Request Unit.

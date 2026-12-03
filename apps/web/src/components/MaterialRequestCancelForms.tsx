@@ -8,6 +8,7 @@ import {
   CANCEL_REQUESTED_ITEM_LABEL,
   CONFIRM_CANCEL_LABEL,
   MATERIAL_REQUEST_LABEL,
+  MATERIAL_REQUEST_STALE_MESSAGE,
   REQUESTED_ITEM_LABEL,
   requestNumberLine,
   type MaterialRequestDetail,
@@ -26,8 +27,6 @@ interface CancelFormProps {
   onPermissionRevoked: (statusCode?: number) => void;
 }
 
-const STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี้เปลี่ยนไปหลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง`;
-
 // One Cancel at the version the page read, with its optional note (#202 P4, P7). The server refuses a note over the
 // limit too; the field stops at it.
 const CancelForm: React.FC<
@@ -45,7 +44,7 @@ const CancelForm: React.FC<
       refusedList={() => null}
       forbiddenMessage={`คุณไม่มีสิทธิ์ยกเลิก${noun}นี้`}
       refusedMessage={`ไม่สามารถยกเลิก${noun}นี้ได้`}
-      staleMessage={STALE_MESSAGE}
+      staleMessage={MATERIAL_REQUEST_STALE_MESSAGE}
       submitLabel={CONFIRM_CANCEL_LABEL}
       dismissLabel="ปิด"
       onRefresh={onRefresh}
@@ -77,8 +76,8 @@ const CancelForm: React.FC<
 };
 
 /**
- * "ยกเลิก" on a Requested Item's row (F009-T5, #207): Cancels that Pending Requested Item; it stays listed with its
- * Requested Quantity, who Cancelled it, when and why (#202 MRQ-19, Q12, P4).
+ * "ยกเลิก" on a Requested Item's row (F009-T5, #207): Cancels that Requested Item, Pending or ให้จ่าย (F011-T2); it stays
+ * listed with its Requested Quantity, who Cancelled it, when and why (#202 MRQ-19, Q12, P4).
  */
 export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem: RequestedItem }> = ({ requestedItem, ...props }) => (
   <CancelForm
@@ -92,11 +91,12 @@ export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem
 );
 
 /**
- * "ยกเลิกคำขอเบิก" (F009-T5, #207): Cancels every Pending Requested Item of the Material Request at once, with one
- * note (#202 MRQ-19, Q12, P4).
+ * "ยกเลิกคำขอเบิก" (F009-T5, #207): Cancels every Requested Item of the Material Request that is Pending or ให้จ่าย
+ * (F011-T2) at once, with one note (#202 MRQ-19, Q12, P4).
  */
 export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
-  const pendingCount = props.materialRequest.requested_items.filter((requested) => requested.state === 'PENDING').length;
+  // What the Cancel would Cancel: the Requested Items the server offers a Cancel on (#270 Q14, P11).
+  const cancellableCount = props.materialRequest.requested_items.filter((requested) => requested.can_cancel).length;
   return (
     <CancelForm
       {...props}
@@ -104,7 +104,7 @@ export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
       heading={`${CANCEL_MATERIAL_REQUEST_LABEL} ${requestNumberLine(props.materialRequest.request_number)}`}
       saveUrl={`/material-requests/${encodeURIComponent(props.materialRequest.id)}/cancel`}
       noun={MATERIAL_REQUEST_LABEL}
-      notice={`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาทั้ง ${pendingCount} รายการจะถูกยกเลิก`}
+      notice={`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาหรือให้จ่ายทั้ง ${cancellableCount} รายการจะถูกยกเลิก`}
     />
   );
 };

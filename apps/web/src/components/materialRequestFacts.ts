@@ -1,9 +1,12 @@
 // What the API answers about the Requester's Material Requests (F009-T4), and their labels from GLOSSARY.md (#202, Web).
 
-import { HISTORY_KIND_LABELS } from './materialFacts';
+import { CURRENT_STOCK_LABEL, HISTORY_KIND_LABELS, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL, type StockFigures } from './materialFacts';
+import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL } from './requestableMaterialFacts';
 
-// The states of a Requested Item and a Material Request in Feature 009 (#202 Q13).
-export type MaterialRequestState = 'PENDING' | 'CANCELLED';
+// The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย, F011-T2 ให้จ่าย for a
+// Requested Item and พิจารณาแล้ว for a Material Request (#270 Q12).
+export type RequestedItemState = 'PENDING' | 'ALLOWED' | 'DENIED' | 'CANCELLED';
+export type MaterialRequestState = 'PENDING' | 'DECIDED' | 'DENIED' | 'CANCELLED';
 
 // One offered Requestable Material as a Requester finds it (#202 Q18).
 export interface OfferedRequestableMaterial {
@@ -50,7 +53,7 @@ export interface RequestedItem {
   requested_quantity: string;
   request_unit: { unit_id: string; name: string };
   note: string | null;
-  state: MaterialRequestState;
+  state: RequestedItemState;
   // Who Cancelled it, when and why, all null while it is Pending (F009-T5, #202 P4).
   cancelled_by: string | null;
   cancelled_by_username: string | null;
@@ -58,11 +61,87 @@ export interface RequestedItem {
   cancel_note: string | null;
   // Whether the page offers its Cancel (P9).
   can_cancel: boolean;
+  // F011-T1 (#270 P6): whether the page offers "พิจารณา", and its current Decision, null while it has none.
+  can_decide: boolean;
+  // F011-T4 (#274): whether the page offers "แก้ผลการพิจารณา", and, for a reader holding material-request:view, the
+  // Decisions before the current one, newest first.
+  can_revise: boolean;
+  decision: Decision | null;
+  earlier_decisions?: Decision[];
+  // F011-T6 (#276 SQ1): for a reader holding material-request:view, whether it is ให้จ่าย with a row of its current
+  // Decision whose Compatible Stock Material was ended or whose Stock Material is Inactive.
+  has_plan_warning?: boolean;
+}
+
+// One Decision of a Requested Item: its number, reason, who made it and when (#270 P6, Q19). F011-T2 (#272): its
+// Allowed Quantity in the Request Unit, null for ไม่ให้จ่าย, whether it is ให้จ่ายบางส่วน, and, for a reader holding
+// material-request:view, its Planned Allocations.
+export interface Decision {
+  number: number;
+  allowed_quantity: string | null;
+  is_partial: boolean;
+  reason: string | null;
+  decided_by: string;
+  decided_by_username: string;
+  decided_at: string;
+  planned_allocations?: PlannedAllocation[];
+}
+
+// F011-T2 (#272): one Planned Allocation (วัสดุที่จะจ่าย): its Stock Material, its quantity in the Request Unit, and the
+// Conversion Snapshot with the Base Quantity (#270 P2). F011-T6 (#276 SQ1): from today's catalog, whether its Stock
+// Material is active and whether it is still a current Compatible Stock Material.
+export interface PlannedAllocation {
+  stock_material: { id: string; name: string; is_active: boolean };
+  quantity: string;
+  base_unit: { unit_id: string; name: string };
+  conversion_factor: string;
+  base_quantity: string;
+  is_compatible: boolean;
+}
+
+// F011-T2 (#272): one current Compatible Stock Material as the decide form offers it: its name and status, its Base Unit,
+// and how it counts the Request Unit, or null when it does not; from F011-T3 (#273) its stock as the Stock Material page
+// shows it.
+export interface DecisionContextStockMaterial extends StockFigures {
+  stock_material_id: string;
+  name: string;
+  is_active: boolean;
+  base_unit: { unit_id: string; name: string };
+  request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+  // F011-T5 (#275 SQ3): รอจ่าย in the Base Unit without this Requested Item, "0" when nothing awaits.
+  awaiting_issue: string;
+}
+
+// F011-T2 (#272): what the decide form reads (decision-context): the Requested Item, its Requestable Material and its
+// current Compatible Stock Materials by name. F011-T4 (#274 R10): the current Decision's reason and plan, from which the
+// revise form starts, null while there is none. F011-T6 (#276 SQ1, SQ2): each row of that plan with its Stock Material's
+// name and status now, and whether it is still a current Compatible Stock Material.
+export interface DecisionContext {
+  material_request_id: string;
+  version: number;
+  requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
+  requestable_material: { id: string; name: string; whole_number_only: boolean };
+  compatible_stock_materials: DecisionContextStockMaterial[];
+  decision: { reason: string | null; planned_allocations: DecisionContextPlannedEntry[] } | null;
+}
+
+export interface DecisionContextPlannedEntry {
+  stock_material_id: string;
+  name: string;
+  quantity: string;
+  is_active: boolean;
+  is_compatible: boolean;
+}
+
+// F011-T2 (#272): one rule a plan broke, naming its field, such as planned_allocations[0].quantity (#270 P5).
+export interface DecisionProblem {
+  field: string;
+  message: string;
 }
 
 // F009-T4 writes CREATED; F009-T5 writes a Requested Item's Cancel and a Material Request's, each naming the Requested
-// Items it Cancelled.
-export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED';
+// Items it Cancelled; F011-T1 a Requested Item decided, naming it (#270 P9); F011-T4 its Decision revised, naming it.
+export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED';
 
 export interface MaterialRequestHistoryEntry {
   version: number;
@@ -112,10 +191,56 @@ export const CONFIRM_CANCEL_LABEL = 'ยืนยันการยกเลิ�
 export const CANCEL_NOTE_LABEL = 'หมายเหตุการยกเลิก';
 // P7: a Cancel's note is at most 500 characters.
 export const CANCEL_NOTE_MAX_LENGTH = 500;
+// F011-T1 (#270 Q1, Q8): "พิจารณา" on a Pending Requested Item, its outcome ไม่ให้จ่าย, and the reason the Requester sees.
+export const DECIDE_LABEL = 'พิจารณา';
+export const DECISION_LABEL = 'ผลการพิจารณา';
+export const DENIED_LABEL = 'ไม่ให้จ่าย';
+export const DECISION_REASON_LABEL = 'เหตุผล/หมายเหตุ';
+// F011-T2 (#272, #270 Q4, Q12, P3): ให้จ่าย with its Planned Allocations, their sum, and the Material Request's state.
+export const ALLOWED_LABEL = 'ให้จ่าย';
+export const DECIDED_LABEL = 'พิจารณาแล้ว';
+export const PARTIALLY_ALLOWED_LABEL = 'ให้จ่ายบางส่วน';
+export const ALLOWED_QUANTITY_LABEL = 'จำนวนที่ให้จ่าย';
+export const PLANNED_ALLOCATION_LABEL = 'วัสดุที่จะจ่าย';
+// glossary: no entry — the decide form's checkbox, made of the term หยุดใช้ (Inactive)
+export const INCLUDE_INACTIVE_LABEL = 'รวมรายการที่หยุดใช้';
+// glossary: no entry — the decide form's submit, made of the term ผลการพิจารณา (Decision)
+export const SAVE_DECISION_LABEL = 'บันทึกผลการพิจารณา';
+// #270 P12: a reason is at most 500 characters.
+export const DECISION_REASON_MAX_LENGTH = 500;
+// F011-T4 (#274 R12–R14, #270 Q13): "แก้ผลการพิจารณา" on a decided Requested Item, and the Decisions before the current one.
+export const REVISE_DECISION_LABEL = 'แก้ผลการพิจารณา';
+// glossary: no entry — made of the term ผลการพิจารณา (Decision)
+export const EARLIER_DECISIONS_LABEL = 'ผลการพิจารณาก่อนหน้า';
+// F011-T3 (#273 start decision SQ1): a row of the plan above its คงเหลือ, or on a Stock Material with no Stock Movement,
+// warns and still saves; Current Stock is checked when material is really issued (MRQ-22, Q7).
+const SAVES_ANYWAY = `บันทึกได้ จะตรวจ${CURRENT_STOCK_LABEL}อีกครั้งตอนจ่ายจริง`;
+export const ABOVE_CURRENT_STOCK_WARNING = `มากกว่า${CURRENT_STOCK_LABEL} — ${SAVES_ANYWAY}`;
+export const NO_STOCK_MOVEMENT_WARNING = `${NO_STOCK_MOVEMENT_LABEL} — ${SAVES_ANYWAY}`;
+// F011-T5 (#275, #270 Q15, Q20): what the other ให้จ่าย Requested Items plan to take of a Stock Material, shown beside its
+// คงเหลือ and never subtracted from it.
+export const AWAITING_ISSUE_LABEL = 'รอจ่าย';
+// F011-T6 (#276 SQ4, R12): the marks a Planned Allocation's Stock Material carries from today's catalog, the warning of
+// a Requested Item that is ให้จ่าย with such a row, and the note over the rows a revise cannot keep (#270 Q18, P10).
+export const PLAN_WARNING = `${PLANNED_ALLOCATION_LABEL}บางรายการ${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL}หรือ${INACTIVE_LABEL} — ตรวจสอบแล้ว${REVISE_DECISION_LABEL}หากต้องเปลี่ยน`;
+export const ENDED_COMPATIBLE_STOCK_MATERIALS_NOTE = `${STOCK_MATERIAL_LABEL}ที่${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL} ใช้ใน${DECISION_LABEL}ใหม่ไม่ได้`;
+export const catalogMarks = ({ is_compatible, stock_material }: PlannedAllocation): string =>
+  `${is_compatible ? '' : ` (${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL})`}${stock_material.is_active ? '' : ` (${INACTIVE_LABEL})`}`;
+
+// What a write refused as stale says on the Material Request page (F009-T5, F011-T1).
+export const MATERIAL_REQUEST_STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี้เปลี่ยนไปหลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง`;
 
 // What each state is called.
 export const MATERIAL_REQUEST_STATE_LABELS: Record<MaterialRequestState, string> = {
   PENDING: PENDING_LABEL,
+  DECIDED: DECIDED_LABEL,
+  DENIED: DENIED_LABEL,
+  CANCELLED: CANCELLED_LABEL,
+};
+export const REQUESTED_ITEM_STATE_LABELS: Record<RequestedItemState, string> = {
+  PENDING: PENDING_LABEL,
+  ALLOWED: ALLOWED_LABEL,
+  DENIED: DENIED_LABEL,
   CANCELLED: CANCELLED_LABEL,
 };
 
@@ -124,6 +249,8 @@ export const MATERIAL_REQUEST_HISTORY_KIND_LABELS: Record<MaterialRequestHistory
   CREATED: HISTORY_KIND_LABELS.CREATED,
   REQUESTED_ITEM_CANCELLED: CANCEL_REQUESTED_ITEM_LABEL,
   MATERIAL_REQUEST_CANCELLED: CANCEL_MATERIAL_REQUEST_LABEL,
+  REQUESTED_ITEM_DECIDED: DECIDE_LABEL,
+  DECISION_REVISED: REVISE_DECISION_LABEL,
 };
 
 // "รายการที่ขอที่ 2": the Requested Item at the zero-based `position`, as a refusal names it.

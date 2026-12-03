@@ -533,6 +533,7 @@ describe('Reference Context Integration Tests (Seam A - T4)', () => {
         })
       ).json().asset;
 
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [actor, body] of [
         [custodian, { location_id: roomB.id, expected_location_id: roomA.id, reason: 'ย้ายบันทึกให้ตรงห้องจริง' }],
         [custodian, { organization_unit_id: unit.id, expected_organization_unit_id: null, reason: 'ระบุหน่วยงาน' }],

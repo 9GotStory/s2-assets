@@ -162,9 +162,9 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
 
       const res = await cancelItem(id, items[0], { version: version + 1, note: 'ครั้งที่สอง' });
 
-      await expectRefused(res, 409, 'NOT_PENDING', 'The Requested Item is already Cancelled', id, before);
+      await expectRefused(res, 409, 'NOT_CANCELLABLE', 'The Requested Item is already Cancelled', id, before);
       expect(res.json()).toEqual(
-        refusalBody('NOT_PENDING', 'The Requested Item is already Cancelled', { version: version + 1, state: 'PENDING', requested_item_state: 'CANCELLED' }, version + 1)
+        refusalBody('NOT_CANCELLABLE', 'The Requested Item is already Cancelled', { version: version + 1, state: 'PENDING', requested_item_state: 'CANCELLED' }, version + 1)
       );
     });
 
@@ -212,6 +212,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
       const before = await requestOf(id);
       const url = `/material-requests/${id}/requested-items/${items[0]}/cancel`;
 
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [payload, part] of [
         [{}, 'expected_version'],
         [{ expected_version: 0 }, 'expected_version'],
@@ -284,15 +285,15 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
       expect(await listed('pending')).toEqual([]);
     });
 
-    it('refuses a Material Request with no Pending Requested Item left, at the version it now has, with the current state', async () => {
+    it('refuses a Material Request with no Requested Item left that can be Cancelled, at the version it now has, with the current state', async () => {
       const { id, version } = await pendingRequest();
       expect((await cancelRequest(id, { version })).statusCode).toBe(200);
       const before = await requestOf(id);
 
       const res = await cancelRequest(id, { version: version + 1, note: 'อีกครั้ง' });
 
-      await expectRefused(res, 409, 'NOT_PENDING', 'The Material Request has no Pending Requested Item', id, before);
-      expect(res.json()).toEqual(refusalBody('NOT_PENDING', 'The Material Request has no Pending Requested Item', { version: version + 1, state: 'CANCELLED' }, version + 1));
+      await expectRefused(res, 409, 'NOT_CANCELLABLE', 'The Material Request has no Requested Item that can be Cancelled', id, before);
+      expect(res.json()).toEqual(refusalBody('NOT_CANCELLABLE', 'The Material Request has no Requested Item that can be Cancelled', { version: version + 1, state: 'CANCELLED' }, version + 1));
     });
 
     it('refuses a version other than the one the Material Request has, before whether any Requested Item is Pending, with the current state', async () => {
@@ -329,6 +330,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
       expect(missing.statusCode).toBe(404);
       expect(missing.json()).toMatchObject({ code: 'NOT_FOUND', message: 'Material Request not found' });
       await expectRefused(await cancelRequest('not-a-uuid', { version: 1 }), 400, 'INVALID_ID', 'Material Request ID must be a valid UUID string', id, before);
+      // eslint-disable-next-line no-restricted-syntax -- a cast refused-payload loop from before the #271 retro
       for (const [payload, part] of [
         [{}, 'expected_version'],
         [{ expected_version: 0 }, 'expected_version'],
@@ -587,7 +589,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
 
         expect(first.statusCode).toBe(200);
         expect(second.statusCode).toBe(409);
-        expect(second.json()).toMatchObject({ code: 'NOT_PENDING', message: 'The Requested Item is already Cancelled' });
+        expect(second.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: 'The Requested Item is already Cancelled' });
         expect(second.json().current_values).toEqual({ version: version + 1, state: 'PENDING', requested_item_state: 'CANCELLED' });
         expect((await requestOf(id)).requested_items[0].cancel_note).toBe('แท็บแรก');
       });
@@ -603,7 +605,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
 
         expect(first.statusCode).toBe(200);
         expect(second.statusCode).toBe(409);
-        expect(second.json()).toMatchObject({ code: 'NOT_PENDING', message: 'The Requested Item is already Cancelled' });
+        expect(second.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: 'The Requested Item is already Cancelled' });
         expect(second.json().current_values).toEqual({ version: version + 1, state: 'CANCELLED', requested_item_state: 'CANCELLED' });
       });
     });
@@ -636,7 +638,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
 
         expect(first.statusCode).toBe(200);
         expect(second.statusCode).toBe(409);
-        expect(second.json()).toMatchObject({ code: 'NOT_PENDING', message: 'The Material Request has no Pending Requested Item' });
+        expect(second.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: 'The Material Request has no Requested Item that can be Cancelled' });
         expect(second.json().current_values).toEqual({ version: version + 1, state: 'CANCELLED' });
       });
 
@@ -651,7 +653,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
 
         expect(first.statusCode).toBe(200);
         expect(second.statusCode).toBe(409);
-        expect(second.json()).toMatchObject({ code: 'NOT_PENDING', message: 'The Material Request has no Pending Requested Item' });
+        expect(second.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: 'The Material Request has no Requested Item that can be Cancelled' });
         expect(second.json().current_values).toEqual({ version: version + 1, state: 'CANCELLED' });
       });
     });

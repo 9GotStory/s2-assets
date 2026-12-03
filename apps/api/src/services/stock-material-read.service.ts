@@ -3,6 +3,7 @@ import { containsPattern } from './asset-lookups.ts';
 import { joinCatalogListEntry, joinUnitEntry, type NamedListEntry, type StockMaterialListKind } from './catalog-list-entries.ts';
 import { comparedName } from './compared-name.ts';
 import { lowStock, stockFiguresOf } from './current-stock.ts';
+import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
 
 // One row of the Stock Material list (#175 Q15).
@@ -127,6 +128,9 @@ export interface StockMaterialDetail extends StockFigures {
   units: StockMaterialUnit[];
   // Oldest first.
   history: StockMaterialHistoryEntry[];
+  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย, of every Requestable Material, plan it, for the
+  // confirmation of making it Inactive (#270 Q18, P10). The list gains no such field (user story 32).
+  allowed_requested_item_count: number;
 }
 
 /**
@@ -194,6 +198,15 @@ export async function lockedStockMaterialsForStock(client: pg.PoolClient, ids: s
   return new Map(res.rows.map((row: any) => [row.id, row.name]));
 }
 
+/**
+ * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them does (#270 P4). A
+ * Units write locks a Stock Material FOR UPDATE, so it waits for the decide or the decide's Units read, in a later
+ * statement, sees what it wrote. An id with no Stock Material locks nothing.
+ */
+export async function lockStockMaterialsShared(client: pg.PoolClient, ids: string[]): Promise<void> {
+  await client.query('SELECT 1 FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);
+}
+
 // F009-T2 (#204): a Stock Material as a Requestable Material's page lists it among its Compatible Stock Materials.
 export interface StockMaterialSummary {
   stock_material_id: string;
@@ -202,12 +215,32 @@ export interface StockMaterialSummary {
   units: StockMaterialUnit[];
 }
 
-/** F009-T2 (#204): the Stock Materials `ids`, by name, each with its status and its Units (#202 Q19). */
+/**
+ * F009-T2 (#204): the Stock Materials `ids`, by name, each with its status and its Units (#202 Q19). It reads them one
+ * at a time: a PoolClient takes one query at a time (pg 8 deprecates sending another meanwhile; F011-T2).
+ */
 export async function stockMaterialSummariesOf(runner: pg.Pool | pg.PoolClient, ids: string[]): Promise<StockMaterialSummary[]> {
   const res = await runner.query('SELECT id, name, is_active FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY lower(name) ASC, id ASC', [ids]);
-  return Promise.all(
-    res.rows.map(async (row: any) => ({ stock_material_id: row.id, name: row.name, is_active: row.is_active, units: await stockMaterialUnitsOf(runner, row.id) }))
+  const summaries: StockMaterialSummary[] = [];
+  for (const row of res.rows) {
+    summaries.push({ stock_material_id: row.id, name: row.name, is_active: row.is_active, units: await stockMaterialUnitsOf(runner, row.id) });
+  }
+  return summaries;
+}
+
+/**
+ * F011-T3 (#273): the stock figures of the Stock Materials `ids`, by id, from the one SQL source the list and page read
+ * (current-stock.ts), for the decide form (#270 Q6, Q20). An id with no Stock Material is left out.
+ */
+export async function stockFiguresOfStockMaterials(runner: pg.Pool | pg.PoolClient, ids: string[]): Promise<Map<string, StockFigures>> {
+  const res = await runner.query(
+    `SELECT m.id, trim_scale(f.current_stock)::text AS current_stock, f.has_stock_movement, ${lowStock('f', 'm.minimum_stock')} AS low_stock
+     FROM stock_materials m
+     CROSS JOIN LATERAL ${stockFiguresOf('m.id')} f
+     WHERE m.id = ANY($1::uuid[])`,
+    [ids]
   );
+  return new Map(res.rows.map(({ id, current_stock, has_stock_movement, low_stock }: any) => [id, { current_stock, has_stock_movement, low_stock }]));
 }
 
 // How many Stock Materials name each entry of a list: a Unit as the Base Unit or an Alternate Unit, a Brand or a
@@ -421,6 +454,7 @@ export class StockMaterialReadService {
       recorded_at: new Date(material.recorded_at).toISOString(),
       units,
       history: history.rows.map((row: any) => ({ ...row, recorded_by_username: row.recorded_by_username ?? null, recorded_at: new Date(row.recorded_at).toISOString() })),
+      allowed_requested_item_count: (await allowedRequestedItemCounts(this.db, [id], null)).get(id)!,
     };
   }
 }

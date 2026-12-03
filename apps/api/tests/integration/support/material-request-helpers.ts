@@ -76,5 +76,50 @@ export function materialRequestHelpers(context: () => { api: ApiHarness; request
     });
   };
 
-  return { offeredIn, offered, createRequest, item, created, requestOf, cancelItem, cancelRequest };
+  // What a decide takes besides its target (F011-T1): the version it expects (the page's now unless given), the outcome
+  // (DENIED unless given), the reason (one a ไม่ให้จ่าย may carry unless given), the Planned Allocations (none sent
+  // unless given, F011-T2), a token and the actor (`officer` unless given).
+  interface DecideOptions {
+    version?: number;
+    outcome?: string;
+    reason?: string | null;
+    plan?: unknown[];
+    token?: string;
+    actor?: Actor;
+  }
+
+  const decideBody = async (requestId: string, { version, outcome = 'DENIED', reason = 'ไม่มีงบประมาณ', plan }: DecideOptions, actor: Actor) => ({
+    expected_version: version ?? (await requestOf(requestId, actor)).version,
+    outcome,
+    reason,
+    ...(plan === undefined ? {} : { planned_allocations: plan }),
+  });
+
+  // Decides the Requested Item `itemId` of the Material Request `requestId` (F011-T1, #270 P4).
+  const decide = async (requestId: string, itemId: string, options: DecideOptions = {}) => {
+    const actor = options.actor ?? context().officer;
+    return context().api.post(actor, `/material-requests/${requestId}/requested-items/${itemId}/decision`, await decideBody(requestId, options, actor), {
+      'x-retry-token': options.token ?? crypto.randomUUID(),
+    });
+  };
+
+  // Decides the Requested Item `itemId` as ให้จ่าย with the Planned Allocations `plan`, each a Stock Material and a
+  // quantity in the Request Unit, with no reason unless given (F011-T2, #270 Q4).
+  const allow = (requestId: string, itemId: string, plan: [string, string][], options: Omit<DecideOptions, 'outcome' | 'plan'> = {}) =>
+    decide(requestId, itemId, { reason: null, ...options, outcome: 'ALLOWED', plan: plan.map(([stock_material_id, quantity]) => ({ stock_material_id, quantity })) });
+
+  // Revises the Decision of the Requested Item `itemId` with "แก้ผลการพิจารณา" (F011-T4, #270 Q13, P4): the decide's
+  // body, sent to its own route.
+  const revise = async (requestId: string, itemId: string, options: DecideOptions = {}) => {
+    const actor = options.actor ?? context().officer;
+    return context().api.post(actor, `/material-requests/${requestId}/requested-items/${itemId}/decision-revision`, await decideBody(requestId, options, actor), {
+      'x-retry-token': options.token ?? crypto.randomUUID(),
+    });
+  };
+
+  // Revises it to ให้จ่าย with the Planned Allocations `plan`, with the reason every revise needs unless given (F011-T4).
+  const reviseAllow = (requestId: string, itemId: string, plan: [string, string][], options: Omit<DecideOptions, 'outcome' | 'plan'> = {}) =>
+    revise(requestId, itemId, { reason: 'ได้งบประมาณเพิ่มแล้ว', ...options, outcome: 'ALLOWED', plan: plan.map(([stock_material_id, quantity]) => ({ stock_material_id, quantity })) });
+
+  return { offeredIn, offered, createRequest, item, created, requestOf, cancelItem, cancelRequest, decide, allow, revise, reviseAllow };
 }

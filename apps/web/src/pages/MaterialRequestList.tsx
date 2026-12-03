@@ -19,18 +19,21 @@ const THAI_DATE_TIME = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', tim
 
 // Which Material Requests a list shows: the caller's own ("คำขอของฉัน", F009-T4) or every person's ("คำขอเบิก",
 // F009-T6), read from its endpoint. "คำขอเบิก" names each row's Requester, offers no create, and its rows open the
-// Material Request page with the way back to it (#202 Q4, Q19; #208 start decisions 2, 3).
+// Material Request page with the way back to it (#202 Q4, Q19; #208 start decisions 2, 3). "คำขอเบิก" opens on
+// รอพิจารณา, what waits for the Supply Officer; "คำขอของฉัน" on ทั้งหมด (F011-T1, #270 Q20, P7).
 const SCOPES = {
-  mine: { endpoint: '/my-material-requests', heading: MY_MATERIAL_REQUESTS_LABEL, everyone: false, pageQuery: '' },
-  all: { endpoint: '/material-requests', heading: MATERIAL_REQUEST_LABEL, everyone: true, pageQuery: '?from=all' },
+  mine: { endpoint: '/my-material-requests', heading: MY_MATERIAL_REQUESTS_LABEL, everyone: false, pageQuery: '', defaultState: 'all' },
+  all: { endpoint: '/material-requests', heading: MATERIAL_REQUEST_LABEL, everyone: true, pageQuery: '?from=all', defaultState: 'pending' },
 } as const;
 
 export type MaterialRequestListScope = keyof typeof SCOPES;
 
-// The state filter, every state by default (#202 Q19).
+// The state filter (#202 Q19), with ไม่ให้จ่าย (F011-T1, #270 P7) and พิจารณาแล้ว (F011-T2).
 const STATE_FILTERS = [
   { value: 'all', label: 'ทั้งหมด' },
   { value: 'pending', label: MATERIAL_REQUEST_STATE_LABELS.PENDING },
+  { value: 'decided', label: MATERIAL_REQUEST_STATE_LABELS.DECIDED },
+  { value: 'denied', label: MATERIAL_REQUEST_STATE_LABELS.DENIED },
   { value: 'cancelled', label: MATERIAL_REQUEST_STATE_LABELS.CANCELLED },
 ];
 
@@ -39,11 +42,11 @@ const headStyle: React.CSSProperties = { padding: '0.75rem 1rem', fontWeight: 60
 const pageButtonStyle: React.CSSProperties = { padding: '0.375rem 0.875rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem' };
 
 const MaterialRequestListContent: React.FC<{ scope: MaterialRequestListScope }> = ({ scope }) => {
-  const { endpoint, heading, everyone, pageQuery } = SCOPES[scope];
+  const { endpoint, heading, everyone, pageQuery, defaultState } = SCOPES[scope];
   const navigate = useNavigate();
-  // The state and the page live in the URL, so a reload or a link keeps them.
+  // The state and the page live in the URL, so a reload or a link keeps them; the list's own default needs none.
   const [params, setParams] = useSearchParams();
-  const state = STATE_FILTERS.some((filter) => filter.value === params.get('state')) ? params.get('state')! : 'all';
+  const state = STATE_FILTERS.some((filter) => filter.value === params.get('state')) ? params.get('state')! : defaultState;
   const offset = Math.max(0, Number(params.get('offset')) || 0);
 
   const requests = useQuery<RequestList, Error & { status?: number }>({
@@ -77,7 +80,7 @@ const MaterialRequestListContent: React.FC<{ scope: MaterialRequestListScope }> 
   const goTo = (next: { state?: string; offset?: number }) => {
     const query = new URLSearchParams();
     const nextState = next.state ?? state;
-    if (nextState !== 'all') {
+    if (nextState !== defaultState) {
       query.set('state', nextState);
     }
     if (next.offset) {

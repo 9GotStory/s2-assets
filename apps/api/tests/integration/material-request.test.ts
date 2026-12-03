@@ -138,6 +138,9 @@ describe('Material Request (Seam A - F009-T4)', () => {
           cancelled_at: null,
           cancel_note: null,
           can_cancel: true,
+          can_decide: false,
+          can_revise: false,
+          decision: null,
         },
         {
           id: expect.any(String),
@@ -153,6 +156,9 @@ describe('Material Request (Seam A - F009-T4)', () => {
           cancelled_at: null,
           cancel_note: null,
           can_cancel: true,
+          can_decide: false,
+          can_revise: false,
+          decision: null,
         },
       ]);
       expect(page.history).toEqual([
