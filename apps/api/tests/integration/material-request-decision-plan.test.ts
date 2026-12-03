@@ -97,7 +97,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
         decided_by_username: 'officer_plan',
         decided_at: expect.any(String),
         planned_allocations: [
-          { stock_material: { id: stockMaterial, name: stockName }, quantity: '5', base_unit: { unit_id: ream, name: 'รีม' }, conversion_factor: '1', base_quantity: '5' },
+          { stock_material: { id: stockMaterial, name: stockName, is_active: true }, quantity: '5', base_unit: { unit_id: ream, name: 'รีม' }, conversion_factor: '1', base_quantity: '5', is_compatible: true },
         ],
       });
       expect(page.history.map(({ kind, requested_item_ids }: any) => ({ kind, requested_item_ids }))).toEqual([
@@ -121,8 +121,8 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
         is_partial: true,
         reason: 'มีไม่พอ\nจ่ายเท่าที่มี',
         planned_allocations: [
-          { stock_material: { id: stock, name: 'A กระดาษ A4 (คลัง)' }, quantity: '2', base_unit: { unit_id: ream, name: 'รีม' }, conversion_factor: '1', base_quantity: '2' },
-          { stock_material: { id: copier, name: 'B กระดาษถ่ายเอกสาร' }, quantity: '1', base_unit: { unit_id: sheet, name: 'แผ่น' }, conversion_factor: '500', base_quantity: '500' },
+          { stock_material: { id: stock, name: 'A กระดาษ A4 (คลัง)', is_active: true }, quantity: '2', base_unit: { unit_id: ream, name: 'รีม' }, conversion_factor: '1', base_quantity: '2', is_compatible: true },
+          { stock_material: { id: copier, name: 'B กระดาษถ่ายเอกสาร', is_active: true }, quantity: '1', base_unit: { unit_id: sheet, name: 'แผ่น' }, conversion_factor: '500', base_quantity: '500', is_compatible: true },
         ],
       });
       expect(res.json()).toMatchObject({ state: 'DECIDED' });

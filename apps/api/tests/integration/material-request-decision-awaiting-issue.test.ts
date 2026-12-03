@@ -161,7 +161,9 @@ describe('Awaiting Issue on the decide form (Seam A - F011-T5)', () => {
     expect(await stockOnPage()).toEqual(pageBefore);
     expect(await stockInList()).toEqual(listBefore);
     // The page and the list keep Feature 010's fields alone: no Awaiting Issue and no figure that takes it off (Q15, R6).
+    // F011-T6 (#276 R3) adds to the page how many ให้จ่าย Requested Items plan it, a count and no stock figure.
     expect(pageBefore.fields).toEqual([
+      'allowed_requested_item_count',
       'brand',
       'can_inactivate',
       'can_manage',

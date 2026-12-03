@@ -264,7 +264,8 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       expect(above.statusCode).toBe(200);
       expect(above.json().requested_items[0]).toMatchObject({ state: 'ALLOWED', decision: { allowed_quantity: '9', is_partial: false } });
 
-      expect(await stockOf()).toEqual(before);
+      // F011-T6 (#276 R3): the page counts the ให้จ่าย Requested Item that plans it, a count and no stock figure.
+      expect(await stockOf()).toEqual([before[0], { ...before[1], allowed_requested_item_count: 1 }, before[2]]);
     });
   });
 

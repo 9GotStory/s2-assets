@@ -73,13 +73,23 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
     alternate_units: [{ unit_id: ream, conversion_factor: factor, whole_number_only: wholeNumberOnly }],
   });
 
-  // One Planned Allocation as a viewer reads it, of a Stock Material counted in รีม.
-  const inReams = async (stockMaterial: string, quantity: string) => ({
-    stock_material: { id: stockMaterial, name: (await materials.materialOf(stockMaterial)).name },
+  // One Planned Allocation as a viewer reads it, of a Stock Material counted in รีม, active and still a current Compatible
+  // Stock Material unless said otherwise (F011-T6, #276 SQ1).
+  const inReams = async (stockMaterial: string, quantity: string, { is_active = true, is_compatible = true } = {}) => ({
+    stock_material: { id: stockMaterial, name: (await materials.materialOf(stockMaterial)).name, is_active },
     quantity,
     base_unit: { unit_id: ream, name: 'รีม' },
     conversion_factor: '1',
     base_quantity: quantity,
+    is_compatible,
+  });
+  // One row of the current Decision as the decide form reads it (F011-T6, #276 SQ1).
+  const contextRow = async (stockMaterial: string, quantity: string) => ({
+    stock_material_id: stockMaterial,
+    name: (await materials.materialOf(stockMaterial)).name,
+    quantity,
+    is_active: true,
+    is_compatible: true,
   });
 
   // A refused write: `status` with Feature 002's shape of `code` and a message holding `part`, and the Material Request
@@ -375,7 +385,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       expect((await materials.inactivate(stockMaterial, { expected_version: (await materials.materialOf(stockMaterial)).version })).statusCode).toBe(200);
       const saved = await reviseAllow(id, itemId, [[stockMaterial, '5']], { version: version + 1, reason: 'ใช้ของที่หยุดใช้ที่ยังเหลือ' });
       expect(saved.statusCode).toBe(200);
-      expect(saved.json().requested_items[0].decision).toMatchObject({ number: 2, allowed_quantity: '5', planned_allocations: [await inReams(stockMaterial, '5')] });
+      expect(saved.json().requested_items[0].decision).toMatchObject({ number: 2, allowed_quantity: '5', planned_allocations: [await inReams(stockMaterial, '5', { is_active: false })] });
     });
 
     it('refuses the body rules of the decide before it reads the Material Request', async () => {
@@ -759,20 +769,17 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       expect(context).toMatchObject({ version: version + 2, requested_item: { state: 'ALLOWED' } });
       expect(context.decision.reason).toBe('ได้งบแล้ว');
       expect(context.decision.planned_allocations).toEqual(
-        expect.arrayContaining([
-          { stock_material_id: stockMaterial, quantity: '3' },
-          { stock_material_id: second, quantity: '1' },
-        ])
+        expect.arrayContaining([await contextRow(stockMaterial, '3'), await contextRow(second, '1')])
       );
       expect(context.decision.planned_allocations).toHaveLength(2);
 
       // A full plan with no reason gives null.
       const full = await requestFor(requestable, '5');
       expect((await allow(full.id, full.itemId, [[stockMaterial, '5']], { version: full.version })).statusCode).toBe(200);
-      expect((await contextOf(full.id, full.itemId)).decision).toEqual({ reason: null, planned_allocations: [{ stock_material_id: stockMaterial, quantity: '5' }] });
+      expect((await contextOf(full.id, full.itemId)).decision).toEqual({ reason: null, planned_allocations: [await contextRow(stockMaterial, '5')] });
       // Revised, it gives the current Decision's plan alone.
       expect((await reviseAllow(full.id, full.itemId, [[second, '2']], { version: full.version + 1, reason: 'ใช้อีกคลัง' })).statusCode).toBe(200);
-      expect((await contextOf(full.id, full.itemId)).decision).toEqual({ reason: 'ใช้อีกคลัง', planned_allocations: [{ stock_material_id: second, quantity: '2' }] });
+      expect((await contextOf(full.id, full.itemId)).decision).toEqual({ reason: 'ใช้อีกคลัง', planned_allocations: [await contextRow(second, '2')] });
     });
   });
 });

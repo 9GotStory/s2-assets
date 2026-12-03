@@ -333,7 +333,7 @@ describe('Material Request view (Seam A - F009-T6)', () => {
         expect(seen).toEqual({
           ...owner,
           can_cancel: false,
-          requested_items: owner.requested_items.map((requested: any, index: number) => ({ ...requested, can_cancel: false, can_decide: canDecide[index], earlier_decisions: [] })),
+          requested_items: owner.requested_items.map((requested: any, index: number) => ({ ...requested, can_cancel: false, can_decide: canDecide[index], earlier_decisions: [], has_plan_warning: false })),
         });
         expect(seen).toMatchObject({ requested_by: requester.id, requested_by_username: 'requester_view', note: 'งานประชุมประจำเดือน', state: 'PENDING', version: 2 });
         expect(seen.requested_items[0]).toMatchObject({ requestable_material_id: paper, requested_quantity: '3', note: 'ใช้ที่ห้องประชุม', state: 'PENDING' });
