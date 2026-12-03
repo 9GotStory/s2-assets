@@ -607,6 +607,8 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     await page.locator('#stock-material-inactivate').click();
     await expect(page.locator('#stock-material-inactivate')).toHaveCount(0);
     await expect(page.locator('[data-testid="stock-material-status-notice"]')).toContainText('เปิดใช้อีกครั้งได้ภายหลัง');
+    // F011-T6 (#276 SQ4): the count is shown when no ให้จ่าย Requested Item plans it too.
+    await expect(page.locator('[data-testid="stock-material-status-allowed-count"]')).toHaveText('มีรายการที่ขอ 0 รายการที่ให้จ่ายโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน');
     // Cancelled, nothing changes.
     await page.locator('#stock-material-status-cancel').click();
     await expect(page.locator('#stock-material-status-form')).toHaveCount(0);
@@ -667,6 +669,9 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     await expect(page).toHaveURL(new RegExp(`/stock-materials/${id}$`));
     // Reactivated by another Supply Officer while the form is open, the page read again offers "หยุดใช้" instead.
     await page.locator('#stock-material-reactivate').click();
+    // F011-T6 (#276 R11): a reactivation says nothing of the Requested Items that plan it.
+    await expect(page.locator('[data-testid="stock-material-status-notice"]')).toContainText('กลับมาใช้งานอยู่');
+    await expect(page.locator('[data-testid="stock-material-status-allowed-count"]')).toHaveCount(0);
     await service.reactivate(officerUserId, id, { expected_version: 4 }, { retryToken: crypto.randomUUID() });
     await page.locator('#stock-material-status-submit').click();
     await expect(page.locator('[data-testid="stock-material-status-form-error"]')).toContainText('มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่');

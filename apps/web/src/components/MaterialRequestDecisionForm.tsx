@@ -16,6 +16,7 @@ import {
   DECISION_REASON_LABEL,
   DECISION_REASON_MAX_LENGTH,
   DENIED_LABEL,
+  ENDED_PLAN_NOTE,
   INCLUDE_INACTIVE_LABEL,
   MATERIAL_REQUEST_STALE_MESSAGE,
   NO_STOCK_MOVEMENT_WARNING,
@@ -25,6 +26,7 @@ import {
   REQUESTED_QUANTITY_LABEL,
   REVISE_DECISION_LABEL,
   SAVE_DECISION_LABEL,
+  catalogMarks,
   type DecisionContext,
   type DecisionContextStockMaterial,
   type DecisionProblem,
@@ -146,8 +148,9 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
   const unit = context.requested_item.request_unit;
   // F011-T4 (#274 R12): a revise opens with the current Decision's outcome, quantities and reason; a Pending Requested
   // Item has none, so a decide opens empty. A planned Stock Material that is no longer a current Compatible Stock
-  // Material has no row, so it is not sent.
+  // Material has no row, so it is not sent; F011-T6 (#276 SQ2) lists it above the outcome as "เลิกแล้ว".
   const current = context.decision;
+  const ended = (current?.planned_allocations ?? []).filter((entry) => !entry.is_compatible);
   const [outcome, setOutcome] = useState<'ALLOWED' | 'DENIED'>(choices.length > 0 && (current === null || current.planned_allocations.length > 0) ? 'ALLOWED' : 'DENIED');
   const [quantities, setQuantities] = useState<Record<string, string>>(() =>
     Object.fromEntries((current?.planned_allocations ?? []).map(({ stock_material_id, quantity }) => [stock_material_id, quantity]))
@@ -255,6 +258,21 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
           <p data-testid="requested-item-decide-notice" style={noteStyle}>
             {REQUESTED_QUANTITY_LABEL} {context.requested_item.requested_quantity} {unit.name}
           </p>
+          {/* F011-T6 (#276 SQ2): the current Decision's rows whose Compatible Stock Material was ended, read-only and
+              never sent, whichever outcome is chosen (Q18, MRQ-26, P10). */}
+          {ended.length > 0 && (
+            <div data-testid="requested-item-decide-ended" style={noteStyle}>
+              <p style={{ margin: 0 }}>{ENDED_PLAN_NOTE}</p>
+              <ul style={{ margin: '0.25rem 0 0 0', paddingLeft: '1.25rem' }}>
+                {ended.map((entry) => (
+                  <li key={entry.stock_material_id}>
+                    {entry.name} {entry.quantity} {unit.name}
+                    {catalogMarks(entry)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <fieldset style={{ border: 'none', padding: 0, margin: '0 0 1rem 0' }}>
             <legend style={fieldLabelStyle}>{DECISION_LABEL}</legend>
             {choices.length > 0 && (

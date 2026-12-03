@@ -21,6 +21,7 @@ import {
   MATERIAL_REQUEST_STATE_LABELS,
   MY_MATERIAL_REQUESTS_LABEL,
   PARTIALLY_ALLOWED_LABEL,
+  PLAN_WARNING,
   PLANNED_ALLOCATION_LABEL,
   REQUEST_NUMBER_LABEL,
   REQUESTED_ITEM_LABEL,
@@ -28,6 +29,7 @@ import {
   REQUESTED_QUANTITY_LABEL,
   REQUESTER_LABEL,
   REVISE_DECISION_LABEL,
+  catalogMarks,
   requestNumberLine,
   type Decision,
   type MaterialRequestDetail as RequestDetail,
@@ -58,6 +60,7 @@ const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0
 const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#6b7280', marginTop: '0.25rem', whiteSpace: 'pre-line' };
 const actionStyle: React.CSSProperties = { padding: '0.375rem 0.75rem', backgroundColor: '#ffffff', color: '#991b1b', border: '1px solid #fca5a5', borderRadius: '6px', fontSize: '0.8125rem', fontWeight: 500, cursor: 'pointer' };
 const decideStyle: React.CSSProperties = { ...actionStyle, color: '#1e40af', border: '1px solid #93c5fd' };
+const warningStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#92400e', backgroundColor: '#fef3c7', borderRadius: '6px', padding: '0.375rem 0.5rem', margin: '0.375rem 0 0 0' };
 
 // Which form is open: one Requested Item's Cancel, the whole Material Request's Cancel, or one Requested Item's
 // "พิจารณา" (F011-T1) or "แก้ผลการพิจารณา" (F011-T4).
@@ -102,7 +105,11 @@ const DecisionFacts: React.FC<{ item: RequestedItem; decision: Decision; testId:
         <tbody>
           {decision.planned_allocations.map((allocation) => (
             <tr key={allocation.stock_material.id}>
-              <td style={cellStyle}>{allocation.stock_material.name}</td>
+              {/* F011-T6 (#276 R12): "(เลิกแล้ว)" and "(หยุดใช้)" from today's catalog; the Decision itself stays as made. */}
+              <td style={cellStyle}>
+                {allocation.stock_material.name}
+                {catalogMarks({ is_compatible: allocation.is_compatible, is_active: allocation.stock_material.is_active })}
+              </td>
               <td style={cellStyle}>
                 {allocation.quantity} {item.request_unit.name}
               </td>
@@ -272,6 +279,13 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                         <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
                         {item.decision !== null && (
                           <DecisionFacts item={item} decision={item.decision} testId={`requested-item-decision-${item.position}`} planTestId={`requested-item-plan-${item.position}`} />
+                        )}
+                        {/* F011-T6 (#276 SQ1): a ให้จ่าย Requested Item whose plan names an ended or Inactive Stock Material,
+                            for a reader holding material-request:view. */}
+                        {item.has_plan_warning && (
+                          <p data-testid={`requested-item-plan-warning-${item.position}`} role="status" style={warningStyle}>
+                            {PLAN_WARNING}
+                          </p>
                         )}
                         {/* F011-T4 (#274 R13): only a reader holding material-request:view is sent the earlier Decisions,
                             newest first. */}

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AllowedCountNotice } from './AllowedCountNotice';
 import { LoanSaveForm } from './LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 import { INACTIVE_LABEL, REACTIVATE_LABEL, type StockMaterialDetail } from './materialFacts';
@@ -48,6 +49,8 @@ export const StockMaterialStatusForm: React.FC<StockMaterialStatusFormProps> = (
         <fieldset disabled={isLocked} style={{ border: 'none', padding: 0, margin: '0 0 1rem 0', minWidth: 0 }}>
           {inactivating ? (
             <>
+              {/* F011-T6 (#276 R11): how many ให้จ่าย Requested Items plan it, 0 included; a reactivation shows none. */}
+              <AllowedCountNotice count={material.allowed_requested_item_count} idPrefix="stock-material-status" />
               <p data-testid="stock-material-status-notice" style={{ fontSize: '0.875rem', color: '#4b5563', margin: '0 0 0.75rem 0' }}>
                 วัสดุที่หยุดใช้ยังอยู่ในระบบพร้อมประวัติ และเปิดใช้อีกครั้งได้ภายหลัง
               </p>
