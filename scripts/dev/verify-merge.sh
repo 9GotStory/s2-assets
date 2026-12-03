@@ -62,25 +62,26 @@ until pr_files=$(gh api --paginate "repos/$REPO/pulls/$pr/files" -q '.[].filenam
   sleep "$RETRY_INTERVAL_S"
 done
 
-# GitHub lists the pull request's files from the merge base, and the first parent may already hold some of them as the
-# head does, having taken the same change through a parallel pull request (#299). So the merge is expected to change a
-# listed file exactly when the first parent holds it otherwise than the head (decision 7377751556 on #299).
-expected=()
-held=0
+# The header's per-file rule, decision 7377751556 on #299. Git reads a pathspec as a pattern, in which [ab].txt also
+# names a.txt, so each listed name is read as one path. An empty answer, a pull request with no files, reaches the loop
+# as one blank line, which git refuses as a pathspec: the first sed drops it.
+must_change=()
+already_held=0
 while IFS= read -r file; do
-  if git diff --quiet "$merge^1" "$head" -- "$file"; then
-    held=$((held + 1))
+  if git --literal-pathspecs diff --quiet "$merge^1" "$head" -- "$file"; then
+    already_held=$((already_held + 1))
   else
-    expected+=("$file")
+    must_change+=("$file")
   fi
 done < <(sed '/^$/d' <<<"$pr_files")
 
-if ! diff <(printf '%s\n' "${expected[@]}" | sed '/^$/d' | sort) <(git diff --name-only "$merge^1" "$merge" | sort); then
+# printf prints one blank line for an empty list, which the second sed drops.
+if ! diff <(printf '%s\n' "${must_change[@]}" | sed '/^$/d' | sort) <(git diff --name-only "$merge^1" "$merge" | sort); then
   note "FAIL: merge $merge changes other files than pull request #$pr leads it to expect" \
     "(< a file of the pull request the merge leaves unchanged though the first parent holds it otherwise than the head;" \
     "> a file the merge changes outside the pull request, or though the first parent already holds it as the head does)"
   exit 1
 fi
 
-note "PASS: merge $merge of #$pr has second parent $head and changes exactly its ${#expected[@]} files" \
-  "($held more the first parent already held as the head does)"
+note "PASS: merge $merge of #$pr has second parent $head and changes exactly its ${#must_change[@]} files" \
+  "($already_held more the first parent already held as the head does)"
