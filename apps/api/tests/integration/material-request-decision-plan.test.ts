@@ -394,7 +394,8 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       const reamUnit = { unit_id: ream, name: 'รีม' };
       const sheetUnit = { unit_id: sheet, name: 'แผ่น' };
       // F011-T3: none has a Stock Movement (material-request-decision-stock-context.test.ts).
-      const noStock = { current_stock: null, has_stock_movement: false, low_stock: false };
+      // F011-T5: and nothing awaits on any (material-request-decision-awaiting-issue.test.ts).
+      const noStock = { current_stock: null, has_stock_movement: false, low_stock: false, awaiting_issue: '0' };
       expect(res.json()).toEqual({
         material_request_id: id,
         version: 1,
