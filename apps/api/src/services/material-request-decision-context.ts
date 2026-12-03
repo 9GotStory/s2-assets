@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
+import { awaitingIssue } from './material-request-awaiting-issue.ts';
 import { currentDecision, requestedItemState, type RequestedItemState } from './material-request-state.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { NotFoundError } from './service-errors.ts';
@@ -8,12 +9,16 @@ import { stockFiguresOfStockMaterials, stockMaterialSummariesOf, type StockFigur
 // F011-T2 (#272): one current Compatible Stock Material as the decide form offers it (#270 P6, Q5): its name and status
 // now, its Base Unit, and how it counts the Request Unit, or null when it does not (#272 start decision SQ4). F011-T3
 // (#273): and its stock as the Stock Material page shows it (#270 Q6, Q20): never "0" while it has no Stock Movement.
+// F011-T5 (#275): and its Awaiting Issue beside it, never subtracted from it (Q15).
 export interface DecisionContextStockMaterial extends StockFigures {
   stock_material_id: string;
   name: string;
   is_active: boolean;
   base_unit: { unit_id: string; name: string };
   request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+  // รอจ่าย in the Base Unit without the Requested Item in hand, a decimal string without trailing zeros, "0" when
+  // nothing awaits (#275 start decision SQ3).
+  awaiting_issue: string;
 }
 
 // F011-T2 (#272): what the decide form reads (R10): the Material Request's version, the Requested Item, its Requestable
@@ -64,6 +69,23 @@ export const currentDecisionOf = async (
 };
 
 /**
+ * F011-T5 (#275): the Awaiting Issue of each Stock Material of `stockMaterialBaseUnits` in the Base Unit named beside
+ * it, by id, leaving out the Requested Item `itemId` (#270 P3, P6; start decision SQ2).
+ */
+const awaitingIssueOf = async (
+  client: pg.PoolClient,
+  stockMaterialBaseUnits: { stock_material_id: string; base_unit_id: string }[],
+  itemId: string
+): Promise<Map<string, string>> => {
+  const res = await client.query(
+    `SELECT b.stock_material_id, trim_scale(${awaitingIssue('b.stock_material_id', 'b.base_unit_id', '$3::uuid')})::text AS awaiting_issue
+     FROM unnest($1::uuid[], $2::uuid[]) AS b(stock_material_id, base_unit_id)`,
+    [stockMaterialBaseUnits.map(({ stock_material_id }) => stock_material_id), stockMaterialBaseUnits.map(({ base_unit_id }) => base_unit_id), itemId]
+  );
+  return new Map(res.rows.map(({ stock_material_id, awaiting_issue }) => [stock_material_id, awaiting_issue]));
+};
+
+/**
  * The decision-context of the Requested Item `itemId` of the Material Request `requestId`, as `client` reads it in the
  * caller's snapshot, refused as the decide refuses one that does not exist (#270 P5).
  */
@@ -87,6 +109,12 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
   const requestable = await requestableMaterialForDecision(client, item.requestable_material_id);
   const stockMaterials = await stockMaterialSummariesOf(client, requestable.compatible_stock_material_ids);
   const figures = await stockFiguresOfStockMaterials(client, requestable.compatible_stock_material_ids);
+  const baseUnits = new Map(stockMaterials.map(({ stock_material_id, units }) => [stock_material_id, units.find(({ is_base }) => is_base)!]));
+  const awaiting = await awaitingIssueOf(
+    client,
+    [...baseUnits].map(([stock_material_id, { unit_id }]) => ({ stock_material_id, base_unit_id: unit_id })),
+    itemId
+  );
   const decision = await currentDecisionOf(client, itemId);
   return {
     material_request_id: requestId,
@@ -100,7 +128,7 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
     },
     requestable_material: { id: item.requestable_material_id, name: requestable.name, whole_number_only: requestable.whole_number_only },
     compatible_stock_materials: stockMaterials.map(({ stock_material_id, name, is_active, units }) => {
-      const base = units.find(({ is_base }) => is_base)!;
+      const base = baseUnits.get(stock_material_id)!;
       const unit = units.find(({ unit_id }) => unit_id === item.request_unit_id);
       // Both reads see one snapshot (context()'s REPEATABLE READ), so each Stock Material has its figures; one missing
       // fails the read here rather than answering a row without its stock.
@@ -114,6 +142,7 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
         current_stock,
         has_stock_movement,
         low_stock,
+        awaiting_issue: awaiting.get(stock_material_id)!,
       };
     }),
     decision: decision === null ? null : { reason: decision.reason, planned_allocations: decision.planned_allocations },

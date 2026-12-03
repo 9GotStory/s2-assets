@@ -102,6 +102,8 @@ export interface DecisionContextStockMaterial extends StockFigures {
   is_active: boolean;
   base_unit: { unit_id: string; name: string };
   request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+  // F011-T5 (#275 SQ3): รอจ่าย in the Base Unit without this Requested Item, "0" when nothing awaits.
+  awaiting_issue: string;
 }
 
 // F011-T2 (#272): what the decide form reads (decision-context): the Requested Item, its Requestable Material and its
@@ -200,6 +202,9 @@ export const EARLIER_DECISIONS_LABEL = 'ผลการพิจารณาก�
 const SAVES_ANYWAY = `บันทึกได้ จะตรวจ${CURRENT_STOCK_LABEL}อีกครั้งตอนจ่ายจริง`;
 export const ABOVE_CURRENT_STOCK_WARNING = `มากกว่า${CURRENT_STOCK_LABEL} — ${SAVES_ANYWAY}`;
 export const NO_STOCK_MOVEMENT_WARNING = `${NO_STOCK_MOVEMENT_LABEL} — ${SAVES_ANYWAY}`;
+// F011-T5 (#275, #270 Q15, Q20): what the other ให้จ่าย Requested Items plan to take of a Stock Material, shown beside its
+// คงเหลือ and never subtracted from it.
+export const AWAITING_ISSUE_LABEL = 'รอจ่าย';
 
 // What a write refused as stale says on the Material Request page (F009-T5, F011-T1).
 export const MATERIAL_REQUEST_STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี้เปลี่ยนไปหลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง`;
