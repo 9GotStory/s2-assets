@@ -125,10 +125,6 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
     itemId
   );
   const decision = await currentDecisionOf(client, itemId);
-  // F011-T6 (#276 SQ1): each planned Stock Material's name and status now, an ended one's included, read in the same
-  // snapshot as the Compatible Stock Materials.
-  const planned = new Map((await stockMaterialSummariesOf(client, decision?.planned_allocations.map(({ stock_material_id }) => stock_material_id) ?? [])).map((summary) => [summary.stock_material_id, summary]));
-  const compatible = new Set(requestable.compatible_stock_material_ids);
   return {
     material_request_id: requestId,
     version: request.rows[0].version,
@@ -161,12 +157,19 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
     decision:
       decision === null
         ? null
-        : {
-            reason: decision.reason,
-            planned_allocations: decision.planned_allocations.map((entry) => {
-              const { name, is_active } = planned.get(entry.stock_material_id)!;
-              return { ...entry, name, is_active, is_compatible: compatible.has(entry.stock_material_id) };
-            }),
-          },
+        : { reason: decision.reason, planned_allocations: await plannedRowsOf(client, decision.planned_allocations, requestable.compatible_stock_material_ids) },
   };
+}
+
+/**
+ * F011-T6 (#276 SQ1, SQ2): each row of the current Decision's plan `planned` with its Stock Material's name and status
+ * now, an ended one's included, read in the same snapshot as the current Compatible Stock Materials `compatibleIds`, and
+ * whether it is still one of them.
+ */
+async function plannedRowsOf(client: pg.PoolClient, planned: PlannedEntry[], compatibleIds: string[]): Promise<DecisionContextPlannedEntry[]> {
+  const summaries = new Map((await stockMaterialSummariesOf(client, planned.map(({ stock_material_id }) => stock_material_id))).map((summary) => [summary.stock_material_id, summary]));
+  return planned.map((entry) => {
+    const { name, is_active } = summaries.get(entry.stock_material_id)!;
+    return { ...entry, name, is_active, is_compatible: compatibleIds.includes(entry.stock_material_id) };
+  });
 }

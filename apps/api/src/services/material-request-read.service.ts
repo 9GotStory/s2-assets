@@ -314,7 +314,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
         ? {}
         : {
             earlier_decisions: earlier.filter(({ requested_item_id }) => requested_item_id === item.id).map((row) => decisionOf(row, plans)),
-            has_plan_warning: warnsOfPlan(item.state, plans!.get(item.decision_id) ?? []),
+            has_plan_warning: warnsOfPlan(item.state, plans!.get(item.decision_id)),
           }),
     })),
     history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
@@ -402,7 +402,8 @@ const plannedAllocationsOf = async (client: pg.PoolClient, decisionIds: string[]
 /**
  * F011-T6 (#276 SQ1): whether the Requested Item in `state`, whose current Decision has the Planned Allocations `plan`,
  * warns: it is ให้จ่าย and a row's Compatible Stock Material was ended or its Stock Material is Inactive (Q18, P10). A
- * Cancelled one is never revised (Q14), so it does not warn.
+ * Cancelled one is never revised (Q14), so it does not warn. A ให้จ่าย one always has a plan (#270 MRQ-26); a Pending
+ * or ไม่ให้จ่าย one has none, and is not read.
  */
-const warnsOfPlan = (state: RequestedItemState, plan: PlannedAllocation[]): boolean =>
-  state === 'ALLOWED' && plan.some((row) => !row.is_compatible || !row.stock_material.is_active);
+const warnsOfPlan = (state: RequestedItemState, plan: PlannedAllocation[] | undefined): boolean =>
+  state === 'ALLOWED' && plan!.some((row) => !row.is_compatible || !row.stock_material.is_active);
