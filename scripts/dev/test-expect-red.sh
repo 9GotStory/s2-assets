@@ -7,7 +7,8 @@
 #   - a worktree that cannot be checked out, or cannot be removed, in each of the removal's outcomes;
 #   - the scope of --uncovered: an e2e support helper, and a change that adds no line in it;
 #   - the order tests --uncovered lists: one that holds through a helper of its file, one from before the base, and one
-#     a break names in "red" (#271 retro).
+#     a break names in "red" (#271 retro);
+#   - "says": the round a break is aimed at, and the table's Error: column (#287 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -41,6 +42,12 @@ stand_in "$tmp/isolated.sh" '[ "$PWD" != "$1" ] && grep -q BROKEN README.md && !
 stand_in "$tmp/slow.sh" "trap 'sleep 1; exit 130' INT; : >'$tmp/ready'; sleep 30"
 stand_in "$tmp/protect.sh" 'mkdir -p locked && touch locked/f && chmod a-w locked'
 stand_in "$tmp/lock.sh" 'git worktree lock --reason "test-expect-red.sh" "$PWD"'
+# Fails as Playwright prints a journey of rounds that failed at its round "grant read", then as pnpm ends the run.
+stand_in "$tmp/rounds.sh" 'printf "  ✘  1 [chromium] › tests/e2e/r.spec.ts › Journey R1: three rounds (1.0s)\n\n    Error: grant read\n\nError: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL\n"; exit 1'
+# Fails with no message of its own: pnpm's line is the only Error: line.
+stand_in "$tmp/pnpm-only.sh" 'printf "  ✘  1 [chromium] › tests/e2e/p.spec.ts › Journey P1: no message (1.0s)\nError: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL\n"; exit 1'
+# Passes, with an Error: line in what it logged.
+stand_in "$tmp/green-log.sh" 'echo "Error: a logged error"; exit 0'
 
 export XDG_CACHE_HOME=$tmp/cache
 cache=$XDG_CACHE_HOME/s2-assets-expect-red
@@ -89,6 +96,17 @@ breaks slow "[$(break_of slow README.md "$tmp/slow.sh"), $(break_of after README
 breaks protect "[$(break_of protect README.md "$tmp/protect.sh")]"
 breaks lock "[$(break_of lock README.md "$tmp/lock.sh")]"
 breaks quick "[$(break_of quick README.md true)]"
+# says_of <name> <says> <stand-in> <journey>: a break aimed at a round, as "says" names it (#287 retro).
+says_of() {
+  python3 -I -c 'import json, sys; n, s, t, r = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": [t], "red": [r], "says": s}))' "$@"
+}
+breaks says "[$(says_of says-round 'grant read' "$tmp/rounds.sh" 'Journey R1:'),
+  $(says_of says-other-round POST "$tmp/rounds.sh" 'Journey R1:'),
+  $(says_of says-other-journey POST "$tmp/rounds.sh" 'Journey R9:'),
+  $(says_of says-no-line POST "$tmp/pnpm-only.sh" 'Journey P1:'),
+  $(says_of says-green 'grant read' "$tmp/green-log.sh" 'Journey G1:')]"
+breaks says-blank "[$(says_of says-blank ' ' "$tmp/rounds.sh" 'Journey R1:')]"
+breaks says-number "[$(says_of says-number ' ' "$tmp/rounds.sh" 'Journey R1:' | sed 's/"says": " "/"says": 3/')]"
 
 note() { echo "${0##*/}: $*"; }
 failures=0
@@ -173,6 +191,18 @@ run --batch "$tmp/named.json" --changed-since HEAD
 check '--changed-since HEAD keeps none' 2 'kept 0 of the 2 breaks and skipped 2' 'the options select none of the 2 breaks'
 run --batch "$tmp/web.json"
 check 'a web break that names no journey' 2 'name the journey of each web break in "red"' 'W-no-red'
+run --batch "$tmp/says-blank.json"
+check 'a blank "says"' 2 'give "says" the text of the Error: line the round prints: says-blank'
+run --batch "$tmp/says-number.json"
+check 'a "says" that is no text' 2 'give "says" the text of the Error: line the round prints: says-number'
+run --batch "$tmp/says.json"
+check '"says" names the round that failed, or another' 1 '| says-round | RED | ' ' | grant read |' \
+  '| says-other-round | RED ELSEWHERE | not "POST", but grant read | grant read |' \
+  '| says-other-journey | RED ELSEWHERE | not Journey R9:, but ' \
+  '| says-no-line | RED ELSEWHERE | not "POST", but no Error: line |  |' \
+  '| says-green | STAYED GREEN | ' '!| a logged error |' '!ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL |' \
+  '| Break | Result | First failing test, or the last output | First Error: line |'
+check_left_behind '"says"'
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \

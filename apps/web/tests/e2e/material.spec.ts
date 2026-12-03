@@ -821,6 +821,7 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#source-party-add')).toHaveCount(0);
     await endSessionDelay(page);
     // The delay's handler wakes 3 s after it held the check: within the journey, so that its answer is checked (#261).
+    // eslint-disable-next-line no-restricted-syntax -- the session delay's handler answers the held check 3 s after it held it (#261), with no event to wait on
     await page.waitForTimeout(3500);
 
     // A แหล่งที่มา is added with a note, which the list shows with no Material Receipt using it (#232 decision 1).
