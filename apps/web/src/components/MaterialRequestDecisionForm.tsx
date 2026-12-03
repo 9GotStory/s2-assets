@@ -10,6 +10,7 @@ import {
   ABOVE_CURRENT_STOCK_WARNING,
   ALLOWED_LABEL,
   ALLOWED_QUANTITY_LABEL,
+  AWAITING_ISSUE_LABEL,
   DECIDE_LABEL,
   DECISION_LABEL,
   DECISION_REASON_LABEL,
@@ -314,8 +315,9 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
                       {choice.name}
                       {!choice.is_active && ` (${INACTIVE_LABEL})`}
                     </label>
-                    {/* คงเหลือ as the Stock Material page shows it, never 0 with no Stock Movement (MRQ-14, Q6), and อัตราแปลง
-                        unless the Base Unit is the Request Unit (#273 SQ2). */}
+                    {/* คงเหลือ as the Stock Material page shows it, never 0 with no Stock Movement (MRQ-14, Q6), รอจ่าย beside
+                        it and never taken off it (#275, Q15), and อัตราแปลง unless the Base Unit is the Request Unit (#273
+                        SQ2). */}
                     <p style={stockStyle}>
                       <span data-testid="requested-item-decide-current-stock">
                         {CURRENT_STOCK_LABEL} {currentStockLine(choice, choice.base_unit.name)}
@@ -325,6 +327,9 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
                           {LOW_STOCK_LABEL}
                         </span>
                       )}
+                      <span data-testid="requested-item-decide-awaiting-issue" style={{ marginLeft: '0.75rem' }}>
+                        {AWAITING_ISSUE_LABEL} {choice.awaiting_issue} {choice.base_unit.name}
+                      </span>
                       {factor !== null && choice.base_unit.unit_id !== unit.unit_id && (
                         <span data-testid="requested-item-decide-conversion" style={{ marginLeft: '0.75rem' }}>
                           {CONVERSION_FACTOR_LABEL} {conversionLine(unit.name, factor, choice.base_unit.name)}
