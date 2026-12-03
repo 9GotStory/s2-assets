@@ -119,8 +119,8 @@ crash_of() {
 }
 breaks crash "[$(crash_of crash-500 "$tmp/crash.sh"),
   $(crash_of crash-500-says "$tmp/crash.sh" 'expected 500 to be 200'),
-  $(crash_of crash-409 "$tmp/refused.sh"),
-  $(crash_of crash-green "$tmp/green-500.sh")]"
+  $(crash_of crash-409 "$tmp/refused.sh")]"
+breaks crash-green "[$(crash_of crash-green "$tmp/green-500.sh")]"
 
 note() { echo "${0##*/}: $*"; }
 failures=0
@@ -220,8 +220,10 @@ check_left_behind '"says"'
 run --batch "$tmp/crash.json"
 check 'a RED by a 500 that "says" does not name' 1 \
   '| crash-500 | RED BY 500 | the route answered 500' ' | expected 500 to be 200 // Object.is equality |' \
-  '| crash-500-says | RED | ' '| crash-409 | RED | ' '| crash-green | STAYED GREEN | '
+  '| crash-500-says | RED | ' '| crash-409 | RED | '
 check_left_behind 'a RED by a 500'
+run --batch "$tmp/crash-green.json"
+check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \
