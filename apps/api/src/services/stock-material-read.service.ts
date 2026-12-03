@@ -3,6 +3,7 @@ import { containsPattern } from './asset-lookups.ts';
 import { joinCatalogListEntry, joinUnitEntry, type NamedListEntry, type StockMaterialListKind } from './catalog-list-entries.ts';
 import { comparedName } from './compared-name.ts';
 import { lowStock, stockFiguresOf } from './current-stock.ts';
+import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
 
 // One row of the Stock Material list (#175 Q15).
@@ -127,6 +128,9 @@ export interface StockMaterialDetail extends StockFigures {
   units: StockMaterialUnit[];
   // Oldest first.
   history: StockMaterialHistoryEntry[];
+  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย, of every Requestable Material, plan it, for the
+  // confirmation of making it Inactive (#270 Q18, P10). The list gains no such field (user story 32).
+  allowed_requested_item_count: number;
 }
 
 /**
@@ -450,6 +454,7 @@ export class StockMaterialReadService {
       recorded_at: new Date(material.recorded_at).toISOString(),
       units,
       history: history.rows.map((row: any) => ({ ...row, recorded_by_username: row.recorded_by_username ?? null, recorded_at: new Date(row.recorded_at).toISOString() })),
+      allowed_requested_item_count: (await allowedRequestedItemCounts(this.db, [id], null)).get(id)!,
     };
   }
 }

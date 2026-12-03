@@ -31,7 +31,8 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // Requester sees ไม่ให้จ่าย with the reason, who decided and when, and no Cancel on it. F011-T2 (#272): J1 continues: the
 // first Requested Item is decided ให้จ่ายบางส่วน over two Compatible Stock Materials, and J2 completes: the Requester
 // sees the Allowed Quantity and no Stock Material, and Cancels it. Journey F011-T2.3: the decide form's own read when
-// it fails, when the grant goes and when the session goes.
+// it fails, when the grant goes and when the session goes. F011-T6 (#276): Journey F011-T6.1 closes J3 with the counts,
+// "เลิกแล้ว", "หยุดใช้" and the warning of a catalog change.
 test.describe.serial('Material Request decision journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -65,6 +66,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
   let paperAllowedId: string;
   // F011-T5: a Material Request whose one Requested Item, of แฟ้มเอกสาร, stays Pending: J3 reads รอจ่าย on its form.
   let folderPendingId: string;
+  // F011-T6: the Requestable Materials กระดาษ A4 and แฟ้มเอกสาร, whose Compatible Stock Materials J3 ends.
+  let paperRequestableId: string;
+  let folderRequestableId: string;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -121,6 +125,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     const { requestableId: folder, stockMaterialId: folderStock } = await offered('แฟ้มเอกสาร');
     paperStockId = paperStock;
     folderStockId = folderStock;
+    paperRequestableId = paper;
+    folderRequestableId = folder;
     const envelope = await offered('ซองเอกสาร');
     envelopeId = envelope.requestableId;
     // F011-T2: กระดาษ A4 is also kept as copier paper counted in แผ่น, 500 to the รีม, and as a spare now Inactive.
@@ -877,6 +883,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#requested-item-decide-include-inactive')).toBeChecked();
     const spare = page.getByLabel('กระดาษ A4 (สำรอง) (หยุดใช้)', { exact: true });
     await expect(spare).toHaveValue('2');
+    // F011-T6 (#276 SQ2): an Inactive planned Stock Material stays a row to fill, and no row is listed as ended.
+    await expect(page.locator('[data-testid="requested-item-decide-ended"]')).toHaveCount(0);
     await expect(page.getByLabel('กระดาษ A4 (คลัง)', { exact: true })).toHaveValue('');
     await expect(reason).toHaveValue('ใช้กระดาษสำรองที่เหลือ');
     const refused = page.waitForResponse(isRevision);
@@ -898,7 +906,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(allowed).toContainText('เหตุผล/หมายเหตุ: ใช้กระดาษสำรองที่เหลือ');
     const earlierPlan = page.getByRole('table', { name: 'วัสดุที่จะจ่าย กระดาษ A4 (ผลการพิจารณาก่อนหน้า 2)', exact: true });
     await expect(earlierPlan).toHaveAttribute('data-testid', 'requested-item-earlier-plan-1-0');
-    await expect(earlierPlan.locator('tbody tr td')).toHaveText(['กระดาษ A4 (สำรอง)', '2 รีม', '-', '2 รีม']);
+    // F011-T6 (#276 R12): the spare, Inactive since beforeAll, is marked so.
+    await expect(earlierPlan.locator('tbody tr td')).toHaveText(['กระดาษ A4 (สำรอง) (หยุดใช้)', '2 รีม', '-', '2 รีม']);
     // The first Decision comes after it, newest first (R13).
     const first = page.locator('[data-testid="requested-item-earlier-decision-1-1"]');
     await expect(first).toContainText('ผลการพิจารณา: ไม่ให้จ่าย');
@@ -930,5 +939,78 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'ADMINISTRATOR'`, [officerUserId]);
     }
     expect(revisions).toHaveLength(4);
+  });
+
+  test('Journey F011-T6.1: the Supply Officer reads on the "เลิก" form of กระดาษ A4 (คลัง), which is not the last, how many ให้จ่าย Requested Items plan it and no Pending notice, reads the same count on its "หยุดใช้" form, and ends แฟ้มเอกสาร (คลัง), the last one, beside the Pending notice; J1\'s แฟ้มเอกสาร then shows its row เลิกแล้ว with the warning, and its revise form lists that row and offers only ไม่ให้จ่าย; T4.1\'s กระดาษ A4 shows its Inactive Stock Material หยุดใช้ with the warning; the Requester sees none of it', async ({ page, context }) => {
+    // F011-T6 (#276 SQ3, #270 Q30): J3's last part.
+    const allowedCount = (count: number) => `มีรายการที่ขอ ${count} รายการที่ให้จ่ายโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน`;
+    const PLAN_WARNING = 'วัสดุที่จะจ่ายบางรายการเลิกแล้วหรือหยุดใช้ — ตรวจสอบแล้วแก้ผลการพิจารณาหากต้องเปลี่ยน';
+    const endCount = page.locator('[data-testid="compatible-stock-material-end-allowed-count"]');
+    const endPending = page.locator('[data-testid="compatible-stock-material-end-pending-count"]');
+    const isEnd = (res: any) => res.request().method() === 'POST' && res.url().endsWith('/end');
+    await switchActor(page, context, officerUserId);
+
+    // กระดาษ A4 (คลัง), one of กระดาษ A4's three: T4's ให้จ่าย in full plans it, J1's กระดาษ A4 being Cancelled (R4, R11).
+    // The form is closed, and nothing changes.
+    await page.goto(`${targetBaseUrl}/requestable-materials/${paperRequestableId}`);
+    await page.locator(`[data-testid="compatible-stock-material-end-${paperStockId}"]`).click();
+    await expect(endCount).toHaveText(allowedCount(1));
+    await expect(endPending).toHaveCount(0);
+    await page.locator('#compatible-stock-material-end-cancel').click();
+    await expect(page.locator('#compatible-stock-material-end-form')).toHaveCount(0);
+
+    // Its "หยุดใช้" form gives the same count, and is closed.
+    await page.goto(`${targetBaseUrl}/stock-materials/${paperStockId}`);
+    await page.locator('#stock-material-inactivate').click();
+    await expect(page.locator('[data-testid="stock-material-status-allowed-count"]')).toHaveText(allowedCount(1));
+    await page.locator('#stock-material-status-cancel').click();
+    await expect(page.locator('#stock-material-status-form')).toHaveCount(0);
+
+    // แฟ้มเอกสาร (คลัง), the last current one: one Pending Requested Item asks for แฟ้มเอกสาร, and J1's revised one and
+    // T2.1's ให้จ่าย in full plan it (Q30).
+    await page.goto(`${targetBaseUrl}/requestable-materials/${folderRequestableId}`);
+    await page.locator(`[data-testid="compatible-stock-material-end-${folderStockId}"]`).click();
+    await expect(endPending).toHaveText('มีรายการที่ขอ 1 รายการที่ยังรอพิจารณา ซึ่งจะยังรอพิจารณาต่อไป');
+    await expect(endCount).toHaveText(allowedCount(2));
+    const folderEnded = page.waitForResponse(isEnd);
+    await page.locator('#compatible-stock-material-end-submit').click();
+    expect((await folderEnded).status()).toBe(200);
+    await expect(page.locator('#compatible-stock-material-end-form')).toHaveCount(0);
+
+    // J1's แฟ้มเอกสาร shows its row เลิกแล้ว and warns; its Decision is as it was.
+    await openFromAll(page, pendingId);
+    await expect(page.locator('[data-testid="requested-item-plan-1"] tbody tr td')).toHaveText(['แฟ้มเอกสาร (คลัง) (เลิกแล้ว)', '2 รีม', '-', '2 รีม']);
+    await expect(page.locator('[data-testid="requested-item-decision-1"]')).toContainText('จำนวนที่ให้จ่าย 2 รีม');
+    await expect(page.locator('[data-testid="requested-item-plan-warning-1"]')).toHaveText(PLAN_WARNING);
+    // Its revise form lists the ended row; with no current Compatible Stock Material left, only ไม่ให้จ่าย is offered (SQ2).
+    await page.locator('[data-testid="requested-item-revise-1"]').click();
+    await expect(page.locator('#requested-item-decide-form h3')).toHaveText('แก้ผลการพิจารณา แฟ้มเอกสาร');
+    const endedRows = page.locator('[data-testid="requested-item-decide-ended"]');
+    await expect(endedRows.locator('p')).toHaveText('วัสดุที่เลิกแล้ว ใช้ในผลการพิจารณาใหม่ไม่ได้');
+    await expect(endedRows.locator('li')).toHaveText(['แฟ้มเอกสาร (คลัง) 2 รีม (เลิกแล้ว)']);
+    await expect(page.locator('#requested-item-decide-allowed')).toHaveCount(0);
+    await expect(page.locator('#requested-item-decide-denied')).toBeChecked();
+    await expect(page.locator('[data-testid="requested-item-decide-no-compatible"]')).toBeVisible();
+    await page.locator('#requested-item-decide-cancel').click();
+    await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
+
+    // T4.1's กระดาษ A4, planned from the Inactive spare, shows it หยุดใช้ and warns; its other Requested Item does not.
+    await openFromAll(page, reviseRequestId);
+    await expect(page.locator('[data-testid="requested-item-plan-1"] tbody tr td')).toHaveText(['กระดาษ A4 (สำรอง) (หยุดใช้)', '1 รีม', '-', '1 รีม']);
+    await expect(page.locator('[data-testid="requested-item-plan-warning-1"]')).toHaveText(PLAN_WARNING);
+    await expect(page.locator('[data-testid="requested-item-plan-warning-0"]')).toHaveCount(0);
+
+    // The Requester reads neither the marks nor the warning (P6, SQ1).
+    await switchActor(page, context, requesterUserId);
+    for (const id of [pendingId, reviseRequestId]) {
+      const sessionChecked = page.waitForResponse((res: any) => res.url().includes('/auth/session-check'));
+      await page.goto(`${targetBaseUrl}/material-requests/${id}`);
+      await sessionChecked;
+      await expect(page.locator('[data-testid="requested-item-state-1"]')).toBeVisible();
+      // A Cancelled Requested Item reads "ยกเลิกแล้ว", so the marks are looked for with their brackets.
+      await expect(page.locator('#material-request-items')).not.toContainText('(เลิกแล้ว)');
+      await expect(page.locator('#material-request-items')).not.toContainText('(หยุดใช้)');
+      await expect(page.locator('[data-testid^="requested-item-plan-warning-"]')).toHaveCount(0);
+    }
   });
 });

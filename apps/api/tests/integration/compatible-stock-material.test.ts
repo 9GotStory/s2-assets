@@ -88,6 +88,8 @@ describe('Compatible Stock Material (Seam A - F009-T2)', () => {
           is_active: true,
           is_current: true,
           units: [{ unit_id: ream, name: 'รีม', unit_is_active: true, is_base: true, conversion_factor: '1', whole_number_only: true, is_active: true }],
+          // F011-T6 (#276 R2): no ให้จ่าย Requested Item plans it.
+          allowed_requested_item_count: 0,
         },
       ]);
     });

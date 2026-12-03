@@ -12,6 +12,7 @@ import {
   type MaterialRequestState,
   type RequestedItemState,
 } from './material-request-state.ts';
+import { currentlyCompatible } from './requestable-material-for-decision.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
@@ -72,6 +73,10 @@ export interface RequestedItem {
   // F011-T4 (#270 P6, Q19): for a holder of material-request:view, every Decision before the current one, newest first;
   // for anyone else the key is absent.
   earlier_decisions?: Decision[];
+  // F011-T6 (#276 SQ1): for a holder of material-request:view, whether it is ให้จ่าย with a row of its current Decision
+  // whose Compatible Stock Material was ended or whose Stock Material is Inactive, so that the Supply Officer knows to
+  // revise it (Q18, P10); for anyone else the key is absent.
+  has_plan_warning?: boolean;
 }
 
 // F011-T1 (#270 P6, Q19): a Requested Item's Decision as everyone who reads the page sees it: its number, its reason,
@@ -91,13 +96,16 @@ export interface Decision {
 
 // F011-T2 (#272): one Planned Allocation (วัสดุที่จะจ่าย) as a viewer reads it: its Stock Material under its name now, its
 // quantity in the Request Unit, and the Conversion Snapshot of that Unit (the Base Unit under its name now and the
-// factor then) with the Base Quantity (#270 P2, P6).
+// factor then) with the Base Quantity (#270 P2, P6). F011-T6 (#276 SQ1): and, from today's catalog, whether its Stock
+// Material is active and whether it is still a current Compatible Stock Material of the Requested Item's Requestable
+// Material (P10).
 export interface PlannedAllocation {
-  stock_material: { id: string; name: string };
+  stock_material: { id: string; name: string; is_active: boolean };
   quantity: string;
   base_unit: { unit_id: string; name: string };
   conversion_factor: string;
   base_quantity: string;
+  is_compatible: boolean;
 }
 
 // Who reads a Material Request's page, for what it offers them: `mayCancelAs`, the user who may Cancel if they created
@@ -302,7 +310,12 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
       can_decide: viewer.mayDecide && item.state === 'PENDING',
       can_revise: viewer.mayDecide && REVISABLE_STATES.includes(item.state),
       decision: item.decision_id === null ? null : decisionOf(item, plans),
-      ...(earlier === null ? {} : { earlier_decisions: earlier.filter(({ requested_item_id }) => requested_item_id === item.id).map((row) => decisionOf(row, plans)) }),
+      ...(earlier === null
+        ? {}
+        : {
+            earlier_decisions: earlier.filter(({ requested_item_id }) => requested_item_id === item.id).map((row) => decisionOf(row, plans)),
+            has_plan_warning: warnsOfPlan(item.state, plans!.get(item.decision_id)),
+          }),
     })),
     history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
   };
@@ -352,13 +365,17 @@ const earlierDecisionsOf = async (client: pg.PoolClient, id: string): Promise<(D
 
 /**
  * F011-T2 (#272): the Planned Allocations of the Decisions `decisionIds`, by Decision, each Stock Material and Base Unit
- * under its name now, by Stock Material name (#270 P6).
+ * under its name now, by Stock Material name (#270 P6). F011-T6 (#276 SQ1): each with its Stock Material's status now
+ * and whether it is still a current Compatible Stock Material of its Requested Item's Requestable Material.
  */
 const plannedAllocationsOf = async (client: pg.PoolClient, decisionIds: string[]): Promise<Map<string, PlannedAllocation[]>> => {
   const res = await client.query(
-    `SELECT pa.decision_id, pa.stock_material_id, sm.name AS stock_material_name, trim_scale(pa.quantity)::text AS quantity, pa.base_unit_id,
-            bu.name AS base_unit_name, trim_scale(pa.conversion_factor)::text AS conversion_factor, trim_scale(pa.base_quantity)::text AS base_quantity
+    `SELECT pa.decision_id, pa.stock_material_id, sm.name AS stock_material_name, sm.is_active AS stock_material_is_active, trim_scale(pa.quantity)::text AS quantity,
+            pa.base_unit_id, bu.name AS base_unit_name, trim_scale(pa.conversion_factor)::text AS conversion_factor, trim_scale(pa.base_quantity)::text AS base_quantity,
+            ${currentlyCompatible('i.requestable_material_id', 'pa.stock_material_id')} AS is_compatible
      FROM planned_allocations pa
+     JOIN requested_item_decisions d ON d.id = pa.decision_id
+     JOIN requested_items i ON i.id = d.requested_item_id
      ${joinStockMaterial('sm', 'pa.stock_material_id')}
      ${joinUnitEntry('bu', 'pa.base_unit_id')}
      WHERE pa.decision_id = ANY($1::uuid[])
@@ -370,13 +387,23 @@ const plannedAllocationsOf = async (client: pg.PoolClient, decisionIds: string[]
     plans.set(row.decision_id, [
       ...(plans.get(row.decision_id) ?? []),
       {
-        stock_material: { id: row.stock_material_id, name: row.stock_material_name },
+        stock_material: { id: row.stock_material_id, name: row.stock_material_name, is_active: row.stock_material_is_active },
         quantity: row.quantity,
         base_unit: { unit_id: row.base_unit_id, name: row.base_unit_name },
         conversion_factor: row.conversion_factor,
         base_quantity: row.base_quantity,
+        is_compatible: row.is_compatible,
       },
     ]);
   }
   return plans;
 };
+
+/**
+ * F011-T6 (#276 SQ1): whether the Requested Item in `state`, whose current Decision has the Planned Allocations `plan`,
+ * warns: it is ให้จ่าย and a row's Compatible Stock Material was ended or its Stock Material is Inactive (Q18, P10). A
+ * Cancelled one is never revised (Q14), so it does not warn. A ให้จ่าย one always has a plan (#270 MRQ-26); a Pending
+ * or ไม่ให้จ่าย one has none, and is not read.
+ */
+const warnsOfPlan = (state: RequestedItemState, plan: PlannedAllocation[] | undefined): boolean =>
+  state === 'ALLOWED' && plan!.some((row) => !row.is_compatible || !row.stock_material.is_active);
