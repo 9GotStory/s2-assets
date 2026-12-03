@@ -77,6 +77,14 @@
 # that names none: a serial spec stops at its first failure, so a flake before the break's journey read
 # as RED. In F010-T7 (#238 retro) "OBF factor no unit" was RED at T2.1, then went red at T7.2 when run again.
 #
+# A test that runs its rounds in turn stops at its first failing round, so a break aimed at a later round names that
+# round in "says": the text of the Error: line the round prints when it fails. The break is RED only when an Error:
+# line holds it, and RED ELSEWHERE when the test failed at another round. Give each round's expect its round as the
+# message, as expect(alert, stage), which Playwright prints as "Error: <stage>". In #287 Journey T7.18 ran three
+# stages, and two breaks that turned its first stage red showed nothing of the other two. The table's last column
+# is each failed break's first Error: line, so the round is read there rather than in the kept results, of which
+# e2e.sh keeps three (#287 retro).
+#
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
 # test.describe.serial whose later journeys build on what earlier ones left, so the pattern also matches
@@ -369,6 +377,10 @@ if not breaks:
 unnamed = [b['name'] for b in breaks if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red')]
 if unnamed:
     usage(f'name the journey of each web break in "red", as "Journey F010-T7.2:": {", ".join(unnamed)}')
+# "says" holds the text of the round's Error: line (#287 retro).
+unsaid = [b['name'] for b in breaks if 'says' in b and not (isinstance(b['says'], str) and b['says'].strip())]
+if unsaid:
+    usage(f'give "says" the text of the Error: line the round prints: {", ".join(unsaid)}')
 if in_worktree:
     # Each break edits the worktree's copy of its files, so a path from outside the tree would edit the original.
     outside = [b['name'] for b in breaks if any(os.path.isabs(e['file']) or os.path.normpath(e['file']).split(os.sep)[0] == '..' for e in edits_of(b))]
@@ -388,16 +400,26 @@ def run_breaks(applier):
         out = re.sub(r'\x1b\[[0-9;]*m', '', out)
         # The first failing test, as Vitest (×) or Playwright (✘) names it; pnpm's own failure line is not one.
         failed = [m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', out, re.M) if 'pnpm recursive exec' not in m.group(1)]
+        # Each failure's message: Playwright prints an expect's own message as "Error: <message>", vitest an
+        # AssertionError. pnpm's ERR_PNPM_ line says only that the run failed.
+        errors = [m.group(1).strip() for m in re.finditer(r'^\s*[A-Za-z]*Error: (.+)$', out, re.M) if not m.group(1).startswith('ERR_PNPM')]
         result = {0: 'RED', 1: 'STAYED GREEN'}.get(status, 'ERROR')
         # Each test the break names must be among the failures, not only the first.
         passed = [name for name in b.get('red', []) if not any(name in test for test in failed)] if result == 'RED' else []
+        # The tests it names failed, but at another round than the one "says" names (#287 retro).
+        says = b.get('says')
+        other_round = result == 'RED' and not passed and says is not None and not any(says in error for error in errors)
         if passed:
             # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
             result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
+        elif other_round:
+            result = 'RED ELSEWHERE'
         worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'ERROR': 2}[result])
         # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
         notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
-        if result == 'RED ELSEWHERE':
+        if other_round:
+            detail = f'not "{says}", but {errors[0] if errors else "no Error: line"}'
+        elif result == 'RED ELSEWHERE':
             detail = f'not {", ".join(passed)}, but {failed[0]}'
         elif passed:
             detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
@@ -405,7 +427,8 @@ def run_breaks(applier):
             detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
         detail = detail[:160]
         note(f"{b['name']}: {result}")
-        rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} |")
+        first_error = (errors[0][:120] if errors and result != 'STAYED GREEN' else '').replace('|', '¦')
+        rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} | {first_error} |")
     return rows, worst
 
 def make_worktree(head):
@@ -461,8 +484,8 @@ if stopped:
     sys.exit(128 + stopped)
 if worktree:
     print(f'Breaks run at HEAD {head}, in a worktree:')
-print('| Break | Result | First failing test, or the last output |')
-print('|---|---|---|')
+print('| Break | Result | First failing test, or the last output | First Error: line |')
+print('|---|---|---|---|')
 print('\n'.join(rows))
 sys.exit(worst if removed else 2)
 EOF

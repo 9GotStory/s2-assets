@@ -32,6 +32,12 @@ or a value from the read: just after the heading, `toHaveCount(0)` passes before
 search or filter step needs a row it leaves out. In F010-T3 (#234), a search over a list of one row
 and two absence asserts made right after the heading all stayed green with their code broken.
 
+After an action that sends a request, the absence waits for that request's answer: while the request
+is out, the page may hide the thing for a reason of its own. The uncertain-mutation alert hides while
+Retry's replay POST is out, so in #287 a `toHaveCount(0)` right after the Retry click stayed green
+under a break that brought the alert back once the replay answered. Wait for the replay's response
+and its `finished()`, then two frames, and assert the absence after them.
+
 ## A refusal test sends a request only its rule refuses
 
 Each refused request breaks the rule under test and nothing else, so the test goes red when that

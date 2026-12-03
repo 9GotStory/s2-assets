@@ -208,6 +208,12 @@ const E2E_GUARDS = [
     selector: `${URL_STEP} + :not(:has(${URL_WAIT})), ${URL_STEP}:last-child`,
     message: 'Wait for the URL a filter select or a back link changes with toHaveURL in the next statement: the page acts on the URL it last showed (#209 retro).',
   },
+  {
+    // #287 retro 3: T7.18 first waited 500 ms for the page to apply a held session check, and review replaced the wait
+    // with the DECODER barrier (installDecoderBarrier, releaseHeldBody in asset.spec.ts).
+    selector: "CallExpression[callee.property.name='waitForTimeout']",
+    message: 'Wait for the event itself: a response (waitForResponse, then finished()), a held read (holdRead) or a held body (the DECODER barrier); a fixed wait passes on a slow host for the wrong reason. A window that proves nothing comes takes an eslint-disable-next-line naming that (#287 retro).',
+  },
 ];
 
 // #102 retro: a container stop under host load outlasted a 30 s afterAll while every test passed.
