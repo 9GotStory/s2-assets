@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { joinUnitEntry, type NamedListEntry } from './catalog-list-entries.ts';
 import { comparedName } from './compared-name.ts';
+import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
 import { pendingRequestedItemCount } from './material-request-pending-count.ts';
 import { offered } from './requestable-material-offered.ts';
 import { stockMaterialChoicesOf, stockMaterialSummariesOf, type StockMaterialChoices, type StockMaterialSummary } from './stock-material-read.service.ts';
@@ -68,6 +69,9 @@ export interface RequestableMaterialHistoryEntry {
 // now, current (ใช้อยู่) or ended (เลิกแล้ว) (#202 P1, Q19).
 export interface CompatibleStockMaterial extends StockMaterialSummary {
   is_current: boolean;
+  // F011-T6 (#276 R2): how many Requested Items of this Requestable Material that are ให้จ่าย plan it, for the
+  // confirmation of ending it (#270 Q18, P10).
+  allowed_requested_item_count: number;
 }
 
 export interface RequestableMaterialDetail extends RequestableMaterialRow {
@@ -238,7 +242,12 @@ export class RequestableMaterialReadService {
     );
     const pairs = await this.db.query('SELECT stock_material_id, is_current FROM compatible_stock_materials WHERE requestable_material_id = $1', [id]);
     const current = new Map<string, boolean>(pairs.rows.map((pair: any) => [pair.stock_material_id, pair.is_current]));
-    const compatible = (await stockMaterialSummariesOf(this.db, [...current.keys()])).map((summary) => ({ ...summary, is_current: current.get(summary.stock_material_id)! }));
+    const counts = await allowedRequestedItemCounts(this.db, [...current.keys()], id);
+    const compatible = (await stockMaterialSummariesOf(this.db, [...current.keys()])).map((summary) => ({
+      ...summary,
+      is_current: current.get(summary.stock_material_id)!,
+      allowed_requested_item_count: counts.get(summary.stock_material_id)!,
+    }));
     return {
       ...toRow(row),
       description: row.description,

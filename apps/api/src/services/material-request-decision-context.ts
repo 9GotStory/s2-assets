@@ -30,13 +30,22 @@ export interface DecisionContext {
   requested_item: { id: string; position: number; requested_quantity: string; request_unit: { unit_id: string; name: string }; state: RequestedItemState };
   requestable_material: { id: string; name: string; whole_number_only: boolean };
   compatible_stock_materials: DecisionContextStockMaterial[];
-  decision: { reason: string | null; planned_allocations: PlannedEntry[] } | null;
+  decision: { reason: string | null; planned_allocations: DecisionContextPlannedEntry[] } | null;
 }
 
 // F011-T4 (#274): one Planned Allocation of a Decision as stored: its Stock Material and its quantity in the Request Unit.
 export interface PlannedEntry {
   stock_material_id: string;
   quantity: string;
+}
+
+// F011-T6 (#276 SQ1, SQ2): a Planned Allocation of the current Decision as the revise form shows it: with its Stock
+// Material's name and status now, and whether it is still a current Compatible Stock Material, so that a row that is
+// not, which has no place among the Compatible Stock Materials, still shows as "เลิกแล้ว" (P10).
+export interface DecisionContextPlannedEntry extends PlannedEntry {
+  name: string;
+  is_active: boolean;
+  is_compatible: boolean;
 }
 
 /**
@@ -116,6 +125,10 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
     itemId
   );
   const decision = await currentDecisionOf(client, itemId);
+  // F011-T6 (#276 SQ1): each planned Stock Material's name and status now, an ended one's included, read in the same
+  // snapshot as the Compatible Stock Materials.
+  const planned = new Map((await stockMaterialSummariesOf(client, decision?.planned_allocations.map(({ stock_material_id }) => stock_material_id) ?? [])).map((summary) => [summary.stock_material_id, summary]));
+  const compatible = new Set(requestable.compatible_stock_material_ids);
   return {
     material_request_id: requestId,
     version: request.rows[0].version,
@@ -145,6 +158,15 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
         awaiting_issue: awaiting.get(stock_material_id)!,
       };
     }),
-    decision: decision === null ? null : { reason: decision.reason, planned_allocations: decision.planned_allocations },
+    decision:
+      decision === null
+        ? null
+        : {
+            reason: decision.reason,
+            planned_allocations: decision.planned_allocations.map((entry) => {
+              const { name, is_active } = planned.get(entry.stock_material_id)!;
+              return { ...entry, name, is_active, is_compatible: compatible.has(entry.stock_material_id) };
+            }),
+          },
   };
 }
