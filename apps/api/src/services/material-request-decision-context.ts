@@ -69,14 +69,18 @@ export const currentDecisionOf = async (
 };
 
 /**
- * F011-T5 (#275): the Awaiting Issue of each Stock Material of `bases` in the Base Unit named beside it, by id, leaving
- * out the Requested Item `itemId` (#270 P3, P6; start decision SQ2).
+ * F011-T5 (#275): the Awaiting Issue of each Stock Material of `stockMaterialBaseUnits` in the Base Unit named beside
+ * it, by id, leaving out the Requested Item `itemId` (#270 P3, P6; start decision SQ2).
  */
-const awaitingIssueOf = async (client: pg.PoolClient, bases: { stock_material_id: string; base_unit_id: string }[], itemId: string): Promise<Map<string, string>> => {
+const awaitingIssueOf = async (
+  client: pg.PoolClient,
+  stockMaterialBaseUnits: { stock_material_id: string; base_unit_id: string }[],
+  itemId: string
+): Promise<Map<string, string>> => {
   const res = await client.query(
     `SELECT b.stock_material_id, trim_scale(${awaitingIssue('b.stock_material_id', 'b.base_unit_id', '$3::uuid')})::text AS awaiting_issue
      FROM unnest($1::uuid[], $2::uuid[]) AS b(stock_material_id, base_unit_id)`,
-    [bases.map(({ stock_material_id }) => stock_material_id), bases.map(({ base_unit_id }) => base_unit_id), itemId]
+    [stockMaterialBaseUnits.map(({ stock_material_id }) => stock_material_id), stockMaterialBaseUnits.map(({ base_unit_id }) => base_unit_id), itemId]
   );
   return new Map(res.rows.map(({ stock_material_id, awaiting_issue }) => [stock_material_id, awaiting_issue]));
 };
@@ -105,9 +109,10 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
   const requestable = await requestableMaterialForDecision(client, item.requestable_material_id);
   const stockMaterials = await stockMaterialSummariesOf(client, requestable.compatible_stock_material_ids);
   const figures = await stockFiguresOfStockMaterials(client, requestable.compatible_stock_material_ids);
+  const baseUnits = new Map(stockMaterials.map(({ stock_material_id, units }) => [stock_material_id, units.find(({ is_base }) => is_base)!]));
   const awaiting = await awaitingIssueOf(
     client,
-    stockMaterials.map(({ stock_material_id, units }) => ({ stock_material_id, base_unit_id: units.find(({ is_base }) => is_base)!.unit_id })),
+    [...baseUnits].map(([stock_material_id, { unit_id }]) => ({ stock_material_id, base_unit_id: unit_id })),
     itemId
   );
   const decision = await currentDecisionOf(client, itemId);
@@ -123,7 +128,7 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
     },
     requestable_material: { id: item.requestable_material_id, name: requestable.name, whole_number_only: requestable.whole_number_only },
     compatible_stock_materials: stockMaterials.map(({ stock_material_id, name, is_active, units }) => {
-      const base = units.find(({ is_base }) => is_base)!;
+      const base = baseUnits.get(stock_material_id)!;
       const unit = units.find(({ unit_id }) => unit_id === item.request_unit_id);
       // Both reads see one snapshot (context()'s REPEATABLE READ), so each Stock Material has its figures; one missing
       // fails the read here rather than answering a row without its stock.

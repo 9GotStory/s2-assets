@@ -51,6 +51,8 @@ const radioStyle: React.CSSProperties = { display: 'inline-flex', alignItems: 'c
 const noteStyle: React.CSSProperties = { fontSize: '0.875rem', color: '#4b5563', margin: '0 0 1rem 0' };
 const problemStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' };
 const stockStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#4b5563', margin: '0 0 0.25rem 0' };
+// A figure beside the one before it on a row.
+const besideStyle: React.CSSProperties = { marginLeft: '0.75rem' };
 const lowStockStyle: React.CSSProperties = { marginLeft: '0.5rem', padding: '0.125rem 0.5rem', backgroundColor: '#fee2e2', color: '#991b1b', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' };
 const warningStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#92400e', margin: '0.25rem 0 0 0' };
 
@@ -327,11 +329,11 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
                           {LOW_STOCK_LABEL}
                         </span>
                       )}
-                      <span data-testid="requested-item-decide-awaiting-issue" style={{ marginLeft: '0.75rem' }}>
+                      <span data-testid="requested-item-decide-awaiting-issue" style={besideStyle}>
                         {AWAITING_ISSUE_LABEL} {choice.awaiting_issue} {choice.base_unit.name}
                       </span>
                       {factor !== null && choice.base_unit.unit_id !== unit.unit_id && (
-                        <span data-testid="requested-item-decide-conversion" style={{ marginLeft: '0.75rem' }}>
+                        <span data-testid="requested-item-decide-conversion" style={besideStyle}>
                           {CONVERSION_FACTOR_LABEL} {conversionLine(unit.name, factor, choice.base_unit.name)}
                         </span>
                       )}
@@ -347,7 +349,7 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
                     />
                     {unit.name}
                     {typed !== '' && (
-                      <span data-testid="requested-item-decide-base-quantity" style={{ ...stockStyle, marginLeft: '0.75rem' }}>
+                      <span data-testid="requested-item-decide-base-quantity" style={{ ...stockStyle, ...besideStyle }}>
                         จำนวน ({BASE_UNIT_LABEL}) {baseQuantity === null ? '-' : formatScaledProduct(baseQuantity)} {choice.base_unit.name}
                       </span>
                     )}

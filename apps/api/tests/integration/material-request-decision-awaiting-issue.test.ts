@@ -160,7 +160,28 @@ describe('Awaiting Issue on the decide form (Seam A - F011-T5)', () => {
 
     expect(await stockOnPage()).toEqual(pageBefore);
     expect(await stockInList()).toEqual(listBefore);
-    expect([...pageBefore.fields, ...listBefore.fields].filter((field) => /awaiting/i.test(field))).toEqual([]);
+    // The page and the list keep Feature 010's fields alone: no Awaiting Issue and no figure that takes it off (Q15, R6).
+    expect(pageBefore.fields).toEqual([
+      'brand',
+      'can_inactivate',
+      'can_manage',
+      'can_reactivate',
+      'created_by',
+      'created_by_username',
+      'history',
+      'id',
+      'is_active',
+      'material_category',
+      'minimum_stock',
+      'model',
+      'name',
+      'note',
+      'recorded_at',
+      'specification',
+      'units',
+      'version',
+    ]);
+    expect(listBefore.fields).toEqual(['base_unit', 'brand', 'id', 'is_active', 'material_category', 'minimum_stock', 'model', 'name', 'specification']);
   });
 
   it('counts only the Planned Allocations recorded in the Stock Material\'s Base Unit now, leaving out one kept from before a Base Unit change (#275 start decision SQ2)', async () => {
