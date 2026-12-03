@@ -4,9 +4,9 @@
 #   scripts/ci/quality.sh [--quick] [--base <rev>] [--remove-images]
 #
 # The steps: build the tooling image and assert its Node and pnpm; install the frozen lockfile; lint and
-# scripts/check-aria-labels.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh and
-# scripts/ci/test-other-containers.sh and scripts/ci/test-record-pass.sh; the API and Web production builds;
-# the API and migration images.
+# scripts/check-aria-labels.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
+# scripts/dev/test-verify-merge.sh, scripts/ci/test-other-containers.sh and scripts/ci/test-record-pass.sh; the API
+# and Web production builds; the API and migration images.
 #   --quick          stop after the typecheck and the API unit tests, for the implementation loop and
 #                    .githooks/pre-commit.
 #   --base <rev>     first run `git diff --check`, scripts/check-glossary.sh and scripts/check-migration-text.sh
@@ -89,6 +89,8 @@ if $quick; then
 fi
 note "expect-red.sh --batch, in a throwaway repository"
 scripts/dev/test-expect-red.sh
+note "verify-merge.sh, in a throwaway repository with a stand-in gh"
+scripts/dev/test-verify-merge.sh
 note "e2e.sh's list of other projects' containers, with a stand-in podman"
 scripts/ci/test-other-containers.sh
 note "common.sh's record of a clean pass, in a throwaway repository"

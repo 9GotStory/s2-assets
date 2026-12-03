@@ -5,8 +5,11 @@
 #
 # Fetches origin, then checks that the merge commit's second parent is the pull request's head and that
 # the merge commit changes exactly the pull request's files, compared by full path (`git diff --stat`
-# shortens a long path, which made PR #106's check look wrong). Exits 0 when both hold, 1 when either
-# fails or the pull request is not merged, 2 for a usage error.
+# shortens a long path, which made PR #106's check look wrong). The merge must change a file the pull request
+# lists exactly when the first parent holds it otherwise than the head: one the first parent already holds as
+# the head does, having taken the same change through a parallel pull request, stays unchanged, and the PASS
+# line counts it as held (#299). Exits 0 when both hold, 1 when either fails or the pull request is not
+# merged, 2 for a usage error.
 #
 # Under load GitHub may answer a 5xx for the pull request's files ("diff is temporarily unavailable", PR
 # #249). The script retries that read until READ_LIMIT_S passes, as merge-pr.sh retries the merge, and
@@ -59,9 +62,25 @@ until pr_files=$(gh api --paginate "repos/$REPO/pulls/$pr/files" -q '.[].filenam
   sleep "$RETRY_INTERVAL_S"
 done
 
-if ! diff <(sed '/^$/d' <<<"$pr_files" | sort) <(git diff --name-only "$merge^1" "$merge" | sort); then
-  note "FAIL: merge $merge changes other files than pull request #$pr (< pull request, > merge)"
+# GitHub lists the pull request's files from the merge base, and the first parent may already hold some of them as the
+# head does, having taken the same change through a parallel pull request (#299). So the merge is expected to change a
+# listed file exactly when the first parent holds it otherwise than the head (decision 7377751556 on #299).
+expected=()
+held=0
+while IFS= read -r file; do
+  if git diff --quiet "$merge^1" "$head" -- "$file"; then
+    held=$((held + 1))
+  else
+    expected+=("$file")
+  fi
+done < <(sed '/^$/d' <<<"$pr_files")
+
+if ! diff <(printf '%s\n' "${expected[@]}" | sed '/^$/d' | sort) <(git diff --name-only "$merge^1" "$merge" | sort); then
+  note "FAIL: merge $merge changes other files than pull request #$pr leads it to expect" \
+    "(< a file of the pull request the merge leaves unchanged though the first parent holds it otherwise than the head;" \
+    "> a file the merge changes outside the pull request, or though the first parent already holds it as the head does)"
   exit 1
 fi
 
-note "PASS: merge $merge of #$pr has second parent $head and changes exactly its $(git diff --name-only "$merge^1" "$merge" | wc -l) files"
+note "PASS: merge $merge of #$pr has second parent $head and changes exactly its ${#expected[@]} files" \
+  "($held more the first parent already held as the head does)"
