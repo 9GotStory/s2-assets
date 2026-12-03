@@ -12,7 +12,7 @@ import {
   type MaterialRequestState,
   type RequestedItemState,
 } from './material-request-state.ts';
-import { currentlyCompatible } from './requestable-material-compatible.ts';
+import { currentlyCompatible } from './requestable-material-for-decision.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';

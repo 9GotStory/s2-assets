@@ -157,7 +157,7 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
     decision:
       decision === null
         ? null
-        : { reason: decision.reason, planned_allocations: await plannedRowsOf(client, decision.planned_allocations, requestable.compatible_stock_material_ids) },
+        : { reason: decision.reason, planned_allocations: await plannedEntriesOf(client, decision.planned_allocations, requestable.compatible_stock_material_ids) },
   };
 }
 
@@ -166,7 +166,7 @@ export async function decisionContextIn(client: pg.PoolClient, requestId: string
  * now, an ended one's included, read in the same snapshot as the current Compatible Stock Materials `compatibleIds`, and
  * whether it is still one of them.
  */
-async function plannedRowsOf(client: pg.PoolClient, planned: PlannedEntry[], compatibleIds: string[]): Promise<DecisionContextPlannedEntry[]> {
+async function plannedEntriesOf(client: pg.PoolClient, planned: PlannedEntry[], compatibleIds: string[]): Promise<DecisionContextPlannedEntry[]> {
   const summaries = new Map((await stockMaterialSummariesOf(client, planned.map(({ stock_material_id }) => stock_material_id))).map((summary) => [summary.stock_material_id, summary]));
   return planned.map((entry) => {
     const { name, is_active } = summaries.get(entry.stock_material_id)!;

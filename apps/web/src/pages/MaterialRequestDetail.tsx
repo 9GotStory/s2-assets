@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { useCsrfToken } from '../components/materialQueries';
 import { MaterialRequestCancelForm, RequestedItemCancelForm } from '../components/MaterialRequestCancelForms';
 import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionForm';
+import { catalogChangeNoticeStyle } from '../components/PendingCountNotice';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import {
@@ -60,7 +61,7 @@ const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0
 const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#6b7280', marginTop: '0.25rem', whiteSpace: 'pre-line' };
 const actionStyle: React.CSSProperties = { padding: '0.375rem 0.75rem', backgroundColor: '#ffffff', color: '#991b1b', border: '1px solid #fca5a5', borderRadius: '6px', fontSize: '0.8125rem', fontWeight: 500, cursor: 'pointer' };
 const decideStyle: React.CSSProperties = { ...actionStyle, color: '#1e40af', border: '1px solid #93c5fd' };
-const warningStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#92400e', backgroundColor: '#fef3c7', borderRadius: '6px', padding: '0.375rem 0.5rem', margin: '0.375rem 0 0 0' };
+const warningStyle: React.CSSProperties = { ...catalogChangeNoticeStyle, fontSize: '0.8125rem', padding: '0.375rem 0.5rem', margin: '0.375rem 0 0 0' };
 
 // Which form is open: one Requested Item's Cancel, the whole Material Request's Cancel, or one Requested Item's
 // "พิจารณา" (F011-T1) or "แก้ผลการพิจารณา" (F011-T4).
@@ -108,7 +109,7 @@ const DecisionFacts: React.FC<{ item: RequestedItem; decision: Decision; testId:
               {/* F011-T6 (#276 R12): "(เลิกแล้ว)" and "(หยุดใช้)" from today's catalog; the Decision itself stays as made. */}
               <td style={cellStyle}>
                 {allocation.stock_material.name}
-                {catalogMarks({ is_compatible: allocation.is_compatible, is_active: allocation.stock_material.is_active })}
+                {catalogMarks(allocation)}
               </td>
               <td style={cellStyle}>
                 {allocation.quantity} {item.request_unit.name}

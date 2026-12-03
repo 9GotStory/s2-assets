@@ -361,10 +361,13 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
 
       expect((await read()).json().requested_items[0].decision.planned_allocations).toHaveLength(1);
       expect((await read()).json().requested_items[0].earlier_decisions).toHaveLength(1);
+      // F011-T6 (#276 SQ1): the warning too.
+      expect((await read()).json().requested_items[0].has_plan_warning).toBe(false);
       const denied = await withCapabilityAnswer(api.app, 'material-request:view', async () => false, read);
       expect(denied.statusCode).toBe(200);
       expect(denied.json().requested_items[0].decision).not.toHaveProperty('planned_allocations');
       expect(denied.json().requested_items[0]).not.toHaveProperty('earlier_decisions');
+      expect(denied.json().requested_items[0]).not.toHaveProperty('has_plan_warning');
       const failed = await withCapabilityAnswer(api.app, 'material-request:view', async () => { throw new Error('lookup failed'); }, read);
       expect(failed.statusCode).toBe(500);
       expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });

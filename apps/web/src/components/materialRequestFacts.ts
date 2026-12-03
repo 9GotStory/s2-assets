@@ -223,9 +223,9 @@ export const AWAITING_ISSUE_LABEL = 'รอจ่าย';
 // F011-T6 (#276 SQ4, R12): the marks a Planned Allocation's Stock Material carries from today's catalog, the warning of
 // a Requested Item that is ให้จ่าย with such a row, and the note over the rows a revise cannot keep (#270 Q18, P10).
 export const PLAN_WARNING = `${PLANNED_ALLOCATION_LABEL}บางรายการ${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL}หรือ${INACTIVE_LABEL} — ตรวจสอบแล้ว${REVISE_DECISION_LABEL}หากต้องเปลี่ยน`;
-export const ENDED_PLAN_NOTE = `${STOCK_MATERIAL_LABEL}ที่${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL} ใช้ใน${DECISION_LABEL}ใหม่ไม่ได้`;
-export const catalogMarks = ({ is_compatible, is_active }: { is_compatible: boolean; is_active: boolean }): string =>
-  `${is_compatible ? '' : ` (${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL})`}${is_active ? '' : ` (${INACTIVE_LABEL})`}`;
+export const ENDED_COMPATIBLE_STOCK_MATERIALS_NOTE = `${STOCK_MATERIAL_LABEL}ที่${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL} ใช้ใน${DECISION_LABEL}ใหม่ไม่ได้`;
+export const catalogMarks = ({ is_compatible, stock_material }: PlannedAllocation): string =>
+  `${is_compatible ? '' : ` (${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL})`}${stock_material.is_active ? '' : ` (${INACTIVE_LABEL})`}`;
 
 // What a write refused as stale says on the Material Request page (F009-T5, F011-T1).
 export const MATERIAL_REQUEST_STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี้เปลี่ยนไปหลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง`;
