@@ -534,7 +534,7 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
 
   const fetchEvidence = useCallback(
     async (offset: number = 0, append: boolean = false) => {
-      if (!entityId || !currentUser || isReauthorizing) return;
+      if (!entityId || !currentActorId || isReauthorizing) return;
 
       if (abortRef.current) {
         abortRef.current.abort();
@@ -613,19 +613,21 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
         setIsLoading(false);
       }
     },
-    [entityType, entityId, currentUser, isReauthorizing]
+    [entityType, entityId, currentActorId, isReauthorizing]
   );
 
+  // Keyed on the actor's id, not on `currentUser`: a session check that names the same actor hands the panel a
+  // new object, which must not restart this read or cancel the actor's Retry in flight (#287).
   useEffect(() => {
     isMountedRef.current = true;
-    currentActorIdRef.current = currentUser?.id || null;
+    currentActorIdRef.current = currentActorId;
 
-    if (currentUser && !isReauthorizing) {
+    if (currentActorId && !isReauthorizing) {
       fetchEvidence(0, false);
     }
 
     const handleFocus = () => {
-      if (document.visibilityState === 'visible' && isMountedRef.current && currentUser && !isReauthorizing) {
+      if (document.visibilityState === 'visible' && isMountedRef.current && currentActorId && !isReauthorizing) {
         fetchEvidence(0, false);
       }
     };
@@ -642,7 +644,7 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
       window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleFocus);
     };
-  }, [fetchEvidence, currentUser, isReauthorizing]);
+  }, [fetchEvidence, currentActorId, isReauthorizing]);
 
   // Load paginated history
   const fetchHistory = useCallback(
