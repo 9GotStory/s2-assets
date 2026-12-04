@@ -64,10 +64,11 @@ const stockLine = (stockMaterial: IssueContextStockMaterial): string =>
   stockMaterial.current_stock === null ? NO_STOCK_MOVEMENT_LABEL : `${CURRENT_STOCK_LABEL} ${stockMaterial.current_stock} ${stockMaterial.base_unit.name}`;
 
 // What a problem says on its line: Current Stock and the shortfall in the Base Unit, or Remaining-to-Issue in the
-// Request Unit, when the refusal gives them (#304 P6); the server's message otherwise.
+// Request Unit, when the refusal gives them (#304 P6); the server's message otherwise. A shortfall always comes with
+// Current Stock and the Base Unit.
 const problemLine = (problem: IssueProblem, item: IssueContextRequestedItem): string => {
-  if (problem.shortfall !== undefined && problem.current_stock !== undefined && problem.base_unit !== undefined) {
-    return `มากกว่า${CURRENT_STOCK_LABEL} ${problem.current_stock} ${problem.base_unit.name} (ขาดอีก ${problem.shortfall} ${problem.base_unit.name})`;
+  if (problem.shortfall !== undefined) {
+    return `มากกว่า${CURRENT_STOCK_LABEL} ${problem.current_stock} ${problem.base_unit!.name} (ขาดอีก ${problem.shortfall} ${problem.base_unit!.name})`;
   }
   if (problem.remaining_to_issue !== undefined) {
     return `เกิน${REMAINING_TO_ISSUE_LABEL} ${problem.remaining_to_issue} ${item.request_unit.name}`;

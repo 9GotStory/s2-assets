@@ -246,6 +246,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
 
     await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}/issue\\?from=all$`));
     await expect(page.getByRole('heading', { level: 1, name: `จ่ายวัสดุ เลขที่คำขอ ${requestNumber}` })).toBeVisible();
+    await expect(page.locator('#material-issue-none')).toHaveCount(0);
     await expect(page.locator('[data-testid="issue-item-facts-0"]')).toHaveText('จำนวนที่ขอ 4 · จำนวนที่ให้จ่าย 4 · จ่ายแล้ว 0 · ค้างจ่าย 4 รีม');
     await expect(page.locator('[data-testid="issue-row-0-0"] td')).toHaveText(['กระดาษ A4 (คลัง)', '3 รีม', 'คงเหลือ 3 รีม', 'รีม']);
     await expect(page.locator('[data-testid="issue-row-0-1"] td')).toHaveText(['กระดาษ A4 (สำรอง)', '1 รีม', 'คงเหลือ 2 รีม', 'รีม']);
@@ -259,6 +260,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await page.locator('#material-issue-review').click();
 
     await expect(page.locator('#material-issue-form')).toBeVisible();
+    await expect(page.locator('#material-issue-entry')).toHaveCount(0);
     await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1.5 รีม']);
     await expect(page.locator('#material-issue-summary tbody tr')).toHaveCount(1);
     await expect(page.locator('#material-issue-summary-recipient')).toHaveText('ผู้รับแทนฝ่ายธุรการ');
@@ -350,6 +352,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-request-state')).toHaveText('จ่ายเสร็จแล้ว');
     await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 4 รีม\nค้างจ่าย 0 รีม');
     await expect(page.locator('#material-request-history li', { hasText: 'จ่ายวัสดุ' })).toHaveCount(2);
+    // Only a Material Issue's entry names an Issue Number.
+    await expect(page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย' })).toHaveCount(2);
     // The Requester reads no Stock Material and no stock (#304 Q20).
     await expect(page.locator('main')).not.toContainText('คงเหลือ');
     await expect(page.locator('main')).not.toContainText('กระดาษ A4 (คลัง)');
@@ -407,8 +411,10 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await page.locator('#material-issue-review').click();
     await expect(page.locator('#material-issue-entry-error')).toHaveText('กรุณากรอกวันที่จ่าย');
     await issueDate.fill(bangkokYesterday());
+    await page.locator('#material-issue-note').fill('ส่งพร้อมใบนำส่ง');
     await page.locator('#material-issue-review').click();
     await expect(page.locator('#material-issue-summary-recipient')).toHaveText('-');
+    await expect(page.locator('#material-issue-summary-note')).toHaveText('ส่งพร้อมใบนำส่ง');
     await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['แฟ้มเอกสาร', 'แฟ้มเอกสาร (เก่า) (หยุดใช้)', '1 แฟ้ม']);
     await page.locator('#material-issue-submit').click();
     const dateProblem = `issue_date must not be before the day the Material Request was made (${bangkokToday()}, Asia/Bangkok)`;
