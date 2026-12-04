@@ -6,8 +6,7 @@
 # The steps: build the tooling image and assert its Node and pnpm; install the frozen lockfile; lint and
 # scripts/check-aria-labels.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
 # scripts/dev/test-verify-merge.sh, scripts/dev/test-await-ci.sh, scripts/ci/test-other-containers.sh and
-# scripts/ci/test-record-pass.sh; the API
-# and Web production builds; the API and migration images.
+# scripts/ci/test-record-pass.sh; the API and Web production builds; the API and migration images.
 #   --quick          stop after the typecheck and the API unit tests, for the implementation loop and
 #                    .githooks/pre-commit.
 #   --base <rev>     first run `git diff --check`, scripts/check-glossary.sh and scripts/check-migration-text.sh
