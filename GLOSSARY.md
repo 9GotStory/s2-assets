@@ -444,24 +444,27 @@ A Requested Item with no Decision yet, not Cancelled. A Material Request is Pend
 Requested Items is.
 
 **Cancel** (ยกเลิก):
-The Requester withdrawing a Requested Item that is Pending or ให้จ่าย, or every such Requested Item
-of a Material Request, before anything is issued for it. Nothing is deleted and a Decision stays in
-the history; a Requested Item that is ไม่ให้จ่าย has nothing to withdraw. A Material Request whose
-Requested Items are all Cancelled is Cancelled (ยกเลิกแล้ว).
+The Requester withdrawing what has not been handed over of a Requested Item: all of one that is
+Pending or ให้จ่าย, the Remaining-to-Issue of one that is Partly Issued (ยกเลิกส่วนที่เหลือ), or
+every such Requested Item of a Material Request. Nothing is deleted, a Decision stays in the history
+and what was issued stays issued; a Requested Item that is ไม่ให้จ่าย, or has no Remaining-to-Issue,
+has nothing to withdraw. A Requested Item withdrawn before anything was issued is Cancelled
+(ยกเลิกแล้ว), and so is a Material Request whose Requested Items all are.
 
 **Decision** (ผลการพิจารณา):
 The Supply Officer's answer to one Requested Item, made with พิจารณา: ให้จ่าย, with an Allowed
 Quantity and its Planned Allocations, or ไม่ให้จ่าย. It says what the office means to hand out; it
 moves no stock, holds none back and is not a formal approval. Its reason (เหตุผล/หมายเหตุ), which the
 Requester sees, is required when it gives less than was asked. A Material Request with no Pending
-Requested Item is พิจารณาแล้ว when any is ให้จ่าย, and ไม่ให้จ่าย when none is and not all are
-Cancelled.
+Requested Item and no Material Issue is พิจารณาแล้ว when any is ให้จ่าย, and ไม่ให้จ่าย when none is
+and not all are Cancelled.
 _Avoid_: approval, อนุมัติ
 
 **Decision Revision** (แก้ผลการพิจารณา):
-A Supply Officer replacing the Decision of a Requested Item that is not Cancelled with a new one,
-always with a reason. Each earlier Decision stays as it was made, with who made it and when, and a
-Requested Item never goes back to Pending.
+A Supply Officer replacing the Decision of a Requested Item, no part of which was Cancelled, with a
+new one, always with a reason and never with an Allowed Quantity below the Issued Quantity. Each
+earlier Decision stays as it was made, with who made it and when, and a Requested Item never goes
+back to Pending.
 
 **Allowed Quantity** (จำนวนที่ให้จ่าย):
 How much of a Requested Item a Decision lets the office issue, in the Request Unit: the sum of its
@@ -474,10 +477,11 @@ Unit, kept with its Conversion Snapshot and Base Quantity. It is a plan only: Cu
 limits it nor changes by it, and what is really issued may differ.
 
 **Awaiting Issue** (รอจ่าย):
-How much of a Stock Material the Planned Allocations of ให้จ่าย Requested Items still plan and
-nothing has issued yet, in its Base Unit; what the business rules call Outstanding Decisions, while
-Outstanding alone is a Loan's word. It is shown beside Current Stock when a Decision is made, and is
-never taken off Current Stock or counted for Low Stock.
+How much of a Stock Material the Planned Allocations of Requested Items with a Remaining-to-Issue
+still plan, in its Base Unit: for each, what it plans less what was issued of that Stock Material,
+and never more than the Requested Item's Remaining-to-Issue. The business rules call it Outstanding
+Decisions, while Outstanding alone is a Loan's word. It is shown beside Current Stock when a
+Decision is made, and is never taken off Current Stock or counted for Low Stock.
 _Avoid_: reserved quantity, จอง
 
 ## Material Stock
@@ -539,13 +543,14 @@ fix stock later.
 
 **As-of Date** (ยอด ณ วันที่):
 The Thai calendar day, never later than today, up to whose end an Opening Balance already counts
-everything that happened. A Material Receipt of that Stock Material is dated after it.
+everything that happened. A Material Receipt or a Material Issue of that Stock Material is dated
+after it.
 
 **Stock Movement** (รายการเคลื่อนไหว):
 One change to a Stock Material's stock, made by a business record such as a Received Material
-Receipt or an Opening Balance and traced back to it, keeping its Original Quantity, Original Unit,
-Conversion Snapshot and Base Quantity, its Effective Date and its Recorded At. Nobody writes or
-changes one directly, and none is ever removed.
+Receipt, an Opening Balance or a Material Issue and traced back to it, keeping its Original
+Quantity, Original Unit, Conversion Snapshot and Base Quantity, its Effective Date and its Recorded
+At. Nobody writes or changes one directly, and none is ever removed.
 
 **Reversal** (กลับรายการ):
 A Stock Movement that takes back an earlier one in full, on that one's Effective Date. A Receipt
@@ -581,6 +586,56 @@ The period from 1 October to 30 September that a Stock Movement's Effective Date
 Receipt's Received Date, falls in, named by the Buddhist-era year in which it ends. It is worked
 out, never entered, and a new one moves no stock.
 
+## Material Issues
+
+**Material Issue** (การจ่ายวัสดุ):
+One handing-over of material for one Material Request, recorded by the Supply Officer with จ่ายวัสดุ
+when it happens and known by its Issue Number. It takes what its Issue Lines hand over out of
+Current Stock, and is the only thing a Material Request does that moves stock. It has no Draft, and
+may name who took the material (ผู้รับวัสดุ) when that was not the Requester.
+_Avoid_: เบิกจ่าย, ตัดสต็อก
+
+**Issue Line**:
+One Stock Material handed over for one Requested Item in a Material Issue, in the Unit it was
+handed over in, kept with its Conversion Snapshot and Base Quantity. A Requested Item may have
+several, in one Material Issue or in many. One whose Stock Material the Decision then in force did
+not plan is shown as จ่ายต่างจากแผน.
+
+**Issue Number** (เลขที่จ่าย):
+The running number that names a Material Issue.
+
+**Issue Date** (วันที่จ่าย):
+The Thai calendar day a Material Issue's material was handed over: never later than today, never
+before the day its Material Request was made, and after the As-of Date of any Opening Balance in
+effect of a Stock Material it hands over. It is the Effective Date of the Material Issue's Stock
+Movements.
+
+**Issued Quantity** (จ่ายแล้ว):
+How much of a Requested Item its Issue Lines have handed over so far, in the Request Unit: each
+Issue Line counts by the Conversion Factors of its Stock Material as they stood when it was issued.
+It never passes the Allowed Quantity, and a Decision Revision never puts the Allowed Quantity below
+it.
+_Avoid_: fulfilled quantity
+
+**Remaining-to-Issue** (ค้างจ่าย):
+What a Requested Item may still be handed, in the Request Unit: its Allowed Quantity less its Issued
+Quantity, and none once the rest is Cancelled. It holds no stock back and is not worked out from
+Current Stock. Awaiting Issue is the other view of it, per Stock Material in the Base Unit.
+_Avoid_: reserved quantity, backorder
+
+**Partly Issued** (จ่ายบางส่วน):
+A Requested Item with an Issued Quantity and a Remaining-to-Issue. A Material Request with no
+Pending Requested Item is Partly Issued while it has a Material Issue and any Requested Item still
+has a Remaining-to-Issue. It is not ให้จ่ายบางส่วน, which is an Allowed Quantity below the Requested
+Quantity.
+
+**Issue Complete** (จ่ายเสร็จแล้ว):
+A Requested Item with an Issued Quantity and no Remaining-to-Issue: all of its Allowed Quantity was
+handed over, or the rest was Cancelled. A Material Request is Issue Complete when it has such a
+Requested Item, none is Pending and none has a Remaining-to-Issue. The state is never called
+จ่ายแล้ว, which is the Issued Quantity's label.
+_Avoid_: จ่ายครบแล้ว
+
 ## Roles
 
 **Requester** (ผู้ขอเบิก):
@@ -591,7 +646,7 @@ _Avoid_: ผู้ใช้งานทั่วไป
 **Supply Officer** (เจ้าหน้าที่พัสดุ):
 The role that keeps the Stock Material catalog, its Brands, Material Categories and Units, and the
 Requestable Materials with their Compatible Stock Materials, and that makes the Decision on each
-Requested Item.
+Requested Item and records each Material Issue.
 
 **Asset Custodian** (ผู้ดูแลทะเบียนครุภัณฑ์):
 The role that keeps the Asset register, including its assignment work.
