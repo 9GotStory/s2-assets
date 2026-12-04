@@ -57,10 +57,11 @@ stand_in "$tmp/crash.sh" 'printf " × tests/integration/c.test.ts > the rule hol
 stand_in "$tmp/refused.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\n"; exit 1'
 stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Object.is equality"; exit 0'
 # Fail and pass as Playwright ends a run of --repeat-each 10, and as Vitest ends a file of 40 tests, each with its
-# summary lines (#293 retro).
-stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
+# summary lines (#293 retro). Each also prints a line that a pattern crossing a line break would count: a logged
+# "1 failed …" at column 0 after a blank line, and a line of only "Tests" before a "9 failed …".
+stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
-stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
+stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
 export XDG_CACHE_HOME=$tmp/cache
 cache=$XDG_CACHE_HOME/s2-assets-expect-red

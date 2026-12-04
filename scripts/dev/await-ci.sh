@@ -8,12 +8,14 @@
 # the run's jobs endpoint that `gh run watch` and `gh run view --json jobs` read: on PR #301 that endpoint answered
 # HTTP 502 to 13 of 16 reads while the run and the rollup answered every one (#293 retro, decision 7397505937). A read
 # that fails is tried again; when READ_TRIES reads in a row fail, the script stops with exit 4, since the run's state is
-# then unknown, not failed. scripts/dev/test-await-ci.sh tests it.
+# then unknown, not failed. The rollup belongs to the pull request's current head, so the wait stops when the head moves
+# from the one it began on, and, while the rollup holds no CI Gate, when the run has ended without one (review decision
+# 7398043501). scripts/dev/test-await-ci.sh tests it.
 #
 #   scripts/dev/await-ci.sh <pull request number>
 #
-# Exits 0 when CI Gate passed, 1 when it did not, 2 for a usage error, 3 when no run appeared, 4 when GitHub could not
-# be read.
+# Exits 0 when CI Gate passed; 1 when it did not, the head moved, or the run ended with no CI Gate; 2 for a usage error;
+# 3 when no run appeared; 4 when GitHub could not be read.
 set -euo pipefail
 
 REPO=9GotStory/s2-assets
@@ -21,7 +23,7 @@ REPO=9GotStory/s2-assets
 NO_RUN_LIMIT_S=300
 # Seconds between two reads of the rollup, and between a failed read and its next try.
 POLL_S=30
-# Failed reads in a row before the script gives up on GitHub: five minutes at POLL_S.
+# Failed reads in a row before the script gives up on GitHub: ten reads, with nine waits of POLL_S between them.
 READ_TRIES=10
 
 note() { echo "${0##*/}: $*" >&2; }
@@ -67,15 +69,27 @@ note "watching run $run_id on $head"
 # Each CI Gate the rollup holds, one for each event that ran ci.yml, as require-ci-gate.sh reads them.
 gates='[(.statusCheckRollup // [])[] | select(.name == "CI Gate")]'
 while :; do
-  pull_request=$(read_github pr view "$number" --repo "$REPO" --json headRefOid,statusCheckRollup)
-  jq -e "$gates | length > 0 and all(.status == \"COMPLETED\")" <<<"$pull_request" >/dev/null && break
+  rollup=$(read_github pr view "$number" --repo "$REPO" --json headRefOid,statusCheckRollup)
+  rollup_head=$(jq -r .headRefOid <<<"$rollup")
+  if [[ $rollup_head != "$head" ]]; then
+    note "the head of #$number moved from $head to $rollup_head while the script waited: run await-ci.sh again"
+    exit 1
+  fi
+  jq -e "$gates | length > 0 and all(.status == \"COMPLETED\")" <<<"$rollup" >/dev/null && break
+  if jq -e "$gates | length == 0" <<<"$rollup" >/dev/null; then
+    run=$(read_github api "repos/$REPO/actions/runs/$run_id" --jq '.status + " " + (.conclusion // "")')
+    if [[ $run == 'completed '* ]]; then
+      note "run $run_id ended (${run#completed }) with no CI Gate on #$number"
+      exit 1
+    fi
+  fi
   sleep "$POLL_S"
 done
 
 jq -r "\"CI Gate: \" + ($gates | map(.conclusion) | join(\", \")), (.statusCheckRollup[] | \"  \(.name): \(.conclusion)\")" \
-  <<<"$pull_request"
+  <<<"$rollup"
 echo "headRefOid: $head"
-if jq -e "$gates | all(.conclusion == \"SUCCESS\")" <<<"$pull_request" >/dev/null; then
+if jq -e "$gates | all(.conclusion == \"SUCCESS\")" <<<"$rollup" >/dev/null; then
   # The whole line to copy once the Product Owner has said to merge (CLAUDE.md, Merges): in #212 a head
   # typed by hand lost a digit, and merge-pr.sh refused it as a usage error.
   echo "merge with: scripts/dev/merge-pr.sh $number $head"

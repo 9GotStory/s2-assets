@@ -6,8 +6,13 @@
 #   (2) a read GitHub answers with HTTP 502 is read again, and the run is then reported as in (1) (#293, PR #301);
 #   (3) reads that keep failing stop it with exit 4, which says GitHub could not be read and the run's state is unknown;
 #   (4) a run whose CI Gate fails exits 1 and names ci-failure.sh, with no merge line;
-#   (5) a rollup that holds no CI Gate yet is read again until it does;
-#   (6) no run 5 minutes after the pull request opened exits 3.
+#   (5) a rollup that holds no check, then no CI Gate, is read again, with the run still going, until it holds one;
+#   (6) no run 5 minutes after the pull request opened exits 3;
+#   (7) a head that moves during the wait stops it with exit 1 and no merge line (review decision 7398043501);
+#   (8) a run that ended while the rollup holds no CI Gate stops it with exit 1 and the run's conclusion (the same);
+#   (9) two CI Gates, of a push and of the pull request, are waited for until both complete;
+#   (10) two CI Gates of which one failed exit 1.
+# A read a case does not expect, such as the run's status while the rollup holds a CI Gate, fails as gh does.
 # quality.sh runs it after the steps --quick stops at. Each case prints ok, or × with what it saw; the script exits 1
 # when one failed.
 #
@@ -22,16 +27,19 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 
-# The stand-in gh answers each kind of read with the next line of $STAND_IN/<kind>, and with the last line again once
-# they run out. A line that starts with HTTP is an error, which it prints as gh does, exiting 1.
+# The stand-in gh answers each kind of read, pr, runs, rollup or run, with the next line of $STAND_IN/<kind>, and with
+# the last line again once they run out; a kind with no such file is a read the case does not expect. A line that
+# starts with HTTP is an error, which it prints as gh does, exiting 1.
 export STAND_IN=$tmp
 cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/sh
 case "$1 $2" in
   'pr view') case "$*" in *statusCheckRollup*) kind=rollup ;; *) kind=pr ;; esac ;;
   'run list') kind=runs ;;
+  'api '*) kind=run ;;
   *) echo "stand-in gh: unexpected call: $*" >&2; exit 1 ;;
 esac
+[ -e "$STAND_IN/$kind" ] || { echo "stand-in gh: a $kind read the case does not expect: $*" >&2; exit 1; }
 count=$(( $(cat "$STAND_IN/$kind.count" 2>/dev/null || echo 0) + 1 ))
 echo "$count" >"$STAND_IN/$kind.count"
 lines=$(wc -l <"$STAND_IN/$kind")
@@ -50,7 +58,7 @@ export TMPDIR=$tmp/tmpdir
 mkdir "$TMPDIR"
 
 note() { echo "${0##*/}: $*"; }
-# answers <kind> <line>...: the queue of that kind of read, pr, runs or rollup, read from its first line.
+# answers <kind> <line>...: the queue of that kind of read, pr, runs, rollup or run, read from its first line.
 answers() {
   local kind=$1
   shift
@@ -75,6 +83,13 @@ running=$(rollup "$(check_run 'Quality & Build' IN_PROGRESS '')" "$(check_run 'C
 passed=$(rollup "$(check_run 'Quality & Build' COMPLETED SUCCESS)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
 failed=$(rollup "$(check_run 'Quality & Build' COMPLETED FAILURE)" "$(check_run 'CI Gate' COMPLETED FAILURE)")
 no_gate=$(rollup "$(check_run 'Quality & Build' IN_PROGRESS '')")
+# A rollup with no check at all yet.
+no_check="{\"headRefOid\":\"$head\",\"statusCheckRollup\":null}"
+moved=${passed//$head/fedcba9876543210fedcba9876543210fedcba98}
+# Two CI Gates: one of a push to the branch, one of the pull request.
+one_of_two=$(rollup "$(check_run 'CI Gate' COMPLETED SUCCESS)" "$(check_run 'CI Gate' IN_PROGRESS '')")
+both_passed=$(rollup "$(check_run 'CI Gate' COMPLETED SUCCESS)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
+one_failed=$(rollup "$(check_run 'CI Gate' COMPLETED SUCCESS)" "$(check_run 'CI Gate' COMPLETED FAILURE)")
 # CI Gate's own line, on a line of its own after the note that the run is watched, unlike CI Gate among the checks.
 gate_passed=$'\nCI Gate: SUCCESS\n'
 gate_failed=$'\nCI Gate: FAILURE\n'
@@ -93,6 +108,7 @@ check() {
   [[ ${slept% } == "$waits" ]] || problem="${problem:+$problem; }waited \"${slept% }\", not \"$waits\""
   [[ -z $(ls -A "$TMPDIR") ]] || problem="${problem:+$problem; }left $(ls -A "$TMPDIR" | tr '\n' ' ')in TMPDIR"
   rm -rf -- "${TMPDIR:?}"/*
+  rm -f -- "$tmp"/{pr,runs,rollup,run}{,.count}
   for text in "$@"; do
     if [[ $text == '!'* ]]; then
       [[ $out != *"${text#!}"* ]] || problem="${problem:+$problem; }\"${text#!}\" is there"
@@ -138,13 +154,38 @@ check '(4) a run whose CI Gate fails exits 1 and names ci-failure.sh' 1 30 "$gat
 
 answers pr "$opened_now"
 answers runs 47
-answers rollup "$no_gate" "$running" "$passed"
-check '(5) a rollup with no CI Gate yet is read again' 0 '30 30' "$gate_passed" \
-  "merge with: scripts/dev/merge-pr.sh 1 $head"
+answers rollup "$no_check" "$no_gate" "$running" "$passed"
+answers run 'in_progress '
+check '(5) a rollup with no check, then no CI Gate, is read again' 0 '30 30 30' "$gate_passed" \
+  "merge with: scripts/dev/merge-pr.sh 1 $head" '!Cannot iterate'
 
 answers pr "{\"headRefOid\":\"$head\",\"createdAt\":\"$ten_minutes_ago\"}"
 answers runs ''
 check '(6) no run 5 minutes after the pull request opened exits 3' 3 '' 'close and reopen it' '!watching run'
+
+answers pr "$opened_now"
+answers runs 47
+answers rollup "$running" "$moved"
+check '(7) a head that moves during the wait exits 1 (review decision 7398043501)' 1 30 \
+  "the head of #1 moved from $head to fedcba9876543210fedcba9876543210fedcba98" '!merge with' '!CI Gate: SUCCESS'
+
+answers pr "$opened_now"
+answers runs 47
+answers rollup "$no_gate"
+answers run 'completed startup_failure'
+check '(8) a run that ended with no CI Gate exits 1 (review decision 7398043501)' 1 '' \
+  'run 47 ended (startup_failure) with no CI Gate on #1' '!merge with'
+
+answers pr "$opened_now"
+answers runs 47
+answers rollup "$one_of_two" "$both_passed"
+check '(9) two CI Gates are waited for until both complete' 0 30 $'\nCI Gate: SUCCESS, SUCCESS\n' \
+  "merge with: scripts/dev/merge-pr.sh 1 $head"
+
+answers pr "$opened_now"
+answers runs 47
+answers rollup "$one_failed"
+check '(10) two CI Gates of which one failed exit 1' 1 '' $'\nCI Gate: SUCCESS, FAILURE\n' '!merge with'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
