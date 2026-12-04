@@ -382,12 +382,11 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                 staleMessage={MATERIAL_REQUEST_STALE_MESSAGE}
                 submitLabel={CONFIRM_ISSUE_LABEL}
                 dismissLabel="แก้ไข"
-                // A new read goes back to the entry, so the lines are checked again against what it shows.
+                // A new read goes back to the entry, so the lines are checked again against what it shows; a failed one
+                // shows neither.
                 onRefresh={async () => {
                   const ok = (await read.refetch()).isSuccess;
-                  if (ok) {
-                    setStep('entry');
-                  }
+                  setStep('entry');
                   return ok;
                 }}
                 onSaved={async () => {

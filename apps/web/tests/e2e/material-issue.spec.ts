@@ -18,6 +18,7 @@ import { OpeningBalanceService } from '../../../api/src/services/opening-balance
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
+import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
 
 const { Pool } = pg;
@@ -456,7 +457,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 2 แฟ้ม\nค้างจ่าย 2 แฟ้ม');
   });
 
-  test('Journey F012-T1.4: the issue form says it is loading, says when its read fails, fails closed when the grant goes, and asks for a sign-in when the session goes', async ({
+  test('Journey F012-T1.4: the issue form says it is loading, says when its read fails, shows its summary once the session\'s token is read, fails closed when the grant goes, and asks for a sign-in when the session goes', async ({
     page,
     context,
   }) => {
@@ -478,6 +479,15 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-issue-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลคำขอเบิก');
     await expect(page.getByRole('status')).toHaveCount(0);
     await page.unroute(isContext);
+
+    // The summary waits for the session's token: a save sent without it would be refused as if the grant were gone (#135).
+    await delaySessionCheck(page);
+    await page.goto(`${targetBaseUrl}/material-requests/${folderRequestId}/issue`);
+    await page.locator('#issue-quantity-0-0').fill('1');
+    await page.locator('#material-issue-review').click();
+    await expect(page.locator('#material-issue-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await expect(page.locator('#material-issue-form')).toBeVisible();
 
     // The grant goes while the summary is open: the save is refused, and the form, read again, fails closed.
     await page.goto(`${targetBaseUrl}/material-requests/${folderRequestId}/issue`);
