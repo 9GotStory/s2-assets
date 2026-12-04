@@ -1,0 +1,104 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import { requireCapability } from '../middleware/authorization.ts';
+import { errorBody, parseWrite } from './write-request.ts';
+import { isValidUuid } from '../services/capability.service.ts';
+import { MaterialIssueNotIssuableError, type MaterialIssueService } from '../services/material-issue.service.ts';
+import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
+import { ValidationError } from '../services/validation-error.ts';
+
+export interface MaterialIssueRoutesOptions {
+  materialIssueService: MaterialIssueService;
+}
+
+// P11: a Material Issue holds at most 200 Issue Lines.
+const MAX_ISSUE_LINES = 200;
+
+// F012-T1 (#305 R3): a Material Issue at the version of the Material Request the form read, with its Issue Date,
+// ผู้รับวัสดุ, note and lines, each a Requested Item, a Stock Material and a quantity in the Request Unit as a decimal
+// string (#175 P1). A line names no Unit until T3. Only the request's shape answers 400; every rule on what a line
+// holds answers NOT_ISSUABLE (#305 SQ1).
+const RecordIssueSchema = z
+  .object({
+    expected_version: z.number().int().positive(),
+    issue_date: z.string(),
+    recipient_name: z.string().nullable().optional(),
+    note: z.string().nullable().optional(),
+    lines: z.array(z.object({ requested_item_id: z.string(), stock_material_id: z.string(), quantity: z.string() }).strict()).max(MAX_ISSUE_LINES),
+    retry_token: z.string().optional(),
+  })
+  .strict();
+
+// The answer to a refused Material Issue, or null for an error that is not a refusal.
+const refusalOf = (err: unknown) => {
+  // Refused with the current state and the version it expected, as a decide is (#304 P6).
+  if (err instanceof StaleBeforeConflictError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
+  }
+  // Every problem at once, each naming its line and field, in the shape of NOT_DECIDABLE (P6).
+  if (err instanceof MaterialIssueNotIssuableError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), problems: err.problems };
+  }
+  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
+    return errorBody(err.statusCode, err.code, err.message);
+  }
+  return null;
+};
+
+/**
+ * F012-T1 (#305): the Supply Officer's Material Issue (การจ่ายวัสดุ) of a Material Request, and the form that records it
+ * (#304 Q3, Q5, P7, P9).
+ */
+export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions> = async (fastify, options) => {
+  const { materialIssueService } = options;
+
+  /**
+   * POST /material-requests/:id/material-issues
+   * Records a Material Issue of any person's Material Request, the caller's own included (Q5), at the version the form
+   * read, and answers 201 with its id and Issue Number (R3).
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.post('/material-requests/:id/material-issues', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Request ID must be a valid UUID string'));
+    }
+    const parsed = parseWrite(RecordIssueSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    try {
+      const recorded = await materialIssueService.record(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken });
+      return reply.status(201).send(recorded);
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
+  });
+
+  /**
+   * GET /material-requests/:id/issue-context
+   * What the issue form reads: the Material Request's version and day, and each Requested Item with Remaining-to-Issue
+   * with the Stock Materials its current Decision plans and their stock, in one snapshot (R11).
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.get('/material-requests/:id/issue-context', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Request ID must be a valid UUID string'));
+    }
+    try {
+      return reply.status(200).send(await materialIssueService.context(id.trim().toLowerCase()));
+    } catch (err) {
+      if (err instanceof NotFoundError) {
+        return reply.status(404).send(errorBody(404, err.code, err.message));
+      }
+      throw err;
+    }
+  });
+};

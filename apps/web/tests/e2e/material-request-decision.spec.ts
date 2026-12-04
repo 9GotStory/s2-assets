@@ -176,7 +176,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       deniedId,
       deniedItem,
       { expected_version: 1, outcome: 'DENIED', reason: 'ยังมีแฟ้มเหลือที่หน่วยงาน' },
-      { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: false },
       retry()
     );
     const pending = await requests.create(
@@ -201,7 +201,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
           id,
           itemIds[index],
           { expected_version: index + 1, ...decision },
-          { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+          { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: false },
           retry()
         );
       }
@@ -224,7 +224,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       reviseRequestId,
       paperItemId,
       { expected_version: 3, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spare.stock_material_id, quantity: '2' }], reason: 'ใช้กระดาษสำรองที่เหลือ' },
-      { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: false },
       retry()
     );
     paperAllowedId = await decided([{ requestable_material_id: paper, requested_quantity: '1' }], [{ outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: paperStock, quantity: '1' }] }]);
