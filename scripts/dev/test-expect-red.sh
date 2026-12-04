@@ -9,7 +9,9 @@
 #   - the order tests --uncovered lists: one that holds through a helper of its file, one from before the base, and one
 #     a break names in "red" (#271 retro);
 #   - "says": the round a break is aimed at, and the table's Error: column (#287 retro);
-#   - a RED whose first Error: line is a 500 the break's "says" does not name (#275 retro).
+#   - a RED whose first Error: line is a 500 the break's "says" does not name (#275 retro);
+#   - the Runs column: how many of the runs Playwright's or Vitest's summary counts failed, and an empty cell when the
+#     test printed no summary (#293 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -54,6 +56,12 @@ stand_in "$tmp/green-log.sh" 'echo "Error: a logged error"; exit 0'
 stand_in "$tmp/crash.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 500 to be 200 // Object.is equality\n"; exit 1'
 stand_in "$tmp/refused.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\n"; exit 1'
 stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Object.is equality"; exit 0'
+# Fail and pass as Playwright ends a run of --repeat-each 10, and as Vitest ends a file of 40 tests, each with its
+# summary lines (#293 retro). Each also prints a line that a pattern crossing a line break would count: a logged
+# "1 failed …" at column 0 after a blank line, and a line of only "Tests" before a "9 failed …".
+stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
+stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
+stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
 export XDG_CACHE_HOME=$tmp/cache
 cache=$XDG_CACHE_HOME/s2-assets-expect-red
@@ -121,6 +129,9 @@ breaks crash "[$(crash_of crash-500 "$tmp/crash.sh"),
   $(crash_of crash-500-says "$tmp/crash.sh" 'expected 500 to be 200'),
   $(crash_of crash-409 "$tmp/refused.sh")]"
 breaks crash-green "[$(crash_of crash-green "$tmp/green-500.sh")]"
+breaks runs "[$(says_of runs-playwright 'the alert' "$tmp/repeats.sh" 'Journey T1:'),
+  $(says_of runs-green 'the alert' "$tmp/repeats-green.sh" 'Journey T1:'),
+  $(crash_of runs-vitest "$tmp/vitest-count.sh")]"
 
 note() { echo "${0##*/}: $*"; }
 failures=0
@@ -210,20 +221,25 @@ check 'a blank "says"' 2 'give "says" the text of the Error: line the round prin
 run --batch "$tmp/says-number.json"
 check 'a "says" that is no text' 2 'give "says" the text of the Error: line the round prints: says-number'
 run --batch "$tmp/says.json"
-check '"says" names the round that failed, or another' 1 '| says-round | RED | ' ' | grant read |' \
-  '| says-other-round | RED ELSEWHERE | not "POST", but grant read | grant read |' \
-  '| says-other-journey | RED ELSEWHERE | not Journey R9:, but ' \
-  '| says-no-line | RED ELSEWHERE | not "POST", but no Error: line |  |' \
+check '"says" names the round that failed, or another' 1 '| says-round | RED |  | ' ' | grant read |' \
+  '| says-other-round | RED ELSEWHERE |  | not "POST", but grant read | grant read |' \
+  '| says-other-journey | RED ELSEWHERE |  | not Journey R9:, but ' \
+  '| says-no-line | RED ELSEWHERE |  | not "POST", but no Error: line |  |' \
   '| says-green | STAYED GREEN | ' '!| a logged error |' '!ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL |' \
-  '| Break | Result | First failing test, or the last output | First Error: line |'
+  '| Break | Result | Runs | First failing test, or the last output | First Error: line |'
 check_left_behind '"says"'
 run --batch "$tmp/crash.json"
 check 'a RED by a 500 that "says" does not name' 1 \
-  '| crash-500 | RED BY 500 | the route answered 500' ' | expected 500 to be 200 // Object.is equality |' \
+  '| crash-500 | RED BY 500 |  | the route answered 500' ' | expected 500 to be 200 // Object.is equality |' \
   '| crash-500-says | RED | ' '| crash-409 | RED | '
 check_left_behind 'a RED by a 500'
 run --batch "$tmp/crash-green.json"
 check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
+run --batch "$tmp/runs.json"
+check 'Runs counts the failed runs from the summary (#293 retro)' 1 \
+  '| runs-playwright | RED | 3 of 10 failed | ' '| runs-green | STAYED GREEN | 0 of 10 failed | ' \
+  '| runs-vitest | RED | 1 of 40 failed | '
+check_left_behind 'Runs'
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \
