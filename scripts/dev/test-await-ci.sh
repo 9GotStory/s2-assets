@@ -75,6 +75,9 @@ running=$(rollup "$(check_run 'Quality & Build' IN_PROGRESS '')" "$(check_run 'C
 passed=$(rollup "$(check_run 'Quality & Build' COMPLETED SUCCESS)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
 failed=$(rollup "$(check_run 'Quality & Build' COMPLETED FAILURE)" "$(check_run 'CI Gate' COMPLETED FAILURE)")
 no_gate=$(rollup "$(check_run 'Quality & Build' IN_PROGRESS '')")
+# CI Gate's own line, on a line of its own after the note that the run is watched, unlike CI Gate among the checks.
+gate_passed=$'\nCI Gate: SUCCESS\n'
+gate_failed=$'\nCI Gate: FAILURE\n'
 
 failures=0
 # check <name> <exit> <waits> <text>...: runs await-ci.sh 1 and expects that exit, those waits in seconds between its
@@ -110,13 +113,13 @@ answers pr "$opened_now"
 answers runs 47
 answers rollup "$running" "$passed"
 check '(1) a run whose CI Gate passes prints each check, the head and the merge line' 0 30 "watching run 47 on $head" \
-  'CI Gate: SUCCESS' '  Quality & Build: SUCCESS' "headRefOid: $head" "merge with: scripts/dev/merge-pr.sh 1 $head"
+  "$gate_passed" '  Quality & Build: SUCCESS' "headRefOid: $head" "merge with: scripts/dev/merge-pr.sh 1 $head"
 
 # PR #301: GitHub answered 502 to most reads of the run's jobs while the run went on.
 answers pr "$bad_gateway" "$opened_now"
 answers runs "$bad_gateway" 47
 answers rollup "$running" "$bad_gateway" "$passed"
-check '(2) a read answered with HTTP 502 is read again (#293)' 0 '30 30 30 30' 'CI Gate: SUCCESS' \
+check '(2) a read answered with HTTP 502 is read again (#293)' 0 '30 30 30 30' "$gate_passed" \
   "merge with: scripts/dev/merge-pr.sh 1 $head" '!could not be read'
 
 answers pr "$opened_now"
@@ -130,13 +133,13 @@ check '(3) reads that keep failing stop with exit 4: the run is unknown, not fai
 answers pr "$opened_now"
 answers runs 47
 answers rollup "$running" "$failed"
-check '(4) a run whose CI Gate fails exits 1 and names ci-failure.sh' 1 30 'CI Gate: FAILURE' \
+check '(4) a run whose CI Gate fails exits 1 and names ci-failure.sh' 1 30 "$gate_failed" \
   '  Quality & Build: FAILURE' "headRefOid: $head" 'scripts/dev/ci-failure.sh 47' '!merge with'
 
 answers pr "$opened_now"
 answers runs 47
 answers rollup "$no_gate" "$running" "$passed"
-check '(5) a rollup with no CI Gate yet is read again' 0 '30 30' 'CI Gate: SUCCESS' \
+check '(5) a rollup with no CI Gate yet is read again' 0 '30 30' "$gate_passed" \
   "merge with: scripts/dev/merge-pr.sh 1 $head"
 
 answers pr "{\"headRefOid\":\"$head\",\"createdAt\":\"$ten_minutes_ago\"}"
