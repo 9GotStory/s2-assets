@@ -1,12 +1,13 @@
 // What the API answers about the Requester's Material Requests (F009-T4), and their labels from GLOSSARY.md (#202, Web).
 
 import { CURRENT_STOCK_LABEL, HISTORY_KIND_LABELS, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL, type StockFigures } from './materialFacts';
+import { ISSUE_COMPLETE_LABEL, ISSUE_MATERIAL_LABEL, PARTLY_ISSUED_LABEL } from './materialIssueFacts';
 import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL } from './requestableMaterialFacts';
 
 // The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย, F011-T2 ให้จ่าย for a
-// Requested Item and พิจารณาแล้ว for a Material Request (#270 Q12).
-export type RequestedItemState = 'PENDING' | 'ALLOWED' | 'DENIED' | 'CANCELLED';
-export type MaterialRequestState = 'PENDING' | 'DECIDED' | 'DENIED' | 'CANCELLED';
+// Requested Item and พิจารณาแล้ว for a Material Request (#270 Q12), F012-T1 จ่ายบางส่วน and จ่ายเสร็จแล้ว for both (#304 Q16).
+export type RequestedItemState = 'PENDING' | 'ALLOWED' | 'PARTLY_ISSUED' | 'ISSUE_COMPLETE' | 'DENIED' | 'CANCELLED';
+export type MaterialRequestState = 'PENDING' | 'DECIDED' | 'PARTLY_ISSUED' | 'ISSUE_COMPLETE' | 'DENIED' | 'CANCELLED';
 
 // One offered Requestable Material as a Requester finds it (#202 Q18).
 export interface OfferedRequestableMaterial {
@@ -71,6 +72,10 @@ export interface RequestedItem {
   // F011-T6 (#276 SQ1): for a reader holding material-request:view, whether it is ให้จ่าย with a row of its current
   // Decision whose Compatible Stock Material was ended or whose Stock Material is Inactive.
   has_plan_warning?: boolean;
+  // F012-T1 (#305 R12): จ่ายแล้ว and ค้างจ่าย in the Request Unit; ค้างจ่าย is null once it is Cancelled or has no
+  // Decision that is ให้จ่าย.
+  issued_quantity: string;
+  remaining_to_issue: string | null;
 }
 
 // One Decision of a Requested Item: its number, reason, who made it and when (#270 P6, Q19). F011-T2 (#272): its
@@ -140,14 +145,16 @@ export interface DecisionProblem {
 }
 
 // F009-T4 writes CREATED; F009-T5 writes a Requested Item's Cancel and a Material Request's, each naming the Requested
-// Items it Cancelled; F011-T1 a Requested Item decided, naming it (#270 P9); F011-T4 its Decision revised, naming it.
-export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED';
+// Items it Cancelled; F011-T1 a Requested Item decided, naming it (#270 P9); F011-T4 its Decision revised, naming it;
+// F012-T1 a Material Issue, naming the Requested Items it handed over for and its Issue Number (#304 P9).
+export type MaterialRequestHistoryKind = 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED';
 
 export interface MaterialRequestHistoryEntry {
   version: number;
   kind: MaterialRequestHistoryKind;
   requested_item_ids: string[] | null;
   note: string | null;
+  issue_number: string | null;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -164,6 +171,9 @@ export interface MaterialRequestDetail {
   state: MaterialRequestState;
   // Whether the page offers Cancelling every Pending Requested Item (P9).
   can_cancel: boolean;
+  // F012-T1 (#305 R12): whether the page offers "จ่ายวัสดุ": the reader records Material Issues and a Requested Item has
+  // Remaining-to-Issue.
+  can_issue: boolean;
   requested_items: RequestedItem[];
   history: MaterialRequestHistoryEntry[];
 }
@@ -234,12 +244,16 @@ export const MATERIAL_REQUEST_STALE_MESSAGE = `${MATERIAL_REQUEST_LABEL}นี�
 export const MATERIAL_REQUEST_STATE_LABELS: Record<MaterialRequestState, string> = {
   PENDING: PENDING_LABEL,
   DECIDED: DECIDED_LABEL,
+  PARTLY_ISSUED: PARTLY_ISSUED_LABEL,
+  ISSUE_COMPLETE: ISSUE_COMPLETE_LABEL,
   DENIED: DENIED_LABEL,
   CANCELLED: CANCELLED_LABEL,
 };
 export const REQUESTED_ITEM_STATE_LABELS: Record<RequestedItemState, string> = {
   PENDING: PENDING_LABEL,
   ALLOWED: ALLOWED_LABEL,
+  PARTLY_ISSUED: PARTLY_ISSUED_LABEL,
+  ISSUE_COMPLETE: ISSUE_COMPLETE_LABEL,
   DENIED: DENIED_LABEL,
   CANCELLED: CANCELLED_LABEL,
 };
@@ -251,6 +265,7 @@ export const MATERIAL_REQUEST_HISTORY_KIND_LABELS: Record<MaterialRequestHistory
   MATERIAL_REQUEST_CANCELLED: CANCEL_MATERIAL_REQUEST_LABEL,
   REQUESTED_ITEM_DECIDED: DECIDE_LABEL,
   DECISION_REVISED: REVISE_DECISION_LABEL,
+  MATERIAL_ISSUED: ISSUE_MATERIAL_LABEL,
 };
 
 // "รายการที่ขอที่ 2": the Requested Item at the zero-based `position`, as a refusal names it.

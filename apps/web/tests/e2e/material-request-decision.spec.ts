@@ -287,7 +287,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(cell(folderStockId)).toHaveText('ยังไม่มีรายการเคลื่อนไหว');
   };
   // F011-T2 adds พิจารณาแล้ว (#270 Q12).
-  const STATE_FILTER_LABELS = ['ทั้งหมด', 'รอพิจารณา', 'พิจารณาแล้ว', 'ไม่ให้จ่าย', 'ยกเลิกแล้ว'];
+  // F012-T1 (#305 R15) adds จ่ายบางส่วน and จ่ายเสร็จแล้ว.
+  const STATE_FILTER_LABELS = ['ทั้งหมด', 'รอพิจารณา', 'พิจารณาแล้ว', 'จ่ายบางส่วน', 'จ่ายเสร็จแล้ว', 'ไม่ให้จ่าย', 'ยกเลิกแล้ว'];
 
   test('Journey F011-T1.1: a Supply Officer reads คงเหลือ in the Stock Material list, finds a Material Request under รอพิจารณา in "คำขอเบิก", opens it and decides its second Requested Item as ไม่ให้จ่าย, giving the reason it asks for, and finds it under ไม่ให้จ่าย once nothing is Pending', async ({ page, context }) => {
     await loginAs(context, officerUserId);
