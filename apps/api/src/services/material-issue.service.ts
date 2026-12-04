@@ -321,23 +321,16 @@ export class MaterialIssueService {
           });
           continue;
         }
-        const parsed = parseDecimal(line.quantity);
-        if (!parsed.ok) {
-          refuse('quantity', QUANTITY_REFUSALS[parsed.reason]);
-          continue;
-        }
-        if (parsed.scaled <= 0n) {
-          refuse('quantity', QUANTITY_REFUSALS.NOT_GREATER_THAN_ZERO);
-          continue;
-        }
-        // A whole number while the Requestable Material counts in whole numbers (MC-07), then the converter's rules (SQ2).
-        if (requestable.whole_number_only && !isWhole(parsed.scaled)) {
-          refuse('quantity', 'must be a whole number, as its Requestable Material counts in whole numbers');
-          continue;
-        }
+        // Every rule of the converter (SQ2), then a whole number while the Requestable Material counts in whole numbers
+        // (MC-07), in the order R5 names them.
         const normalized = normalizeQuantity(materialUnits, item.request_unit.unit_id, line.quantity);
         if (!normalized.ok) {
           refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
+          continue;
+        }
+        const scaled = scaledOf(normalized.original_quantity);
+        if (requestable.whole_number_only && !isWhole(scaled)) {
+          refuse('quantity', 'must be a whole number, as its Requestable Material counts in whole numbers');
           continue;
         }
         issuable.push({
@@ -345,7 +338,7 @@ export class MaterialIssueService {
           item,
           stock_material_id: line.stock_material_id,
           quantity: normalized.original_quantity,
-          scaled: parsed.scaled,
+          scaled,
           base_unit_id: normalized.conversion_snapshot.base_unit_id,
           conversion_factor: normalized.conversion_snapshot.conversion_factor,
           base_quantity: normalized.base_quantity,
