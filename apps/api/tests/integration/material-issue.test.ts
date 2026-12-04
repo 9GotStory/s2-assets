@@ -620,7 +620,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
 
       await invalid(await post({ lines: [{ ...line, unit_id: ream }] }), /^Invalid request payload: lines\.0/);
       await invalid(await post({ lines: [{ ...line, quantity: 1 }] }), /^Invalid request payload: lines\.0\.quantity/);
-      await invalid(await post({ lines: Array.from({ length: 201 }, () => line) }), /^Invalid request payload: lines/);
+      await invalid(await post({ lines: Array.from({ length: 201 }, () => ({ ...line, requested_item_id: crypto.randomUUID() })) }), /^Invalid request payload: lines/);
       await invalid(await post({ expected_version: undefined }), /^Invalid request payload: expected_version/);
       await invalid(await post({ lines: [{ ...line, requested_item_id: 'กระดาษ' }] }), 'lines[0].requested_item_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, stock_material_id: '1' }] }), 'lines[1].stock_material_id must be a valid UUID');
@@ -868,7 +868,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
           {
             id: paperItem,
             position: 0,
-            requestable_material: { id: paper, name: (await requestables.requestableOf(paper)).name, whole_number_only: true },
+            requestable_material: { name: (await requestables.requestableOf(paper)).name, whole_number_only: true },
             request_unit: { unit_id: ream, name: 'รีม' },
             requested_quantity: '10',
             allowed_quantity: '10',
@@ -891,7 +891,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
           {
             id: inkItem,
             position: 1,
-            requestable_material: { id: ink, name: (await requestables.requestableOf(ink)).name, whole_number_only: false },
+            requestable_material: { name: (await requestables.requestableOf(ink)).name, whole_number_only: false },
             request_unit: { unit_id: ream, name: 'รีม' },
             requested_quantity: '4',
             allowed_quantity: '4',
@@ -1049,7 +1049,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const otherBefore = await snapshotOf(other.id, []);
 
       for (const [label, res] of [
-        ['F1 the Material Request', await issue(other.id, [[other.itemId, stockMaterial, '1']], { ...options, version: 2 })],
+        ['F1 the Material Request', await issue(other.id, lines, options)],
         ['F2 the version', await issue(id, lines, { ...options, version: 4 })],
         ['F3 the Issue Date', await issue(id, lines, { ...options, issueDate: requestDay() })],
         ['F4 ผู้รับวัสดุ', await issue(id, lines, { ...options, extra: { ...options.extra, recipient_name: 'สมศรี' } })],

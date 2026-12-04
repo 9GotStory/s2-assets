@@ -63,6 +63,11 @@ interface IssueLine {
 const stockLine = (stockMaterial: IssueContextStockMaterial): string =>
   stockMaterial.current_stock === null ? NO_STOCK_MOVEMENT_LABEL : `${CURRENT_STOCK_LABEL} ${stockMaterial.current_stock} ${stockMaterial.base_unit.name}`;
 
+// A Stock Material as its row and the summary name it: "(เลิกแล้ว)" once it is no longer a current Compatible Stock
+// Material, "(หยุดใช้)" while Inactive (#305 R15).
+const stockMaterialName = (stockMaterial: IssueContextStockMaterial): string =>
+  `${stockMaterial.name}${stockMaterial.is_compatible ? '' : ` (${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL})`}${stockMaterial.is_active ? '' : ` (${INACTIVE_LABEL})`}`;
+
 // What a problem says on its line: Current Stock and the shortfall in the Base Unit, or Remaining-to-Issue in the
 // Request Unit, when the refusal gives them (#304 P6); the server's message otherwise. A shortfall always comes with
 // Current Stock and the Base Unit.
@@ -133,11 +138,11 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
   const csrfToken = session.data ?? null;
 
   const date = issueDate ?? context?.today;
-  // Every row with a quantity, in the form's order. A row no longer compatible has no field; one that lost it on a new
-  // read keeps what was typed, and the server names it.
+  // Every row with a quantity, in the form's order. A row no longer compatible has no field, and what was typed on it
+  // before a new read is not sent: it cannot be entered (#305 R15).
   const lines: IssueLine[] = (context?.requested_items ?? []).flatMap((item) =>
     item.planned_stock_materials
-      .filter((stockMaterial) => (quantities[rowKey(item, stockMaterial)] ?? '').trim() !== '')
+      .filter((stockMaterial) => stockMaterial.is_compatible && (quantities[rowKey(item, stockMaterial)] ?? '').trim() !== '')
       .map((stockMaterial) => ({ key: rowKey(item, stockMaterial), item, stockMaterial, quantity: quantities[rowKey(item, stockMaterial)].trim() }))
   );
 
@@ -278,7 +283,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                         <tbody>
                           {item.planned_stock_materials.map((stockMaterial, index) => {
                             const key = rowKey(item, stockMaterial);
-                            const name = `${stockMaterial.name}${stockMaterial.is_compatible ? '' : ` (${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL})`}${stockMaterial.is_active ? '' : ` (${INACTIVE_LABEL})`}`;
+                            const name = stockMaterialName(stockMaterial);
                             return (
                               <tr key={key} data-testid={`issue-row-${item.position}-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                                 <td style={cellStyle}>{name}</td>
@@ -423,10 +428,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                         {lines.map((line, index) => (
                           <tr key={line.key} data-testid={`issue-summary-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                             <td style={cellStyle}>{line.item.requestable_material.name}</td>
-                            <td style={cellStyle}>
-                              {line.stockMaterial.name}
-                              {line.stockMaterial.is_active ? '' : ` (${INACTIVE_LABEL})`}
-                            </td>
+                            <td style={cellStyle}>{stockMaterialName(line.stockMaterial)}</td>
                             <td style={cellStyle}>
                               {line.quantity} {line.item.request_unit.name}
                               <LineProblems problems={lineProblems[line.key]} testId={`issue-summary-problems-${index}`} />

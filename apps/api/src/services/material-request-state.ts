@@ -62,7 +62,7 @@ export const requestedItemState = (item: string): string =>
  */
 export const materialRequestState = (request: string): string =>
   `(SELECT CASE WHEN bool_or(si.state = 'PENDING') THEN 'PENDING' WHEN bool_and(si.state = 'CANCELLED') THEN 'CANCELLED'
-                WHEN bool_or(si.state IN ('ALLOWED', 'PARTLY_ISSUED')) THEN (CASE WHEN ${hasMaterialIssue(request)} THEN 'PARTLY_ISSUED' ELSE 'DECIDED' END)
+                WHEN bool_or(si.state IN (${ISSUABLE_STATES.map((state) => `'${state}'`).join(', ')})) THEN (CASE WHEN ${hasMaterialIssue(request)} THEN 'PARTLY_ISSUED' ELSE 'DECIDED' END)
                 WHEN bool_or(si.state = 'ISSUE_COMPLETE') THEN 'ISSUE_COMPLETE' ELSE 'DENIED' END
     FROM (SELECT ${requestedItemState('i')} AS state FROM requested_items i WHERE i.material_request_id = ${request}.id) si)`;
 

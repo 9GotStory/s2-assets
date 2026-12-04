@@ -37,7 +37,6 @@ import {
   type MaterialRequestDetail as RequestDetail,
   type MaterialRequestHistoryEntry,
   type RequestedItem,
-  type RequestedItemState,
 } from '../components/materialRequestFacts';
 
 const THAI_DATE_TIME = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
@@ -48,9 +47,6 @@ const allowedLine = (item: RequestedItem, decision: Decision): string =>
   decision.allowed_quantity === null
     ? ''
     : `${ALLOWED_QUANTITY_LABEL} ${decision.allowed_quantity} ${item.request_unit.name}${decision.is_partial ? ` (${PARTIALLY_ALLOWED_LABEL})` : ''}\n`;
-
-// F012-T1 (#305 R15): the states whose Requested Item shows จ่ายแล้ว and ค้างจ่าย in its Request Unit.
-const ISSUE_FACT_STATES: RequestedItemState[] = ['ALLOWED', 'PARTLY_ISSUED', 'ISSUE_COMPLETE'];
 
 // Another person's Material Request answers 404, as if it did not exist (#202 P5).
 const LOAD_ERRORS: Record<number, string> = {
@@ -281,10 +277,12 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                       </td>
                       <td style={{ ...cellStyle, whiteSpace: 'pre-line' }}>{item.note ?? '-'}</td>
                       {/* The state, who Cancelled it, when and why (#202 P4), its Decision with who made it, when and why
-                          (#270 Q19), the earlier Decisions (#274), and its Cancel, "พิจารณา" and "แก้ผลการพิจารณา". */}
+                          (#270 Q19), the earlier Decisions (#274), and its Cancel, "พิจารณา" and "แก้ผลการพิจารณา".
+                          จ่ายแล้ว and ค้างจ่าย show while ค้างจ่าย is not null: not while Pending, ไม่ให้จ่าย or Cancelled
+                          (#305 R15). */}
                       <td style={cellStyle}>
                         <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
-                        {ISSUE_FACT_STATES.includes(item.state) && (
+                        {item.remaining_to_issue !== null && (
                           <div data-testid={`requested-item-issued-${item.position}`} style={factStyle}>
                             {`${ISSUED_QUANTITY_LABEL} ${item.issued_quantity} ${item.request_unit.name}\n${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}`}
                           </div>

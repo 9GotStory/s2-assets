@@ -48,12 +48,18 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   let requestId: string;
   let requestNumber: string;
   let storeId: string;
+  // กระดาษ A4 and กระดาษ A4 (สำรอง), for the Material Request that J2 goes on with.
+  let paperId: string;
+  let spareId: string;
   // A Material Request of 4 แฟ้ม of แฟ้มเอกสาร, ให้จ่าย 1 from each of แฟ้มเอกสาร (คลัง), the Inactive แฟ้มเอกสาร (เก่า),
   // แฟ้มเอกสาร (เลิก), whose compatibility then ended, and แฟ้มเอกสาร (ใหม่), with no Stock Movement; and of 1 รีม of
   // กระดาษ A4, still Pending.
   let folderRequestId: string;
   let folderItemId: string;
   let folderStoreId: string;
+  // แฟ้มเอกสาร and แฟ้มเอกสาร (ใหม่), whose compatibility ends while the issue form is open.
+  let folderId: string;
+  let folderNewId: string;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -101,10 +107,12 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const { stock_material_id: store } = await stockMaterials.create(officerUserId, { name: 'กระดาษ A4 (คลัง)', base_unit: { unit_id: ream.id, whole_number_only: false } }, retry());
     const { stock_material_id: spare } = await stockMaterials.create(officerUserId, { name: 'กระดาษ A4 (สำรอง)', base_unit: { unit_id: ream.id, whole_number_only: false } }, retry());
     storeId = store;
+    spareId = spare;
     // Counted in fractions of a รีม, so that a Material Issue may hand over half of one.
     const { requestable_material_id: paper } = await requestables.create(officerUserId, { name: 'กระดาษ A4', request_unit_id: ream.id, whole_number_only: false }, retry());
     await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: store, expected_version: 1 }, retry());
     await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: spare, expected_version: 2 }, retry());
+    paperId = paper;
 
     const openingBalances = new OpeningBalanceService({ db: pool });
     const { opening_balance_id: openingBalanceId } = await openingBalances.create(
@@ -129,7 +137,9 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const folderEnded = await folderStock('แฟ้มเอกสาร (เลิก)');
     const folderNew = await folderStock('แฟ้มเอกสาร (ใหม่)');
     folderStoreId = folderStore;
+    folderNewId = folderNew;
     const { requestable_material_id: folder } = await requestables.create(officerUserId, { name: 'แฟ้มเอกสาร', request_unit_id: file.id }, retry());
+    folderId = folder;
     for (const [index, stockMaterial] of [folderStore, folderOld, folderEnded, folderNew].entries()) {
       await requestables.addCompatibleStockMaterial(officerUserId, folder, { stock_material_id: stockMaterial, expected_version: index + 1 }, retry());
     }
@@ -339,10 +349,33 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator(`[data-testid="material-request-row-${requestId}"] td`).nth(3)).toHaveText('จ่ายเสร็จแล้ว');
   });
 
-  test('Journey F012-T1.2: the Requester sees จ่ายเสร็จแล้ว with จ่ายแล้ว and ค้างจ่าย in the Request Unit, each Material Issue in the history, and no stock figure, and cannot open the issue form', async ({
+  test('Journey F012-T1.2: the Requester sees จ่ายเสร็จแล้ว and จ่ายบางส่วน with จ่ายแล้ว and ค้างจ่าย in the Request Unit, each Material Issue in the history, and no stock figure, and cannot open the issue form while ค้างจ่าย is left', async ({
     page,
     context,
   }) => {
+    // J2 goes on to T5's Cancel of what is left (#304 breakdown), so it ends on a Material Request still จ่ายบางส่วน: 1 รีม
+    // of กระดาษ A4 ให้จ่าย from กระดาษ A4 (สำรอง), which holds the 1 รีม T1.1 left, half of it issued.
+    const { material_request_id: partlyIssuedId, request_number: partlyIssuedNumber } = await new MaterialRequestService({ db: pool }).create(
+      requesterUserId,
+      { requested_items: [{ requestable_material_id: paperId, requested_quantity: '1' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    const partlyIssuedItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [partlyIssuedId])).rows[0].id;
+    await new MaterialRequestDecisionService({ db: pool }).decide(
+      officerUserId,
+      partlyIssuedId,
+      partlyIssuedItemId,
+      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spareId, quantity: '1' }] },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+      { retryToken: crypto.randomUUID() }
+    );
+    await new MaterialIssueService({ db: pool }).record(
+      officerUserId,
+      partlyIssuedId,
+      { expected_version: 2, issue_date: bangkokToday(), lines: [{ requested_item_id: partlyIssuedItemId, stock_material_id: spareId, quantity: '0.5' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+
     await switchActor(page, context, requesterUserId);
     await page.goto(`${targetBaseUrl}/my-material-requests`);
     await page.locator('#material-request-state-filter').selectOption('issue_complete');
@@ -358,10 +391,21 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     // The Requester reads no Stock Material and no stock (#304 Q20).
     await expect(page.locator('main')).not.toContainText('คงเหลือ');
     await expect(page.locator('main')).not.toContainText('กระดาษ A4 (คลัง)');
+
+    await page.goto(`${targetBaseUrl}/my-material-requests`);
+    await page.locator('#material-request-state-filter').selectOption('partly_issued');
+    await expect(page).toHaveURL(/\/my-material-requests\?state=partly_issued$/);
+    await page.locator(`[data-testid="material-request-row-${partlyIssuedId}"]`).getByRole('link', { name: partlyIssuedNumber }).click();
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${partlyIssuedNumber}` })).toBeVisible();
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0.5 รีม\nค้างจ่าย 0.5 รีม');
+    await expect(page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย' })).toHaveCount(1);
+    await expect(page.locator('main')).not.toContainText('กระดาษ A4 (สำรอง)');
+    // ค้างจ่าย is left, where T1.1's Supply Officer is offered "จ่ายวัสดุ"; the Requester is not.
     await expect(page.locator('#material-request-issue-action')).toHaveCount(0);
 
     // The issue form fails closed.
-    await page.goto(`${targetBaseUrl}/material-requests/${requestId}/issue`);
+    await page.goto(`${targetBaseUrl}/material-requests/${partlyIssuedId}/issue`);
     await expect(page.locator('#material-issue-error')).toHaveText('คุณไม่มีสิทธิ์จ่ายวัสดุ (403 Forbidden)');
     await expect(page.locator('#material-issue-entry')).toHaveCount(0);
   });
@@ -432,10 +476,14 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('[data-testid="material-issue-form-error"]')).toHaveText('recipient_name must not contain control characters');
     await page.locator('#material-issue-cancel').click();
     await page.locator('#material-issue-recipient').fill('');
+    const newRow = rows.filter({ hasText: 'แฟ้มเอกสาร (ใหม่)' });
+    await newRow.getByRole('textbox').fill('1');
     await page.locator('#material-issue-review').click();
+    await expect(page.locator('[data-testid^="issue-summary-line-"]')).toHaveCount(2);
 
-    // Another Material Issue of the Material Request is saved first: the save is refused as stale, and the new read goes
-    // back to the entry with what it shows, keeping what was typed.
+    // Another Material Issue of the Material Request is saved first, and แฟ้มเอกสาร (ใหม่) stops being compatible: the
+    // save is refused as stale, and the new read goes back to the entry with what it shows, keeping what was typed on a
+    // row with a field. The row now (เลิกแล้ว) has none, and what was typed on it is not sent (#305 R15).
     const { rows: [{ version }] } = await pool.query('SELECT version FROM material_requests WHERE id = $1', [folderRequestId]);
     await new MaterialIssueService({ db: pool }).record(
       officerUserId,
@@ -443,12 +491,16 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
       { expected_version: version, issue_date: bangkokToday(), lines: [{ requested_item_id: folderItemId, stock_material_id: folderStoreId, quantity: '1' }] },
       { retryToken: crypto.randomUUID() }
     );
+    await new RequestableMaterialService({ db: pool }).endCompatibleStockMaterial(officerUserId, folderId, folderNewId, { expected_version: 6 }, { retryToken: crypto.randomUUID() });
     await page.locator('#material-issue-submit').click();
     await expect(page.locator('[data-testid="material-issue-form-error"]')).toContainText('คำขอเบิกนี้เปลี่ยนไปหลังจากเปิดฟอร์ม');
     await page.locator('#material-issue-reload').click();
     await expect(page.locator('[data-testid="issue-item-facts-0"]')).toHaveText('จำนวนที่ขอ 4 · จำนวนที่ให้จ่าย 4 · จ่ายแล้ว 1 · ค้างจ่าย 3 แฟ้ม');
     await expect(inactiveQuantity).toHaveValue('1');
+    await expect(newRow.locator('td').first()).toHaveText('แฟ้มเอกสาร (ใหม่) (เลิกแล้ว)');
+    await expect(newRow.getByRole('textbox')).toHaveCount(0);
     await page.locator('#material-issue-review').click();
+    await expect(page.locator('[data-testid^="issue-summary-line-"] td')).toHaveText(['แฟ้มเอกสาร', 'แฟ้มเอกสาร (เก่า) (หยุดใช้)', '1 แฟ้ม']);
     await page.locator('#material-issue-submit').click();
 
     await expect(page).toHaveURL(new RegExp(`/material-requests/${folderRequestId}$`));

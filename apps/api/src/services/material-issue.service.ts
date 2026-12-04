@@ -93,7 +93,7 @@ export interface IssueContextStockMaterial {
 export interface IssueContextRequestedItem {
   id: string;
   position: number;
-  requestable_material: { id: string; name: string; whole_number_only: boolean };
+  requestable_material: { name: string; whole_number_only: boolean };
   request_unit: { unit_id: string; name: string };
   requested_quantity: string;
   allowed_quantity: string;
@@ -191,7 +191,7 @@ export class MaterialIssueService {
       requestedItems.push({
         id: item.id,
         position: item.position,
-        requestable_material: { id: item.requestable_material_id, name: requestable.name, whole_number_only: requestable.whole_number_only },
+        requestable_material: { name: requestable.name, whole_number_only: requestable.whole_number_only },
         request_unit: item.request_unit,
         requested_quantity: item.requested_quantity,
         allowed_quantity: item.allowed_quantity!,
@@ -244,11 +244,11 @@ export class MaterialIssueService {
       lines: lines.map(({ requested_item_id, stock_material_id, quantity }) => ({ requested_item_id, stock_material_id, quantity: storedOf(quantity) })),
     };
     return commitOnce(this.db, { actorId, operation: 'material-issue:record', retryToken, payload, explicitContinuation: false }, async (client) => {
-      const stored = await lockedMaterialRequest(client, requestId);
-      if (!stored) {
+      const lockedRequest = await lockedMaterialRequest(client, requestId);
+      if (!lockedRequest) {
         throw new NotFoundError('Material Request not found');
       }
-      refuseStale({ version: stored.version, state: await materialRequestStateOf(client, requestId) }, input.expected_version);
+      refuseStale({ version: lockedRequest.version, state: await materialRequestStateOf(client, requestId) }, input.expected_version);
       const items = new Map((await requestedItemsForIssue(client, requestId)).map((item) => [item.id, item]));
       const ofRequest = lines.filter(({ requested_item_id }) => items.has(requested_item_id));
       const requestables = new Map<string, RequestableMaterialForDecision>();
@@ -256,13 +256,13 @@ export class MaterialIssueService {
         requestables.set(id, await requestableMaterialForDecision(client, id, { locked: true }));
       }
       const stockMaterialIds = [...new Set(lines.map(({ stock_material_id }) => stock_material_id))].sort();
-      const names = await lockedStockMaterialsForStock(client, stockMaterialIds);
+      const lockedStockMaterials = await lockedStockMaterialsForStock(client, stockMaterialIds);
       const units = new Map<string, StockMaterialUnit[]>();
-      for (const id of names.keys()) {
+      for (const id of lockedStockMaterials.keys()) {
         units.set(id, await stockMaterialUnitsOf(client, id, { locked: true }));
       }
-      const figures = await stockFiguresOfStockMaterials(client, [...names.keys()]);
-      const openingBalances = await openingBalancesInEffectOf(client, [...names.keys()]);
+      const figures = await stockFiguresOfStockMaterials(client, [...lockedStockMaterials.keys()]);
+      const openingBalances = await openingBalancesInEffectOf(client, [...lockedStockMaterials.keys()]);
       const today = bangkokDate(this.clock());
       const { request_date: requestDate } = (await materialRequestForIssue(client, requestId))!;
 
@@ -302,7 +302,7 @@ export class MaterialIssueService {
           refuse('stock_material_id', 'is not a Compatible Stock Material of the Requestable Material');
           continue;
         }
-        const name = names.get(line.stock_material_id)!;
+        const name = lockedStockMaterials.get(line.stock_material_id)!;
         const { current_stock: currentStock } = figures.get(line.stock_material_id)!;
         if (currentStock === null) {
           refuse('stock_material_id', `names ${name}, which has no Stock Movement`);
@@ -358,7 +358,7 @@ export class MaterialIssueService {
       const { id: issueId, issue_number: issueNumber } = issue.rows[0];
       for (const line of issuable) {
         // Until T3 the Unit handed over is the Request Unit, so the line counts its own quantity at its own factor.
-        const stored = await client.query(
+        const insertedLine = await client.query(
           `INSERT INTO material_issue_lines (material_issue_id, material_request_id, position, requested_item_id, stock_material_id, decision_id, quantity, unit_id,
                                              base_unit_id, conversion_factor, base_quantity, request_unit_quantity, request_unit_conversion_factor)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $7, $10)
@@ -368,7 +368,7 @@ export class MaterialIssueService {
         await recordStockMovement(client, {
           stock_material_id: line.stock_material_id,
           kind: 'MATERIAL_ISSUE',
-          material_issue_line_id: stored.rows[0].id,
+          material_issue_line_id: insertedLine.rows[0].id,
           effective_date: header.issue_date,
           original_quantity: line.quantity,
           original_unit_id: line.item.request_unit.unit_id,

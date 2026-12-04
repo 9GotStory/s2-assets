@@ -44,7 +44,7 @@ export interface IssueContextStockMaterial {
 export interface IssueContextRequestedItem {
   id: string;
   position: number;
-  requestable_material: { id: string; name: string; whole_number_only: boolean };
+  requestable_material: { name: string; whole_number_only: boolean };
   request_unit: { unit_id: string; name: string };
   requested_quantity: string;
   allowed_quantity: string;
