@@ -4291,7 +4291,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await expect(page.locator('[data-testid="uncertain-mutation-alert"]')).toBeVisible();
 
     // Click retry: should commit successfully and dismiss alert
-    await page.locator('[data-testid="retry-mutation-btn"]').click();
+    await clickRetryAndAwaitAnswer(page);
     await expect(page.locator('[data-testid="uncertain-mutation-alert"]')).not.toBeVisible();
     await expect(page.getByText('Uncertain Focus Recovery E2E')).toBeVisible();
   });
@@ -5122,6 +5122,23 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   };
 
+  // Waits until the page has the answer to Retry's replay: the ok response, its body read in full, then two frames.
+  // The uncertain alert hides while the replay's POST is out, so its absence after Retry counts only once this
+  // returns (#293).
+  const awaitReplayAnswer = async (page: any, replay: Promise<any>, message?: string) => {
+    const answer = await replay;
+    expect(answer.ok(), message).toBe(true);
+    await answer.finished();
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    return answer;
+  };
+
+  const clickRetryAndAwaitAnswer = async (page: any, message?: string) => {
+    const replay = page.waitForResponse((r: any) => isEvidenceMutation(r.request()));
+    await page.locator('[data-testid="retry-mutation-btn"]').click();
+    return awaitReplayAnswer(page, replay, message);
+  };
+
   test('Journey T7.11 (ARCH-A2 H1): replays denied after revocation, before and at the POST, keep the committed-unknown create quarantined; restored rights and the same-token replay settle exactly one Evidence', async ({
     page,
     context,
@@ -5188,11 +5205,13 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await refocus(page, actorA);
     await expect(alert).toBeVisible();
     await expect(page.locator('[data-testid="add-evidence-btn"]')).toBeDisabled();
+    const settledReplay = page.waitForResponse((r: any) => isEvidenceMutation(r.request()));
     await page.evaluate(() => {
       const button = document.querySelector('[data-testid="retry-mutation-btn"]') as HTMLButtonElement;
       button.click();
       button.click();
     });
+    await awaitReplayAnswer(page, settledReplay);
     await expect(alert).toHaveCount(0);
     await expect(page.locator('[data-testid="evidence-table"]')).toContainText(ref);
     expect(mutationTokens).toEqual([originalToken, originalToken, originalToken]);
@@ -5277,9 +5296,8 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await loginAs(context, actorA);
     await refocus(page, actorA);
     await expect(page.locator('[data-testid="uncertain-mutation-alert"]')).toBeVisible();
-    const replay = page.waitForRequest((req: any) => isEvidenceMutation(req));
-    await page.locator('[data-testid="retry-mutation-btn"]').click();
-    expect((await replay).headers()['x-retry-token']).toBe(tokenA);
+    const answer = await clickRetryAndAwaitAnswer(page);
+    expect(answer.request().headers()['x-retry-token']).toBe(tokenA);
     await expect(page.locator('[data-testid="uncertain-mutation-alert"]')).toHaveCount(0);
     expect(await countEvidence(refA)).toBe(1);
     expect(await countEvidence(refA, actorA)).toBe(1);
@@ -5355,7 +5373,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
       await loginAs(context, actorA);
       await refocus(page, actorA);
       await expect(page.locator('[data-testid="uncertain-mutation-alert"]'), mode).toBeVisible();
-      await page.locator('[data-testid="retry-mutation-btn"]').click();
+      await clickRetryAndAwaitAnswer(page, mode);
       await expect(page.locator('[data-testid="uncertain-mutation-alert"]'), mode).toHaveCount(0);
       await expect(page.locator('[data-testid="evidence-table"]'), mode).toContainText(refA);
       expect(await countEvidence(refA), mode).toBe(1);
@@ -5666,9 +5684,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     answerRead.resolve();
     await expect(retry).toBeEnabled();
     await page.unroute(acquisitionMatcher);
-    const replay = page.waitForResponse((r: any) => isEvidenceMutation(r.request()));
-    await retry.click();
-    expect((await replay).ok()).toBe(true);
+    await clickRetryAndAwaitAnswer(page);
     await expect(alert).toHaveCount(0);
     expect(await countEvidence(ref)).toBe(1);
   });
