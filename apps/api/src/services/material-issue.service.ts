@@ -127,11 +127,11 @@ interface IssuableLine {
 
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
-// A quantity as the retry fingerprint keeps it: as stored when it is one, so "1.50" and "1.5" save alike; as given
+// A quantity as the retry fingerprint keeps it: as stored when it is a decimal, so "1.50" and "1.5" save alike; as given
 // otherwise, which the write refuses (#305 fingerprint plan).
 const storedOf = (quantity: string): string => {
   const parsed = parseDecimal(quantity);
-  return parsed.ok && parsed.scaled > 0n ? formatDecimal(parsed.scaled) : quantity;
+  return parsed.ok ? formatDecimal(parsed.scaled) : quantity;
 };
 
 // The header once read: the Issue Date a calendar date, ผู้รับวัสดุ one line and the note free text, each optional and

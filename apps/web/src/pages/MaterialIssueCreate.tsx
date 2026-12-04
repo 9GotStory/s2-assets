@@ -131,11 +131,12 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
   const session = useCsrfToken(read.isSuccess);
   const csrfToken = session.data ?? null;
 
-  const date = issueDate ?? context?.today ?? '';
-  // Every row with a quantity, in the form's order; a planned Stock Material that is no longer compatible has no field.
+  const date = issueDate ?? context?.today;
+  // Every row with a quantity, in the form's order. A row no longer compatible has no field; one that lost it on a new
+  // read keeps what was typed, and the server names it.
   const lines: IssueLine[] = (context?.requested_items ?? []).flatMap((item) =>
     item.planned_stock_materials
-      .filter((stockMaterial) => stockMaterial.is_compatible && (quantities[rowKey(item, stockMaterial)] ?? '').trim() !== '')
+      .filter((stockMaterial) => (quantities[rowKey(item, stockMaterial)] ?? '').trim() !== '')
       .map((stockMaterial) => ({ key: rowKey(item, stockMaterial), item, stockMaterial, quantity: quantities[rowKey(item, stockMaterial)].trim() }))
   );
 
@@ -167,21 +168,21 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
     sentRef.current = lines;
     return {
       expected_version: context!.version,
+      // The server trims ผู้รับวัสดุ and the note and keeps a blank one as absent (P11).
       issue_date: date,
-      recipient_name: recipient.trim() || null,
-      note: note.trim() || null,
+      recipient_name: recipient,
+      note,
       lines: lines.map((line) => ({ requested_item_id: line.item.id, stock_material_id: line.stockMaterial.stock_material_id, quantity: line.quantity })),
     };
   };
 
   // NOT_ISSUABLE names every problem at once, each by its field (#304 P6): one of a line shows on that line, here and
-  // back on the entry, the others above the summary. A refusal before any lock names its field in its message.
+  // back on the entry, the others above the summary. Any other refusal shows its message, as the save form does.
   const refusedList = (body: any): React.ReactNode => {
-    const named: IssueProblem[] | null =
-      body?.code === 'NOT_ISSUABLE' ? body.problems : body?.code === 'VALIDATION_FAILED' ? [{ field: body.message, message: body.message }] : null;
-    if (named === null) {
+    if (body?.code !== 'NOT_ISSUABLE') {
       return null;
     }
+    const named: IssueProblem[] = body.problems;
     const byLine: Record<string, string[]> = {};
     const others: string[] = [];
     for (const problem of named) {
@@ -216,7 +217,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
           ← กลับสู่{MATERIAL_REQUEST_LABEL}
         </Link>
 
-        {read.isError && !isSignedOut && (
+        {read.isError && (
           <div role="alert" id="material-issue-error" style={{ ...alertStyle, margin: '1rem 0' }}>
             {LOAD_ERRORS[Number(read.error.status)] ?? `เกิดข้อผิดพลาดในการโหลดข้อมูล${MATERIAL_REQUEST_LABEL}`}
           </div>
@@ -255,7 +256,6 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                 )}
                 {context.requested_items.map((item) => {
                   const total = totalOf(item);
-                  const above = total !== null && total > scaled(item.remaining_to_issue)!;
                   return (
                     <section key={item.id} data-testid={`issue-item-${item.position}`} aria-label={`${requestedItemAt(item.position)} ${item.requestable_material.name}`} style={sectionStyle}>
                       <h2 style={{ fontSize: '1rem', fontWeight: 600, color: '#111827', margin: 0 }}>
@@ -289,12 +289,13 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                                   {/* A Stock Material no longer compatible is shown and cannot be handed over (#305 R15). */}
                                   {stockMaterial.is_compatible && (
                                     <>
+                                      {/* Left uncontrolled, it starts from what was typed before the summary. */}
                                       <input
                                         id={`issue-quantity-${item.position}-${index}`}
                                         type="text"
                                         inputMode="decimal"
                                         aria-label={`จำนวนที่จ่าย ${stockMaterial.name} สำหรับ ${item.requestable_material.name}`}
-                                        value={quantities[key] ?? ''}
+                                        defaultValue={quantities[key]}
                                         onChange={(e) => setQuantities((current) => ({ ...current, [key]: e.target.value }))}
                                         style={{ ...fieldInputStyle, width: '8rem' }}
                                       />{' '}
@@ -309,10 +310,10 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                         </tbody>
                       </table>
                       {/* The running total against ค้างจ่าย, in exact decimals (#304 Q19); the server decides again. */}
-                      <p data-testid={`issue-item-total-${item.position}`} style={{ ...factStyle, color: above ? '#991b1b' : '#4b5563' }}>
+                      <p data-testid={`issue-item-total-${item.position}`} style={factStyle}>
                         {total === null
                           ? 'จำนวนที่กรอกไม่ใช่ตัวเลขทศนิยมไม่เกิน 4 ตำแหน่ง'
-                          : `รวมที่จ่ายครั้งนี้ ${formatScaled(total)} จาก${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}${above ? ` — เกิน${REMAINING_TO_ISSUE_LABEL}` : ''}`}
+                          : `รวมที่จ่ายครั้งนี้ ${formatScaled(total)} จาก${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}${total > scaled(item.remaining_to_issue)! ? ` — เกิน${REMAINING_TO_ISSUE_LABEL}` : ''}`}
                       </p>
                     </section>
                   );
@@ -365,7 +366,8 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
               </form>
             )}
 
-            {context.requested_items.length > 0 && step === 'summary' && csrfToken !== null && (
+            {/* The summary waits for the token: a save sent without it is refused as if the grant were gone (#135). */}
+            {step === 'summary' && csrfToken !== null && (
               <LoanSaveForm
                 idPrefix="material-issue"
                 heading={`สรุปการ${ISSUE_MATERIAL_LABEL}`}
@@ -398,7 +400,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                     <dl style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '0.375rem 1rem', margin: '0 0 1rem 0', fontSize: '0.875rem' }}>
                       <dt style={{ fontWeight: 500, color: '#4b5563' }}>{ISSUE_DATE_LABEL}</dt>
                       <dd id="material-issue-summary-date" style={{ margin: 0 }}>
-                        {thaiDate(date)}
+                        {thaiDate(date!)}
                       </dd>
                       <dt style={{ fontWeight: 500, color: '#4b5563' }}>{RECIPIENT_NAME_LABEL}</dt>
                       <dd id="material-issue-summary-recipient" style={{ margin: 0 }}>

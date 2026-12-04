@@ -806,7 +806,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
   });
 
   describe('Reads (Q19, Q21, P7, P8; #305 R9, R11)', () => {
-    it('gives the issue form each Requested Item with Remaining-to-Issue in the order asked, with each Stock Material its current Decision plans, even one ended, Inactive or with no stock', async () => {
+    it('gives the issue form each Requested Item with Remaining-to-Issue in the order asked, with each Stock Material its current Decision plans, even one ended, Inactive, with no stock or no longer counting the Request Unit', async () => {
       const paper = await requestableIn(ream);
       const ink = await requestableIn(ream, undefined, { wholeNumberOnly: false });
       const tag = crypto.randomUUID().slice(0, 6);
@@ -817,8 +817,9 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const inactive = await stocked(paper, '10', { extra: { name: `D ${tag}` } });
       const empty = await stocked(paper, null, { extra: { name: `E ${tag}` } });
       const inkStock = await stocked(ink, '10', { extra: { name: `F ${tag}` } });
+      const lost = await stocked(paper, '5000', { units: inSheets(), extra: { name: `G ${tag}` } });
       const [pendingKind, deniedKind] = await offering(active, 2);
-      const { material_request_id: id, request_number: requestNumber } = await created([item(paper, '9'), item(ink, '4'), item(pendingKind, '1'), item(deniedKind, '1')]);
+      const { material_request_id: id, request_number: requestNumber } = await created([item(paper, '10'), item(ink, '4'), item(pendingKind, '1'), item(deniedKind, '1')]);
       const [paperItem, inkItem, pendingItem, deniedItem] = (await requestOf(id)).requested_items.map(({ id: itemId }: any) => itemId);
       expect(
         (
@@ -828,6 +829,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
             [ended, '2'],
             [inactive, '2'],
             [empty, '1'],
+            [lost, '1'],
           ])
         ).statusCode
       ).toBe(200);
@@ -836,6 +838,8 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       await issued(id, [[inkItem, inkStock, '1.5']]);
       expect((await end(paper, ended)).statusCode).toBe(200);
       expect((await materials.inactivate(inactive, { expected_version: (await materials.materialOf(inactive)).version })).statusCode).toBe(200);
+      // G loses รีม through a change no API makes (F011-T3, #272 SQ4), so it no longer counts the Request Unit.
+      await api.pool.query('DELETE FROM stock_material_units WHERE stock_material_id = $1 AND unit_id = $2', [lost, ream]);
       const unitOf = async (stockMaterial: string) => {
         const unit = (await materials.materialOf(stockMaterial)).units.find(({ unit_id }: any) => unit_id === ream);
         return { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active };
@@ -866,10 +870,10 @@ describe('Material Issue (Seam A - F012-T1)', () => {
             position: 0,
             requestable_material: { id: paper, name: (await requestables.requestableOf(paper)).name, whole_number_only: true },
             request_unit: { unit_id: ream, name: 'รีม' },
-            requested_quantity: '9',
-            allowed_quantity: '9',
+            requested_quantity: '10',
+            allowed_quantity: '10',
             issued_quantity: '0',
-            remaining_to_issue: '9',
+            remaining_to_issue: '10',
             planned_stock_materials: [
               await planned(active, '2', { current_stock: '10' }),
               await planned(opened, '2', {
@@ -881,6 +885,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
               await planned(ended, '2', { current_stock: '10', is_compatible: false }),
               await planned(inactive, '2', { current_stock: '10', is_active: false }),
               await planned(empty, '1', { current_stock: null }),
+              { ...(await planned(active, '1', {})), stock_material_id: lost, name: `G ${tag}`, current_stock: '5000', base_unit: { unit_id: sheet, name: 'แผ่น' }, request_unit: null },
             ],
           },
           {

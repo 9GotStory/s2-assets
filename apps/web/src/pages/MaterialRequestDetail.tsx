@@ -286,8 +286,7 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                         <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
                         {ISSUE_FACT_STATES.includes(item.state) && (
                           <div data-testid={`requested-item-issued-${item.position}`} style={factStyle}>
-                            {`${ISSUED_QUANTITY_LABEL} ${item.issued_quantity} ${item.request_unit.name}`}
-                            {item.remaining_to_issue !== null && `\n${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}`}
+                            {`${ISSUED_QUANTITY_LABEL} ${item.issued_quantity} ${item.request_unit.name}\n${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}`}
                           </div>
                         )}
                         {item.decision !== null && (
@@ -370,8 +369,9 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </table>
             </div>
 
-            {/* F012-T1 (#305 R15): the issue form has its own page, which returns here after a save. */}
-            {offersAction && detail.can_issue && (
+            {/* F012-T1 (#305 R15): the issue form has its own page, which returns here after a save, so it needs no token
+                here and shows beside an open form. */}
+            {detail.can_issue && (
               <Link
                 to={`/material-requests/${encodeURIComponent(detail.id)}/issue${back.to === '/material-requests' ? '?from=all' : ''}`}
                 id="material-request-issue-action"

@@ -16,6 +16,8 @@ import { MaterialRequestService } from '../../../api/src/services/material-reque
 import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
+import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
+import { signOutAfterRead } from './support/sign-out.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
 
 const { Pool } = pg;
@@ -45,9 +47,12 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   let requestId: string;
   let requestNumber: string;
   let storeId: string;
-  // A Material Request of 3 แฟ้ม of แฟ้มเอกสาร, ให้จ่าย 1 from each of แฟ้มเอกสาร (คลัง), the Inactive แฟ้มเอกสาร (เก่า) and
-  // แฟ้มเอกสาร (เลิก), whose compatibility then ended.
+  // A Material Request of 4 แฟ้ม of แฟ้มเอกสาร, ให้จ่าย 1 from each of แฟ้มเอกสาร (คลัง), the Inactive แฟ้มเอกสาร (เก่า),
+  // แฟ้มเอกสาร (เลิก), whose compatibility then ended, and แฟ้มเอกสาร (ใหม่), with no Stock Movement; and of 1 รีม of
+  // กระดาษ A4, still Pending.
   let folderRequestId: string;
+  let folderItemId: string;
+  let folderStoreId: string;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -121,8 +126,10 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const folderStore = await folderStock('แฟ้มเอกสาร (คลัง)');
     const folderOld = await folderStock('แฟ้มเอกสาร (เก่า)');
     const folderEnded = await folderStock('แฟ้มเอกสาร (เลิก)');
+    const folderNew = await folderStock('แฟ้มเอกสาร (ใหม่)');
+    folderStoreId = folderStore;
     const { requestable_material_id: folder } = await requestables.create(officerUserId, { name: 'แฟ้มเอกสาร', request_unit_id: file.id }, retry());
-    for (const [index, stockMaterial] of [folderStore, folderOld, folderEnded].entries()) {
+    for (const [index, stockMaterial] of [folderStore, folderOld, folderEnded, folderNew].entries()) {
       await requestables.addCompatibleStockMaterial(officerUserId, folder, { stock_material_id: stockMaterial, expected_version: index + 1 }, retry());
     }
     const { opening_balance_id: folderBalanceId } = await openingBalances.create(
@@ -164,10 +171,15 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     );
     ({ material_request_id: folderRequestId } = await new MaterialRequestService({ db: pool }).create(
       requesterUserId,
-      { requested_items: [{ requestable_material_id: folder, requested_quantity: '3' }] },
+      {
+        requested_items: [
+          { requestable_material_id: folder, requested_quantity: '4' },
+          { requestable_material_id: paper, requested_quantity: '1' },
+        ],
+      },
       retry()
     ));
-    const folderItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [folderRequestId])).rows[0].id;
+    folderItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1 AND position = 0', [folderRequestId])).rows[0].id;
     await new MaterialRequestDecisionService({ db: pool }).decide(
       officerUserId,
       folderRequestId,
@@ -179,12 +191,13 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
           { stock_material_id: folderStore, quantity: '1' },
           { stock_material_id: folderOld, quantity: '1' },
           { stock_material_id: folderEnded, quantity: '1' },
+          { stock_material_id: folderNew, quantity: '1' },
         ],
       },
       { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
       retry()
     );
-    await requestables.endCompatibleStockMaterial(officerUserId, folder, folderEnded, { expected_version: 4 }, retry());
+    await requestables.endCompatibleStockMaterial(officerUserId, folder, folderEnded, { expected_version: 5 }, retry());
 
     const testProxy: Record<string, any> = {};
     for (const [route, opts] of Object.entries(repositoryProxyConfig)) {
@@ -271,21 +284,29 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(movement).toContainText('-1.5 รีม');
     await expect(movement.locator('a')).toHaveCount(0);
 
-    // A second Material Issue of 2.5 รีม from กระดาษ A4 (คลัง) goes beyond its คงเหลือ of 1.5 รีม.
+    // A second Material Issue of 3 รีม from กระดาษ A4 (คลัง) goes beyond its ค้างจ่าย of 2.5 รีม and its คงเหลือ of 1.5 รีม.
     await page.goto(`${targetBaseUrl}/material-requests/${requestId}?from=all`);
     await page.locator('#material-request-issue-action').click();
     await expect(page.locator('[data-testid="issue-item-facts-0"]')).toHaveText('จำนวนที่ขอ 4 · จำนวนที่ให้จ่าย 4 · จ่ายแล้ว 1.5 · ค้างจ่าย 2.5 รีม');
     await expect(page.locator('[data-testid="issue-row-0-0"] td').nth(2)).toHaveText('คงเหลือ 1.5 รีม');
-    await page.locator('#issue-quantity-0-0').fill('2.5');
+    await page.locator('#issue-quantity-0-0').fill('3');
+    await expect(page.locator('[data-testid="issue-item-total-0"]')).toHaveText('รวมที่จ่ายครั้งนี้ 3 จากค้างจ่าย 2.5 รีม — เกินค้างจ่าย');
     await page.locator('#material-issue-review').click();
     await page.locator('#material-issue-submit').click();
     await expect(page.locator('[data-testid="material-issue-refused"]')).toBeVisible();
-    await expect(page.locator('[data-testid="issue-summary-problems-0"]')).toHaveText('มากกว่าคงเหลือ 1.5 รีม (ขาดอีก 1 รีม)');
+    // Both problems show on the line, and none above it.
+    const lineProblems = ['เกินค้างจ่าย 2.5 รีม', 'มากกว่าคงเหลือ 1.5 รีม (ขาดอีก 1.5 รีม)'];
+    await expect(page.locator('[data-testid="issue-summary-problems-0"] p')).toHaveText(lineProblems);
+    await expect(page.locator('[data-testid="material-issue-problems"]')).toHaveCount(0);
     await expect(page.locator('#material-request-state')).toHaveCount(0);
 
-    // Back on the entry, the problem stays on its row; the rest comes from กระดาษ A4 (สำรอง).
+    // Back on the entry, the problems stay on their row and the quantity typed stays; the rest comes from กระดาษ A4
+    // (สำรอง).
     await page.locator('#material-issue-cancel').click();
-    await expect(page.locator('[data-testid="issue-row-problems-0-0"]')).toHaveText('มากกว่าคงเหลือ 1.5 รีม (ขาดอีก 1 รีม)');
+    await expect(page.locator('[data-testid="issue-row-problems-0-0"] p')).toHaveText(lineProblems);
+    await expect(page.locator('#issue-quantity-0-0')).toHaveValue('3');
+    await expect(page.locator('[data-testid="material-issue-entry-problems"]')).toHaveCount(0);
+    await expect(page.locator('#material-issue-entry-error')).toHaveCount(0);
     await page.locator('#issue-quantity-0-0').fill('1.5');
     await page.locator('#issue-quantity-0-1').fill('1');
     await expect(page.locator('[data-testid="issue-item-total-0"]')).toHaveText('รวมที่จ่ายครั้งนี้ 2.5 จากค้างจ่าย 2.5 รีม');
@@ -299,8 +320,13 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('จ่ายเสร็จแล้ว');
     await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 4 รีม\nค้างจ่าย 0 รีม');
     await expect(page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย 2' })).toContainText('จ่ายวัสดุ');
-    // Nothing is left to issue, so "จ่ายวัสดุ" is gone.
+    // Nothing is left to issue, so "จ่ายวัสดุ" is gone, and the form lists no Requested Item.
     await expect(page.locator('#material-request-issue-action')).toHaveCount(0);
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}/issue?from=all`);
+    await expect(page.locator('#material-issue-none')).toHaveText('ไม่มีรายการที่ขอที่ค้างจ่าย');
+    await expect(page.locator('#material-issue-entry')).toHaveCount(0);
+    await page.locator('#back-material-request-link').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}\\?from=all$`));
 
     // "คำขอเบิก" finds it under จ่ายเสร็จแล้ว.
     await page.locator('#back-material-request-list-link').click();
@@ -335,33 +361,138 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-issue-entry')).toHaveCount(0);
   });
 
-  test('Journey F012-T1.3: the issue form shows a planned Stock Material whose compatibility ended as เลิกแล้ว with no field and an Inactive one as หยุดใช้ that may be handed over, and a row left empty is not sent', async ({
+
+  // Yesterday in Thailand, before the day every Material Request here was made.
+  const bangkokYesterday = () => new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+
+  test('Journey F012-T1.3: the issue form shows a planned Stock Material whose compatibility ended as เลิกแล้ว with no field, an Inactive one as หยุดใช้ that may be handed over and one with no Stock Movement; it stops an empty or unreadable entry, shows a refused Issue Date above the lines and a refused ผู้รับวัสดุ as the save form does, and after a stale save reads the Material Request again', async ({
     page,
     context,
   }) => {
     await switchActor(page, context, officerUserId);
-    await page.goto(`${targetBaseUrl}/material-requests/${folderRequestId}/issue`);
+    await page.goto(`${targetBaseUrl}/material-requests/${folderRequestId}`);
+    await expect(page.locator('#material-request-state')).toHaveText('รอพิจารณา');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0 แฟ้ม\nค้างจ่าย 4 แฟ้ม');
+    // A Pending Requested Item has nothing to issue.
+    await expect(page.locator('[data-testid="requested-item-state-1"]')).toHaveText('รอพิจารณา');
+    await expect(page.locator('[data-testid="requested-item-issued-1"]')).toHaveCount(0);
+    await page.locator('#material-request-issue-action').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${folderRequestId}/issue$`));
+
+    await expect(page.locator('section[data-testid^="issue-item-"]')).toHaveCount(1);
     const rows = page.locator('[data-testid^="issue-row-0-"]');
-    await expect(rows).toHaveCount(3);
+    await expect(rows).toHaveCount(4);
     const ended = rows.filter({ hasText: 'แฟ้มเอกสาร (เลิก)' });
     await expect(ended.locator('td')).toHaveText(['แฟ้มเอกสาร (เลิก) (เลิกแล้ว)', '1 แฟ้ม', 'คงเหลือ 2 แฟ้ม', '']);
     await expect(ended.getByRole('textbox')).toHaveCount(0);
     const inactive = rows.filter({ hasText: 'แฟ้มเอกสาร (เก่า)' });
     await expect(inactive.locator('td').first()).toHaveText('แฟ้มเอกสาร (เก่า) (หยุดใช้)');
+    await expect(rows.filter({ hasText: 'แฟ้มเอกสาร (ใหม่)' }).locator('td').nth(2)).toHaveText('ยังไม่มีรายการเคลื่อนไหว');
 
     // With every row empty there is nothing to issue, and nothing is sent.
     await page.locator('#material-issue-review').click();
     await expect(page.locator('#material-issue-entry-error')).toHaveText('กรุณากรอกจำนวนที่จ่ายอย่างน้อยหนึ่งรายการ');
     await expect(page.locator('#material-issue-form')).toHaveCount(0);
 
-    await inactive.getByRole('textbox').fill('1');
+    // What is not a decimal of at most four places has no total.
+    const inactiveQuantity = inactive.getByRole('textbox');
+    await inactiveQuantity.fill('abc');
+    await expect(page.locator('[data-testid="issue-item-total-0"]')).toHaveText('จำนวนที่กรอกไม่ใช่ตัวเลขทศนิยมไม่เกิน 4 ตำแหน่ง');
+    await inactiveQuantity.fill('1');
+    await expect(page.locator('[data-testid="issue-item-total-0"]')).toHaveText('รวมที่จ่ายครั้งนี้ 1 จากค้างจ่าย 4 แฟ้ม');
+
+    // วันที่จ่าย is asked for; one before the day the Material Request was made is refused above the lines.
+    const issueDate = page.locator('#material-issue-date');
+    await issueDate.fill('');
     await page.locator('#material-issue-review').click();
-    await expect(page.locator('#material-issue-summary tbody tr')).toHaveCount(1);
+    await expect(page.locator('#material-issue-entry-error')).toHaveText('กรุณากรอกวันที่จ่าย');
+    await issueDate.fill(bangkokYesterday());
+    await page.locator('#material-issue-review').click();
+    await expect(page.locator('#material-issue-summary-recipient')).toHaveText('-');
     await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['แฟ้มเอกสาร', 'แฟ้มเอกสาร (เก่า) (หยุดใช้)', '1 แฟ้ม']);
+    await page.locator('#material-issue-submit').click();
+    const dateProblem = `issue_date must not be before the day the Material Request was made (${bangkokToday()}, Asia/Bangkok)`;
+    await expect(page.locator('[data-testid="material-issue-problems"] li')).toHaveText([dateProblem]);
+    await expect(page.locator('[data-testid="issue-summary-problems-0"]')).toHaveCount(0);
+    await page.locator('#material-issue-cancel').click();
+    await expect(page.locator('[data-testid="material-issue-entry-problems"] li')).toHaveText([dateProblem]);
+    await issueDate.fill(bangkokToday());
+
+    // A ผู้รับวัสดุ with a control character is refused with the server's message, as the save form shows any refusal.
+    await page.locator('#material-issue-recipient').fill('ผู้รับ\tแทน');
+    await page.locator('#material-issue-review').click();
+    await page.locator('#material-issue-submit').click();
+    await expect(page.locator('[data-testid="material-issue-form-error"]')).toHaveText('recipient_name must not contain control characters');
+    await page.locator('#material-issue-cancel').click();
+    await page.locator('#material-issue-recipient').fill('');
+    await page.locator('#material-issue-review').click();
+
+    // Another Material Issue of the Material Request is saved first: the save is refused as stale, and the new read goes
+    // back to the entry with what it shows, keeping what was typed.
+    const { rows: [{ version }] } = await pool.query('SELECT version FROM material_requests WHERE id = $1', [folderRequestId]);
+    await new MaterialIssueService({ db: pool }).record(
+      officerUserId,
+      folderRequestId,
+      { expected_version: version, issue_date: bangkokToday(), lines: [{ requested_item_id: folderItemId, stock_material_id: folderStoreId, quantity: '1' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    await page.locator('#material-issue-submit').click();
+    await expect(page.locator('[data-testid="material-issue-form-error"]')).toContainText('คำขอเบิกนี้เปลี่ยนไปหลังจากเปิดฟอร์ม');
+    await page.locator('#material-issue-reload').click();
+    await expect(page.locator('[data-testid="issue-item-facts-0"]')).toHaveText('จำนวนที่ขอ 4 · จำนวนที่ให้จ่าย 4 · จ่ายแล้ว 1 · ค้างจ่าย 3 แฟ้ม');
+    await expect(inactiveQuantity).toHaveValue('1');
+    await page.locator('#material-issue-review').click();
     await page.locator('#material-issue-submit').click();
 
     await expect(page).toHaveURL(new RegExp(`/material-requests/${folderRequestId}$`));
-    await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
-    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 1 แฟ้ม\nค้างจ่าย 2 แฟ้ม');
+    await expect(page.locator('#material-request-state')).toHaveText('รอพิจารณา');
+    await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('จ่ายบางส่วน');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 2 แฟ้ม\nค้างจ่าย 2 แฟ้ม');
+  });
+
+  test('Journey F012-T1.4: the issue form says it is loading, says when its read fails, fails closed when the grant goes, and asks for a sign-in when the session goes', async ({
+    page,
+    context,
+  }) => {
+    await loginAs(context, officerUserId);
+    const isContext = (url: URL) => url.pathname.endsWith(`/material-requests/${folderRequestId}/issue-context`);
+
+    // Its read is slow, then fails.
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(isContext, async (route) => {
+      await answered;
+      await route.fulfill({ status: 500, body: '{}' });
+    });
+    await page.goto(`${targetBaseUrl}/material-requests/${folderRequestId}/issue`);
+    await expect(page.getByRole('status')).toHaveText('กำลังโหลดข้อมูลคำขอเบิก...');
+    answer();
+    await expect(page.locator('#material-issue-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลคำขอเบิก');
+    await expect(page.getByRole('status')).toHaveCount(0);
+    await page.unroute(isContext);
+
+    // The grant goes while the summary is open: the save is refused, and the form, read again, fails closed.
+    await page.goto(`${targetBaseUrl}/material-requests/${folderRequestId}/issue`);
+    await page.locator('#issue-quantity-0-0').fill('1');
+    await page.locator('#material-issue-review').click();
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#material-issue-submit').click();
+      await expect(page.locator('#material-issue-error')).toHaveText('คุณไม่มีสิทธิ์จ่ายวัสดุ (403 Forbidden)');
+      await expect(page.locator('#material-issue-form')).toHaveCount(0);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
+    // The session goes while the summary is open: the save is refused, and the form, read again, asks for a sign-in.
+    await page.goto(`${targetBaseUrl}/material-requests/${folderRequestId}/issue`);
+    await page.locator('#issue-quantity-0-0').fill('1');
+    await page.locator('#material-issue-review').click();
+    await signOutAfterRead(page.locator('#material-issue-submit'));
+    await page.locator('#material-issue-submit').click();
+    await expect(page).toHaveURL(/\/login$/);
   });
 });
