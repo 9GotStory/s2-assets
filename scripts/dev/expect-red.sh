@@ -89,6 +89,11 @@
 # rule its test checks. In #275 a break that dropped "AND i.id <> ${exceptItem}" left the query's $3 unused, and the
 # query failed for that alone. Keep the parameters a break of a query leaves, or name the 500 in "says" when the break aims at one.
 #
+# A break is RED when one run of its test fails, so the table's Runs column counts the failed runs from Playwright's or
+# Vitest's summary, as "3 of 10 failed": a break of a race run with --repeat-each 10 that goes red once in ten still
+# leaves its test passing wrongly. In #293 the count of each break was read from logs teed by hand (#293 retro,
+# decision 7397505937).
+#
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
 # test.describe.serial whose later journeys build on what earlier ones left, so the pattern also matches
@@ -392,6 +397,14 @@ if in_worktree:
         refuse(f'--worktree applies each break in a worktree, so name its files from the top of the tree, not as an absolute path or with ..: {", ".join(outside)}')
 note(f"running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {breaks[-1]['name']}")
 
+def runs_of(out):
+    """How many of the runs the test's summary counts failed, as "3 of 10 failed": Playwright ends with lines such as
+    "  3 failed" and "  7 passed (2.0s)", Vitest with "Tests  3 failed | 7 passed (10)". Empty when it printed neither."""
+    lines = re.findall(r'^\s+\d+ (?:failed|passed)', out, re.M) or re.findall(r'^\s*Tests\s.*$', out, re.M)
+    failed = sum(int(n) for line in lines for n in re.findall(r'(\d+) failed', line))
+    passed = sum(int(n) for line in lines for n in re.findall(r'(\d+) passed', line))
+    return f'{failed} of {failed + passed} failed' if lines else ''
+
 def run_breaks(applier):
     rows, worst = [], 0
     for b in breaks:
@@ -439,7 +452,7 @@ def run_breaks(applier):
         detail = detail[:160]
         note(f"{b['name']}: {result}")
         first_error = (errors[0][:120] if errors and result != 'STAYED GREEN' else '').replace('|', '¦')
-        rows.append(f"| {b['name']} | {result} | {detail.replace('|', '¦')} | {first_error} |")
+        rows.append(f"| {b['name']} | {result} | {runs_of(out)} | {detail.replace('|', '¦')} | {first_error} |")
     return rows, worst
 
 def make_worktree(head):
@@ -495,8 +508,8 @@ if stopped:
     sys.exit(128 + stopped)
 if worktree:
     print(f'Breaks run at HEAD {head}, in a worktree:')
-print('| Break | Result | First failing test, or the last output | First Error: line |')
-print('|---|---|---|---|')
+print('| Break | Result | Runs | First failing test, or the last output | First Error: line |')
+print('|---|---|---|---|---|')
 print('\n'.join(rows))
 sys.exit(worst if removed else 2)
 EOF
