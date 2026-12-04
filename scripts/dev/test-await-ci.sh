@@ -6,7 +6,8 @@
 #   (2) a read GitHub answers with HTTP 502 is read again, and the run is then reported as in (1) (#293, PR #301);
 #   (3) reads that keep failing stop it with exit 4, which says GitHub could not be read and the run's state is unknown;
 #   (4) a run whose CI Gate fails exits 1 and names ci-failure.sh, with no merge line;
-#   (5) a rollup that holds no check, then no CI Gate, is read again, with the run still going, until it holds one;
+#   (5) a rollup that holds no check, then no CI Gate, is read again, with the run still going, until it holds one; the
+#       first read of the run's status is answered with HTTP 502 and read again;
 #   (6) no run 5 minutes after the pull request opened exits 3;
 #   (7) a head that moves during the wait stops it with exit 1 and no merge line (review decision 7398043501);
 #   (8) a run that ended while the rollup holds no CI Gate stops it with exit 1 and the run's conclusion (the same);
@@ -155,8 +156,8 @@ check '(4) a run whose CI Gate fails exits 1 and names ci-failure.sh' 1 30 "$gat
 answers pr "$opened_now"
 answers runs 47
 answers rollup "$no_check" "$no_gate" "$running" "$passed"
-answers run 'in_progress '
-check '(5) a rollup with no check, then no CI Gate, is read again' 0 '30 30 30' "$gate_passed" \
+answers run "$bad_gateway" 'in_progress '
+check '(5) a rollup with no check, then no CI Gate, is read again' 0 '30 30 30 30' "$gate_passed" \
   "merge with: scripts/dev/merge-pr.sh 1 $head" '!Cannot iterate'
 
 answers pr "{\"headRefOid\":\"$head\",\"createdAt\":\"$ten_minutes_ago\"}"

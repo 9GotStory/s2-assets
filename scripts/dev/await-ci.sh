@@ -77,7 +77,8 @@ while :; do
   fi
   jq -e "$gates | length > 0 and all(.status == \"COMPLETED\")" <<<"$rollup" >/dev/null && break
   if jq -e "$gates | length == 0" <<<"$rollup" >/dev/null; then
-    run=$(read_github api "repos/$REPO/actions/runs/$run_id" --jq '.status + " " + (.conclusion // "")')
+    # jq adds a null conclusion as nothing, so a run still going reads "in_progress ".
+    run=$(read_github api "repos/$REPO/actions/runs/$run_id" --jq '.status + " " + .conclusion')
     if [[ $run == 'completed '* ]]; then
       note "run $run_id ended (${run#completed }) with no CI Gate on #$number"
       exit 1
