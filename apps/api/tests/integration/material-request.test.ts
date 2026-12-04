@@ -141,6 +141,9 @@ describe('Material Request (Seam A - F009-T4)', () => {
           can_decide: false,
           can_revise: false,
           decision: null,
+          // F012-T1 (#305 R12): nothing issued, and no Remaining-to-Issue while Pending.
+          issued_quantity: '0',
+          remaining_to_issue: null,
         },
         {
           id: expect.any(String),
@@ -159,10 +162,22 @@ describe('Material Request (Seam A - F009-T4)', () => {
           can_decide: false,
           can_revise: false,
           decision: null,
+          // F012-T1 (#305 R12): nothing issued, and no Remaining-to-Issue while Pending.
+          issued_quantity: '0',
+          remaining_to_issue: null,
         },
       ]);
       expect(page.history).toEqual([
-        { version: 1, kind: 'CREATED', requested_item_ids: null, note: null, recorded_by: requester.id, recorded_by_username: 'requester_request', recorded_at: page.recorded_at },
+        {
+          version: 1,
+          kind: 'CREATED',
+          requested_item_ids: null,
+          note: null,
+          issue_number: null,
+          recorded_by: requester.id,
+          recorded_by_username: 'requester_request',
+          recorded_at: page.recorded_at,
+        },
       ]);
     });
 

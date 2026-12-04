@@ -129,6 +129,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
           kind: 'REQUESTED_ITEM_DECIDED',
           requested_item_ids: [items[1]],
           note: null,
+          issue_number: null,
           recorded_by: officer.id,
           recorded_by_username: 'officer_decide',
           recorded_at: second.decision.decided_at,

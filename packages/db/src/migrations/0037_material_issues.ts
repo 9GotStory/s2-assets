@@ -83,13 +83,13 @@ export async function up(db: Kysely<any>): Promise<void> {
     .addUniqueConstraint('material_issue_lines_material_issue_id_position_key', ['material_issue_id', 'position'])
     // The pair of Requested Item and Stock Material once per Material Issue (P2).
     .addUniqueConstraint('material_issue_lines_pair_once', ['material_issue_id', 'requested_item_id', 'stock_material_id'])
-    .addForeignKeyConstraint('material_issue_lines_material_issue_id_material_request_id_fkey', ['material_issue_id', 'material_request_id'], 'material_issues', ['id', 'material_request_id'], (fk) =>
+    .addForeignKeyConstraint('material_issue_lines_material_issue_fkey', ['material_issue_id', 'material_request_id'], 'material_issues', ['id', 'material_request_id'], (fk) =>
       fk.onDelete('restrict')
     )
-    .addForeignKeyConstraint('material_issue_lines_requested_item_id_material_request_id_fkey', ['requested_item_id', 'material_request_id'], 'requested_items', ['id', 'material_request_id'], (fk) =>
+    .addForeignKeyConstraint('material_issue_lines_requested_item_fkey', ['requested_item_id', 'material_request_id'], 'requested_items', ['id', 'material_request_id'], (fk) =>
       fk.onDelete('restrict')
     )
-    .addForeignKeyConstraint('material_issue_lines_decision_id_requested_item_id_fkey', ['decision_id', 'requested_item_id'], 'requested_item_decisions', ['id', 'requested_item_id'], (fk) =>
+    .addForeignKeyConstraint('material_issue_lines_decision_fkey', ['decision_id', 'requested_item_id'], 'requested_item_decisions', ['id', 'requested_item_id'], (fk) =>
       fk.onDelete('restrict')
     )
     .execute();

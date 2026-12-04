@@ -240,13 +240,13 @@ describe('Material Issue Migration Integration (Seam C - F012-T1)', () => {
       await expect(line(client, { stock_material_id: otherStock })).rejects.toThrow(/material_issue_lines_material_issue_id_position_key/);
       // The Requested Item of the Material Issue's Material Request, and the Decision of that Requested Item.
       await expect(line(client, { position: 1, requested_item_id: ids.otherItem, decision_id: ids.otherDecision })).rejects.toThrow(
-        /material_issue_lines_requested_item_id_material_request_id_fkey/
+        /material_issue_lines_requested_item_fkey/
       );
       await expect(line(client, { position: 1, material_request_id: ids.otherRequest, requested_item_id: ids.otherItem, decision_id: ids.otherDecision })).rejects.toThrow(
-        /material_issue_lines_material_issue_id_material_request_id_fkey/
+        /material_issue_lines_material_issue_fkey/
       );
       await expect(line(client, { position: 1, stock_material_id: otherStock, decision_id: ids.otherDecision })).rejects.toThrow(
-        /material_issue_lines_decision_id_requested_item_id_fkey/
+        /material_issue_lines_decision_fkey/
       );
       for (const column of ['quantity', 'conversion_factor', 'base_quantity', 'request_unit_quantity', 'request_unit_conversion_factor']) {
         await expect(line(client, { position: 1, stock_material_id: otherStock, [column]: '0' })).rejects.toThrow(new RegExp(`material_issue_lines_${column}_check`));
