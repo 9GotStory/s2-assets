@@ -591,8 +591,9 @@ out, never entered, and a new one moves no stock.
 **Material Issue** (การจ่ายวัสดุ):
 One handing-over of material for one Material Request, recorded by the Supply Officer with จ่ายวัสดุ
 when it happens and known by its Issue Number. It takes what its Issue Lines hand over out of
-Current Stock, and is the only thing a Material Request does that moves stock. It has no Draft, and
-may name who took the material (ผู้รับวัสดุ) when that was not the Requester.
+Current Stock, and is the only thing a Material Request does that moves stock. It has no Draft: it is
+saved from a summary of every line with ยืนยันการจ่าย. It may name who took the material (ผู้รับวัสดุ)
+when that was not the Requester.
 _Avoid_: เบิกจ่าย, ตัดสต็อก
 
 **Issue Line**:

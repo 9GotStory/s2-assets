@@ -73,6 +73,12 @@ const READS_STOCK_MOVEMENTS = readsFrom('stock_movements', 'stock-movements.ts a
 const DECISION_TABLES = 'requested_item_decisions|planned_allocations';
 const WRITES_TO_DECISIONS = writesTo(DECISION_TABLES, 'material-request-decision.service.ts');
 const READS_DECISIONS = readsFrom(DECISION_TABLES, 'services/material-request*.ts');
+// F012-T1 (#305 R13): the Material Issues and their Issue Lines belong to the Material Issue module: a Material Issue is
+// written through material-issue.service.ts, and the Stock Movement and Material Request modules read them through its
+// leaves (material-issue-joins.ts, material-issue-issued-quantity.ts).
+const MATERIAL_ISSUE_TABLES = 'material_issue\\w*';
+const WRITES_TO_MATERIAL_ISSUE_TABLES = writesTo(MATERIAL_ISSUE_TABLES, 'material-issue.service.ts');
+const READS_MATERIAL_ISSUE_TABLES = readsFrom(MATERIAL_ISSUE_TABLES, 'services/material-issue*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
@@ -118,6 +124,8 @@ const API_GUARDS = [
   READS_STOCK_MOVEMENTS,
   WRITES_TO_DECISIONS,
   READS_DECISIONS,
+  WRITES_TO_MATERIAL_ISSUE_TABLES,
+  READS_MATERIAL_ISSUE_TABLES,
   LOCK_READS_ITS_ROW,
   OWN_CURRENT_COMPATIBLE,
 ];
@@ -418,6 +426,14 @@ export default tseslint.config(
   {
     files: ['apps/api/src/services/material-request-decision.service.ts'],
     rules: apiRuleOwning(WRITES_TO_DECISIONS, READS_DECISIONS),
+  },
+  {
+    files: ['apps/api/src/services/material-issue*.ts'],
+    rules: apiRuleOwning(READS_MATERIAL_ISSUE_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/material-issue.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_MATERIAL_ISSUE_TABLES, READS_MATERIAL_ISSUE_TABLES),
   },
   {
     // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the

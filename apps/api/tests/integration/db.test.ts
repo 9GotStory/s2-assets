@@ -51,6 +51,7 @@ const MIGRATIONS = [
   '0034_material_receipts',
   '0035_requested_item_decisions',
   '0036_planned_allocations',
+  '0037_material_issues',
 ] as const;
 
 describe('Database Migrations Integration', () => {

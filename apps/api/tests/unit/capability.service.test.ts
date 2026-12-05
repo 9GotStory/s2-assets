@@ -182,7 +182,7 @@ describe('CapabilityService Unit Tests (T024 - US2)', () => {
     it('gives material:view to the Supply Officer, the Administrator and the Read-only User, and material:manage to the Supply Officer alone', () => {
       expect(KNOWN_ROLES).toContain('SUPPLY_OFFICER');
       expect(Object.isFrozen(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER)).toBe(true);
-      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toEqual(['material:view', 'material:manage', 'material-request:view', 'material-request:decide']);
+      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toEqual(['material:view', 'material:manage', 'material-request:view', 'material-request:decide', 'material-issue:record']);
       for (const role of ['ADMINISTRATOR', 'READ_ONLY']) {
         expect(ROLE_CAPABILITY_MAP[role]).toContain('material:view');
         expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material:manage');
@@ -227,6 +227,16 @@ describe('CapabilityService Unit Tests (T024 - US2)', () => {
         expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material-request:decide');
       }
       expect(isKnownCapability('material-request:decide')).toBe(true);
+    });
+
+    // F012-T1 (#304 Q5, P9): only the Supply Officer records a Material Issue; the Administrator reads one through
+    // material-request:view, and no role is added.
+    it('gives material-issue:record to the Supply Officer alone', () => {
+      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toContain('material-issue:record');
+      for (const role of ['SYSTEM_MAINTAINER', 'ADMINISTRATOR', 'READ_ONLY', 'ASSET_CUSTODIAN', 'VERIFICATION_STAFF', 'REQUESTER']) {
+        expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material-issue:record');
+      }
+      expect(isKnownCapability('material-issue:record')).toBe(true);
     });
 
     it('validates UUIDs correctly with isValidUuid', () => {

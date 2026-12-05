@@ -5,7 +5,7 @@ import type pg from 'pg';
 // files"); from F011-T6 (#276), also whether a planned Stock Material is still a current Compatible Stock Material. A
 // leaf of the Requestable Material module: it imports nothing but pg's types.
 
-// What deciding a Requested Item needs of its Requestable Material.
+// What deciding a Requested Item, and issuing for it (F012-T1, #305), needs of its Requestable Material.
 export interface RequestableMaterialForDecision {
   name: string;
   whole_number_only: boolean;

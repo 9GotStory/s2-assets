@@ -32,6 +32,7 @@ import { MaterialReceiptForm } from './pages/MaterialReceiptForm';
 import { MaterialReceiptDetail } from './pages/MaterialReceiptDetail';
 import { MaterialRequestCreate } from './pages/MaterialRequestCreate';
 import { MaterialRequestDetail } from './pages/MaterialRequestDetail';
+import { MaterialIssueCreate } from './pages/MaterialIssueCreate';
 
 export const ProtectedDetailBoundary: React.FC = () => {
   const navigate = useNavigate();
@@ -423,6 +424,11 @@ export const routes: RouteObject[] = [
   {
     path: '/material-requests/:id',
     element: <MaterialRequestDetail />,
+  },
+  // F012-T1 (#305): the issue form of a Material Request, "จ่ายวัสดุ"
+  {
+    path: '/material-requests/:id/issue',
+    element: <MaterialIssueCreate />,
   },
   // F010-T2 (#233): "ยอดตั้งต้น", its Draft form and each Opening Balance's page
   {

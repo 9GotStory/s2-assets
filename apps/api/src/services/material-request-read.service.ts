@@ -1,12 +1,16 @@
 import pg from 'pg';
 import type { CapabilityService } from './capability.service.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
+import { issuedQuantity } from './material-issue-issued-quantity.ts';
+import { joinMaterialIssue } from './material-issue-joins.ts';
 import {
   CANCELLABLE_STATES,
   currentDecision,
   decisionAllowedQuantity,
   decisionPartiallyAllowed,
+  ISSUABLE_STATES,
   materialRequestState,
+  remainingToIssue,
   requestedItemState,
   REVISABLE_STATES,
   type MaterialRequestState,
@@ -70,6 +74,10 @@ export interface RequestedItem {
   can_revise: boolean;
   // Its current Decision, the one with the highest number, or null while it has none (#270 P1, P6, Q19).
   decision: Decision | null;
+  // F012-T1 (#304 P4, P8): จ่ายแล้ว, "0" before anything is issued, and ค้างจ่าย, null while it is Pending, ไม่ให้จ่าย or
+  // Cancelled; both in the Request Unit, for everyone who reads the page, the Requester included.
+  issued_quantity: string;
+  remaining_to_issue: string | null;
   // F011-T4 (#270 P6, Q19): for a holder of material-request:view, every Decision before the current one, newest first;
   // for anyone else the key is absent.
   earlier_decisions?: Decision[];
@@ -116,6 +124,8 @@ export interface MaterialRequestViewer {
   mayCancelAs: string | null;
   mayDecide: boolean;
   mayViewPlan: boolean;
+  // F012-T1 (#304 P8): whether the caller holds material-issue:record.
+  mayIssue: boolean;
 }
 
 /** The viewer `caller` is, for every route that answers the Material Request's page: its read and the decide. */
@@ -123,14 +133,17 @@ export const viewerOf = async (capabilities: Pick<CapabilityService, 'hasCapabil
   mayCancelAs: (await capabilities.hasCapability(caller, 'material-request:create')) ? caller : null,
   mayDecide: await capabilities.hasCapability(caller, 'material-request:decide'),
   mayViewPlan: await capabilities.hasCapability(caller, 'material-request:view'),
+  mayIssue: await capabilities.hasCapability(caller, 'material-issue:record'),
 });
 
 // One entry of a Material Request's history: created, one of T5's Cancels with the Requested Items it cancelled, or a
-// Requested Item decided (F011-T1, #270 P9) or its Decision revised (F011-T4) naming it.
+// Requested Item decided (F011-T1, #270 P9) or its Decision revised (F011-T4) naming it. F012-T1 (#304 P10): a Material
+// Issue with the Requested Items it handed out for, and its Issue Number, null for every other kind.
 export interface MaterialRequestHistoryEntry {
   version: number;
-  kind: 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED';
+  kind: 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED';
   requested_item_ids: string[] | null;
+  issue_number: string | null;
   note: string | null;
   recorded_by: string;
   recorded_by_username: string;
@@ -149,6 +162,9 @@ export interface MaterialRequestDetail {
   // Whether the page offers Cancelling every Requested Item that can be Cancelled (P9): while any can, to its Requester
   // holding material-request:create (#207 start decision 2, #208; #270 Q14).
   can_cancel: boolean;
+  // F012-T1 (#304 P8): whether the page offers "จ่ายวัสดุ": while a Requested Item has Remaining-to-Issue, to a holder of
+  // material-issue:record, the Requester among them when they hold it (Q5).
+  can_issue: boolean;
   // In the order asked.
   requested_items: RequestedItem[];
   // Oldest first.
@@ -263,6 +279,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
   const items = await client.query(
     `SELECT i.id, i.position, i.requestable_material_id, trim_scale(i.requested_quantity)::text AS requested_quantity, ru.id AS request_unit_id, ru.name AS request_unit_name, i.note,
             ${requestedItemState('i')} AS state, i.cancelled_by, c.username AS cancelled_by_username, i.cancelled_at, i.cancel_note,
+            trim_scale(${issuedQuantity('i')})::text AS issued_quantity, trim_scale(${remainingToIssue('i')})::text AS remaining_to_issue,
             ${DECISION_COLUMNS}
      FROM requested_items i
      ${joinUnitEntry('ru', 'i.request_unit_id')}
@@ -280,9 +297,10 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
   const plans =
     earlier === null ? null : await plannedAllocationsOf(client, [...items.rows.map(({ decision_id }: any) => decision_id), ...earlier.map(({ decision_id }) => decision_id)]);
   const history = await client.query(
-    `SELECT h.version, h.kind, h.requested_item_ids, h.note, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
+    `SELECT h.version, h.kind, h.requested_item_ids, mi.issue_number::text AS issue_number, h.note, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
      FROM material_request_history h
      JOIN users u ON u.id = h.recorded_by
+     ${joinMaterialIssue('mi', 'h.material_issue_id')}
      WHERE h.material_request_id = $1
      ORDER BY h.version ASC`,
     [id]
@@ -293,6 +311,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
     ...row,
     recorded_at: new Date(row.recorded_at).toISOString(),
     can_cancel: mayCancel && items.rows.some(({ state }: any) => CANCELLABLE_STATES.includes(state)),
+    can_issue: viewer.mayIssue && items.rows.some(({ state }: any) => ISSUABLE_STATES.includes(state)),
     requested_items: items.rows.map((item: any) => ({
       id: item.id,
       position: item.position,
@@ -310,6 +329,8 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
       can_decide: viewer.mayDecide && item.state === 'PENDING',
       can_revise: viewer.mayDecide && REVISABLE_STATES.includes(item.state),
       decision: item.decision_id === null ? null : decisionOf(item, plans),
+      issued_quantity: item.issued_quantity,
+      remaining_to_issue: item.remaining_to_issue,
       ...(earlier === null
         ? {}
         : {

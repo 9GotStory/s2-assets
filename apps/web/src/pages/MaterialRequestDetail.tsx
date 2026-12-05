@@ -7,6 +7,7 @@ import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionFo
 import { catalogChangeNoticeStyle } from '../components/PendingCountNotice';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
+import { ISSUE_MATERIAL_LABEL, ISSUED_QUANTITY_LABEL, REMAINING_TO_ISSUE_LABEL, issueNumberLine } from '../components/materialIssueFacts';
 import {
   ALLOWED_LABEL,
   ALLOWED_QUANTITY_LABEL,
@@ -129,8 +130,8 @@ const DecisionFacts: React.FC<{ item: RequestedItem; decision: Decision; testId:
   </>
 );
 
-// A history entry: its kind, the Requested Items a Cancel named under their names now, its note, and who recorded it
-// when (#202 P4).
+// A history entry: its kind, the Requested Items a Cancel named under their names now, the Issue Number of a Material
+// Issue (F012-T1, #304 P9), its note, and who recorded it when (#202 P4).
 const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: RequestDetail }> = ({ entry, detail }) => (
   <li data-testid={`material-request-history-${entry.version}`} style={{ borderLeft: '3px solid #d1d5db', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.5rem' }}>
     <div style={{ fontWeight: 600, color: '#111827' }}>{MATERIAL_REQUEST_HISTORY_KIND_LABELS[entry.kind]}</div>
@@ -140,6 +141,7 @@ const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: Reque
         {entry.requested_item_ids.map((itemId) => detail.requested_items.find((requested) => requested.id === itemId)!.requestable_material_name).join(', ')}
       </div>
     )}
+    {entry.issue_number !== null && <div style={{ fontSize: '0.875rem', color: '#374151' }}>{issueNumberLine(entry.issue_number)}</div>}
     {entry.note !== null && <div style={{ fontSize: '0.875rem', color: '#374151', whiteSpace: 'pre-line' }}>หมายเหตุ: {entry.note}</div>}
     <div style={{ fontSize: '0.8125rem', color: '#6b7280' }}>
       บันทึกเมื่อ <time dateTime={entry.recorded_at}>{THAI_DATE_TIME.format(new Date(entry.recorded_at))}</time> โดย {entry.recorded_by_username}
@@ -275,9 +277,16 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                       </td>
                       <td style={{ ...cellStyle, whiteSpace: 'pre-line' }}>{item.note ?? '-'}</td>
                       {/* The state, who Cancelled it, when and why (#202 P4), its Decision with who made it, when and why
-                          (#270 Q19), the earlier Decisions (#274), and its Cancel, "พิจารณา" and "แก้ผลการพิจารณา". */}
+                          (#270 Q19), the earlier Decisions (#274), and its Cancel, "พิจารณา" and "แก้ผลการพิจารณา".
+                          จ่ายแล้ว and ค้างจ่าย show while ค้างจ่าย is not null: not while Pending, ไม่ให้จ่าย or Cancelled
+                          (#305 R15). */}
                       <td style={cellStyle}>
                         <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
+                        {item.remaining_to_issue !== null && (
+                          <div data-testid={`requested-item-issued-${item.position}`} style={factStyle}>
+                            {`${ISSUED_QUANTITY_LABEL} ${item.issued_quantity} ${item.request_unit.name}\n${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}`}
+                          </div>
+                        )}
                         {item.decision !== null && (
                           <DecisionFacts item={item} decision={item.decision} testId={`requested-item-decision-${item.position}`} planTestId={`requested-item-plan-${item.position}`} />
                         )}
@@ -358,6 +367,17 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </table>
             </div>
 
+            {/* F012-T1 (#305 R15): the issue form has its own page, which returns here after a save, so it needs no token
+                here and shows beside an open form. */}
+            {detail.can_issue && (
+              <Link
+                to={`/material-requests/${encodeURIComponent(detail.id)}/issue${back.to === '/material-requests' ? '?from=all' : ''}`}
+                id="material-request-issue-action"
+                style={{ ...decideStyle, display: 'inline-block', textDecoration: 'none', marginTop: '0.75rem', marginRight: '0.5rem' }}
+              >
+                {ISSUE_MATERIAL_LABEL}
+              </Link>
+            )}
             {offersAction && detail.can_cancel && (
               <button type="button" id="material-request-cancel-action" onClick={() => setAction({ kind: 'cancel-request' })} style={{ ...actionStyle, marginTop: '0.75rem' }}>
                 {CANCEL_MATERIAL_REQUEST_LABEL}
@@ -407,6 +427,9 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * with who made it, when and its reason, for every reader (#270 Q19, Q20, P6, P14).
  * F011-T4 (#274): "แก้ผลการพิจารณา" on each decided Requested Item that is not Cancelled for the same holder, and the
  * earlier Decisions under the current one for a holder of material-request:view (#270 Q13, Q19).
+ * F012-T1 (#305): จ่ายแล้ว and ค้างจ่าย on each Requested Item that is ให้จ่าย, จ่ายบางส่วน or จ่ายเสร็จแล้ว, "จ่ายวัสดุ"
+ * for a holder of material-issue:record while a Requested Item has Remaining-to-Issue, and each Material Issue in the
+ * history with its Issue Number (#304 Q19, P9).
  */
 export const MaterialRequestDetail: React.FC = () => {
   const { id = '' } = useParams();

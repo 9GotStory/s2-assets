@@ -1020,7 +1020,8 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           [movementId]
         );
       await expect(reverse(original.id)).rejects.toThrow(/reverses_stock_movement_id/);
-      await expect(reverse(reversal.id)).rejects.toThrow(/stock_movements_reversal_check/);
+      // F012-T1 (#305): 0037 checks the sign of every kind in stock_movements_sign_check.
+      await expect(reverse(reversal.id)).rejects.toThrow(/stock_movements_sign_check/);
       expect((await materialOf(paper.id)).current_stock).toBe('3');
     });
   });

@@ -168,6 +168,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         ...before.requested_items[0],
         state: 'ALLOWED',
         can_revise: true,
+        // F012-T1 (#305 R12): ให้จ่าย 2 with nothing issued.
+        remaining_to_issue: '2',
         decision: {
           number: 2,
           allowed_quantity: '2',
@@ -186,6 +188,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         kind: 'DECISION_REVISED',
         requested_item_ids: [items[0]],
         note: null,
+        issue_number: null,
         recorded_by: otherOfficer.id,
         recorded_by_username: 'officer_revise_two',
         recorded_at: expect.any(String),
@@ -208,6 +211,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         ...allowed.requested_items[0],
         state: 'DENIED',
         can_cancel: false,
+        // F012-T1 (#305 R12): ไม่ให้จ่าย leaves no Remaining-to-Issue.
+        remaining_to_issue: null,
         decision: { ...allowed.requested_items[0].decision, number: 2, allowed_quantity: null, reason: 'ของหมดสัญญา', decided_at: expect.any(String), planned_allocations: [] },
         earlier_decisions: [allowed.requested_items[0].decision],
       });
@@ -237,6 +242,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         cancelled_at: expect.any(String),
         can_cancel: false,
         can_revise: false,
+        // F012-T1 (#305 R12): a Cancelled Requested Item has no Remaining-to-Issue.
+        remaining_to_issue: null,
       });
     });
 
