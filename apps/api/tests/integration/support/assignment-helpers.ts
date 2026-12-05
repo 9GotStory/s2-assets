@@ -33,7 +33,7 @@ export function assignmentHelpers(context: () => { api: ApiHarness; admin: Actor
   const timelineOf = async (assetId: string) => {
     const { api, reader } = context();
     const res = await api.get(reader, `/assets/${assetId}/assignments`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json().items;
   };
 
@@ -65,7 +65,7 @@ export function assignmentWriteHelpers(context: () => { api: ApiHarness; custodi
   // An Asset whose Location starts at `location` on the file's Effective Date, by its Initial Assignment.
   const placed = async (location: Entry, name: string = `ของ ${crypto.randomUUID()}`): Promise<string> => {
     const res = await write('/assets', { name, location_id: location.id, effective_date: defaults.effectiveDate });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().asset.id;
   };
 

@@ -16,26 +16,26 @@ export function verificationHelpers(context: () => { api: ApiHarness; custodian:
   // An opened Round's id.
   const opened = async (overrides: Record<string, unknown> = {}): Promise<string> => {
     const res = await open(opening(overrides));
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().verification_round_id;
   };
 
   const roundOf = async (roundId: string, actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/verification-rounds/${roundId}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
   const roundsOf = async (actor: Actor = context().reader) => {
     const res = await context().api.get(actor, '/verification-rounds');
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
   // A page of a Round's entries, read with `query`, a URL query string.
   const entriesOf = async (roundId: string, query: string = 'limit=100', actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/verification-rounds/${roundId}/entries?${query}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
@@ -60,7 +60,7 @@ export function verificationHelpers(context: () => { api: ApiHarness; custodian:
   // A recorded result's answer: its revision and the scope entry's version.
   const recorded = async (roundId: string, assetId: string, overrides: Record<string, unknown> = {}, actor: Actor = context().custodian) => {
     const res = await record(roundId, assetId, finding(overrides), crypto.randomUUID(), actor);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json();
   };
 
@@ -88,14 +88,14 @@ export function verificationHelpers(context: () => { api: ApiHarness; custodian:
   // A Round closed against the version it has now; answers the version after the close.
   const closed = async (roundId: string, actor: Actor = context().custodian): Promise<number> => {
     const res = await close(roundId, { expected_version: (await roundOf(roundId)).version }, crypto.randomUUID(), actor);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().version;
   };
 
   // A Closed Round reopened against the version it has now, with a reason.
   const reopened = async (roundId: string, reason: string = 'พบผลที่บันทึกผิด', actor: Actor = context().custodian): Promise<number> => {
     const res = await reopen(roundId, { expected_version: (await roundOf(roundId)).version, reason }, crypto.randomUUID(), actor);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().version;
   };
 

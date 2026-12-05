@@ -21,7 +21,7 @@ export function retirementHelpers(context: () => { api: ApiHarness; custodian: A
   // A Retired Asset, and its Retirement's id.
   const retired = async (assetId: string, overrides: Record<string, unknown> = {}): Promise<string> => {
     const res = await retire(assetId, base(overrides));
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().retirement_id;
   };
 
@@ -32,7 +32,7 @@ export function retirementHelpers(context: () => { api: ApiHarness; custodian: A
   // The Retirement voided with a reason, so its Asset is no longer Retired.
   const voided = async (retirementId: string, expectedVersion = 1): Promise<void> => {
     const res = await correct(retirementId, { expected_version: expectedVersion, action: 'VOID', reason: 'ไม่ได้จำหน่ายจริง' });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
   };
 
   return { base, retire, retired, correct, voided };

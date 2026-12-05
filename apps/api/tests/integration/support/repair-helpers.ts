@@ -28,19 +28,19 @@ export function repairHelpers(context: () => { api: ApiHarness; custodian: Actor
   // An Asset sent for repair, and its Repair Record's id.
   const sent = async (assetId: string, overrides: Record<string, unknown> = {}): Promise<string> => {
     const res = await send(base(assetId, overrides));
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().repair_record_id;
   };
 
   const recordOf = async (repairRecordId: string, actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/repairs/${repairRecordId}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
   const recordsOf = async (assetId: string) => {
     const res = await context().api.get(context().reader, `/assets/${assetId}/repairs`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json().records;
   };
 
@@ -57,7 +57,7 @@ export function repairHelpers(context: () => { api: ApiHarness; custodian: Actor
   // A Repair Record ended with its Repair Outcome.
   const ended = async (repairRecordId: string, fields: Record<string, unknown> = {}) => {
     const res = await recordOutcome(repairRecordId, fields);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json();
   };
 
@@ -86,13 +86,13 @@ export function repairHelpers(context: () => { api: ApiHarness; custodian: Actor
 
   const amended = async (repairRecordId: string, target: Record<string, unknown>, changes: Record<string, unknown>, overrides: Record<string, unknown> = {}) => {
     const res = await correct(repairRecordId, await amendment(repairRecordId, target, changes, overrides));
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json();
   };
 
   const voided = async (repairRecordId: string, target: Record<string, unknown>, overrides: Record<string, unknown> = {}) => {
     const res = await correct(repairRecordId, await voiding(repairRecordId, target, overrides));
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json();
   };
 

@@ -24,6 +24,11 @@ Assert that an action or a field is absent in a state where an allowed actor see
 (#75), a Read-only User's missing action was asserted on an Asset already On Loan, where nobody is
 offered it, and a 404 came from a URL no route serves. Neither test could fail.
 
+A thing no actor is offered in any state, such as a button on a page that only reads, has no state
+for its absence assert to fail in: leave the assert out, and the review reads the page's code for it.
+In F012-T2 (#306), `getByRole('button')` counted 0 on the "จ่ายวัสดุ" list and a Material Issue's
+page, where no break could bring a button back.
+
 A test that a value is absent searches for the whole value, such as the full phone number. In
 F004-T6 (#80), `not.toContain('090')` over JSON that holds UUIDs failed whenever a UUID held "090".
 
@@ -37,6 +42,15 @@ is out, the page may hide the thing for a reason of its own. The uncertain-mutat
 Retry's replay POST is out, so in #287 a `toHaveCount(0)` right after the Retry click stayed green
 under a break that brought the alert back once the replay answered. Wait for the replay's response
 and its `finished()`, then two frames, and assert the absence after them.
+
+## A read test gives each field a value of its own
+
+A test that reads several fields gives each a value none of the others holds, so a swapped or dropped
+field goes red. Where the common case makes two fields equal, the test takes the case that sets them
+apart, such as a Unit whose Conversion Factor is not 1. In F012-T2 (#306), every Material Issue the
+journeys opened was handed over in a Request Unit that was its Stock Material's Base Unit, so its page
+showed one number as the quantity, the Request Unit quantity and the Base Quantity, and swapping two
+of those columns stayed green until the Spec review asked for a Unit of 12.
 
 ## A refusal test sends a request only its rule refuses
 

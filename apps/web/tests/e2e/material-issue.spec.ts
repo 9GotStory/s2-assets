@@ -582,7 +582,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     (await pool.query('SELECT id FROM material_issues WHERE issue_number = $1', [issueNumber])).rows[0].id;
   const THAI_DATE = /^\d{1,2} \S+ \d{4}$/;
 
-  test('Journey F012-T2.1: the Supply Officer opens "จ่ายวัสดุ", finds every Material Issue largest Issue Number first, opens one with no button, goes to its Material Request, where both Material Issues and the history line link to their pages, and opens it again from its movement', async ({
+  test('Journey F012-T2.1: the Supply Officer opens "จ่ายวัสดุ", finds every Material Issue largest Issue Number first, opens one, goes to its Material Request, where both Material Issues and the history line link to their pages, and opens it again from its movement', async ({
     page,
     context,
   }) => {
@@ -609,7 +609,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator(`[data-testid="material-issue-row-${secondIssueId}"] td`)).toHaveText(['2', THAI_DATE, requestNumber, 'requester_issue', '-', '2', 'officer_issue']);
     await expect(page.locator('#material-issue-list-count')).toHaveText('รายการที่ 1–5 จาก 5');
 
-    // เลขที่จ่าย 1: what it handed over, in the Unit, the Request Unit and the Base Unit, and nothing to do.
+    // เลขที่จ่าย 1: what it handed over, in the Unit, the Request Unit and the Base Unit.
     await page.locator(`[data-testid="material-issue-row-${firstIssueId}"] td`).first().getByRole('link', { name: '1' }).click();
     await expect(page).toHaveURL(new RegExp(`/material-issues/${firstIssueId}$`));
     await expect(page.getByRole('heading', { level: 1, name: 'การจ่ายวัสดุ เลขที่จ่าย 1' })).toBeVisible();
@@ -620,7 +620,6 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-issue-recorded')).toContainText('โดย officer_issue');
     await expect(page.locator('#material-issue-lines tbody tr')).toHaveCount(1);
     await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1.5 รีม', '1.5 รีม', '1.5 รีม']);
-    await expect(page.getByRole('button')).toHaveCount(0);
 
     // Its Material Request, which leads back to "คำขอเบิก", lists both Material Issues, each linked, and so is the history line.
     await page.locator('#material-issue-request-link').click();
@@ -685,7 +684,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0.5 รีม\nค้างจ่าย 0.5 รีม');
   });
 
-  test('Journey F012-T2.3: the Administrator reads "จ่ายวัสดุ" and a Material Issue with nothing to record and is not offered "จ่ายวัสดุ" on a Material Request with ค้างจ่าย; the Read-only User has no "จ่ายวัสดุ", sees the movement\'s Issue Number unlinked and cannot open the list or a page', async ({
+  test('Journey F012-T2.3: the Administrator reads "จ่ายวัสดุ" and a Material Issue and is not offered "จ่ายวัสดุ" on a Material Request with ค้างจ่าย; the Read-only User has no "จ่ายวัสดุ", sees the movement\'s Issue Number unlinked and cannot open the list or a page', async ({
     page,
     context,
   }) => {
@@ -698,14 +697,10 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await page.locator('#nav-material-issue-list').click();
     await expect(page).toHaveURL(/\/material-issues$/);
     await expect(page.locator('#material-issue-list-table tbody tr')).toHaveCount(5);
-    // Only the paging buttons: nothing records a Material Issue here.
-    await expect(page.getByRole('button')).toHaveText(['ก่อนหน้า', 'ถัดไป']);
-    await expect(page.getByRole('link', { name: 'จ่ายวัสดุ' })).toHaveCount(0);
     await page.locator(`[data-testid="material-issue-row-${fifthIssueId}"] td`).first().getByRole('link', { name: '5' }).click();
     await expect(page).toHaveURL(new RegExp(`/material-issues/${fifthIssueId}$`));
     await expect(page.locator('#material-issue-recipient')).toHaveText('-');
     await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['แฟ้มเอกสาร', 'แฟ้มเอกสาร (เก่า)', '1 แฟ้ม', '1 แฟ้ม', '1 แฟ้ม']);
-    await expect(page.getByRole('button')).toHaveCount(0);
 
     // แฟ้มเอกสาร still has ค้างจ่าย, which only a holder of material-issue:record is offered to issue.
     await page.locator('#material-issue-request-link').click();
