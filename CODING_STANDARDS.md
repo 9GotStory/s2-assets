@@ -174,6 +174,14 @@ An amend form counts a field as changed only when the server would store a diffe
 trimmed, an amount compared as a number, a UUID in lower case. In F005-T6 (#104), "350" over a stored
 "350.00" was sent as a change and refused as "changes nothing".
 
+## A form sends only what it shows
+
+A form sends a value only from a field it still shows. When a new read takes a field away, such as
+the reload after a stale refusal ending a row's compatibility, what was typed in it is dropped, and the
+summary lists only the rows that keep their field. In F012-T1 (#305, P1), a quantity typed on a planned
+Stock Material whose compatibility ended before the reload was still sent with no field to clear it, so
+every save was refused; only the Spec review found it.
+
 ## Helpers decide, handlers reply
 
 A route helper returns a decision, such as a boolean or a result, and the route handler sends the
