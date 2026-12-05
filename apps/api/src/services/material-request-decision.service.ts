@@ -86,6 +86,9 @@ const revisionReasonOf = (value: unknown): string => {
 // A decimal string already checked, or as PostgreSQL stores it, as a count of ten-thousandths.
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
+// The Allowed Quantity a plan gives, in the Request Unit, as a count of ten-thousandths: the sum of its rows, 0 for ไม่ให้จ่าย.
+const allowedQuantityOf = (plan: PlannedEntry[]): bigint => plan.reduce((sum, { scaled }) => sum + scaled, 0n);
+
 // The Planned Allocations once read, before any lock (#270 P2): at least one for ให้จ่าย and none for ไม่ให้จ่าย, at most
 // 50, each Stock Material once, each quantity a decimal above 0 of at most four places (#175 P1).
 const planOf = (input: DecideInput): PlannedEntry[] => {
@@ -210,7 +213,7 @@ export class MaterialRequestDecisionService {
       // F012-T4 (#304 MRQ-34, Q9; #308 R2): the Allowed Quantity never below the Issued Quantity, read after the lock, so
       // ไม่ให้จ่าย, which allows nothing, is refused once something is issued.
       const issued = await issuedQuantityOf(client, itemId);
-      const allowed = plan.reduce((sum, { scaled }) => sum + scaled, 0n);
+      const allowed = allowedQuantityOf(plan);
       if (allowed < scaledOf(issued)) {
         problems.push({
           field: 'planned_allocations',
@@ -353,7 +356,7 @@ const decidablePlan = async (
   }
   // The Allowed Quantity, in the Request Unit: at most the Requested Quantity (MRQ-33), and below it only with a reason
   // (Q8, #272 start decision SQ1).
-  const allowed = plan.reduce((sum, { scaled }) => sum + scaled, 0n);
+  const allowed = allowedQuantityOf(plan);
   const requestedQuantity = scaledOf(requested.requested_quantity);
   if (allowed > requestedQuantity) {
     problems.push({ field: 'planned_allocations', message: `planned_allocations add up to ${formatDecimal(allowed)}, above the Requested Quantity ${formatDecimal(requestedQuantity)}` });

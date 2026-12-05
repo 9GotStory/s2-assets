@@ -746,7 +746,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
 
   describe('Left as it is until later tickets (Q34; #305 R14)', () => {
     // F012-T4 (#308 R5): a revise of such a Requested Item is accepted; material-request-decision-revision-after-issue.test.ts.
-    it('refuses a Cancel of a Requested Item that is จ่ายบางส่วน or จ่ายเสร็จแล้ว with its existing code, and offers none', async () => {
+    it('refuses a Cancel of a Requested Item that is จ่ายบางส่วน or จ่ายเสร็จแล้ว with its existing code and offers no Cancel; the Supply Officer is offered a revise', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');
       const [other] = await offering(stockMaterial, 1);

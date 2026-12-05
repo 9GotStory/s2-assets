@@ -121,7 +121,7 @@ describe('Decision Revision after a Material Issue (Seam A - F012-T4)', () => {
     });
 
     it('raises the Allowed Quantity of a Requested Item that is จ่ายบางส่วน with a plan that leaves out what was issued from: still จ่ายบางส่วน with the larger ค้างจ่าย', async () => {
-      const { id, itemId, requestable } = await issuedRequest('5', '3', '2');
+      const { id, itemId, requestable } = await issuedRequest('5', '3', '1');
       const other = await stocked(requestable);
 
       const res = await reviseAllow(id, itemId, [[other, '4']]);
@@ -129,7 +129,7 @@ describe('Decision Revision after a Material Issue (Seam A - F012-T4)', () => {
       expect(res.statusCode, res.body).toBe(200);
       const page = await requestOf(id, officer);
       expect(page).toMatchObject({ version: 4, state: 'PARTLY_ISSUED', can_issue: true });
-      expect(page.requested_items[0]).toMatchObject({ state: 'PARTLY_ISSUED', issued_quantity: '2', remaining_to_issue: '2', can_revise: true });
+      expect(page.requested_items[0]).toMatchObject({ state: 'PARTLY_ISSUED', issued_quantity: '1', remaining_to_issue: '3', can_revise: true });
       expect(page.requested_items[0].decision).toMatchObject({ number: 2, allowed_quantity: '4' });
       expect(page.requested_items[0].decision.planned_allocations.map(({ stock_material }: any) => stock_material.id)).toEqual([other]);
     });
@@ -189,6 +189,11 @@ describe('Decision Revision after a Material Issue (Seam A - F012-T4)', () => {
       const ended = await requestOf(id, officer);
       await expectNotDecidable(await reviseAllow(id, itemId, [[other, '1'], [stockMaterial, '2']]), id, ended, [
         { field: 'planned_allocations[1].stock_material_id', message: 'planned_allocations[1].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+      ]);
+      // R2's order: the plan's own problems first, then the Issued Quantity, which the whole plan is summed against.
+      await expectNotDecidable(await reviseAllow(id, itemId, [[other, '1'], [stockMaterial, '0.5']]), id, ended, [
+        { field: 'planned_allocations[1].stock_material_id', message: 'planned_allocations[1].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+        belowIssued('1.5', '2'),
       ]);
       const saved = await reviseAllow(id, itemId, [[other, '3']]);
       expect(saved.statusCode, saved.body).toBe(200);

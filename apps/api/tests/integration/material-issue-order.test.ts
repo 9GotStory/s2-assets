@@ -99,15 +99,17 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       table === 'requestable_materials' ? untilWaiting(table, 1, 'FOR SHARE') : untilWaiting(table, 2)
     );
 
-  const STALE = 'The Material Request changed since it was read';
-  const stale = (current: Record<string, unknown>, expectedVersion: number) => ({
+  // A refusal of the current state, sent at `expectedVersion`: by default the version it names (F002's error shape).
+  const refused = (code: string, message: string, current: Record<string, unknown>, expectedVersion = current.version) => ({
     statusCode: 409,
-    code: 'STALE_BEFORE_CONFLICT',
-    error: 'STALE_BEFORE_CONFLICT',
-    message: STALE,
+    code,
+    error: code,
+    message,
     current_values: current,
     expected_values: { version: expectedVersion },
   });
+  const STALE = 'The Material Request changed since it was read';
+  const stale = (current: Record<string, unknown>, expectedVersion: number) => refused('STALE_BEFORE_CONFLICT', STALE, current, expectedVersion);
   const notIssuable = (problems: Record<string, unknown>[]) => ({
     statusCode: 409,
     code: 'NOT_ISSUABLE',
@@ -517,14 +519,6 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
   // F012-T4 (#308, start decision 7435646449, lock plan L1–L11): a Decision Revision of a Requested Item with something
   // issued, against a Material Issue and against the writes that read what such a revise changes.
   describe('Decision Revision after a Material Issue (L1–L11)', () => {
-    const refused = (code: string, message: string, current: Record<string, unknown>) => ({
-      statusCode: 409,
-      code,
-      error: code,
-      message,
-      current_values: current,
-      expected_values: { version: current.version },
-    });
     const notDecidable = (problems: Record<string, unknown>[]) => ({
       statusCode: 409,
       code: 'NOT_DECIDABLE',
