@@ -16,6 +16,8 @@ const DAY = 86_400_000;
 // the Material Issue behind it on independent connections, and expects the Material Issue to read what the other write
 // committed, passing the rules checked before its own at the version that write leaves. I17 has no test: the Units
 // write refuses to make the Request Unit inactive while the Stock Material is a current Compatible Stock Material.
+// F012-T4 (#308): L1–L11 at the end order a Decision Revision of a Requested Item with something issued (lock plan of
+// start decision 7435646449).
 describe('Material Issue order (Seam A - F012-T1)', () => {
   let api: ApiHarness;
   let requester: Actor;
@@ -34,7 +36,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
   const { requestableIn, requestableOf, add, end, changeDetails } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
-  const { issue } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
+  const { issue, issued } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
   const { whileHolding, untilWaiting } = lockHelpers(() => ({ api }));
 
   type Answer = { statusCode: number; json: () => any };
@@ -509,6 +511,173 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       expect(voided.statusCode).toBe(200);
       expect(res.statusCode).toBe(201);
       expect((await materials.materialOf(stockMaterial)).current_stock).toBe('3');
+    });
+  });
+
+  // F012-T4 (#308, start decision 7435646449, lock plan L1–L11): a Decision Revision of a Requested Item with something
+  // issued, against a Material Issue and against the writes that read what such a revise changes.
+  describe('Decision Revision after a Material Issue (L1–L11)', () => {
+    const refused = (code: string, message: string, current: Record<string, unknown>) => ({
+      statusCode: 409,
+      code,
+      error: code,
+      message,
+      current_values: current,
+      expected_values: { version: current.version },
+    });
+    const notDecidable = (problems: Record<string, unknown>[]) => ({
+      statusCode: 409,
+      code: 'NOT_DECIDABLE',
+      error: 'NOT_DECIDABLE',
+      message: `The Decision cannot be saved: ${problems.map(({ message }) => message).join('; ')}`,
+      problems,
+    });
+    const NOT_CANCELLABLE_REQUEST = 'The Material Request has no Requested Item that can be Cancelled';
+    const NOT_PENDING = 'The Requested Item is not Pending';
+
+    // A Material Request of one Requested Item asking for 5 รีม, ให้จ่าย `allowed` from `stockMaterial` and `issuedQuantity`
+    // of it issued: its id, version and Requested Item.
+    const issuedRequest = async (stockMaterial: string, allowed: string, issuedQuantity: string) => {
+      const { id, version, items } = await allowedRequest(stockMaterial, [['5', allowed]]);
+      await issued(id, [[items[0], stockMaterial, issuedQuantity]], { version });
+      return { id, version: version + 1, itemId: items[0] };
+    };
+
+    describe('a revise queued behind a Material Issue (L1–L3)', () => {
+      it('L1: waits for a Material Issue of another Requested Item and then is refused as stale', async () => {
+        const stockMaterial = await stocked(null, '10');
+        const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2'], ['2', '2']]);
+
+        const [first, second] = await inTurn(id, issueAt(id, version, [[items[0], stockMaterial, '1']]), () => reviseAllow(id, items[1], [[stockMaterial, '1']], { version }));
+
+        expect(first.statusCode).toBe(201);
+        expect(second.json()).toEqual(stale({ version: version + 1, state: 'PARTLY_ISSUED', requested_item_state: 'ALLOWED' }, version));
+      });
+
+      it('L2: waits for a Material Issue of the same Requested Item and then refuses an Allowed Quantity below the Issued Quantity it left', async () => {
+        const stockMaterial = await stocked(null, '10');
+        const { id, version, itemId } = await issuedRequest(stockMaterial, '5', '1');
+
+        const [first, second] = await inTurn(id, issueAt(id, version, [[itemId, stockMaterial, '2']]), () => reviseAllow(id, itemId, [[stockMaterial, '2']], { version: version + 1 }));
+
+        expect(first.statusCode).toBe(201);
+        expect(second.json()).toEqual(
+          notDecidable([{ field: 'planned_allocations', message: 'planned_allocations add up to 2, below the Issued Quantity 3', issued_quantity: '3' }])
+        );
+      });
+
+      it('L3: a revise of a Cancelled Requested Item waits for a Material Issue of another and then is refused as not revisable, naming the Material Request จ่ายบางส่วน', async () => {
+        const stockMaterial = await stocked(null, '10');
+        const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2'], ['2', '2']]);
+        expect((await cancelItem(id, items[1], { version })).statusCode).toBe(200);
+
+        const [first, second] = await inTurn(id, issueAt(id, version + 1, [[items[0], stockMaterial, '1']]), () =>
+          reviseAllow(id, items[1], [[stockMaterial, '1']], { version: version + 2 })
+        );
+
+        expect(first.statusCode).toBe(201);
+        expect(second.json()).toEqual(
+          refused('NOT_REVISABLE', 'The Requested Item is neither allowed nor denied', { version: version + 2, state: 'PARTLY_ISSUED', requested_item_state: 'CANCELLED' })
+        );
+      });
+    });
+
+    describe('a write queued behind a revise raising a Requested Item that is จ่ายเสร็จแล้ว (L4, L9–L11)', () => {
+      // จ่ายเสร็จแล้ว at 3 of 5 รีม, raised to 5: จ่ายบางส่วน once the revise commits.
+      const raised = async () => {
+        const stockMaterial = await stocked(null, '10');
+        const { id, version, itemId } = await issuedRequest(stockMaterial, '3', '3');
+        return { stockMaterial, id, version, itemId, raise: () => reviseAllow(id, itemId, [[stockMaterial, '5']], { version }) };
+      };
+
+      it('L4: a Material Issue waits for it and then issues, its line keeping Decision 2', async () => {
+        const { stockMaterial, id, version, itemId, raise } = await raised();
+
+        const [first, second] = await inTurn(id, raise, issueAt(id, version + 1, [[itemId, stockMaterial, '2']]));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.statusCode, JSON.stringify(second.json())).toBe(201);
+        const decision = await api.pool.query('SELECT d.number FROM material_issue_lines l JOIN requested_item_decisions d ON d.id = l.decision_id WHERE l.material_issue_id = $1', [
+          second.json().material_issue_id,
+        ]);
+        expect(decision.rows).toEqual([{ number: 2 }]);
+      });
+
+      it('L9: a Requested Item Cancel waits for it and then is refused as not cancellable, naming จ่ายบางส่วน (T5 cancels the remainder)', async () => {
+        const { id, version, itemId, raise } = await raised();
+
+        const [first, second] = await inTurn(id, raise, () => cancelItem(id, itemId, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(
+          refused('NOT_CANCELLABLE', 'The Requested Item is PARTLY_ISSUED and cannot be Cancelled', { version: version + 1, state: 'PARTLY_ISSUED', requested_item_state: 'PARTLY_ISSUED' })
+        );
+      });
+
+      it('L10: a Material Request Cancel waits for it and then is refused as not cancellable, naming the Material Request จ่ายบางส่วน (T5 cancels the remainder)', async () => {
+        const { id, version, raise } = await raised();
+
+        const [first, second] = await inTurn(id, raise, () => cancelRequest(id, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', NOT_CANCELLABLE_REQUEST, { version: version + 1, state: 'PARTLY_ISSUED' }));
+      });
+
+      it('L11: a decide waits for it and then is refused as not Pending, naming จ่ายบางส่วน', async () => {
+        const { id, version, itemId, raise } = await raised();
+
+        const [first, second] = await inTurn(id, raise, () => decide(id, itemId, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_PENDING', NOT_PENDING, { version: version + 1, state: 'PARTLY_ISSUED', requested_item_state: 'PARTLY_ISSUED' }));
+      });
+    });
+
+    describe('a write queued behind a revise lowering a Requested Item that is จ่ายบางส่วน to its Issued Quantity (L5–L8)', () => {
+      // จ่ายบางส่วน at 2 of 5 รีม, lowered to 2: จ่ายเสร็จแล้ว once the revise commits.
+      const lowered = async () => {
+        const stockMaterial = await stocked(null, '10');
+        const { id, version, itemId } = await issuedRequest(stockMaterial, '5', '2');
+        return { stockMaterial, id, version, itemId, lower: () => reviseAllow(id, itemId, [[stockMaterial, '2']], { version }) };
+      };
+
+      it('L5: a Material Issue waits for it and then refuses the Requested Item as จ่ายเสร็จแล้ว', async () => {
+        const { stockMaterial, id, version, itemId, lower } = await lowered();
+
+        const [first, second] = await inTurn(id, lower, issueAt(id, version + 1, [[itemId, stockMaterial, '1']]));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(notIssuable([noRemaining('ISSUE_COMPLETE')]));
+      });
+
+      it('L6: a Requested Item Cancel waits for it and then is refused as not cancellable, naming จ่ายเสร็จแล้ว', async () => {
+        const { id, version, itemId, lower } = await lowered();
+
+        const [first, second] = await inTurn(id, lower, () => cancelItem(id, itemId, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(
+          refused('NOT_CANCELLABLE', 'The Requested Item is ISSUE_COMPLETE and cannot be Cancelled', { version: version + 1, state: 'ISSUE_COMPLETE', requested_item_state: 'ISSUE_COMPLETE' })
+        );
+      });
+
+      it('L7: a Material Request Cancel waits for it and then is refused as not cancellable, naming the Material Request จ่ายเสร็จแล้ว', async () => {
+        const { id, version, lower } = await lowered();
+
+        const [first, second] = await inTurn(id, lower, () => cancelRequest(id, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', NOT_CANCELLABLE_REQUEST, { version: version + 1, state: 'ISSUE_COMPLETE' }));
+      });
+
+      it('L8: a decide waits for it and then is refused as not Pending, naming จ่ายเสร็จแล้ว', async () => {
+        const { id, version, itemId, lower } = await lowered();
+
+        const [first, second] = await inTurn(id, lower, () => decide(id, itemId, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_PENDING', NOT_PENDING, { version: version + 1, state: 'ISSUE_COMPLETE', requested_item_state: 'ISSUE_COMPLETE' }));
+      });
     });
   });
 });
