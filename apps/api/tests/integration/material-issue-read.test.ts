@@ -29,7 +29,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
   const today = () => bangkokDate(clock());
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { item, created, requestOf, allow, decide } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { item, created, requestOf, allow, decide, reviseAllow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const { issued } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
@@ -83,7 +83,8 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
       ]);
       const other = await allowedFor(requestable, '1', [[store, '1']], otherRequester);
       // Two Material Issues of one Material Request and one of another, recorded in turn; the last is dated the day
-      // before the other two.
+      // before the other two. The Issue Number is unique (material_issues_issue_number_key), so no two rows tie on the
+      // order and the page break needs no tie split across it.
       const a1 = await issued(
         first.id,
         [
@@ -204,7 +205,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
       expect(denied.material_issues).toEqual([requesterPartOf(page)]);
     });
 
-    it('answers a decide with the Material Request page holding its Material Issues', async () => {
+    it('answers a decide and a revise with the Material Request page holding its Material Issues', async () => {
       const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
       const other = await requestableIn(ream, undefined, { wholeNumberOnly: false });
       const store = await inSheetsFor(requestable, `กระดาษ (คลัง) ${crypto.randomUUID().slice(0, 8)}`, '5000');
@@ -220,6 +221,9 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
 
       expect(decided.statusCode).toBe(200);
       expect(decided.json().material_issues).toEqual([page]);
+      const revised = await reviseAllow(id, otherItemId, [[store, '1']]);
+      expect(revised.statusCode).toBe(200);
+      expect(revised.json().material_issues).toEqual([page]);
     });
   });
 

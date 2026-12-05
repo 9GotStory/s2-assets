@@ -344,7 +344,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
           }),
     })),
     history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
-    material_issues: await materialIssuesOfMaterialRequest(client, id, viewer.mayViewPlan),
+    material_issues: await materialIssuesOfMaterialRequest(client, id, { mayOpenMaterialIssues: viewer.mayViewPlan }),
   };
 };
 

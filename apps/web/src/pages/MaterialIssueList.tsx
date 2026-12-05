@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
+import { readJson } from '../components/materialQueries';
 import { ISSUE_DATE_LABEL, ISSUE_NUMBER_LABEL, MATERIAL_ISSUE_LABEL, RECIPIENT_NAME_LABEL, type MaterialIssueList as IssueList } from '../components/materialIssueFacts';
 import { REQUEST_NUMBER_LABEL, REQUESTER_LABEL } from '../components/materialRequestFacts';
 
@@ -24,15 +25,7 @@ const MaterialIssueListContent: React.FC = () => {
 
   const issues = useQuery<IssueList, Error & { status?: number }>({
     queryKey: ['material-issues', offset],
-    queryFn: async ({ signal }) => {
-      const res = await fetch(`/material-issues?${new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) })}`, { credentials: 'include', signal });
-      if (!res.ok) {
-        const err = new Error(`HTTP ${res.status}`) as Error & { status?: number };
-        err.status = res.status;
-        throw err;
-      }
-      return res.json();
-    },
+    queryFn: ({ signal }) => readJson(`/material-issues?${new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) })}`, signal),
     // A page change keeps the last page on screen until the next arrives (#241).
     // eslint-disable-next-line no-restricted-syntax -- the key holds only this list's page (#241, 7256881456)
     placeholderData: keepPreviousData,

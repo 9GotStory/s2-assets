@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { BASE_UNIT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
+import { readJson } from '../components/materialQueries';
 import { ISSUE_DATE_LABEL, MATERIAL_ISSUE_LABEL, RECIPIENT_NAME_LABEL, issueNumberLine, type MaterialIssueDetail as IssueDetail } from '../components/materialIssueFacts';
 import { MATERIAL_REQUEST_LABEL, REQUESTED_ITEM_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
@@ -23,15 +24,7 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
   const issue = useQuery<IssueDetail, Error & { status?: number }>({
     queryKey: ['material-issue', id],
-    queryFn: async ({ signal }) => {
-      const res = await fetch(`/material-issues/${encodeURIComponent(id)}`, { credentials: 'include', signal });
-      if (!res.ok) {
-        const err = new Error(`HTTP ${res.status}`) as Error & { status?: number };
-        err.status = res.status;
-        throw err;
-      }
-      return res.json();
-    },
+    queryFn: ({ signal }) => readJson(`/material-issues/${encodeURIComponent(id)}`, signal),
   });
 
   const isSignedOut = issue.error?.status === 401;

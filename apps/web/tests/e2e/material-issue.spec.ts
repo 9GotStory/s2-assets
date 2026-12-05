@@ -591,6 +591,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const secondIssueId = await issueIdOf('2');
 
     await page.goto(`${targetBaseUrl}/dashboard`);
+    // "จ่ายวัสดุ" follows "รับวัสดุ" in the วัสดุ section.
+    await expect(page.locator('#nav-material-receipt-list + #nav-material-issue-list')).toHaveText('จ่ายวัสดุ');
     await page.locator('#nav-material-issue-list').click();
     await expect(page).toHaveURL(/\/material-issues$/);
     await expect(page.getByRole('heading', { level: 1, name: 'การจ่ายวัสดุ' })).toBeVisible();
@@ -735,16 +737,22 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     page,
     context,
   }) => {
-    // ปากกา, counted in ด้าม: one Material Request of 21, handed over one ด้าม at a time, makes 26 Material Issues.
+    // ปากกา, asked for in กล่อง of 12 ด้าม: one Material Request of 21 กล่อง, handed over one กล่อง at a time, makes 26
+    // Material Issues, each line counted in ด้าม apart from the กล่อง handed over.
     const retry = () => ({ retryToken: crypto.randomUUID() });
     const pen = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'ด้าม' }, retry());
-    const { stock_material_id: pensStore } = await new StockMaterialService({ db: pool }).create(officerUserId, { name: 'ปากกา (คลัง)', base_unit: { unit_id: pen.id } }, retry());
-    const { requestable_material_id: pens } = await new RequestableMaterialService({ db: pool }).create(officerUserId, { name: 'ปากกา', request_unit_id: pen.id }, retry());
+    const box = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'กล่อง' }, retry());
+    const { stock_material_id: pensStore } = await new StockMaterialService({ db: pool }).create(
+      officerUserId,
+      { name: 'ปากกา (คลัง)', base_unit: { unit_id: pen.id }, alternate_units: [{ unit_id: box.id, conversion_factor: '12' }] },
+      retry()
+    );
+    const { requestable_material_id: pens } = await new RequestableMaterialService({ db: pool }).create(officerUserId, { name: 'ปากกา', request_unit_id: box.id }, retry());
     await new RequestableMaterialService({ db: pool }).addCompatibleStockMaterial(officerUserId, pens, { stock_material_id: pensStore, expected_version: 1 }, retry());
     const balances = new OpeningBalanceService({ db: pool });
     const { opening_balance_id: pensBalance } = await balances.create(
       officerUserId,
-      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: pensStore, unit_id: pen.id, quantity: '21' }] },
+      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: pensStore, unit_id: pen.id, quantity: '252' }] },
       retry()
     );
     await balances.confirm(officerUserId, pensBalance, { expected_version: 1 }, retry());
@@ -832,6 +840,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     // A read that fails hides the page that stood in for it, says so and offers it again.
     const failedRead = await holdRead(page, listUrl);
     await page.locator('#material-issue-list-next').click();
+    await expect(page).toHaveURL(/\/material-issues\?offset=25$/);
     await expect(listLoading).toBeVisible();
     await failedRead.fail(500);
     await expect(page.locator('#material-issue-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดการจ่ายวัสดุ');
@@ -856,7 +865,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(heading).toBeVisible();
     await expect(pageLoading).toHaveCount(0);
     await expect(page.locator('#material-issue-note')).toHaveText('จ่ายให้ฝ่ายธุรการ');
-    await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['ปากกา', 'ปากกา (คลัง)', '1 ด้าม', '1 ด้าม', '1 ด้าม']);
+    // Handed over and counted in the Request Unit until T3, and in the Base Unit apart (#304 breakdown).
+    await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['ปากกา', 'ปากกา (คลัง)', '1 กล่อง', '1 กล่อง', '12 ด้าม']);
 
     // A read again that fails hides what the page showed, and is offered again. React Query reads again on the window's
     // visibilitychange, which a page coming back to view sends.

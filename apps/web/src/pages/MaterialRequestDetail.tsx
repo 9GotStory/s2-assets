@@ -139,19 +139,16 @@ const DecisionFacts: React.FC<{ item: RequestedItem; decision: Decision; testId:
   </>
 );
 
-// F012-T2 (#306 R10): an Issue Number, a link to its Material Issue's page when the reader is given its id, which only a
-// holder of material-request:view is (#304 Q21, Q24); plain text otherwise. The history and the Material Issues are read
-// in one snapshot, so every Issue Number the history names is among them.
-const IssueNumber: React.FC<{ issueNumber: string; detail: RequestDetail }> = ({ issueNumber, detail }) => {
-  const issue = detail.material_issues.find((candidate) => candidate.issue_number === issueNumber)!;
-  return 'id' in issue ? (
+// F012-T2 (#306 R10): the Issue Number of a Material Issue, a link to its page when the reader is given its id, which
+// only a holder of material-request:view is (#304 Q21, Q24); plain text otherwise.
+const IssueNumber: React.FC<{ issue: RequestDetail['material_issues'][number] }> = ({ issue }) =>
+  'id' in issue ? (
     <Link to={`/material-issues/${issue.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
-      {issueNumberLine(issueNumber)}
+      {issueNumberLine(issue.issue_number)}
     </Link>
   ) : (
-    <>{issueNumberLine(issueNumber)}</>
+    <>{issueNumberLine(issue.issue_number)}</>
   );
-};
 
 // F012-T2 (#306 R10): the Material Issues of the Material Request, oldest first, each with its Issue Number, Issue Date and
 // ผู้รับวัสดุ, and what each line handed over: the same for every reader (#304 Q19, Q21).
@@ -163,7 +160,7 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
     {detail.material_issues.map((issue) => (
       <div key={issue.issue_number} data-testid={`material-request-issue-${issue.issue_number}`} style={{ borderLeft: '3px solid #93c5fd', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.75rem' }}>
         <div style={{ fontWeight: 600, color: '#111827' }}>
-          <IssueNumber issueNumber={issue.issue_number} detail={detail} />
+          <IssueNumber issue={issue} />
         </div>
         <div data-testid={`material-request-issue-facts-${issue.issue_number}`} style={factStyle}>
           {`${ISSUE_DATE_LABEL} ${thaiDate(issue.issue_date)} · ${RECIPIENT_NAME_LABEL} ${issue.recipient_name ?? '-'}`}
@@ -205,9 +202,11 @@ const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: Reque
         {entry.requested_item_ids.map((itemId) => detail.requested_items.find((requested) => requested.id === itemId)!.requestable_material_name).join(', ')}
       </div>
     )}
+    {/* The history and the Material Issues are read in one snapshot, so every Issue Number the history names is among
+        them. */}
     {entry.issue_number !== null && (
       <div style={{ fontSize: '0.875rem', color: '#374151' }}>
-        <IssueNumber issueNumber={entry.issue_number} detail={detail} />
+        <IssueNumber issue={detail.material_issues.find((issue) => issue.issue_number === entry.issue_number)!} />
       </div>
     )}
     {entry.note !== null && <div style={{ fontSize: '0.875rem', color: '#374151', whiteSpace: 'pre-line' }}>หมายเหตุ: {entry.note}</div>}

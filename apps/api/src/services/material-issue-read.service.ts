@@ -67,14 +67,19 @@ export interface MaterialIssueList {
   has_more: boolean;
 }
 
+// What the "จ่ายวัสดุ" list and a Material Issue's page both show of a Material Issue `mi`: its Issue Number, Issue Date,
+// Material Request and Requester, ผู้รับวัสดุ and who recorded it, from the tables they are read from.
+const HEADER_COLUMNS = `mi.id, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date, mi.material_request_id, mr.request_number::text AS request_number,
+            mr.requested_by, mr.requested_by_username, mi.recipient_name, mi.recorded_by, rb.username AS recorded_by_username`;
+const HEADER_TABLES = `material_issues mi
+     ${joinMaterialRequest('mr', 'mi.material_request_id')}
+     JOIN users rb ON rb.id = mi.recorded_by`;
+
 // The Material Issues the SQL condition `condition` on `mi` picks with `param` as $1, oldest first, as `runner` reads them.
 const materialIssuesWhere = async (runner: pg.Pool | pg.PoolClient, condition: string, param: string): Promise<MaterialIssueDetail[]> => {
   const headers = await runner.query(
-    `SELECT mi.id, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date, mi.material_request_id, mr.request_number::text AS request_number,
-            mr.requested_by, mr.requested_by_username, mi.recipient_name, mi.note, mi.recorded_by, rb.username AS recorded_by_username, mi.recorded_at
-     FROM material_issues mi
-     ${joinMaterialRequest('mr', 'mi.material_request_id')}
-     JOIN users rb ON rb.id = mi.recorded_by
+    `SELECT ${HEADER_COLUMNS}, mi.note, mi.recorded_at
+     FROM ${HEADER_TABLES}
      WHERE ${condition}
      ORDER BY mi.issue_number`,
     [param]
@@ -143,12 +148,16 @@ const requesterPartOf = (issue: MaterialIssueDetail): RequesterMaterialIssue => 
 
 /**
  * The Material Issues of the Material Request `requestId`, oldest first, as `client` reads them for its page: each as
- * its own page reads for a holder of material-request:view (`asOffice`), and the Requester's part of each for anyone
- * else (#304 P7; #306 R3).
+ * its own page reads for a holder of material-request:view, who may open it (`mayOpenMaterialIssues`), and the
+ * Requester's part of each for anyone else (#304 P7; #306 R3).
  */
-export const materialIssuesOfMaterialRequest = async (client: pg.PoolClient, requestId: string, asOffice: boolean): Promise<MaterialIssueDetail[] | RequesterMaterialIssue[]> => {
+export const materialIssuesOfMaterialRequest = async (
+  client: pg.PoolClient,
+  requestId: string,
+  { mayOpenMaterialIssues }: { mayOpenMaterialIssues: boolean }
+): Promise<MaterialIssueDetail[] | RequesterMaterialIssue[]> => {
   const issues = await materialIssuesWhere(client, 'mi.material_request_id = $1', requestId);
-  return asOffice ? issues : issues.map(requesterPartOf);
+  return mayOpenMaterialIssues ? issues : issues.map(requesterPartOf);
 };
 
 /** F012-T2 (#306): the "จ่ายวัสดุ" list and a Material Issue's page, for a holder of material-request:view (#304 Q24). */
@@ -169,13 +178,9 @@ export class MaterialIssueReadService {
     const res = await this.db.query(
       `WITH counted AS (SELECT count(*)::int AS total_count FROM material_issues),
             paged AS (
-              SELECT mi.id, mi.issue_number AS issue_order, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date, mi.material_request_id, mr.request_number::text AS request_number,
-                     mr.requested_by, mr.requested_by_username, mi.recipient_name,
-                     (SELECT count(*)::int FROM material_issue_lines cl WHERE cl.material_issue_id = mi.id) AS line_count,
-                     mi.recorded_by, rb.username AS recorded_by_username
-              FROM material_issues mi
-              ${joinMaterialRequest('mr', 'mi.material_request_id')}
-              JOIN users rb ON rb.id = mi.recorded_by
+              SELECT ${HEADER_COLUMNS}, mi.issue_number AS issue_order,
+                     (SELECT count(*)::int FROM material_issue_lines cl WHERE cl.material_issue_id = mi.id) AS line_count
+              FROM ${HEADER_TABLES}
               ORDER BY mi.issue_number DESC
               LIMIT $1 OFFSET $2
             )
