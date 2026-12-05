@@ -115,7 +115,7 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
    */
   fastify.get('/material-issues', { preHandler: [requireCapability('material-request:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    const parsed = MaterialIssueListQuerySchema.safeParse(request.query ?? {});
+    const parsed = MaterialIssueListQuerySchema.safeParse(request.query);
     if (!parsed.success) {
       return reply.status(400).send(invalidQueryBody(parsed.error));
     }

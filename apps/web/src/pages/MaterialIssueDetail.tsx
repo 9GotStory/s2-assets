@@ -52,7 +52,7 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
           ← กลับสู่{MATERIAL_ISSUE_LABEL}
         </Link>
 
-        {issue.isError && !isSignedOut && (
+        {issue.isError && (
           <div role="alert" id="material-issue-page-error" style={{ padding: '0.75rem 1rem', margin: '1rem 0', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem' }}>
             {LOAD_ERRORS[Number(issue.error.status)] ?? `เกิดข้อผิดพลาดในการโหลดข้อมูล${MATERIAL_ISSUE_LABEL}`}{' '}
             {!isForbidden && (

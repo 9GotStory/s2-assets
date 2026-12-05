@@ -2,7 +2,6 @@ import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { joinMaterialRequest, joinRequestedItem } from './material-request-joins.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
-import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F012-T2 (#306): the reads of the Material Issues (การจ่ายวัสดุ): a Material Issue's page, and the Material Issues of a
@@ -206,19 +205,12 @@ export class MaterialIssueReadService {
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
   }
 
-  /** The Material Issue `id` with its lines, read in one snapshot, or null when there is none. */
-  async read(id: string): Promise<MaterialIssueDetail | null> {
-    const client: pg.PoolClient = await this.db.connect();
-    try {
-      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const [detail] = await materialIssuesWhere(client, 'mi.id = $1', id);
-      await client.query('COMMIT');
-      return detail ?? null;
-    } catch (err) {
-      await rollbackQuietly(client);
-      throw err;
-    } finally {
-      client.release();
-    }
+  /**
+   * The Material Issue `id` with its lines, or undefined when there is none. A Material Issue and its lines are written
+   * once and never changed (#304 Q10), so its reads need no shared snapshot.
+   */
+  async read(id: string): Promise<MaterialIssueDetail | undefined> {
+    const [detail] = await materialIssuesWhere(this.db, 'mi.id = $1', id);
+    return detail;
   }
 }

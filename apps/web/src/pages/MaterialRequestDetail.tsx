@@ -140,10 +140,11 @@ const DecisionFacts: React.FC<{ item: RequestedItem; decision: Decision; testId:
 );
 
 // F012-T2 (#306 R10): an Issue Number, a link to its Material Issue's page when the reader is given its id, which only a
-// holder of material-request:view is (#304 Q21, Q24); plain text otherwise.
+// holder of material-request:view is (#304 Q21, Q24); plain text otherwise. The history and the Material Issues are read
+// in one snapshot, so every Issue Number the history names is among them.
 const IssueNumber: React.FC<{ issueNumber: string; detail: RequestDetail }> = ({ issueNumber, detail }) => {
-  const issue = detail.material_issues.find((candidate) => candidate.issue_number === issueNumber);
-  return issue !== undefined && 'id' in issue ? (
+  const issue = detail.material_issues.find((candidate) => candidate.issue_number === issueNumber)!;
+  return 'id' in issue ? (
     <Link to={`/material-issues/${issue.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
       {issueNumberLine(issueNumber)}
     </Link>

@@ -58,9 +58,9 @@ const MaterialIssueListContent: React.FC = () => {
         </Link>
         <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: '#111827', margin: '1rem 0 1.5rem 0' }}>{MATERIAL_ISSUE_LABEL}</h1>
 
-        {issues.isError && !isSignedOut && (
+        {issues.isError && (
           <div role="alert" id="material-issue-list-error" style={{ padding: '0.75rem 1rem', marginBottom: '1.5rem', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem' }}>
-            {LOAD_ERRORS[issues.error.status ?? 0] ?? `เกิดข้อผิดพลาดในการโหลด${MATERIAL_ISSUE_LABEL}`}{' '}
+            {LOAD_ERRORS[Number(issues.error.status)] ?? `เกิดข้อผิดพลาดในการโหลด${MATERIAL_ISSUE_LABEL}`}{' '}
             {!isForbidden && (
               <button type="button" id="material-issue-list-retry" onClick={() => issues.refetch()}>
                 ลองใหม่
