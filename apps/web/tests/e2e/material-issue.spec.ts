@@ -819,6 +819,16 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
       await expect(page.locator('#material-issue-list-count')).toHaveText('รายการที่ 1–25 จาก 26');
     }
 
+    // A read again of the same page that fails hides what the list showed, as a grant lost meanwhile would, and is
+    // offered again.
+    const againList = await holdRead(page, listUrl);
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await againList.fail(500);
+    await expect(page.locator('#material-issue-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดการจ่ายวัสดุ');
+    await expect(page.locator('#material-issue-list-table, #material-issue-list-count')).toHaveCount(0);
+    await page.locator('#material-issue-list-retry').click();
+    await expect(page.locator('#material-issue-list-count')).toHaveText('รายการที่ 1–25 จาก 26');
+
     // A read that fails hides the page that stood in for it, says so and offers it again.
     const failedRead = await holdRead(page, listUrl);
     await page.locator('#material-issue-list-next').click();
