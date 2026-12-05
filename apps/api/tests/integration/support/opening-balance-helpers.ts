@@ -11,7 +11,7 @@ export function openingBalanceHelpers(context: () => { api: ApiHarness; officer:
   // A Draft saved with `payload`, and its id.
   const draft = async (payload: Record<string, unknown> = { lines: [] }): Promise<string> => {
     const res = await createDraft(payload);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().opening_balance_id;
   };
 
@@ -28,7 +28,7 @@ export function openingBalanceHelpers(context: () => { api: ApiHarness; officer:
 
   const openingBalanceOf = async (id: string, actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/opening-balances/${id}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
@@ -45,13 +45,13 @@ export function openingBalanceHelpers(context: () => { api: ApiHarness; officer:
   const confirmed = async (lines: Record<string, unknown>[], extra: Record<string, unknown> = {}): Promise<{ id: string; number: string }> => {
     const id = await draft(complete(lines, extra));
     const res = await confirm(id, 1);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return { id, number: res.json().opening_balance_number };
   };
 
   const listOf = async (query = '', actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/opening-balances?${query}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 

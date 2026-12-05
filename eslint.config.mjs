@@ -171,6 +171,14 @@ const ABSENCE_OF_A_NUMBER = {
   message: 'Check absence with a value only the broken answer holds, such as a name: a number matches inside a request id or a UUID (CODING_STANDARDS.md, #80, #235 retro).',
 };
 
+// #306 retro item 4 (comment 7434398862): a helper that sets a test up asserts its status with the answer's body as
+// the message, so a refused setup says why. In #306 `issued()` failed with "expected 409 to be 201" alone, and the
+// NOT_ISSUABLE problems took a console.log and two more runs to read.
+const HELPER_STATUS_WITHOUT_BODY = {
+  selector: "CallExpression[callee.name='expect'][arguments.length=1][arguments.0.property.name='statusCode']",
+  message: 'Give the status assert the body as its message, expect(res.statusCode, res.body), so a refused setup says why (#306 retro).',
+};
+
 // #210 retro: J2.1's Brand inserted by SQL had no history, and the maintenance page that lists it crashed.
 const E2E_BUSINESS_INSERT = {
   selector:
@@ -504,6 +512,21 @@ export default tseslint.config(
         VALIDATION_MESSAGE_ANY,
         ABSENCE_OF_A_NUMBER,
         ...REFUSAL_BODY_HALF,
+      ],
+    },
+  },
+  {
+    // The helpers that set tests up: the block above, and HELPER_STATUS_WITHOUT_BODY.
+    files: ['apps/api/tests/integration/support/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        AFTER_ALL_TIMEOUT,
+        REFUSAL_LOOP_NAMES_NO_RULE,
+        VALIDATION_MESSAGE_ANY,
+        ABSENCE_OF_A_NUMBER,
+        ...REFUSAL_BODY_HALF,
+        HELPER_STATUS_WITHOUT_BODY,
       ],
     },
   },

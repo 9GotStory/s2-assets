@@ -42,14 +42,14 @@ export function materialIssueHelpers(context: () => { api: ApiHarness; officer: 
   // A Material Issue recorded as `issue` records it: its id and Issue Number.
   const issued = async (id: string, lines: IssueLine[], options: IssueOptions = {}): Promise<{ material_issue_id: string; issue_number: string }> => {
     const res = await issue(id, lines, options);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json();
   };
 
   // The issue form's read of the Material Request `id`.
   const issueContextOf = async (id: string, actor: Actor = context().officer) => {
     const res = await context().api.get(actor, `/material-requests/${id}/issue-context`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 

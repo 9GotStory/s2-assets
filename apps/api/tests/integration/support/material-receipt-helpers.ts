@@ -12,7 +12,7 @@ export function materialReceiptHelpers(context: () => { api: ApiHarness; officer
   // A Draft saved with `payload`, and its id.
   const draft = async (payload: Record<string, unknown> = { lines: [] }): Promise<string> => {
     const res = await createDraft(payload);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().material_receipt_id;
   };
 
@@ -29,7 +29,7 @@ export function materialReceiptHelpers(context: () => { api: ApiHarness; officer
 
   const receiptOf = async (id: string, actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/material-receipts/${id}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
@@ -46,7 +46,7 @@ export function materialReceiptHelpers(context: () => { api: ApiHarness; officer
   const received = async (lines: Record<string, unknown>[], extra: Record<string, unknown> = {}): Promise<{ id: string; number: string }> => {
     const id = await draft(complete(lines, extra));
     const res = await confirm(id, 1);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return { id, number: res.json().receipt_number };
   };
 
@@ -83,7 +83,7 @@ export function materialReceiptHelpers(context: () => { api: ApiHarness; officer
 
   const listOf = async (query = '', actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/material-receipts?${query}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
@@ -94,14 +94,14 @@ export function materialReceiptHelpers(context: () => { api: ApiHarness; officer
   // A new entry of the list `list`, named uniquely unless `name` is given: its id.
   const entryNamed = async (list: ReceiptList, name = `${list === 'party' ? 'ร้าน' : 'วิธี'} ${crypto.randomUUID().slice(0, 8)}`): Promise<string> => {
     const res = await context().api.post(context().officer, LIST_PATHS[list], { name }, { 'x-retry-token': crypto.randomUUID() });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().id;
   };
 
   // The entry `id` of the list `list` as its list reads it.
   const entryOf = async (list: ReceiptList, id: string) => {
     const res = await context().api.get(context().reader, LIST_PATHS[list]);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json().items.find((entry: { id: string }) => entry.id === id);
   };
 

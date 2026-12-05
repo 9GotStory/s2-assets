@@ -21,7 +21,8 @@ export function materialRequestHelpers(context: () => { api: ApiHarness; request
   ): Promise<{ requestable: string; stockMaterial: string }> => {
     const requestable = await requestableIn(requestUnit, name, { wholeNumberOnly });
     const stockMaterial = await materials.created({ base_unit: { unit_id: requestUnit } });
-    expect((await add(requestable, stockMaterial)).statusCode).toBe(200);
+    const res = await add(requestable, stockMaterial);
+    expect(res.statusCode, res.body).toBe(200);
     return { requestable, stockMaterial };
   };
 
@@ -36,14 +37,14 @@ export function materialRequestHelpers(context: () => { api: ApiHarness; request
   // A Material Request of the Requested Items `items` created by `actor`: its id, Request Number and version.
   const created = async (items: Record<string, unknown>[], extra: Record<string, unknown> = {}, actor: Actor = context().requester) => {
     const res = await createRequest({ requested_items: items, ...extra }, crypto.randomUUID(), actor);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json() as { material_request_id: string; request_number: string; version: number };
   };
 
   // The Material Request page as `actor` reads it.
   const requestOf = async (id: string, actor: Actor = context().requester) => {
     const res = await context().api.get(actor, `/material-requests/${id}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
