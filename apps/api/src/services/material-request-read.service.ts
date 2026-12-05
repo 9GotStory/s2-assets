@@ -3,6 +3,7 @@ import type { CapabilityService } from './capability.service.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { issuedQuantity } from './material-issue-issued-quantity.ts';
 import { joinMaterialIssue } from './material-issue-joins.ts';
+import { materialIssuesOfMaterialRequest, type MaterialIssueDetail, type RequesterMaterialIssue } from './material-issue-read.service.ts';
 import {
   CANCELLABLE_STATES,
   currentDecision,
@@ -119,7 +120,8 @@ export interface PlannedAllocation {
 // Who reads a Material Request's page, for what it offers them: `mayCancelAs`, the user who may Cancel if they created
 // it (the caller when they hold material-request:create, otherwise null; #207 start decision 2, #208), `mayDecide`,
 // whether the caller holds material-request:decide (F011-T1, #270 P6), and `mayViewPlan`, whether they hold
-// material-request:view and so read the Planned Allocations (F011-T2, P6).
+// material-request:view and so read the Planned Allocations (F011-T2, P6) and every fact of each Material Issue (F012-T2,
+// #306 R3).
 export interface MaterialRequestViewer {
   mayCancelAs: string | null;
   mayDecide: boolean;
@@ -169,6 +171,9 @@ export interface MaterialRequestDetail {
   requested_items: RequestedItem[];
   // Oldest first.
   history: MaterialRequestHistoryEntry[];
+  // F012-T2 (#306 R3): its Material Issues, oldest first: each as its page reads for a holder of material-request:view,
+  // and only the Requester's part of each for anyone else (#304 Q21).
+  material_issues: MaterialIssueDetail[] | RequesterMaterialIssue[];
 }
 
 const isoOrNull = (value: Date | string | null): string | null => (value === null ? null : new Date(value).toISOString());
@@ -339,6 +344,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
           }),
     })),
     history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
+    material_issues: await materialIssuesOfMaterialRequest(client, id, { mayOpenMaterialIssues: viewer.mayViewPlan }),
   };
 };
 

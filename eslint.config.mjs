@@ -75,7 +75,8 @@ const WRITES_TO_DECISIONS = writesTo(DECISION_TABLES, 'material-request-decision
 const READS_DECISIONS = readsFrom(DECISION_TABLES, 'services/material-request*.ts');
 // F012-T1 (#305 R13): the Material Issues and their Issue Lines belong to the Material Issue module: a Material Issue is
 // written through material-issue.service.ts, and the Stock Movement and Material Request modules read them through its
-// leaves (material-issue-joins.ts, material-issue-issued-quantity.ts).
+// leaves (material-issue-joins.ts, material-issue-issued-quantity.ts). F012-T2 (#306 R7): the Material Request module
+// also reads a Material Request's Material Issues through material-issue-read.service.ts.
 const MATERIAL_ISSUE_TABLES = 'material_issue\\w*';
 const WRITES_TO_MATERIAL_ISSUE_TABLES = writesTo(MATERIAL_ISSUE_TABLES, 'material-issue.service.ts');
 const READS_MATERIAL_ISSUE_TABLES = readsFrom(MATERIAL_ISSUE_TABLES, 'services/material-issue*.ts');

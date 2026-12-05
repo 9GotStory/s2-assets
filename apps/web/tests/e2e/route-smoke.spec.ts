@@ -17,6 +17,8 @@ import { VerificationService } from '../../../api/src/services/verification.serv
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { RequestableMaterialService } from '../../../api/src/services/requestable-material.service.ts';
 import { MaterialRequestService } from '../../../api/src/services/material-request.service.ts';
+import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
+import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
@@ -43,6 +45,8 @@ interface Fixtures {
   requestableMaterialName: string;
   materialRequestId: string;
   requestNumber: string;
+  materialIssueId: string;
+  issueNumber: string;
   openingBalanceId: string;
   confirmedBalanceId: string;
   materialReceiptId: string;
@@ -91,6 +95,9 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/material-requests/:id/issue': { url: (f) => `/material-requests/${f.materialRequestId}/issue`, heading: (f) => `จ่ายวัสดุ เลขที่คำขอ ${f.requestNumber}` },
   // F009-T6 (#208): every person's Material Requests, for material-request:view.
   '/material-requests': { url: () => '/material-requests', heading: () => 'คำขอเบิก' },
+  // F012-T2 (#306): the Material Issues and a Material Issue's page, for material-request:view.
+  '/material-issues': { url: () => '/material-issues', heading: () => 'การจ่ายวัสดุ' },
+  '/material-issues/:id': { url: (f) => `/material-issues/${f.materialIssueId}`, heading: (f) => `การจ่ายวัสดุ เลขที่จ่าย ${f.issueNumber}` },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
   '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
@@ -244,6 +251,32 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       { retryToken: crypto.randomUUID() }
     );
     await receipts.confirm(officerUserId, receivedReceiptId, { expected_version: 1 }, { retryToken: crypto.randomUUID() });
+    // F012-T2 (#306): a Material Issue, of 1 รีม from the 3 the Stock Material holds, on a second Material Request decided
+    // ให้จ่าย, so the first stays Pending; dated the Thai day it was made.
+    const { material_request_id: issuedRequestId } = await new MaterialRequestService({ db: pool }).create(
+      readonlyUserId,
+      { requested_items: [{ requestable_material_id: requestableMaterialId, requested_quantity: '1' }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    const issuedItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [issuedRequestId])).rows[0].id;
+    await new MaterialRequestDecisionService({ db: pool }).decide(
+      officerUserId,
+      issuedRequestId,
+      issuedItemId,
+      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: stockMaterialId, quantity: '1' }] },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+      { retryToken: crypto.randomUUID() }
+    );
+    const { material_issue_id: materialIssueId, issue_number: issueNumber } = await new MaterialIssueService({ db: pool }).record(
+      officerUserId,
+      issuedRequestId,
+      {
+        expected_version: 2,
+        issue_date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()),
+        lines: [{ requested_item_id: issuedItemId, stock_material_id: stockMaterialId, quantity: '1' }],
+      },
+      { retryToken: crypto.randomUUID() }
+    );
     fixtures = {
       assetId: asset.id,
       assetName,
@@ -257,6 +290,8 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       requestableMaterialName,
       materialRequestId,
       requestNumber,
+      materialIssueId,
+      issueNumber,
       openingBalanceId,
       confirmedBalanceId,
       materialReceiptId,

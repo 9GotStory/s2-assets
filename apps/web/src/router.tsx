@@ -33,6 +33,8 @@ import { MaterialReceiptDetail } from './pages/MaterialReceiptDetail';
 import { MaterialRequestCreate } from './pages/MaterialRequestCreate';
 import { MaterialRequestDetail } from './pages/MaterialRequestDetail';
 import { MaterialIssueCreate } from './pages/MaterialIssueCreate';
+import { MaterialIssueList } from './pages/MaterialIssueList';
+import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
 
 export const ProtectedDetailBoundary: React.FC = () => {
   const navigate = useNavigate();
@@ -473,6 +475,15 @@ export const routes: RouteObject[] = [
   {
     path: '/material-receipts/:id/correct',
     element: <MaterialReceiptForm correcting />,
+  },
+  // F012-T2 (#306): "จ่ายวัสดุ", the Material Issues, and each Material Issue's page
+  {
+    path: '/material-issues',
+    element: <MaterialIssueList />,
+  },
+  {
+    path: '/material-issues/:id',
+    element: <MaterialIssueDetail />,
   },
 ];
 

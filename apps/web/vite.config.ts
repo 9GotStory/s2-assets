@@ -134,6 +134,17 @@ export const repositoryProxyConfig: Record<string, ProxyOptions> = {
       }
     },
   },
+  // F012-T2 (#306): the Material Issues; the list and a Material Issue's page are the SPA routes /material-issues and
+  // /material-issues/:id.
+  '/material-issues': {
+    target: 'http://api:3000',
+    changeOrigin: true,
+    bypass: (req) => {
+      if (req.headers.accept?.includes('text/html')) {
+        return '/index.html';
+      }
+    },
+  },
   // F009-T4 (#206): the offered Requestable Materials a Requester asks for; no SPA route starts with
   // /offered-requestable-materials.
   '/offered-requestable-materials': {
