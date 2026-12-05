@@ -105,14 +105,19 @@ describe('Decision Revision after a Material Issue (Seam A - F012-T4)', () => {
       expect(page.history.at(-1)).toMatchObject({ version: 4, kind: 'DECISION_REVISED', requested_item_ids: [itemId] });
     });
 
-    it('refuses an Allowed Quantity below the Issued Quantity, carrying it, and ไม่ให้จ่าย once something is issued, writing nothing (R2)', async () => {
-      const { id, itemId, stockMaterial } = await issuedRequest('5', '5', '2.5');
+    it('refuses an Allowed Quantity below the Issued Quantity, carrying it, and ไม่ให้จ่าย once something is issued, writing nothing, and takes the whole plan against it (R2)', async () => {
+      const { id, itemId, requestable, stockMaterial } = await issuedRequest('5', '5', '2.5');
+      const other = await stocked(requestable);
       const before = await requestOf(id, officer);
 
       const below = await reviseAllow(id, itemId, [[stockMaterial, '2.4999']], { reason: 'ผู้ขอรับไปเพียงเท่านี้' });
       await expectNotDecidable(below, id, before, [belowIssued('2.4999', '2.5')]);
       const denied = await revise(id, itemId, { reason: 'ไม่มีงบประมาณแล้ว' });
       await expectNotDecidable(denied, id, before, [belowIssued('0', '2.5')]);
+      // Two Stock Materials, each below the Issued Quantity, add up to it.
+      const whole = await reviseAllow(id, itemId, [[stockMaterial, '1.25'], [other, '1.25']], { reason: 'ผู้ขอรับไปเพียงเท่านี้' });
+      expect(whole.statusCode, whole.body).toBe(200);
+      expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', remaining_to_issue: '0' });
     });
 
     it('raises the Allowed Quantity of a Requested Item that is จ่ายบางส่วน with a plan that leaves out what was issued from: still จ่ายบางส่วน with the larger ค้างจ่าย', async () => {
