@@ -120,7 +120,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
 
   // SQ3: the one problem of a revise that changes neither the plan nor the reason.
   const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' };
-  const NOT_DECIDED = 'The Requested Item is neither allowed nor denied';
+  const NOT_REVISABLE = 'The Requested Item is neither allowed nor denied';
   const STALE = 'The Material Request changed since it was read';
 
   // An account holding the Requester role and the Supply Officer's too (Q3).
@@ -473,7 +473,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
   });
 
   describe('refused (Q13, Q14, Q21, P5)', () => {
-    it('refuses a Requested Item that is Pending or Cancelled with NOT_DECIDED and the current states, ให้จ่าย before its Cancel included', async () => {
+    it('refuses a Requested Item that is Pending or Cancelled with NOT_REVISABLE and the current states, ให้จ่าย before its Cancel included', async () => {
       const { id, version, items, stockMaterials } = await pendingRequest(3);
       expect((await allow(id, items[1], [[stockMaterials[1], '2']], { version })).statusCode).toBe(200);
       expect((await cancelItem(id, items[1], { version: version + 1 })).statusCode).toBe(200);
@@ -486,8 +486,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         [items[2], 'CANCELLED'],
       ]) {
         for (const res of [await revise(id, itemId, { version: version + 3, reason: 'แก้' }), await reviseAllow(id, itemId, [[stockMaterials[0], '1']], { version: version + 3 })]) {
-          await expectRefused(res, 409, 'NOT_DECIDED', NOT_DECIDED, id, before);
-          expect(res.json()).toEqual(refusalBody('NOT_DECIDED', NOT_DECIDED, { version: version + 3, state: 'PENDING', requested_item_state: itemState }, version + 3));
+          await expectRefused(res, 409, 'NOT_REVISABLE', NOT_REVISABLE, id, before);
+          expect(res.json()).toEqual(refusalBody('NOT_REVISABLE', NOT_REVISABLE, { version: version + 3, state: 'PENDING', requested_item_state: itemState }, version + 3));
         }
       }
     });

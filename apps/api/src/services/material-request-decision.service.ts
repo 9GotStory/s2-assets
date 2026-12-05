@@ -3,6 +3,7 @@ import { normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
 import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
 import { currentDecisionOf, decisionContextIn, type DecisionContext, type PlannedEntry as StoredEntry } from './material-request-decision-context.ts';
+import { issuedQuantity } from './material-issue-issued-quantity.ts';
 import { materialRequestDetailIn, type MaterialRequestDetail, type MaterialRequestViewer } from './material-request-read.service.ts';
 import { REVISABLE_STATES } from './material-request-state.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale, requestedItemStateOf, StateRefusalError, type CurrentState } from './material-request.service.ts';
@@ -46,6 +47,8 @@ interface PlannedEntry {
 export interface DecisionProblem {
   field: string;
   message: string;
+  // F012-T4 (#304 P6; #308 R2): the Requested Item's Issued Quantity in its Request Unit, on a plan below it.
+  issued_quantity?: string;
 }
 
 // F011-T2 (#272): a plan that breaks rules depending on the data read under the lock, every problem at once, in the
@@ -181,6 +184,8 @@ export class MaterialRequestDecisionService {
    * the Material Request as `viewer` reads it after the write. It takes the decide's body and locks, always with a
    * reason (SQ2), under today's plan rules (Q18), and is refused when it changes neither the plan nor the reason (P4,
    * SQ3). The earlier Decisions stay as they were made (Q22); any Supply Officer may revise any Decision (Q13).
+   * F012-T4 (#308): also one that is จ่ายบางส่วน or จ่ายเสร็จแล้ว, never below its Issued Quantity (#304 MRQ-34, Q9, Q15);
+   * every Issue Line keeps the Decision it was issued under (MRQ-36).
    */
   async revise(
     actorId: string,
@@ -197,11 +202,22 @@ export class MaterialRequestDecisionService {
       const current = await lockedState(client, requestId, itemId);
       refuseStale(current, input.expected_version);
       if (!REVISABLE_STATES.includes(current.requested_item_state!)) {
-        throw new StateRefusalError('NOT_DECIDED', 'The Requested Item is neither allowed nor denied', current, { version: input.expected_version });
+        throw new StateRefusalError('NOT_REVISABLE', 'The Requested Item is neither allowed nor denied', current, { version: input.expected_version });
       }
-      // A Requested Item ให้จ่าย or ไม่ให้จ่าย has a current Decision.
+      // A Requested Item in a revisable state has a current Decision.
       const decision = (await currentDecisionOf(client, itemId))!;
       const { allocations, problems } = await decidablePlan(client, itemId, plan, reason);
+      // F012-T4 (#304 MRQ-34, Q9; #308 R2): the Allowed Quantity never below the Issued Quantity, read after the lock, so
+      // ไม่ให้จ่าย, which allows nothing, is refused once something is issued.
+      const issued = await issuedQuantityOf(client, itemId);
+      const allowed = plan.reduce((sum, { scaled }) => sum + scaled, 0n);
+      if (allowed < scaledOf(issued)) {
+        problems.push({
+          field: 'planned_allocations',
+          message: `planned_allocations add up to ${formatDecimal(allowed)}, below the Issued Quantity ${issued}`,
+          issued_quantity: issued,
+        });
+      }
       // Nothing changed (SQ3): the same Stock Materials with the same quantities, and the same reason.
       if (reason === decision.reason && samePlan(plan, decision.planned_allocations)) {
         problems.push({ field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' });
@@ -234,6 +250,11 @@ const lockedState = async (client: pg.PoolClient, requestId: string, itemId: str
   }
   return { version: stored.version, state: await materialRequestStateOf(client, requestId), requested_item_state: itemState };
 };
+
+// F012-T4 (#308 R2): the Issued Quantity of the Requested Item `itemId` in its Request Unit, through T1's one SQL source
+// (#304 P4), as PostgreSQL gives it with no trailing zeros.
+const issuedQuantityOf = async (client: pg.PoolClient, itemId: string): Promise<string> =>
+  (await client.query(`SELECT trim_scale(${issuedQuantity('i')})::text AS issued_quantity FROM requested_items i WHERE i.id = $1`, [itemId])).rows[0].issued_quantity;
 
 // Whether the plan `plan` names the Stock Materials of the stored plan `current`, each with the same quantity, compared
 // exactly (SQ3).
