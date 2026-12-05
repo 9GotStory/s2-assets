@@ -1,7 +1,7 @@
 // What the API answers about the Requester's Material Requests (F009-T4), and their labels from GLOSSARY.md (#202, Web).
 
 import { CURRENT_STOCK_LABEL, HISTORY_KIND_LABELS, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL, type StockFigures } from './materialFacts';
-import { ISSUE_COMPLETE_LABEL, ISSUE_MATERIAL_LABEL, PARTLY_ISSUED_LABEL } from './materialIssueFacts';
+import { ISSUE_COMPLETE_LABEL, ISSUE_MATERIAL_LABEL, PARTLY_ISSUED_LABEL, type MaterialIssueDetail, type RequesterMaterialIssue } from './materialIssueFacts';
 import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL } from './requestableMaterialFacts';
 
 // The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย, F011-T2 ให้จ่าย for a
@@ -176,6 +176,9 @@ export interface MaterialRequestDetail {
   can_issue: boolean;
   requested_items: RequestedItem[];
   history: MaterialRequestHistoryEntry[];
+  // F012-T2 (#306 R3): its Material Issues, oldest first: as their pages read for a holder of material-request:view, and
+  // only the Requester's part for anyone else.
+  material_issues: (MaterialIssueDetail | RequesterMaterialIssue)[];
 }
 
 export const MATERIAL_REQUEST_LABEL = 'คำขอเบิก';

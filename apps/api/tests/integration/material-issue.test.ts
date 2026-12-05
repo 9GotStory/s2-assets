@@ -945,7 +945,10 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       expect(own).toMatchObject({ state: 'PARTLY_ISSUED', can_issue: false });
       expect(own.requested_items[0]).toMatchObject({ state: 'PARTLY_ISSUED', issued_quantity: '2', remaining_to_issue: '3' });
       expect(own.history.at(-1)).toMatchObject({ kind: 'MATERIAL_ISSUED', issue_number: issueNumber });
-      expect(JSON.stringify(own)).not.toMatch(/current_stock|shortfall|base_quantity|planned_allocations|stock_material/);
+      // F012-T2 (#306 R3) gives the Requester the name of each Stock Material handed over, and nothing else of it; the
+      // Material Issues are checked key by key in material-issue-read.test.ts.
+      expect(own.material_issues[0].lines[0]).toEqual({ requested_item_id: itemId, stock_material_name: expect.any(String), quantity: '2', unit: { unit_id: ream, name: 'รีม' } });
+      expect(JSON.stringify(own)).not.toMatch(/current_stock|shortfall|base_quantity|planned_allocations|stock_material_id/);
       expect((await requestOf(id, admin)).can_issue).toBe(false);
       expect((await requestOf(id, officer)).can_issue).toBe(true);
       const denied = await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => requestOf(id, officer));

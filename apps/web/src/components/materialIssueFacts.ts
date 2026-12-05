@@ -1,7 +1,10 @@
 // F012-T1 (#305): what the API answers to the issue form of a Material Request, and the labels of Material Issues from
-// GLOSSARY.md (Material Issues; #304 P14). A leaf: it imports nothing.
+// GLOSSARY.md (Material Issues; #304 P14). F012-T2 (#306): what it answers to the "จ่ายวัสดุ" list, a Material Issue's
+// page and a Material Request's Material Issues. A leaf: it imports nothing.
 
 export const ISSUE_MATERIAL_LABEL = 'จ่ายวัสดุ';
+// F012-T2 (#306 R8, R9): the Material Issue itself, which heads its list and its page.
+export const MATERIAL_ISSUE_LABEL = 'การจ่ายวัสดุ';
 export const ISSUE_NUMBER_LABEL = 'เลขที่จ่าย';
 export const ISSUE_DATE_LABEL = 'วันที่จ่าย';
 export const ISSUED_QUANTITY_LABEL = 'จ่ายแล้ว';
@@ -74,4 +77,71 @@ export interface IssueProblem {
   shortfall?: string;
   base_unit?: { unit_id: string; name: string };
   in_effect_opening_balance?: InEffectOpeningBalance;
+}
+
+// F012-T2 (#306 R2): an Issue Line as a Material Issue's page shows it: its Requested Item under its Requestable
+// Material's name with its Request Unit, the Stock Material handed over, the quantity and Unit handed over, what it counts
+// in the Request Unit and its Base Quantity in the Base Unit, each name as it is now.
+export interface MaterialIssueLine {
+  id: string;
+  position: number;
+  requested_item_id: string;
+  requestable_material_name: string;
+  request_unit: { unit_id: string; name: string };
+  stock_material_id: string;
+  stock_material_name: string;
+  quantity: string;
+  unit: { unit_id: string; name: string };
+  request_unit_quantity: string;
+  base_quantity: string;
+  base_unit: { unit_id: string; name: string };
+}
+
+// A Material Issue's page, which a holder of material-request:view reads, also on its Material Request's page (#306 R2,
+// R3).
+export interface MaterialIssueDetail {
+  id: string;
+  issue_number: string;
+  issue_date: string;
+  material_request_id: string;
+  request_number: string;
+  requested_by: string;
+  requested_by_username: string;
+  recipient_name: string | null;
+  note: string | null;
+  recorded_by: string;
+  recorded_by_username: string;
+  recorded_at: string;
+  lines: MaterialIssueLine[];
+}
+
+// What the Requester reads of a Material Issue on their own Material Request: no id, so no link (#304 Q21; #306 R3).
+export interface RequesterMaterialIssue {
+  issue_number: string;
+  issue_date: string;
+  recipient_name: string | null;
+  lines: { requested_item_id: string; stock_material_name: string; quantity: string; unit: { unit_id: string; name: string } }[];
+}
+
+// One row of the "จ่ายวัสดุ" list, newest first (#306 R1, SQ2).
+export interface MaterialIssueRow {
+  id: string;
+  issue_number: string;
+  issue_date: string;
+  material_request_id: string;
+  request_number: string;
+  requested_by: string;
+  requested_by_username: string;
+  recipient_name: string | null;
+  line_count: number;
+  recorded_by: string;
+  recorded_by_username: string;
+}
+
+export interface MaterialIssueList {
+  items: MaterialIssueRow[];
+  limit: number;
+  offset: number;
+  total_count: number;
+  has_more: boolean;
 }

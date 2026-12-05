@@ -7,7 +7,16 @@ import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionFo
 import { catalogChangeNoticeStyle } from '../components/PendingCountNotice';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
-import { ISSUE_MATERIAL_LABEL, ISSUED_QUANTITY_LABEL, REMAINING_TO_ISSUE_LABEL, issueNumberLine } from '../components/materialIssueFacts';
+import { thaiDate } from '../components/assignmentFacts';
+import {
+  ISSUE_DATE_LABEL,
+  ISSUE_MATERIAL_LABEL,
+  ISSUED_QUANTITY_LABEL,
+  MATERIAL_ISSUE_LABEL,
+  RECIPIENT_NAME_LABEL,
+  REMAINING_TO_ISSUE_LABEL,
+  issueNumberLine,
+} from '../components/materialIssueFacts';
 import {
   ALLOWED_LABEL,
   ALLOWED_QUANTITY_LABEL,
@@ -130,8 +139,62 @@ const DecisionFacts: React.FC<{ item: RequestedItem; decision: Decision; testId:
   </>
 );
 
+// F012-T2 (#306 R10): an Issue Number, a link to its Material Issue's page when the reader is given its id, which only a
+// holder of material-request:view is (#304 Q21, Q24); plain text otherwise.
+const IssueNumber: React.FC<{ issueNumber: string; detail: RequestDetail }> = ({ issueNumber, detail }) => {
+  const issue = detail.material_issues.find((candidate) => candidate.issue_number === issueNumber);
+  return issue !== undefined && 'id' in issue ? (
+    <Link to={`/material-issues/${issue.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+      {issueNumberLine(issueNumber)}
+    </Link>
+  ) : (
+    <>{issueNumberLine(issueNumber)}</>
+  );
+};
+
+// F012-T2 (#306 R10): the Material Issues of the Material Request, oldest first, each with its Issue Number, Issue Date and
+// ผู้รับวัสดุ, and what each line handed over: the same for every reader (#304 Q19, Q21).
+const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
+  <section aria-labelledby="material-request-issues-heading" id="material-request-issues">
+    <h2 id="material-request-issues-heading" style={sectionHeadingStyle}>
+      {MATERIAL_ISSUE_LABEL}
+    </h2>
+    {detail.material_issues.map((issue) => (
+      <div key={issue.issue_number} data-testid={`material-request-issue-${issue.issue_number}`} style={{ borderLeft: '3px solid #93c5fd', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.75rem' }}>
+        <div style={{ fontWeight: 600, color: '#111827' }}>
+          <IssueNumber issueNumber={issue.issue_number} detail={detail} />
+        </div>
+        <div data-testid={`material-request-issue-facts-${issue.issue_number}`} style={factStyle}>
+          {`${ISSUE_DATE_LABEL} ${thaiDate(issue.issue_date)} · ${RECIPIENT_NAME_LABEL} ${issue.recipient_name ?? '-'}`}
+        </div>
+        <table style={{ borderCollapse: 'collapse', marginTop: '0.25rem' }}>
+          <thead>
+            <tr>
+              <th style={headStyle}>{REQUESTED_ITEM_LABEL}</th>
+              <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
+              <th style={headStyle}>จำนวนที่จ่าย</th>
+            </tr>
+          </thead>
+          <tbody>
+            {issue.lines.map((line, index) => (
+              <tr key={index} data-testid={`material-request-issue-line-${issue.issue_number}-${index}`}>
+                <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
+                <td style={cellStyle}>{line.stock_material_name}</td>
+                <td style={cellStyle}>
+                  {line.quantity} {line.unit.name}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ))}
+  </section>
+);
+
 // A history entry: its kind, the Requested Items a Cancel named under their names now, the Issue Number of a Material
-// Issue (F012-T1, #304 P9), its note, and who recorded it when (#202 P4).
+// Issue (F012-T1, #304 P9), linked to its page for a reader who may open it (F012-T2, #306 R10), its note, and who
+// recorded it when (#202 P4).
 const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: RequestDetail }> = ({ entry, detail }) => (
   <li data-testid={`material-request-history-${entry.version}`} style={{ borderLeft: '3px solid #d1d5db', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.5rem' }}>
     <div style={{ fontWeight: 600, color: '#111827' }}>{MATERIAL_REQUEST_HISTORY_KIND_LABELS[entry.kind]}</div>
@@ -141,7 +204,11 @@ const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: Reque
         {entry.requested_item_ids.map((itemId) => detail.requested_items.find((requested) => requested.id === itemId)!.requestable_material_name).join(', ')}
       </div>
     )}
-    {entry.issue_number !== null && <div style={{ fontSize: '0.875rem', color: '#374151' }}>{issueNumberLine(entry.issue_number)}</div>}
+    {entry.issue_number !== null && (
+      <div style={{ fontSize: '0.875rem', color: '#374151' }}>
+        <IssueNumber issueNumber={entry.issue_number} detail={detail} />
+      </div>
+    )}
     {entry.note !== null && <div style={{ fontSize: '0.875rem', color: '#374151', whiteSpace: 'pre-line' }}>หมายเหตุ: {entry.note}</div>}
     <div style={{ fontSize: '0.8125rem', color: '#6b7280' }}>
       บันทึกเมื่อ <time dateTime={entry.recorded_at}>{THAI_DATE_TIME.format(new Date(entry.recorded_at))}</time> โดย {entry.recorded_by_username}
@@ -405,6 +472,8 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </div>
             )}
 
+            {detail.material_issues.length > 0 && <MaterialIssues detail={detail} />}
+
             <h2 style={sectionHeadingStyle}>ประวัติ</h2>
             <ol id="material-request-history" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
               {detail.history.map((entry) => (
@@ -430,6 +499,8 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * F012-T1 (#305): จ่ายแล้ว and ค้างจ่าย on each Requested Item that is ให้จ่าย, จ่ายบางส่วน or จ่ายเสร็จแล้ว, "จ่ายวัสดุ"
  * for a holder of material-issue:record while a Requested Item has Remaining-to-Issue, and each Material Issue in the
  * history with its Issue Number (#304 Q19, P9).
+ * F012-T2 (#306): its Material Issues with what each handed over, and each Issue Number linked to its Material Issue's
+ * page for a holder of material-request:view (#304 Q19, Q21, Q24).
  */
 export const MaterialRequestDetail: React.FC = () => {
   const { id = '' } = useParams();

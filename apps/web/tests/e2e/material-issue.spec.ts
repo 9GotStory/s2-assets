@@ -32,7 +32,8 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // from a planned Stock Material, sees "จ่ายบางส่วน", the fallen คงเหลือ and "จ่ายวัสดุ" in the movements; a second
 // Material Issue above Current Stock is refused with คงเหลือ and the shortfall on its line, and once corrected it brings
 // the Requested Item to "จ่ายเสร็จแล้ว". Journey J2 starts: the Requester sees the state, จ่ายแล้ว and ค้างจ่าย, and no
-// stock figure.
+// stock figure. F012-T2 (#306 R13): J1 goes on through "จ่ายวัสดุ", a Material Issue's page and the links to it; J2 goes
+// on with what the Requester reads of a Material Issue; Journey J3 starts with the Administrator and the Read-only User.
 test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -43,6 +44,12 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
 
   let officerUserId: string;
   let requesterUserId: string;
+  // F012-T2 (#306 R13): Journey J3's Administrator and its Read-only User (SQ3).
+  let adminUserId: string;
+  let readonlyUserId: string;
+  // J2's Material Request, left จ่ายบางส่วน by T1.2 for T2.2 and T5.
+  let partlyIssuedId: string;
+  let partlyIssuedNumber: string;
   // The Requester's Material Request of 4 รีม of กระดาษ A4, counted in fractions, ให้จ่าย in full: 3 รีม from กระดาษ A4 (คลัง), which holds 3,
   // and 1 รีม from กระดาษ A4 (สำรอง), which holds 2.
   let requestId: string;
@@ -99,6 +106,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     };
     officerUserId = await createUser('officer_issue', 'SUPPLY_OFFICER');
     requesterUserId = await createUser('requester_issue', 'REQUESTER');
+    adminUserId = await createUser('admin_issue', 'ADMINISTRATOR');
+    readonlyUserId = await createUser('readonly_issue', 'READ_ONLY');
 
     const retry = () => ({ retryToken: crypto.randomUUID() });
     const ream = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'รีม' }, retry());
@@ -289,13 +298,12 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(firstIssue).toContainText('รายการที่ขอ: กระดาษ A4');
     expect(writes).toHaveLength(1);
 
-    // คงเหลือ fell, and the movement names its Material Issue with no link.
+    // คงเหลือ fell, and the movement names its Material Issue; T2.1 opens it from there (#306 R13).
     await page.goto(`${targetBaseUrl}/stock-materials/${storeId}`);
     await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('1.5 รีม');
     const movement = page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่าย 1' });
     await expect(movement).toContainText('จ่ายวัสดุ');
     await expect(movement).toContainText('-1.5 รีม');
-    await expect(movement.locator('a')).toHaveCount(0);
 
     // A second Material Issue of 3 รีม from กระดาษ A4 (คลัง) goes beyond its ค้างจ่าย of 2.5 รีม and its คงเหลือ of 1.5 รีม.
     await page.goto(`${targetBaseUrl}/material-requests/${requestId}?from=all`);
@@ -355,11 +363,11 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   }) => {
     // J2 goes on to T5's Cancel of what is left (#304 breakdown), so it ends on a Material Request still จ่ายบางส่วน: 1 รีม
     // of กระดาษ A4 ให้จ่าย from กระดาษ A4 (สำรอง), which holds the 1 รีม T1.1 left, half of it issued.
-    const { material_request_id: partlyIssuedId, request_number: partlyIssuedNumber } = await new MaterialRequestService({ db: pool }).create(
+    ({ material_request_id: partlyIssuedId, request_number: partlyIssuedNumber } = await new MaterialRequestService({ db: pool }).create(
       requesterUserId,
       { requested_items: [{ requestable_material_id: paperId, requested_quantity: '1' }] },
       { retryToken: crypto.randomUUID() }
-    );
+    ));
     const partlyIssuedItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [partlyIssuedId])).rows[0].id;
     await new MaterialRequestDecisionService({ db: pool }).decide(
       officerUserId,
@@ -388,9 +396,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-request-history li', { hasText: 'จ่ายวัสดุ' })).toHaveCount(2);
     // Only a Material Issue's entry names an Issue Number.
     await expect(page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย' })).toHaveCount(2);
-    // The Requester reads no Stock Material and no stock (#304 Q20).
+    // The Requester reads no stock (#304 Q20); T2 shows them the name of each Stock Material handed over (#304 Q21).
     await expect(page.locator('main')).not.toContainText('คงเหลือ');
-    await expect(page.locator('main')).not.toContainText('กระดาษ A4 (คลัง)');
 
     await page.goto(`${targetBaseUrl}/my-material-requests`);
     await page.locator('#material-request-state-filter').selectOption('partly_issued');
@@ -400,7 +407,6 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
     await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0.5 รีม\nค้างจ่าย 0.5 รีม');
     await expect(page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย' })).toHaveCount(1);
-    await expect(page.locator('main')).not.toContainText('กระดาษ A4 (สำรอง)');
     // ค้างจ่าย is left, where T1.1's Supply Officer is offered "จ่ายวัสดุ"; the Requester is not.
     await expect(page.locator('#material-request-issue-action')).toHaveCount(0);
 
@@ -562,5 +568,158 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await signOutAfterRead(page.locator('#material-issue-submit'));
     await page.locator('#material-issue-submit').click();
     await expect(page).toHaveURL(/\/login$/);
+  });
+
+  // Material Issues 1 and 2 are J1's (T1.1), 3 is J2's (T1.2), and 4 and 5 are แฟ้มเอกสาร's (T1.3).
+  const issueIdOf = async (issueNumber: string): Promise<string> =>
+    (await pool.query('SELECT id FROM material_issues WHERE issue_number = $1', [issueNumber])).rows[0].id;
+  const THAI_DATE = /^\d{1,2} \S+ \d{4}$/;
+
+  test('Journey F012-T2.1: the Supply Officer opens "จ่ายวัสดุ", finds every Material Issue largest Issue Number first, opens one with no button, goes to its Material Request, where both Material Issues and the history line link to their pages, and opens it again from its movement', async ({
+    page,
+    context,
+  }) => {
+    await loginAs(context, officerUserId);
+    const firstIssueId = await issueIdOf('1');
+    const secondIssueId = await issueIdOf('2');
+
+    await page.goto(`${targetBaseUrl}/dashboard`);
+    await page.locator('#nav-material-issue-list').click();
+    await expect(page).toHaveURL(/\/material-issues$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'การจ่ายวัสดุ' })).toBeVisible();
+    await expect(page.locator('#material-issue-list-table tbody tr td:first-child')).toHaveText(['5', '4', '3', '2', '1']);
+    await expect(page.locator(`[data-testid="material-issue-row-${firstIssueId}"] td`)).toHaveText([
+      '1',
+      THAI_DATE,
+      requestNumber,
+      'requester_issue',
+      'ผู้รับแทนฝ่ายธุรการ',
+      '1',
+      'officer_issue',
+    ]);
+    await expect(page.locator(`[data-testid="material-issue-row-${secondIssueId}"] td`).nth(5)).toHaveText('2');
+    await expect(page.locator('#material-issue-list-count')).toHaveText('รายการที่ 1–5 จาก 5');
+
+    // เลขที่จ่าย 1: what it handed over, in the Unit, the Request Unit and the Base Unit, and nothing to do.
+    await page.locator(`[data-testid="material-issue-row-${firstIssueId}"] td`).first().getByRole('link', { name: '1' }).click();
+    await expect(page).toHaveURL(new RegExp(`/material-issues/${firstIssueId}$`));
+    await expect(page.getByRole('heading', { level: 1, name: 'การจ่ายวัสดุ เลขที่จ่าย 1' })).toBeVisible();
+    await expect(page.locator('#material-issue-date')).toHaveText(THAI_DATE);
+    await expect(page.locator('#material-issue-requester')).toHaveText('requester_issue');
+    await expect(page.locator('#material-issue-recipient')).toHaveText('ผู้รับแทนฝ่ายธุรการ');
+    await expect(page.locator('#material-issue-note')).toHaveText('-');
+    await expect(page.locator('#material-issue-recorded')).toContainText('โดย officer_issue');
+    await expect(page.locator('#material-issue-lines tbody tr')).toHaveCount(1);
+    await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1.5 รีม', '1.5 รีม', '1.5 รีม']);
+    await expect(page.getByRole('button')).toHaveCount(0);
+
+    // Its Material Request, which leads back to "คำขอเบิก", lists both Material Issues, each linked, and so is the history line.
+    await page.locator('#material-issue-request-link').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}\\?from=all$`));
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${requestNumber}` })).toBeVisible();
+    const issues = page.locator('#material-request-issues');
+    await expect(issues.getByRole('heading', { level: 2 })).toHaveText('การจ่ายวัสดุ');
+    await expect(issues.locator('[data-testid^="material-request-issue-facts-"]')).toHaveText([
+      /^วันที่จ่าย .+ · ผู้รับวัสดุ ผู้รับแทนฝ่ายธุรการ$/,
+      /^วันที่จ่าย .+ · ผู้รับวัสดุ -$/,
+    ]);
+    await expect(page.locator('[data-testid="material-request-issue-line-2-1"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (สำรอง)', '1 รีม']);
+    await expect(issues.getByRole('link')).toHaveText(['เลขที่จ่าย 1', 'เลขที่จ่าย 2']);
+    await issues.getByRole('link', { name: 'เลขที่จ่าย 2' }).click();
+    await expect(page).toHaveURL(new RegExp(`/material-issues/${secondIssueId}$`));
+    await expect(page.locator('#material-issue-lines tbody tr')).toHaveCount(2);
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}\\?from=all$`));
+    await page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย 1' }).getByRole('link', { name: 'เลขที่จ่าย 1' }).click();
+    await expect(page).toHaveURL(new RegExp(`/material-issues/${firstIssueId}$`));
+    await page.locator('#back-material-issue-list-link').click();
+    await expect(page).toHaveURL(/\/material-issues$/);
+
+    // The movement of กระดาษ A4 (คลัง) opens it again.
+    await page.goto(`${targetBaseUrl}/stock-materials/${storeId}`);
+    await page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่าย 1' }).getByRole('link', { name: 'เลขที่จ่าย 1' }).click();
+    await expect(page).toHaveURL(new RegExp(`/material-issues/${firstIssueId}$`));
+    await expect(page.getByRole('heading', { level: 1, name: 'การจ่ายวัสดุ เลขที่จ่าย 1' })).toBeVisible();
+  });
+
+  test('Journey F012-T2.2: the Requester reads the Material Issue of their Material Request that is จ่ายบางส่วน, with the Stock Material handed over and no link or stock figure, cannot open its page, and the Material Request stays จ่ายบางส่วน', async ({
+    page,
+    context,
+  }) => {
+    await switchActor(page, context, requesterUserId);
+    await page.goto(`${targetBaseUrl}/my-material-requests`);
+    await page.locator('#material-request-state-filter').selectOption('partly_issued');
+    await expect(page).toHaveURL(/\/my-material-requests\?state=partly_issued$/);
+    await page.locator(`[data-testid="material-request-row-${partlyIssuedId}"]`).getByRole('link', { name: partlyIssuedNumber }).click();
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${partlyIssuedNumber}` })).toBeVisible();
+
+    const issues = page.locator('#material-request-issues');
+    await expect(issues.getByRole('heading', { level: 2 })).toHaveText('การจ่ายวัสดุ');
+    await expect(page.locator('[data-testid="material-request-issue-3"]')).toContainText('เลขที่จ่าย 3');
+    await expect(page.locator('[data-testid="material-request-issue-facts-3"]')).toHaveText(/^วันที่จ่าย .+ · ผู้รับวัสดุ -$/);
+    await expect(page.locator('[data-testid="material-request-issue-line-3-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (สำรอง)', '0.5 รีม']);
+    // No id, so no link, in the section or on the history line (#304 Q21).
+    await expect(issues.getByRole('link')).toHaveCount(0);
+    const historyLine = page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย 3' });
+    await expect(historyLine).toBeVisible();
+    await expect(historyLine.getByRole('link')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('คงเหลือ');
+
+    // Its page, opened by its URL, fails closed.
+    await page.goto(`${targetBaseUrl}/material-issues/${await issueIdOf('3')}`);
+    await expect(page.locator('#material-issue-page-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงข้อมูลการจ่ายวัสดุ (403 Forbidden)');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+
+    // Still จ่ายบางส่วน, where T5 goes on.
+    await page.goto(`${targetBaseUrl}/material-requests/${partlyIssuedId}`);
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0.5 รีม\nค้างจ่าย 0.5 รีม');
+  });
+
+  test('Journey F012-T2.3: the Administrator reads "จ่ายวัสดุ" and a Material Issue with nothing to record and is not offered "จ่ายวัสดุ" on a Material Request with ค้างจ่าย; the Read-only User has no "จ่ายวัสดุ", sees the movement\'s Issue Number unlinked and cannot open the list or a page', async ({
+    page,
+    context,
+  }) => {
+    const isAllMaterialRequests = (res: any) => new URL(res.url()).pathname === '/material-requests';
+    const firstIssueId = await issueIdOf('1');
+    const fifthIssueId = await issueIdOf('5');
+
+    await switchActor(page, context, adminUserId);
+    await page.goto(`${targetBaseUrl}/dashboard`);
+    await page.locator('#nav-material-issue-list').click();
+    await expect(page).toHaveURL(/\/material-issues$/);
+    await expect(page.locator('#material-issue-list-table tbody tr')).toHaveCount(5);
+    // Only the paging buttons: nothing records a Material Issue here.
+    await expect(page.getByRole('button')).toHaveText(['ก่อนหน้า', 'ถัดไป']);
+    await expect(page.getByRole('link', { name: 'จ่ายวัสดุ' })).toHaveCount(0);
+    await page.locator(`[data-testid="material-issue-row-${fifthIssueId}"] td`).first().getByRole('link', { name: '5' }).click();
+    await expect(page).toHaveURL(new RegExp(`/material-issues/${fifthIssueId}$`));
+    await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['แฟ้มเอกสาร', 'แฟ้มเอกสาร (เก่า)', '1 แฟ้ม', '1 แฟ้ม', '1 แฟ้ม']);
+    await expect(page.getByRole('button')).toHaveCount(0);
+
+    // แฟ้มเอกสาร still has ค้างจ่าย, which only a holder of material-issue:record is offered to issue.
+    await page.locator('#material-issue-request-link').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${folderRequestId}\\?from=all$`));
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 2 แฟ้ม\nค้างจ่าย 2 แฟ้ม');
+    await expect(page.locator('#material-request-issues').getByRole('link')).toHaveText(['เลขที่จ่าย 4', 'เลขที่จ่าย 5']);
+    await expect(page.locator('#material-request-issue-action')).toHaveCount(0);
+
+    // The Read-only User (SQ3): the วัสดุ section with "รับวัสดุ" and no "จ่ายวัสดุ".
+    await switchActor(page, context, readonlyUserId);
+    const probed = page.waitForResponse(isAllMaterialRequests);
+    await page.goto(`${targetBaseUrl}/dashboard`);
+    await probed;
+    await expect(page.locator('#nav-material-receipt-list')).toBeVisible();
+    await expect(page.locator('#nav-material-issue-list')).toHaveCount(0);
+    const movement = page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่าย 1' });
+    await page.goto(`${targetBaseUrl}/stock-materials/${storeId}`);
+    await expect(movement).toContainText('จ่ายวัสดุ');
+    await expect(movement.getByRole('link')).toHaveCount(0);
+    await page.goto(`${targetBaseUrl}/material-issues`);
+    await expect(page.locator('#material-issue-list-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงการจ่ายวัสดุ (403 Forbidden)');
+    await expect(page.locator('#material-issue-list-table')).toHaveCount(0);
+    await page.goto(`${targetBaseUrl}/material-issues/${firstIssueId}`);
+    await expect(page.locator('#material-issue-page-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงข้อมูลการจ่ายวัสดุ (403 Forbidden)');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
   });
 });
