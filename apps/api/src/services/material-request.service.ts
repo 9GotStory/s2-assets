@@ -59,11 +59,12 @@ export type CurrentState = { version: number; state: MaterialRequestState; reque
  * - NOT_CANCELLABLE: a Cancel of a Requested Item that cannot be Cancelled, or of a Material Request none of whose
  *   Requested Items can (F009-T5, #207); it was NOT_PENDING until F011-T1 let a Requested Item be decided;
  * - NOT_PENDING: a decide of a Requested Item that is not Pending, Cancelled ones included (F011-T1, #271; Q14);
- * - NOT_DECIDED: a Decision Revision of a Requested Item that is Pending or Cancelled (F011-T4, #274; Q13).
+ * - NOT_REVISABLE: a Decision Revision of a Requested Item that is Pending or Cancelled (F011-T4, #274; Q13); it was
+ *   NOT_DECIDED until F012-T4 let one with something issued be revised (#304 P6).
  */
 export class StateRefusalError extends Error {
   statusCode = 409;
-  code: 'NOT_CANCELLABLE' | 'NOT_PENDING' | 'NOT_DECIDED';
+  code: 'NOT_CANCELLABLE' | 'NOT_PENDING' | 'NOT_REVISABLE';
   current_values: CurrentState;
   expected_values: { version: number };
 

@@ -25,8 +25,9 @@ export const ISSUABLE_STATES: readonly RequestedItemState[] = ['ALLOWED', 'PARTL
 export const CANCELLABLE_STATES: readonly RequestedItemState[] = ['PENDING', 'ALLOWED'];
 
 // The states in which a Requested Item's Decision can be revised (F011-T4, #270 Q13): ให้จ่าย and ไม่ให้จ่าย. A Pending one
-// has none, and a Cancelled one is never decided again (Q14). One with something issued waits for T4 (#304 Q15, Q34).
-export const REVISABLE_STATES: readonly RequestedItemState[] = ['ALLOWED', 'DENIED'];
+// has none, and a Cancelled one is never decided again (Q14). F012-T4 (#304 Q9, Q15; #308 R1): จ่ายบางส่วน and
+// จ่ายเสร็จแล้ว too, never below the Issued Quantity; T5 closes one whose remainder was Cancelled (Q17).
+export const REVISABLE_STATES: readonly RequestedItemState[] = ['ALLOWED', 'DENIED', 'PARTLY_ISSUED', 'ISSUE_COMPLETE'];
 
 /**
  * SQL giving the id of the current Decision of the Requested Item joined as `item`: its highest number (#270 P1). The

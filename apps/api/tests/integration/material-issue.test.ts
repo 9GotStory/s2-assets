@@ -33,7 +33,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
   const dayAfter = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { item, created, requestOf, allow, decide, cancelItem, cancelRequest, reviseAllow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { item, created, requestOf, allow, decide, cancelItem, cancelRequest } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const requestables = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const { requestableIn, add, end } = requestables;
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
@@ -132,7 +132,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const { material_issue_id: issueId, issue_number: issueNumber } = res.json();
       const page = await requestOf(id, officer);
       expect(page).toMatchObject({ version: 3, state: 'PARTLY_ISSUED', can_issue: true });
-      expect(page.requested_items[0]).toMatchObject({ state: 'PARTLY_ISSUED', issued_quantity: '2', remaining_to_issue: '3', decision, can_revise: false, can_cancel: false });
+      expect(page.requested_items[0]).toMatchObject({ state: 'PARTLY_ISSUED', issued_quantity: '2', remaining_to_issue: '3', decision, can_revise: true, can_cancel: false });
       expect(page.history.at(-1)).toEqual({
         version: 3,
         kind: 'MATERIAL_ISSUED',
@@ -241,7 +241,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       expect(Number(second.issue_number)).toBe(Number(first.issue_number) + 1);
       const page = await requestOf(id, officer);
       expect(page).toMatchObject({ version: 4, state: 'ISSUE_COMPLETE', can_issue: false });
-      expect(page.requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', issued_quantity: '5', remaining_to_issue: '0', can_revise: false, can_cancel: false });
+      expect(page.requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', issued_quantity: '5', remaining_to_issue: '0', can_revise: true, can_cancel: false });
       expect(page.history.slice(-2).map(({ kind, issue_number }: any) => [kind, issue_number])).toEqual([
         ['MATERIAL_ISSUED', first.issue_number],
         ['MATERIAL_ISSUED', second.issue_number],
@@ -745,7 +745,8 @@ describe('Material Issue (Seam A - F012-T1)', () => {
   });
 
   describe('Left as it is until later tickets (Q34; #305 R14)', () => {
-    it('refuses a revise and a Cancel of a Requested Item that is จ่ายบางส่วน or จ่ายเสร็จแล้ว with their existing codes, and offers neither', async () => {
+    // F012-T4 (#308 R5): a revise of such a Requested Item is accepted; material-request-decision-revision-after-issue.test.ts.
+    it('refuses a Cancel of a Requested Item that is จ่ายบางส่วน or จ่ายเสร็จแล้ว with its existing code and offers no Cancel; the Supply Officer is offered a revise', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');
       const [other] = await offering(stockMaterial, 1);
@@ -764,9 +765,6 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         [partlyItem, 'PARTLY_ISSUED'],
         [completeItem, 'ISSUE_COMPLETE'],
       ]) {
-        const revised = await reviseAllow(id, itemId, [[stockMaterial, '4']]);
-        expect(revised.statusCode).toBe(409);
-        expect(revised.json()).toMatchObject({ code: 'NOT_DECIDED', message: 'The Requested Item is neither allowed nor denied', current_values: current(state), expected_values: { version: 4 } });
         const cancelled = await cancelItem(id, itemId);
         expect(cancelled.statusCode).toBe(409);
         expect(cancelled.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: `The Requested Item is ${state} and cannot be Cancelled`, current_values: current(state), expected_values: { version: 4 } });
@@ -775,12 +773,15 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       expect(whole.statusCode).toBe(409);
       expect(whole.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: 'The Material Request has no Requested Item that can be Cancelled' });
       expect(await requestOf(id, officer)).toEqual(before);
-      for (const reader of [officer, requester]) {
+      for (const [reader, mayRevise] of [
+        [officer, true],
+        [requester, false],
+      ] as const) {
         const page = await requestOf(id, reader);
         expect(page.can_cancel).toBe(false);
         expect(page.requested_items.map(({ can_cancel, can_revise, can_decide }: any) => ({ can_cancel, can_revise, can_decide }))).toEqual([
-          { can_cancel: false, can_revise: false, can_decide: false },
-          { can_cancel: false, can_revise: false, can_decide: false },
+          { can_cancel: false, can_revise: mayRevise, can_decide: false },
+          { can_cancel: false, can_revise: mayRevise, can_decide: false },
         ]);
       }
     });

@@ -49,7 +49,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   // F012-T2 (#306 R13): Journey J3's Administrator and its Read-only User (SQ3).
   let adminUserId: string;
   let readonlyUserId: string;
-  // J2's Material Request, left จ่ายบางส่วน by T1.2 for T2.2 and T5.
+  // J2's Material Request, left จ่ายบางส่วน by T1.2 for T2.2, T4.1 and T5.
   let partlyIssuedId: string;
   let partlyIssuedNumber: string;
   // The Requester's Material Request of 4 รีม of กระดาษ A4, counted in fractions, ให้จ่าย in full: 3 รีม from กระดาษ A4 (คลัง), which holds 3,
@@ -369,25 +369,45 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     context,
   }) => {
     // J2 goes on to T5's Cancel of what is left (#304 breakdown), so it ends on a Material Request still จ่ายบางส่วน: 1 รีม
-    // of กระดาษ A4 ให้จ่าย from กระดาษ A4 (สำรอง), which holds the 1 รีม T1.1 left, half of it issued.
+    // of กระดาษ A4 ให้จ่าย from กระดาษ A4 (สำรอง), which holds the 1 รีม T1.1 left, half of it issued. F012-T4 (#308 SQ1.1):
+    // and 3 แฟ้ม of แฟ้มเอกสาร ให้จ่าย from แฟ้มเอกสาร (คลัง), 2 of them issued, which T4.1 revises down to 2.
     ({ material_request_id: partlyIssuedId, request_number: partlyIssuedNumber } = await new MaterialRequestService({ db: pool }).create(
       requesterUserId,
-      { requested_items: [{ requestable_material_id: paperId, requested_quantity: '1' }] },
+      {
+        requested_items: [
+          { requestable_material_id: paperId, requested_quantity: '1' },
+          { requestable_material_id: folderId, requested_quantity: '3' },
+        ],
+      },
       { retryToken: crypto.randomUUID() }
     ));
-    const partlyIssuedItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [partlyIssuedId])).rows[0].id;
-    await new MaterialRequestDecisionService({ db: pool }).decide(
-      officerUserId,
-      partlyIssuedId,
-      partlyIssuedItemId,
-      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spareId, quantity: '1' }] },
-      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
-      { retryToken: crypto.randomUUID() }
+    const [partlyIssuedItemId, folderOfJ2Id] = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1 ORDER BY position', [partlyIssuedId])).rows.map(
+      ({ id }: { id: string }) => id
     );
+    for (const [version, itemId, plan] of [
+      [1, partlyIssuedItemId, { stock_material_id: spareId, quantity: '1' }],
+      [2, folderOfJ2Id, { stock_material_id: folderStoreId, quantity: '3' }],
+    ] as const) {
+      await new MaterialRequestDecisionService({ db: pool }).decide(
+        officerUserId,
+        partlyIssuedId,
+        itemId,
+        { expected_version: version, outcome: 'ALLOWED', planned_allocations: [plan] },
+        { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+        { retryToken: crypto.randomUUID() }
+      );
+    }
     await new MaterialIssueService({ db: pool }).record(
       officerUserId,
       partlyIssuedId,
-      { expected_version: 2, issue_date: bangkokToday(), lines: [{ requested_item_id: partlyIssuedItemId, stock_material_id: spareId, quantity: '0.5' }] },
+      {
+        expected_version: 3,
+        issue_date: bangkokToday(),
+        lines: [
+          { requested_item_id: partlyIssuedItemId, stock_material_id: spareId, quantity: '0.5' },
+          { requested_item_id: folderOfJ2Id, stock_material_id: folderStoreId, quantity: '2' },
+        ],
+      },
       { retryToken: crypto.randomUUID() }
     );
 
@@ -888,5 +908,59 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
       await page.goto(`${targetBaseUrl}${url}`);
       await expect(page).toHaveURL(/\/login$/);
     }
+  });
+
+  test('Journey F012-T4.1: on J2\'s Material Request the Supply Officer revises แฟ้มเอกสาร, which is จ่ายบางส่วน, down to จ่ายแล้ว with a reason: the form shows จ่ายแล้ว, a sum below it is refused with the problem the server names, and it shows จ่ายเสร็จแล้ว while the Material Request stays จ่ายบางส่วน for T5', async ({
+    page,
+    context,
+  }) => {
+    const isRevision = (res: any) => res.request().method() === 'POST' && res.url().endsWith('/decision-revision');
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${partlyIssuedId}`);
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${partlyIssuedNumber}` })).toBeVisible();
+    await expect(page.locator('[data-testid="requested-item-state-1"]')).toHaveText('จ่ายบางส่วน');
+    await expect(page.locator('[data-testid="requested-item-issued-1"]')).toHaveText('จ่ายแล้ว 2 แฟ้ม\nค้างจ่าย 1 แฟ้ม');
+
+    // SQ1.2: "แก้ผลการพิจารณา" on แฟ้มเอกสาร, which is จ่ายบางส่วน; its form shows จ่ายแล้ว under จำนวนที่ขอ.
+    const revise = page.locator('[data-testid="requested-item-revise-1"]');
+    await expect(revise).toHaveAccessibleName('แก้ผลการพิจารณา แฟ้มเอกสาร');
+    await revise.click();
+    await expect(page.locator('#requested-item-decide-form h3')).toHaveText('แก้ผลการพิจารณา แฟ้มเอกสาร');
+    await expect(page.locator('[data-testid="requested-item-decide-notice"]')).toHaveText('จำนวนที่ขอ 3 แฟ้ม');
+    const issuedNotice = page.locator('[data-testid="requested-item-decide-issued"]');
+    await expect(issuedNotice).toHaveText('จ่ายแล้ว 2 แฟ้ม');
+    const quantity = page.locator(`#requested-item-decide-quantity-${folderStoreId}`);
+    await expect(quantity).toHaveValue('3');
+
+    // SQ1.3: below จ่ายแล้ว, the server refuses the sum above the plan, naming the Issued Quantity (#308 R2).
+    await quantity.fill('1');
+    await page.locator('#requested-item-decide-reason').fill('ผู้ขอรับไปเพียง 2 แฟ้ม ไม่ต้องจ่ายเพิ่ม');
+    const refused = page.waitForResponse(isRevision);
+    await page.locator('#requested-item-decide-submit').click();
+    expect((await refused).status()).toBe(409);
+    await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
+    await expect(page.locator('[data-testid="requested-item-decide-problems"]')).toHaveText('planned_allocations add up to 1, below the Issued Quantity 2');
+
+    // SQ1.4: at จ่ายแล้ว it saves, and แฟ้มเอกสาร is จ่ายเสร็จแล้ว with nothing left to issue.
+    await quantity.fill('2');
+    const saved = page.waitForResponse(isRevision);
+    await page.locator('#requested-item-decide-submit').click();
+    expect((await saved).status()).toBe(200);
+    await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
+    await expect(page.locator('[data-testid="requested-item-state-1"]')).toHaveText('จ่ายเสร็จแล้ว');
+    await expect(page.locator('[data-testid="requested-item-issued-1"]')).toHaveText('จ่ายแล้ว 2 แฟ้ม\nค้างจ่าย 0 แฟ้ม');
+    await expect(page.locator('[data-testid="requested-item-decision-1"]')).toContainText('เหตุผล/หมายเหตุ: ผู้ขอรับไปเพียง 2 แฟ้ม ไม่ต้องจ่ายเพิ่ม');
+
+    // SQ1.5: กระดาษ A4 still has ค้างจ่าย, so the Material Request stays จ่ายบางส่วน, where T5 cancels what is left.
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
+    await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('จ่ายบางส่วน');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0.5 รีม\nค้างจ่าย 0.5 รีม');
+
+    // SQ1.6: "แก้ผลการพิจารณา" stays on แฟ้มเอกสาร, now จ่ายเสร็จแล้ว, and its form shows จ่ายแล้ว.
+    await revise.click();
+    await expect(page.locator('#requested-item-decide-form h3')).toHaveText('แก้ผลการพิจารณา แฟ้มเอกสาร');
+    await expect(issuedNotice).toHaveText('จ่ายแล้ว 2 แฟ้ม');
+    await page.locator('#requested-item-decide-cancel').click();
+    await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
   });
 });

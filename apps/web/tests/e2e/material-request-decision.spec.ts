@@ -758,6 +758,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       await page.locator('[data-testid="requested-item-decide-0"]').click();
       await expect(page.locator('#requested-item-decide-form h3')).toHaveText('พิจารณา แฟ้มเอกสาร');
       await expect(folderRow.locator(AWAITING_ISSUE)).toHaveText(expected);
+      // F012-T4 (#308 review decision 7436471246, S1): nothing issued, so no จ่ายแล้ว under จำนวนที่ขอ.
+      await expect(page.locator('[data-testid="requested-item-decide-notice"]')).toBeVisible();
+      await expect(page.locator('[data-testid="requested-item-decide-issued"]')).toHaveCount(0);
       await page.locator('#requested-item-decide-cancel').click();
       await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
     };
@@ -782,6 +785,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#requested-item-decide-form h3')).toHaveText('แก้ผลการพิจารณา แฟ้มเอกสาร');
     await expect(page.locator('#requested-item-decide-denied')).toBeChecked();
     await expect(page.locator('#requested-item-decide-plan')).toHaveCount(0);
+    // F012-T4 (S1): ไม่ให้จ่าย with nothing issued shows no จ่ายแล้ว.
+    await expect(page.locator('[data-testid="requested-item-decide-notice"]')).toBeVisible();
+    await expect(page.locator('[data-testid="requested-item-decide-issued"]')).toHaveCount(0);
     await expect(reason).toHaveValue('ไม่อยู่ในแผนจัดซื้อปีนี้\nขอให้ใช้แฟ้มเดิม');
     await expect(revise).toHaveCount(0);
     await page.locator('#requested-item-decide-allowed').check();
