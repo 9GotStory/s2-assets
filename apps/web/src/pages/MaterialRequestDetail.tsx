@@ -43,6 +43,7 @@ import {
   REVISE_DECISION_LABEL,
   catalogMarks,
   requestNumberLine,
+  withdrawsRemainder,
   type Decision,
   type MaterialRequestDetail as RequestDetail,
   type MaterialRequestHistoryEntry,
@@ -73,9 +74,9 @@ const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#6b7280'
 const actionStyle: React.CSSProperties = { padding: '0.375rem 0.75rem', backgroundColor: '#ffffff', color: '#991b1b', border: '1px solid #fca5a5', borderRadius: '6px', fontSize: '0.8125rem', fontWeight: 500, cursor: 'pointer' };
 const decideStyle: React.CSSProperties = { ...actionStyle, color: '#1e40af', border: '1px solid #93c5fd' };
 const warningStyle: React.CSSProperties = { ...catalogChangeNoticeStyle, fontSize: '0.8125rem', padding: '0.375rem 0.5rem', margin: '0.375rem 0 0 0' };
+const stateLineStyle: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem' };
 const remainderTagStyle: React.CSSProperties = {
   display: 'inline-block',
-  marginTop: '0.25rem',
   padding: '0.0625rem 0.5rem',
   backgroundColor: '#f3f4f6',
   color: '#374151',
@@ -86,7 +87,7 @@ const remainderTagStyle: React.CSSProperties = {
 };
 
 // F012-T5 (#309 R8): the Cancel of a Requested Item that is จ่ายบางส่วน is "ยกเลิกส่วนที่เหลือ" (#304 Q17).
-const cancelLabelOf = (item: RequestedItem): string => (item.state === 'PARTLY_ISSUED' ? CANCEL_REMAINDER_LABEL : CANCEL_LABEL);
+const cancelLabelOf = (item: RequestedItem): string => (withdrawsRemainder(item) ? CANCEL_REMAINDER_LABEL : CANCEL_LABEL);
 
 // Which form is open: one Requested Item's Cancel, the whole Material Request's Cancel, or one Requested Item's
 // "พิจารณา" (F011-T1) or "แก้ผลการพิจารณา" (F011-T4).
@@ -374,14 +375,16 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                           จ่ายแล้ว and ค้างจ่าย show while ค้างจ่าย is not null: not while Pending, ไม่ให้จ่าย or Cancelled
                           (#305 R15). */}
                       <td style={cellStyle}>
-                        <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
-                        {/* F012-T5 (#309 R8): the tag of a Requested Item whose remainder was Cancelled, beside จ่ายเสร็จแล้ว,
-                            for every reader (#304 Q15, Q17). */}
-                        {item.is_remainder_cancelled && (
-                          <span data-testid={`requested-item-remainder-cancelled-${item.position}`} style={remainderTagStyle}>
-                            {CANCEL_REMAINDER_LABEL}
-                          </span>
-                        )}
+                        {/* F012-T5 (#309 R8): the tag of a Requested Item whose remainder was Cancelled, beside จ่ายเสร็จแล้ว
+                            on its line, for every reader (#304 Q15, Q17; review decision 7459946513, P4). */}
+                        <div style={stateLineStyle}>
+                          <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
+                          {item.is_remainder_cancelled && (
+                            <span data-testid={`requested-item-remainder-cancelled-${item.position}`} style={remainderTagStyle}>
+                              {CANCEL_REMAINDER_LABEL}
+                            </span>
+                          )}
+                        </div>
                         {item.remaining_to_issue !== null && (
                           <div data-testid={`requested-item-issued-${item.position}`} style={factStyle}>
                             {`${ISSUED_QUANTITY_LABEL} ${item.issued_quantity} ${item.request_unit.name}\n${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}`}

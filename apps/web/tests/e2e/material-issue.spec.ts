@@ -1015,6 +1015,11 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     // จ่ายเสร็จแล้ว; the history's entry is headed ยกเลิกส่วนที่เหลือ (SQ1.1); Material Issue 3 is as it was.
     await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('จ่ายเสร็จแล้ว');
     await expect(paperTag).toHaveText('ยกเลิกส่วนที่เหลือ');
+    // The tag sits beside จ่ายเสร็จแล้ว, on its line (R8; review decision 7459946513, P4).
+    const stateBox = (await page.locator('[data-testid="requested-item-state-0"]').boundingBox())!;
+    const tagBox = (await paperTag.boundingBox())!;
+    expect(tagBox.x).toBeGreaterThan(stateBox.x + stateBox.width);
+    expect(Math.abs(tagBox.y + tagBox.height / 2 - (stateBox.y + stateBox.height / 2))).toBeLessThan(stateBox.height / 2);
     await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0.5 รีม\nค้างจ่าย 0 รีม');
     await expect(page.locator('[data-testid="requested-item-cancelled-0"]')).toContainText('โดย requester_issue เมื่อ');
     await expect(page.locator('[data-testid="requested-item-cancelled-0"]')).toContainText('หมายเหตุ: ได้รับพอแล้ว');

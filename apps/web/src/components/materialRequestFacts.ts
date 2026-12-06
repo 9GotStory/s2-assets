@@ -203,6 +203,8 @@ export const CANCEL_MATERIAL_REQUEST_LABEL = 'ยกเลิกคำขอเ�
 // F012-T5 (#309 R8, R9; #304 Q15, Q17): the Cancel of a Requested Item that is จ่ายบางส่วน, its form and history entry,
 // and the tag of one whose remainder was Cancelled.
 export const CANCEL_REMAINDER_LABEL = 'ยกเลิกส่วนที่เหลือ';
+// Whether a Cancel of the Requested Item withdraws its remainder: it is จ่ายบางส่วน (#309 R8; #304 Q17).
+export const withdrawsRemainder = (item: RequestedItem): boolean => item.state === 'PARTLY_ISSUED';
 // glossary: no entry — the Cancel form's submit, made of the term ยกเลิก (Cancel)
 export const CONFIRM_CANCEL_LABEL = 'ยืนยันการยกเลิก';
 // glossary: no entry — a form field

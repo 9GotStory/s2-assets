@@ -13,6 +13,7 @@ import {
   MATERIAL_REQUEST_STALE_MESSAGE,
   REQUESTED_ITEM_LABEL,
   requestNumberLine,
+  withdrawsRemainder,
   type MaterialRequestDetail,
   type RequestedItem,
 } from './materialRequestFacts';
@@ -84,7 +85,7 @@ const CancelForm: React.FC<
  */
 export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem: RequestedItem }> = ({ requestedItem, ...props }) => {
   const unit = requestedItem.request_unit.name;
-  const remainder = requestedItem.state === 'PARTLY_ISSUED';
+  const remainder = withdrawsRemainder(requestedItem);
   return (
     <CancelForm
       {...props}
@@ -109,7 +110,7 @@ export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem
 export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
   // What the Cancel would Cancel: the Requested Items the server offers a Cancel on (#270 Q14, P11).
   const cancellable = props.materialRequest.requested_items.filter((requested) => requested.can_cancel);
-  const remainders = cancellable.filter((requested) => requested.state === 'PARTLY_ISSUED').length;
+  const remainders = cancellable.filter(withdrawsRemainder).length;
   const whole = cancellable.length - remainders;
   const parts = [
     ...(whole > 0 ? [`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาหรือให้จ่ายทั้ง ${whole} รายการ`] : []),

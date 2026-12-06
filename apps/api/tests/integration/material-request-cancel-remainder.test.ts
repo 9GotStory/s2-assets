@@ -180,7 +180,7 @@ describe('Cancel of a remainder (Seam A - F012-T5)', () => {
       }
       for (const res of [await cancelItem(id, itemId, { version: 3, actor: officer }), await cancelRequest(id, { version: 3, actor: officer })]) {
         expect(res.statusCode).toBe(403);
-        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       expect(await requestOf(id, officer)).toEqual(before);
       expect((await requestOf(id, officer)).requested_items[0].can_cancel).toBe(false);
