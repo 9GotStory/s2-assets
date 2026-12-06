@@ -963,4 +963,174 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await page.locator('#requested-item-decide-cancel').click();
     await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
   });
+
+  test('Journey F012-T5.1: on J2\'s Material Request the Requester cancels what is left of กระดาษ A4, which is จ่ายบางส่วน: it is จ่ายเสร็จแล้ว with the tag ยกเลิกส่วนที่เหลือ and ค้างจ่าย 0, the Material Request is จ่ายเสร็จแล้ว, and the Supply Officer is offered no "จ่ายวัสดุ" and no revise on it', async ({
+    page,
+    context,
+  }) => {
+    const paperTag = page.locator('[data-testid="requested-item-remainder-cancelled-0"]');
+
+    // T5.1.1: before the Cancel, the Supply Officer is offered "จ่ายวัสดุ" and a revise of กระดาษ A4, and no tag shows.
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${partlyIssuedId}`);
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${partlyIssuedNumber}` })).toBeVisible();
+    await expect(page.locator('#material-request-issue-action')).toBeVisible();
+    await expect(page.locator('[data-testid="requested-item-revise-0"]')).toHaveAccessibleName('แก้ผลการพิจารณา กระดาษ A4');
+    await expect(page.locator('[data-testid^="requested-item-remainder-cancelled-"]')).toHaveCount(0);
+    // The Cancel is the Requester's (#202 P9).
+    await expect(page.locator('[data-testid="requested-item-cancel-0"]')).toHaveCount(0);
+
+    // T5.1.2: the Requester, from "คำขอของฉัน" filtered จ่ายบางส่วน, is offered "ยกเลิกส่วนที่เหลือ" on กระดาษ A4 and no
+    // Cancel on แฟ้มเอกสาร, which T4.1 left จ่ายเสร็จแล้ว.
+    await switchActor(page, context, requesterUserId);
+    await page.goto(`${targetBaseUrl}/my-material-requests`);
+    await page.locator('#material-request-state-filter').selectOption('partly_issued');
+    await expect(page).toHaveURL(/\/my-material-requests\?state=partly_issued$/);
+    await page.locator(`[data-testid="material-request-row-${partlyIssuedId}"]`).getByRole('link', { name: partlyIssuedNumber }).click();
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${partlyIssuedNumber}` })).toBeVisible();
+    const cancelPaper = page.locator('[data-testid="requested-item-cancel-0"]');
+    await expect(cancelPaper).toHaveText('ยกเลิกส่วนที่เหลือ');
+    await expect(cancelPaper).toHaveAccessibleName('ยกเลิกส่วนที่เหลือ กระดาษ A4');
+    await expect(page.locator('[data-testid="requested-item-state-1"]')).toHaveText('จ่ายเสร็จแล้ว');
+    await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveCount(0);
+
+    // T5.1.3: "ยกเลิกคำขอเบิก" would Cancel the remainder alone, and "ปิด" closes it with nothing Cancelled.
+    await page.locator('#material-request-cancel-action').click();
+    await expect(page.getByRole('heading', { level: 3, name: `ยกเลิกคำขอเบิก เลขที่คำขอ ${partlyIssuedNumber}` })).toBeVisible();
+    await expect(page.locator('[data-testid="material-request-cancel-notice"]')).toHaveText('ส่วนที่เหลือของรายการที่ขอที่จ่ายบางส่วนทั้ง 1 รายการจะถูกยกเลิก');
+    await page.locator('#material-request-cancel-cancel').click();
+    await expect(page.locator('#material-request-cancel-form')).toHaveCount(0);
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
+
+    // T5.1.4: "ยกเลิกส่วนที่เหลือ" on กระดาษ A4 says what it withdraws and what it keeps, and is confirmed with a note.
+    await cancelPaper.click();
+    await expect(page.getByRole('heading', { level: 3, name: 'ยกเลิกส่วนที่เหลือ กระดาษ A4' })).toBeVisible();
+    await expect(page.locator('[data-testid="requested-item-cancel-notice"]')).toHaveText('ค้างจ่าย 0.5 รีม จะถูกยกเลิก ส่วนที่จ่ายแล้ว 0.5 รีม ยังคงเดิม');
+    await page.getByLabel('หมายเหตุการยกเลิก (ไม่บังคับ)').fill('ได้รับพอแล้ว');
+    await expect(page.locator('#requested-item-cancel-submit')).toHaveText('ยืนยันการยกเลิก');
+    await page.locator('#requested-item-cancel-submit').click();
+    await expect(page.locator('#requested-item-cancel-form')).toHaveCount(0);
+
+    // T5.1.5: กระดาษ A4 is จ่ายเสร็จแล้ว with the tag, ค้างจ่าย 0 and who Cancelled it; the Material Request is
+    // จ่ายเสร็จแล้ว; the history's entry is headed ยกเลิกส่วนที่เหลือ (SQ1.1); Material Issue 3 is as it was.
+    await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('จ่ายเสร็จแล้ว');
+    await expect(paperTag).toHaveText('ยกเลิกส่วนที่เหลือ');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 0.5 รีม\nค้างจ่าย 0 รีม');
+    await expect(page.locator('[data-testid="requested-item-cancelled-0"]')).toContainText('โดย requester_issue เมื่อ');
+    await expect(page.locator('[data-testid="requested-item-cancelled-0"]')).toContainText('หมายเหตุ: ได้รับพอแล้ว');
+    await expect(page.locator('[data-testid="requested-item-remainder-cancelled-1"]')).toHaveCount(0);
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายเสร็จแล้ว');
+    const entry = page.locator('#material-request-history li').last();
+    await expect(entry.locator('div').first()).toHaveText('ยกเลิกส่วนที่เหลือ');
+    await expect(entry).toContainText('รายการที่ขอ: กระดาษ A4');
+    await expect(entry).not.toContainText('(ยกเลิกส่วนที่เหลือ)');
+    await expect(entry).toContainText('หมายเหตุ: ได้รับพอแล้ว');
+    await expect(page.locator('[data-testid="material-request-issue-line-3-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (สำรอง)', '0.5 รีม']);
+    await expect(cancelPaper).toHaveCount(0);
+    await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
+
+    // T5.1.6: "คำขอของฉัน" lists it under จ่ายเสร็จแล้ว, not under จ่ายบางส่วน. The list keeps the last page while the
+    // next loads, so the absence is read once it has loaded.
+    await page.goto(`${targetBaseUrl}/my-material-requests`);
+    await page.locator('#material-request-state-filter').selectOption('issue_complete');
+    await expect(page).toHaveURL(/\/my-material-requests\?state=issue_complete$/);
+    await expect(page.locator(`[data-testid="material-request-row-${partlyIssuedId}"]`)).toBeVisible();
+    await page.locator('#material-request-state-filter').selectOption('partly_issued');
+    await expect(page).toHaveURL(/\/my-material-requests\?state=partly_issued$/);
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    await expect(page.locator('#material-request-list-region')).toBeVisible();
+    await expect(page.locator(`[data-testid="material-request-row-${partlyIssuedId}"]`)).toHaveCount(0);
+
+    // T5.1.7: the Supply Officer sees the tag and is offered no "จ่ายวัสดุ" and no revise of กระดาษ A4; แฟ้มเอกสาร keeps
+    // its revise.
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${partlyIssuedId}`);
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${partlyIssuedNumber}` })).toBeVisible();
+    await expect(paperTag).toHaveText('ยกเลิกส่วนที่เหลือ');
+    await expect(page.locator('#material-request-issue-action')).toHaveCount(0);
+    await expect(page.locator('[data-testid="requested-item-revise-0"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="requested-item-revise-1"]')).toHaveAccessibleName('แก้ผลการพิจารณา แฟ้มเอกสาร');
+  });
+
+  test('Journey F012-T5.2: "ยกเลิกคำขอเบิก" over a Requested Item that is จ่ายบางส่วน and one Pending counts them apart, cancels the remainder of the first and the second, and the Material Request is จ่ายเสร็จแล้ว with the history marking the remainder (#309 SQ2)', async ({
+    page,
+    context,
+  }) => {
+    // SQ2's fixture: ซองจดหมาย ให้จ่าย 2 ซอง with 1 issued, and กระดาษ A4 Pending, both the Requester's.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const envelope = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'ซอง' }, retry());
+    const { stock_material_id: envelopeStore } = await new StockMaterialService({ db: pool }).create(
+      officerUserId,
+      { name: 'ซองจดหมาย (คลัง)', base_unit: { unit_id: envelope.id } },
+      retry()
+    );
+    const { requestable_material_id: envelopes } = await new RequestableMaterialService({ db: pool }).create(officerUserId, { name: 'ซองจดหมาย', request_unit_id: envelope.id }, retry());
+    await new RequestableMaterialService({ db: pool }).addCompatibleStockMaterial(officerUserId, envelopes, { stock_material_id: envelopeStore, expected_version: 1 }, retry());
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: envelopeBalance } = await balances.create(
+      officerUserId,
+      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: envelopeStore, unit_id: envelope.id, quantity: '10' }] },
+      retry()
+    );
+    await balances.confirm(officerUserId, envelopeBalance, { expected_version: 1 }, retry());
+    const { material_request_id: id, request_number: number } = await new MaterialRequestService({ db: pool }).create(
+      requesterUserId,
+      {
+        requested_items: [
+          { requestable_material_id: envelopes, requested_quantity: '2' },
+          { requestable_material_id: paperId, requested_quantity: '1' },
+        ],
+      },
+      retry()
+    );
+    const envelopeItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1 AND position = 0', [id])).rows[0].id;
+    await new MaterialRequestDecisionService({ db: pool }).decide(
+      officerUserId,
+      id,
+      envelopeItemId,
+      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: envelopeStore, quantity: '2' }] },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+      retry()
+    );
+    await new MaterialIssueService({ db: pool }).record(
+      officerUserId,
+      id,
+      { expected_version: 2, issue_date: bangkokToday(), lines: [{ requested_item_id: envelopeItemId, stock_material_id: envelopeStore, quantity: '1' }] },
+      retry()
+    );
+
+    // SQ2.1: "ยกเลิกส่วนที่เหลือ" on ซองจดหมาย, "ยกเลิก" on กระดาษ A4.
+    await switchActor(page, context, requesterUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${id}`);
+    await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${number}` })).toBeVisible();
+    await expect(page.locator('[data-testid="requested-item-cancel-0"]')).toHaveText('ยกเลิกส่วนที่เหลือ');
+    await expect(page.locator('[data-testid="requested-item-cancel-0"]')).toHaveAccessibleName('ยกเลิกส่วนที่เหลือ ซองจดหมาย');
+    await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveText('ยกเลิก');
+    await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveAccessibleName('ยกเลิก กระดาษ A4');
+
+    // SQ2.2: "ยกเลิกคำขอเบิก" counts the Pending Requested Item and the remainder apart, and is confirmed with a note.
+    await page.locator('#material-request-cancel-action').click();
+    await expect(page.locator('[data-testid="material-request-cancel-notice"]')).toHaveText(
+      'รายการที่ขอที่รอพิจารณาหรือให้จ่ายทั้ง 1 รายการ และส่วนที่เหลือของรายการที่ขอที่จ่ายบางส่วนทั้ง 1 รายการจะถูกยกเลิก'
+    );
+    await page.getByLabel('หมายเหตุการยกเลิก (ไม่บังคับ)').fill('ไม่ต้องใช้แล้ว');
+    await page.locator('#material-request-cancel-submit').click();
+    await expect(page.locator('#material-request-cancel-form')).toHaveCount(0);
+
+    // SQ2.3: the Material Request is จ่ายเสร็จแล้ว, not ยกเลิกแล้ว; the history names the remainder; nothing is
+    // offered to Cancel any more.
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายเสร็จแล้ว');
+    await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('จ่ายเสร็จแล้ว');
+    await expect(page.locator('[data-testid="requested-item-remainder-cancelled-0"]')).toHaveText('ยกเลิกส่วนที่เหลือ');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 1 ซอง\nค้างจ่าย 0 ซอง');
+    await expect(page.locator('[data-testid="requested-item-state-1"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('[data-testid="requested-item-remainder-cancelled-1"]')).toHaveCount(0);
+    const entry = page.locator('#material-request-history li').last();
+    await expect(entry.locator('div').first()).toHaveText('ยกเลิกคำขอเบิก');
+    await expect(entry).toContainText('รายการที่ขอ: ซองจดหมาย (ยกเลิกส่วนที่เหลือ), กระดาษ A4');
+    await expect(entry).toContainText('หมายเหตุ: ไม่ต้องใช้แล้ว');
+    await expect(page.locator('[data-testid="requested-item-cancel-0"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveCount(0);
+    await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
+  });
 });
