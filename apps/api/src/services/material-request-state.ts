@@ -21,13 +21,18 @@ export type MaterialRequestState = (typeof MATERIAL_REQUEST_STATES)[number];
 export const ISSUABLE_STATES: readonly RequestedItemState[] = ['ALLOWED', 'PARTLY_ISSUED'];
 
 // The states in which a Requested Item can be Cancelled (#270 Q14, P11): Pending and ให้จ่าย. A Requested Item that is
-// ไม่ให้จ่าย has nothing to withdraw; one with something issued waits for T5 (#304 Q17, Q34).
-export const CANCELLABLE_STATES: readonly RequestedItemState[] = ['PENDING', 'ALLOWED'];
+// ไม่ให้จ่าย has nothing to withdraw. F012-T5 (#304 Q17; #309 R2): จ่ายบางส่วน too, whose Cancel withdraws its
+// remainder; one that is จ่ายเสร็จแล้ว has none left.
+export const CANCELLABLE_STATES: readonly RequestedItemState[] = ['PENDING', 'ALLOWED', 'PARTLY_ISSUED'];
 
 // The states in which a Requested Item's Decision can be revised (F011-T4, #270 Q13): ให้จ่าย and ไม่ให้จ่าย. A Pending one
 // has none, and a Cancelled one is never decided again (Q14). F012-T4 (#304 Q9, Q15; #308 R1): จ่ายบางส่วน and
-// จ่ายเสร็จแล้ว too, never below the Issued Quantity; T5 closes one whose remainder was Cancelled (Q17).
+// จ่ายเสร็จแล้ว too, never below the Issued Quantity. F012-T5 (#309 R2): not one whose remainder was Cancelled (Q17),
+// which `isRevisable` adds.
 export const REVISABLE_STATES: readonly RequestedItemState[] = ['ALLOWED', 'DENIED', 'PARTLY_ISSUED', 'ISSUE_COMPLETE'];
+
+/** Whether a Requested Item in `state`, its remainder Cancelled when `remainderIsCancelled`, may be revised (#309 R2). */
+export const isRevisable = (state: RequestedItemState, remainderIsCancelled: boolean): boolean => REVISABLE_STATES.includes(state) && !remainderIsCancelled;
 
 /**
  * SQL giving the id of the current Decision of the Requested Item joined as `item`: its highest number (#270 P1). The
@@ -37,20 +42,29 @@ export const currentDecision = (item: string): string =>
   `(SELECT cd.id FROM requested_item_decisions cd WHERE cd.requested_item_id = ${item}.id ORDER BY cd.number DESC LIMIT 1)`;
 
 /**
+ * SQL holding when the Requested Item joined as `item` had its remainder Cancelled (ยกเลิกส่วนที่เหลือ, #304 Q15, Q17;
+ * #309 R1): it has a Cancel and Issue Lines. Every Issue Line counts above 0 in the Request Unit (0037's CHECK), so
+ * having Issue Lines is an Issued Quantity above 0.
+ */
+export const remainderCancelled = (item: string): string => `(${item}.cancelled_at IS NOT NULL AND ${issuedQuantity(item)} > 0)`;
+
+/**
  * SQL giving the Remaining-to-Issue (ค้างจ่าย) of the Requested Item joined as `item`, in its Request Unit (#304 P4,
- * MRQ-35): the Allowed Quantity of its current Decision less its Issued Quantity; null while it is Pending, ไม่ให้จ่าย
- * or Cancelled. F012-T1 Cancels only a Requested Item with nothing issued; T5 cancels a remainder.
+ * MRQ-35): the Allowed Quantity of its current Decision less its Issued Quantity; 0 once its remainder was Cancelled
+ * (Q17); null while it is Pending, ไม่ให้จ่าย or Cancelled with nothing issued.
  */
 export const remainingToIssue = (item: string): string =>
-  `(CASE WHEN ${item}.cancelled_at IS NULL THEN ${decisionAllowedQuantity(currentDecision(item))} - ${issuedQuantity(item)} END)`;
+  `(CASE WHEN ${item}.cancelled_at IS NULL THEN ${decisionAllowedQuantity(currentDecision(item))} - ${issuedQuantity(item)}
+         WHEN ${remainderCancelled(item)} THEN 0 END)`;
 
 /**
  * SQL giving the state of the Requested Item joined as `item` (#270 P3, #304 P4), first match wins: Cancelled when it
- * has a Cancel; Pending when it has no Decision; once something is issued, จ่ายบางส่วน while Remaining-to-Issue is left,
- * else จ่ายเสร็จแล้ว; otherwise ให้จ่าย when its current Decision has a Planned Allocation, else ไม่ให้จ่าย.
+ * has a Cancel and nothing issued; Pending when it has no Decision; once something is issued, จ่ายบางส่วน while
+ * Remaining-to-Issue is left, else จ่ายเสร็จแล้ว, its remainder Cancelled or issued in full (#309 R1); otherwise ให้จ่าย
+ * when its current Decision has a Planned Allocation, else ไม่ให้จ่าย.
  */
 export const requestedItemState = (item: string): string =>
-  `(CASE WHEN ${item}.cancelled_at IS NOT NULL THEN 'CANCELLED'
+  `(CASE WHEN ${item}.cancelled_at IS NOT NULL AND ${issuedQuantity(item)} = 0 THEN 'CANCELLED'
          WHEN NOT EXISTS (SELECT 1 FROM requested_item_decisions rd WHERE rd.requested_item_id = ${item}.id) THEN 'PENDING'
          WHEN ${issuedQuantity(item)} > 0 THEN (CASE WHEN ${remainingToIssue(item)} > 0 THEN 'PARTLY_ISSUED' ELSE 'ISSUE_COMPLETE' END)
          WHEN EXISTS (SELECT 1 FROM planned_allocations pa WHERE pa.decision_id = ${currentDecision(item)}) THEN 'ALLOWED'

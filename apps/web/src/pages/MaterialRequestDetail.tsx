@@ -22,6 +22,7 @@ import {
   ALLOWED_QUANTITY_LABEL,
   CANCEL_LABEL,
   CANCEL_MATERIAL_REQUEST_LABEL,
+  CANCEL_REMAINDER_LABEL,
   DECIDE_LABEL,
   DECISION_LABEL,
   DECISION_REASON_LABEL,
@@ -72,6 +73,20 @@ const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#6b7280'
 const actionStyle: React.CSSProperties = { padding: '0.375rem 0.75rem', backgroundColor: '#ffffff', color: '#991b1b', border: '1px solid #fca5a5', borderRadius: '6px', fontSize: '0.8125rem', fontWeight: 500, cursor: 'pointer' };
 const decideStyle: React.CSSProperties = { ...actionStyle, color: '#1e40af', border: '1px solid #93c5fd' };
 const warningStyle: React.CSSProperties = { ...catalogChangeNoticeStyle, fontSize: '0.8125rem', padding: '0.375rem 0.5rem', margin: '0.375rem 0 0 0' };
+const remainderTagStyle: React.CSSProperties = {
+  display: 'inline-block',
+  marginTop: '0.25rem',
+  padding: '0.0625rem 0.5rem',
+  backgroundColor: '#f3f4f6',
+  color: '#374151',
+  border: '1px solid #d1d5db',
+  borderRadius: '9999px',
+  fontSize: '0.75rem',
+  fontWeight: 500,
+};
+
+// F012-T5 (#309 R8): the Cancel of a Requested Item that is จ่ายบางส่วน is "ยกเลิกส่วนที่เหลือ" (#304 Q17).
+const cancelLabelOf = (item: RequestedItem): string => (item.state === 'PARTLY_ISSUED' ? CANCEL_REMAINDER_LABEL : CANCEL_LABEL);
 
 // Which form is open: one Requested Item's Cancel, the whole Material Request's Cancel, or one Requested Item's
 // "พิจารณา" (F011-T1) or "แก้ผลการพิจารณา" (F011-T4).
@@ -193,13 +208,23 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
 // A history entry: its kind, the Requested Items a Cancel named under their names now, the Issue Number of a Material
 // Issue (F012-T1, #304 P9), linked to its page for a reader who may open it (F012-T2, #306 R10), its note, and who
 // recorded it when (#202 P4).
-const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: RequestDetail }> = ({ entry, detail }) => (
+// F012-T5 (#309 SQ1): a Requested Item Cancel of one with Issue Lines is headed "ยกเลิกส่วนที่เหลือ", and "ยกเลิกคำขอเบิก"
+// marks each such Requested Item it names. A Requested Item is Cancelled once, so its flag is what its Cancel did.
+const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: RequestDetail }> = ({ entry, detail }) => {
+  const named = (entry.requested_item_ids ?? []).map((itemId) => detail.requested_items.find((requested) => requested.id === itemId)!);
+  const cancelsRemainder = entry.kind === 'REQUESTED_ITEM_CANCELLED' && named[0].is_remainder_cancelled;
+  return (
   <li data-testid={`material-request-history-${entry.version}`} style={{ borderLeft: '3px solid #d1d5db', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.5rem' }}>
-    <div style={{ fontWeight: 600, color: '#111827' }}>{MATERIAL_REQUEST_HISTORY_KIND_LABELS[entry.kind]}</div>
+    <div style={{ fontWeight: 600, color: '#111827' }}>{cancelsRemainder ? CANCEL_REMAINDER_LABEL : MATERIAL_REQUEST_HISTORY_KIND_LABELS[entry.kind]}</div>
     {entry.requested_item_ids !== null && (
       <div style={{ fontSize: '0.875rem', color: '#374151' }}>
         {REQUESTED_ITEM_LABEL}:{' '}
-        {entry.requested_item_ids.map((itemId) => detail.requested_items.find((requested) => requested.id === itemId)!.requestable_material_name).join(', ')}
+        {named
+          .map(
+            (requested) =>
+              `${requested.requestable_material_name}${entry.kind === 'MATERIAL_REQUEST_CANCELLED' && requested.is_remainder_cancelled ? ` (${CANCEL_REMAINDER_LABEL})` : ''}`
+          )
+          .join(', ')}
       </div>
     )}
     {/* The history and the Material Issues are read in one snapshot, so every Issue Number the history names is among
@@ -214,7 +239,8 @@ const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: Reque
       บันทึกเมื่อ <time dateTime={entry.recorded_at}>{THAI_DATE_TIME.format(new Date(entry.recorded_at))}</time> โดย {entry.recorded_by_username}
     </div>
   </li>
-);
+  );
+};
 
 const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
@@ -349,6 +375,13 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                           (#305 R15). */}
                       <td style={cellStyle}>
                         <div data-testid={`requested-item-state-${item.position}`}>{REQUESTED_ITEM_STATE_LABELS[item.state]}</div>
+                        {/* F012-T5 (#309 R8): the tag of a Requested Item whose remainder was Cancelled, beside จ่ายเสร็จแล้ว,
+                            for every reader (#304 Q15, Q17). */}
+                        {item.is_remainder_cancelled && (
+                          <span data-testid={`requested-item-remainder-cancelled-${item.position}`} style={remainderTagStyle}>
+                            {CANCEL_REMAINDER_LABEL}
+                          </span>
+                        )}
                         {item.remaining_to_issue !== null && (
                           <div data-testid={`requested-item-issued-${item.position}`} style={factStyle}>
                             {`${ISSUED_QUANTITY_LABEL} ${item.issued_quantity} ${item.request_unit.name}\n${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}`}
@@ -416,15 +449,16 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                             {REVISE_DECISION_LABEL}
                           </button>
                         )}
+                        {/* F012-T5 (#309 R8): on a Requested Item that is จ่ายบางส่วน the Cancel withdraws its remainder. */}
                         {offersAction && item.can_cancel && (
                           <button
                             type="button"
                             data-testid={`requested-item-cancel-${item.position}`}
-                            aria-label={`${CANCEL_LABEL} ${item.requestable_material_name}`}
+                            aria-label={`${cancelLabelOf(item)} ${item.requestable_material_name}`}
                             onClick={() => setAction({ kind: 'cancel-item', requestedItemId: item.id })}
                             style={{ ...actionStyle, marginTop: '0.375rem' }}
                           >
-                            {CANCEL_LABEL}
+                            {cancelLabelOf(item)}
                           </button>
                         )}
                       </td>
@@ -501,6 +535,8 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * history with its Issue Number (#304 Q19, P9).
  * F012-T2 (#306): its Material Issues with what each handed over, and each Issue Number linked to its Material Issue's
  * page for a holder of material-request:view (#304 Q19, Q21, Q24).
+ * F012-T5 (#309): "ยกเลิกส่วนที่เหลือ" on each Requested Item that is จ่ายบางส่วน, the tag "ยกเลิกส่วนที่เหลือ" on one
+ * whose remainder was Cancelled, and the wording of its Cancel in the history (#304 Q15, Q17; SQ1).
  */
 export const MaterialRequestDetail: React.FC = () => {
   const { id = '' } = useParams();

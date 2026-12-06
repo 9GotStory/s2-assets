@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { LoanSaveForm } from './LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
+import { ISSUED_QUANTITY_LABEL, PARTLY_ISSUED_LABEL, REMAINING_TO_ISSUE_LABEL } from './materialIssueFacts';
 import {
   CANCEL_MATERIAL_REQUEST_LABEL,
   CANCEL_NOTE_LABEL,
   CANCEL_NOTE_MAX_LENGTH,
+  CANCEL_REMAINDER_LABEL,
   CANCEL_REQUESTED_ITEM_LABEL,
   CONFIRM_CANCEL_LABEL,
   MATERIAL_REQUEST_LABEL,
@@ -77,26 +79,42 @@ const CancelForm: React.FC<
 
 /**
  * "ยกเลิก" on a Requested Item's row (F009-T5, #207): Cancels that Requested Item, Pending or ให้จ่าย (F011-T2); it stays
- * listed with its Requested Quantity, who Cancelled it, when and why (#202 MRQ-19, Q12, P4).
+ * listed with its Requested Quantity, who Cancelled it, when and why (#202 MRQ-19, Q12, P4). F012-T5 (#309 R8): on one
+ * that is จ่ายบางส่วน it is "ยกเลิกส่วนที่เหลือ", which withdraws its ค้างจ่าย and keeps what was issued (#304 Q17).
  */
-export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem: RequestedItem }> = ({ requestedItem, ...props }) => (
-  <CancelForm
-    {...props}
-    idPrefix="requested-item-cancel"
-    heading={`${CANCEL_REQUESTED_ITEM_LABEL} ${requestedItem.requestable_material_name}`}
-    saveUrl={`/material-requests/${encodeURIComponent(props.materialRequest.id)}/requested-items/${encodeURIComponent(requestedItem.id)}/cancel`}
-    noun={REQUESTED_ITEM_LABEL}
-    notice="รายการที่ขอนี้จะยังแสดงพร้อมจำนวนที่ขอ ผู้ยกเลิก และเวลาที่ยกเลิก"
-  />
-);
+export const RequestedItemCancelForm: React.FC<CancelFormProps & { requestedItem: RequestedItem }> = ({ requestedItem, ...props }) => {
+  const unit = requestedItem.request_unit.name;
+  const remainder = requestedItem.state === 'PARTLY_ISSUED';
+  return (
+    <CancelForm
+      {...props}
+      idPrefix="requested-item-cancel"
+      heading={`${remainder ? CANCEL_REMAINDER_LABEL : CANCEL_REQUESTED_ITEM_LABEL} ${requestedItem.requestable_material_name}`}
+      saveUrl={`/material-requests/${encodeURIComponent(props.materialRequest.id)}/requested-items/${encodeURIComponent(requestedItem.id)}/cancel`}
+      noun={REQUESTED_ITEM_LABEL}
+      notice={
+        remainder
+          ? `${REMAINING_TO_ISSUE_LABEL} ${requestedItem.remaining_to_issue} ${unit} จะถูกยกเลิก ส่วนที่${ISSUED_QUANTITY_LABEL} ${requestedItem.issued_quantity} ${unit} ยังคงเดิม`
+          : 'รายการที่ขอนี้จะยังแสดงพร้อมจำนวนที่ขอ ผู้ยกเลิก และเวลาที่ยกเลิก'
+      }
+    />
+  );
+};
 
 /**
  * "ยกเลิกคำขอเบิก" (F009-T5, #207): Cancels every Requested Item of the Material Request that is Pending or ให้จ่าย
- * (F011-T2) at once, with one note (#202 MRQ-19, Q12, P4).
+ * (F011-T2) at once, with one note (#202 MRQ-19, Q12, P4). F012-T5 (#309 R8): and the remainder of each one that is
+ * จ่ายบางส่วน, which its notice counts apart (#304 Q17, P14).
  */
 export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
   // What the Cancel would Cancel: the Requested Items the server offers a Cancel on (#270 Q14, P11).
-  const cancellableCount = props.materialRequest.requested_items.filter((requested) => requested.can_cancel).length;
+  const cancellable = props.materialRequest.requested_items.filter((requested) => requested.can_cancel);
+  const remainders = cancellable.filter((requested) => requested.state === 'PARTLY_ISSUED').length;
+  const whole = cancellable.length - remainders;
+  const parts = [
+    ...(whole > 0 ? [`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาหรือให้จ่ายทั้ง ${whole} รายการ`] : []),
+    ...(remainders > 0 ? [`ส่วนที่เหลือของ${REQUESTED_ITEM_LABEL}ที่${PARTLY_ISSUED_LABEL}ทั้ง ${remainders} รายการ`] : []),
+  ];
   return (
     <CancelForm
       {...props}
@@ -104,7 +122,7 @@ export const MaterialRequestCancelForm: React.FC<CancelFormProps> = (props) => {
       heading={`${CANCEL_MATERIAL_REQUEST_LABEL} ${requestNumberLine(props.materialRequest.request_number)}`}
       saveUrl={`/material-requests/${encodeURIComponent(props.materialRequest.id)}/cancel`}
       noun={MATERIAL_REQUEST_LABEL}
-      notice={`${REQUESTED_ITEM_LABEL}ที่รอพิจารณาหรือให้จ่ายทั้ง ${cancellableCount} รายการจะถูกยกเลิก`}
+      notice={`${parts.join(' และ')}จะถูกยกเลิก`}
     />
   );
 };

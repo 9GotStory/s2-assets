@@ -33,7 +33,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
   const dayAfter = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10);
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { item, created, requestOf, allow, decide, cancelItem, cancelRequest } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { item, created, requestOf, allow, decide, cancelItem } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const requestables = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const { requestableIn, add, end } = requestables;
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
@@ -746,46 +746,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
 
   describe('Left as it is until later tickets (Q34; #305 R14)', () => {
     // F012-T4 (#308 R5): a revise of such a Requested Item is accepted; material-request-decision-revision-after-issue.test.ts.
-    it('refuses a Cancel of a Requested Item that is จ่ายบางส่วน or จ่ายเสร็จแล้ว with its existing code and offers no Cancel; the Supply Officer is offered a revise', async () => {
-      const requestable = await requestableIn(ream);
-      const stockMaterial = await stocked(requestable, '10');
-      const [other] = await offering(stockMaterial, 1);
-      const { material_request_id: id } = await created([item(requestable, '4'), item(other, '2')]);
-      const [partlyItem, completeItem] = (await requestOf(id)).requested_items.map(({ id: itemId }: any) => itemId);
-      expect((await allow(id, partlyItem, [[stockMaterial, '4']])).statusCode).toBe(200);
-      expect((await allow(id, completeItem, [[stockMaterial, '2']])).statusCode).toBe(200);
-      await issued(id, [
-        [partlyItem, stockMaterial, '1'],
-        [completeItem, stockMaterial, '2'],
-      ]);
-      const before = await requestOf(id, officer);
-      const current = (requestedItemState: string) => ({ version: 4, state: 'PARTLY_ISSUED', requested_item_state: requestedItemState });
-
-      for (const [itemId, state] of [
-        [partlyItem, 'PARTLY_ISSUED'],
-        [completeItem, 'ISSUE_COMPLETE'],
-      ]) {
-        const cancelled = await cancelItem(id, itemId);
-        expect(cancelled.statusCode).toBe(409);
-        expect(cancelled.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: `The Requested Item is ${state} and cannot be Cancelled`, current_values: current(state), expected_values: { version: 4 } });
-      }
-      const whole = await cancelRequest(id);
-      expect(whole.statusCode).toBe(409);
-      expect(whole.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: 'The Material Request has no Requested Item that can be Cancelled' });
-      expect(await requestOf(id, officer)).toEqual(before);
-      for (const [reader, mayRevise] of [
-        [officer, true],
-        [requester, false],
-      ] as const) {
-        const page = await requestOf(id, reader);
-        expect(page.can_cancel).toBe(false);
-        expect(page.requested_items.map(({ can_cancel, can_revise, can_decide }: any) => ({ can_cancel, can_revise, can_decide }))).toEqual([
-          { can_cancel: false, can_revise: mayRevise, can_decide: false },
-          { can_cancel: false, can_revise: mayRevise, can_decide: false },
-        ]);
-      }
-    });
-
+    // F012-T5 (#309 R10): its Cancel too, which withdraws the remainder; material-request-cancel-remainder.test.ts.
     it('leaves a Requested Item that is จ่ายบางส่วน out of Awaiting Issue and the count of Requested Items planning a Stock Material until T6', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');

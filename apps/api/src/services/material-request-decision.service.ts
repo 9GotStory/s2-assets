@@ -6,7 +6,16 @@ import { currentDecisionOf, decisionContextIn, type DecisionContext, type Planne
 import { issuedQuantity } from './material-issue-issued-quantity.ts';
 import { materialRequestDetailIn, type MaterialRequestDetail, type MaterialRequestViewer } from './material-request-read.service.ts';
 import { REVISABLE_STATES } from './material-request-state.ts';
-import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale, requestedItemStateOf, StateRefusalError, type CurrentState } from './material-request.service.ts';
+import {
+  lockedMaterialRequest,
+  materialRequestStateOf,
+  recordHistory,
+  refuseStale,
+  remainderCancelledOf,
+  requestedItemStateOf,
+  StateRefusalError,
+  type CurrentState,
+} from './material-request.service.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError } from './service-errors.ts';
@@ -188,7 +197,8 @@ export class MaterialRequestDecisionService {
    * reason (SQ2), under today's plan rules (Q18), and is refused when it changes neither the plan nor the reason (P4,
    * SQ3). The earlier Decisions stay as they were made (Q22); any Supply Officer may revise any Decision (Q13).
    * F012-T4 (#308): also one that is จ่ายบางส่วน or จ่ายเสร็จแล้ว, never below its Issued Quantity (#304 MRQ-34, Q9, Q15);
-   * every Issue Line keeps the Decision it was issued under (MRQ-36).
+   * every Issue Line keeps the Decision it was issued under (MRQ-36). F012-T5 (#309 R6): never one whose remainder was
+   * Cancelled (Q17).
    */
   async revise(
     actorId: string,
@@ -206,6 +216,10 @@ export class MaterialRequestDecisionService {
       refuseStale(current, input.expected_version);
       if (!REVISABLE_STATES.includes(current.requested_item_state!)) {
         throw new StateRefusalError('NOT_REVISABLE', 'The Requested Item is neither allowed nor denied', current, { version: input.expected_version });
+      }
+      // F012-T5 (#304 Q17; #309 R6): a Requester's Cancel of the remainder is final, read after the lock.
+      if (await remainderCancelledOf(client, itemId)) {
+        throw new StateRefusalError('NOT_REVISABLE', "The Requested Item's remainder was Cancelled", current, { version: input.expected_version });
       }
       // A Requested Item in a revisable state has a current Decision.
       const decision = (await currentDecisionOf(client, itemId))!;

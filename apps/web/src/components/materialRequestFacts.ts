@@ -73,9 +73,11 @@ export interface RequestedItem {
   // Decision whose Compatible Stock Material was ended or whose Stock Material is Inactive.
   has_plan_warning?: boolean;
   // F012-T1 (#305 R12): จ่ายแล้ว and ค้างจ่าย in the Request Unit; ค้างจ่าย is null once it is Cancelled or has no
-  // Decision that is ให้จ่าย.
+  // Decision that is ให้จ่าย. F012-T5 (#309 R1): ค้างจ่าย is 0 once its remainder was Cancelled.
   issued_quantity: string;
   remaining_to_issue: string | null;
+  // F012-T5 (#309 R2): whether its remainder was Cancelled: it is จ่ายเสร็จแล้ว and shows "ยกเลิกส่วนที่เหลือ".
+  is_remainder_cancelled: boolean;
 }
 
 // One Decision of a Requested Item: its number, reason, who made it and when (#270 P6, Q19). F011-T2 (#272): its
@@ -198,6 +200,9 @@ export const CANCEL_LABEL = 'ยกเลิก';
 export const CANCEL_REQUESTED_ITEM_LABEL = 'ยกเลิกรายการที่ขอ';
 // glossary: no entry — the page's action, made of the term ยกเลิก (Cancel)
 export const CANCEL_MATERIAL_REQUEST_LABEL = 'ยกเลิกคำขอเบิก';
+// F012-T5 (#309 R8, R9; #304 Q15, Q17): the Cancel of a Requested Item that is จ่ายบางส่วน, its form and history entry,
+// and the tag of one whose remainder was Cancelled.
+export const CANCEL_REMAINDER_LABEL = 'ยกเลิกส่วนที่เหลือ';
 // glossary: no entry — the Cancel form's submit, made of the term ยกเลิก (Cancel)
 export const CONFIRM_CANCEL_LABEL = 'ยืนยันการยกเลิก';
 // glossary: no entry — a form field

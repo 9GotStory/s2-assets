@@ -10,10 +10,11 @@ import {
   decisionAllowedQuantity,
   decisionPartiallyAllowed,
   ISSUABLE_STATES,
+  isRevisable,
   materialRequestState,
+  remainderCancelled,
   remainingToIssue,
   requestedItemState,
-  REVISABLE_STATES,
   type MaterialRequestState,
   type RequestedItemState,
 } from './material-request-state.ts';
@@ -71,7 +72,8 @@ export interface RequestedItem {
   // F011-T1 (#270 P6): whether the page offers "พิจารณา": while it is Pending, to a holder of material-request:decide.
   can_decide: boolean;
   // F011-T4 (#270 P6, Q13): whether the page offers "แก้ผลการพิจารณา": while it is ให้จ่าย or ไม่ให้จ่าย, to a holder of
-  // material-request:decide.
+  // material-request:decide. F012-T4 and T5 (#304 Q15, Q17): also จ่ายบางส่วน and จ่ายเสร็จแล้ว, unless its remainder
+  // was Cancelled.
   can_revise: boolean;
   // Its current Decision, the one with the highest number, or null while it has none (#270 P1, P6, Q19).
   decision: Decision | null;
@@ -79,6 +81,9 @@ export interface RequestedItem {
   // Cancelled; both in the Request Unit, for everyone who reads the page, the Requester included.
   issued_quantity: string;
   remaining_to_issue: string | null;
+  // F012-T5 (#304 Q15, Q17; #309 R2): whether its remainder was Cancelled (ยกเลิกส่วนที่เหลือ): it is จ่ายเสร็จแล้ว with
+  // ค้างจ่าย 0; for everyone who reads the page, the Requester included.
+  is_remainder_cancelled: boolean;
   // F011-T4 (#270 P6, Q19): for a holder of material-request:view, every Decision before the current one, newest first;
   // for anyone else the key is absent.
   earlier_decisions?: Decision[];
@@ -285,6 +290,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
     `SELECT i.id, i.position, i.requestable_material_id, trim_scale(i.requested_quantity)::text AS requested_quantity, ru.id AS request_unit_id, ru.name AS request_unit_name, i.note,
             ${requestedItemState('i')} AS state, i.cancelled_by, c.username AS cancelled_by_username, i.cancelled_at, i.cancel_note,
             trim_scale(${issuedQuantity('i')})::text AS issued_quantity, trim_scale(${remainingToIssue('i')})::text AS remaining_to_issue,
+            ${remainderCancelled('i')} AS is_remainder_cancelled,
             ${DECISION_COLUMNS}
      FROM requested_items i
      ${joinUnitEntry('ru', 'i.request_unit_id')}
@@ -332,10 +338,11 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
       cancel_note: item.cancel_note,
       can_cancel: mayCancel && CANCELLABLE_STATES.includes(item.state),
       can_decide: viewer.mayDecide && item.state === 'PENDING',
-      can_revise: viewer.mayDecide && REVISABLE_STATES.includes(item.state),
+      can_revise: viewer.mayDecide && isRevisable(item.state, item.is_remainder_cancelled),
       decision: item.decision_id === null ? null : decisionOf(item, plans),
       issued_quantity: item.issued_quantity,
       remaining_to_issue: item.remaining_to_issue,
+      is_remainder_cancelled: item.is_remainder_cancelled,
       ...(earlier === null
         ? {}
         : {
