@@ -1022,7 +1022,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-request-state')).toHaveText('จ่ายเสร็จแล้ว');
     const entry = page.locator('#material-request-history li').last();
     await expect(entry.locator('div').first()).toHaveText('ยกเลิกส่วนที่เหลือ');
-    await expect(entry).toContainText('รายการที่ขอ: กระดาษ A4');
+    await expect(entry.locator('div').nth(1)).toHaveText('รายการที่ขอ: กระดาษ A4');
     await expect(entry).not.toContainText('(ยกเลิกส่วนที่เหลือ)');
     await expect(entry).toContainText('หมายเหตุ: ได้รับพอแล้ว');
     await expect(page.locator('[data-testid="material-request-issue-line-3-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (สำรอง)', '0.5 รีม']);
@@ -1127,7 +1127,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('[data-testid="requested-item-remainder-cancelled-1"]')).toHaveCount(0);
     const entry = page.locator('#material-request-history li').last();
     await expect(entry.locator('div').first()).toHaveText('ยกเลิกคำขอเบิก');
-    await expect(entry).toContainText('รายการที่ขอ: ซองจดหมาย (ยกเลิกส่วนที่เหลือ), กระดาษ A4');
+    // The whole line: a marker after กระดาษ A4, Cancelled with nothing issued, would still contain the text before it.
+    await expect(entry.locator('div').nth(1)).toHaveText('รายการที่ขอ: ซองจดหมาย (ยกเลิกส่วนที่เหลือ), กระดาษ A4');
     await expect(entry).toContainText('หมายเหตุ: ไม่ต้องใช้แล้ว');
     await expect(page.locator('[data-testid="requested-item-cancel-0"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveCount(0);
