@@ -117,7 +117,12 @@
 # of its file, an order test, when no
 # break names it in "red": a break that moves a read ahead of its lock turns it red, and no branch line marks that read
 # (#271 retro). It also lists each break whose old text, its edits applied in order, does not occur
-# exactly once, which --batch would answer with ERROR. Exits 0 when every such line is covered and every old text
+# exactly once, which --batch would answer with ERROR. A JSX line added under apps/web/src that renders on a
+# condition (`{<condition> && (` or `{<condition> && <`) also needs a break whose new text opens `{true &&`, which
+# renders it always, besides the breaks that drop each operand: it then goes red only in a journey that looks for it
+# absent, in a state where it would be there. In #308, W1-W3 dropped the operands of the form's จ่ายแล้ว line, none
+# rendered it on every form, and only the Standards review found that no journey looked for it where nothing was
+# issued (#308 retro, decision 7438534828). Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
 # review found them. A change that adds no line there is told so, not that every branch line has a break: in #261
@@ -138,13 +143,20 @@ base, batch = sys.argv[1:]
 SCOPE = ['apps/*/src/*', 'packages/*/src/*', 'apps/*/tests/e2e/support/*']
 diff = subprocess.run(['git', 'diff', '--unified=0', '--no-color', base, '--', *SCOPE], capture_output=True, text=True, check=True).stdout
 breaks = json.load(open(batch, encoding='utf-8'))
-olds = {}
+olds, always = {}, {}
+# A break whose new text opens `{true &&` renders a conditional render always (#308 retro).
+ALWAYS = re.compile(r'\{\s*true\s*&&')
 for b in breaks:
-    for e in b.get('edits') or [{'file': b['file'], 'old': b['old']}]:
-        olds.setdefault(e['file'], []).extend(part.strip() for part in e['old'].split('\n') if len(part.strip()) >= 8)
+    for e in b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}]:
+        parts = [part.strip() for part in e['old'].split('\n') if len(part.strip()) >= 8]
+        olds.setdefault(e['file'], []).extend(parts)
+        if ALWAYS.search(e['new']):
+            always.setdefault(e['file'], []).extend(parts)
 # A branch: if, throw, && or ||, ??, or the ? of a ? : choice (not ?. or an optional `name?:`).
 BRANCH = re.compile(r'\bif \(|\bthrow\b|&&|\|\||\?\?|\s\?\s')
 COMMENT = re.compile(r'^\s*(//|/?\*|\{/\*)')
+# A JSX line that renders on a condition: `{<condition> && (` or `{<condition> && <`.
+CONDITIONAL_RENDER = re.compile(r'^\{.*&&\s*[(<]')
 path, line, uncovered, added_lines = None, 0, [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
@@ -161,6 +173,9 @@ for raw in diff.splitlines():
         if BRANCH.search(stripped) and not COMMENT.match(stripped):
             if not covered and not (after_covered_if and stripped.startswith('throw')):
                 uncovered.append(f'{path}:{line}: {stripped[:140]}')
+            if path.startswith('apps/web/src/') and CONDITIONAL_RENDER.match(stripped) \
+                    and not any(part in stripped for part in always.get(path, [])):
+                uncovered.append(f'{path}:{line}: a conditional render no break renders always ({{true && …}}): {stripped[:120]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
