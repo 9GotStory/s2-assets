@@ -11,7 +11,7 @@ import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { stockOf, type RecordedStockLine } from './stock-line-correction.ts';
 import { asStored, draftQuantityOf, QUANTITY_REFUSALS, uuidOf, uuidOrNull } from './stock-line-input.ts';
-import { refuseNegativeStock, stockEffectsOf } from './negative-stock.ts';
+import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lockedStockMaterialsForStock, stockMaterialSummariesOf, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
 import { ValidationError } from './validation-error.ts';
@@ -749,7 +749,7 @@ export class OpeningBalanceService {
       // F012-T7 (#311): today's Current Stock of each, read under that lock, must not end below nothing (#231 P11, Q14).
       await refuseNegativeStock(
         client,
-        { reversed: lines.map((line) => ({ stock_material_id: line.stock_material_id, base_quantity: movements.get(line.stock_movement_id!)!.base_quantity })), recorded: [] },
+        { reversed: voidEffectsOf(lines, movements), recorded: [] },
         units
       );
 

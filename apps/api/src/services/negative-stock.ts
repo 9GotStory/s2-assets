@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { formatDecimal, parseDecimal } from './exact-decimal.ts';
-import { currentStocksByName, type StockMaterialUnit } from './stock-material-read.service.ts';
+import type { RecordedStockLine, StockLinePlan, CorrectedStockLine } from './stock-line-correction.ts';
+import { currentStocksInListOrder, type StockMaterialUnit } from './stock-material-read.service.ts';
 
 // F012-T7 (#311): the negative-stock rule (#231 P11, MRQ-25) of the four Feature 010 writes that take stock back:
 // voiding a Material Receipt, a Receipt Correction, voiding an Opening Balance and an Opening Balance correction (start
@@ -38,12 +39,16 @@ export class InsufficientStockError extends Error {
   }
 }
 
-// The lines of a correction's plan, as stock-line-correction.ts gives them for a Material Receipt and an Opening Balance.
-interface PlannedLines {
-  kept: { recorded: { stock_material_id: string; stock_movement_id: string | null }; line: { stock_material_id: string }; movement: { base_quantity: string } | null }[];
-  added: { line: { stock_material_id: string }; movement: { base_quantity: string } }[];
-  voided: { stock_material_id: string; stock_movement_id: string | null }[];
-}
+// The lines of a correction's plan, as stock-line-correction.ts gives them for a Material Receipt and an Opening Balance,
+// with the recorded lines it voids.
+type PlannedLines = Pick<StockLinePlan<RecordedStockLine, CorrectedStockLine>, 'kept' | 'added'> & { voided: RecordedStockLine[] };
+
+/**
+ * What voiding the recorded lines `lines` does to stock: it reverses the Stock Movement in effect of each, read as
+ * `movements`, on its Stock Material.
+ */
+export const voidEffectsOf = (lines: RecordedStockLine[], movements: Map<string, { base_quantity: string }>): StockEffect[] =>
+  lines.map((line) => ({ stock_material_id: line.stock_material_id, base_quantity: movements.get(line.stock_movement_id!)!.base_quantity }));
 
 /**
  * What the correction `plan` does to stock (R4): it reverses the Stock Movement in effect, read as `movements`, of each
@@ -53,10 +58,7 @@ interface PlannedLines {
 export const stockEffectsOf = (plan: PlannedLines, movements: Map<string, { base_quantity: string }>): { reversed: StockEffect[]; recorded: StockEffect[] } => {
   const moved = plan.kept.filter(({ movement }) => movement !== null);
   return {
-    reversed: [...moved.map(({ recorded }) => recorded), ...plan.voided].map((line) => ({
-      stock_material_id: line.stock_material_id,
-      base_quantity: movements.get(line.stock_movement_id!)!.base_quantity,
-    })),
+    reversed: voidEffectsOf([...moved.map(({ recorded }) => recorded), ...plan.voided], movements),
     recorded: [...moved, ...plan.added].map(({ line, movement }) => ({ stock_material_id: line.stock_material_id, base_quantity: movement!.base_quantity })),
   };
 };
@@ -79,8 +81,10 @@ export async function refuseNegativeStock(
     changes.set(id, (changes.get(id) ?? 0n) + sign * scaledOf(baseQuantity));
   reversed.forEach((effect) => change(effect, -1n));
   recorded.forEach((effect) => change(effect, 1n));
-  // A Stock Material the write gives to, or leaves as it was, takes nothing and is never short.
-  const stocks = await currentStocksByName(client, [...changes.keys()]);
+  // Only a Stock Material the write takes from is checked (R2): one it gives to, or leaves as it was, is never refused,
+  // even below nothing already (review decision 7499896466 RD1).
+  const taking = [...changes].filter(([, scaled]) => scaled < 0n).map(([id]) => id);
+  const stocks = await currentStocksInListOrder(client, taking);
   const shortfalls = stocks.flatMap(({ id, name, current_stock: currentStock }): StockShortfall[] => {
     const taken = -changes.get(id)!;
     const shortfall = taken - scaledOf(currentStock);

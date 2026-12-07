@@ -281,6 +281,52 @@ describe('Negative stock (Seam A - F012-T7)', () => {
       expect((await materials.materialOf(stockMaterial)).current_stock).toBe('0');
     });
 
+    it('keeps no retry token for a refusal: the same token makes the correction once stock covers it (R2)', async () => {
+      const { stockMaterial, receipt, correction } = await receivedAndIssued();
+      correction.lines[0].quantity = '3';
+      const token = crypto.randomUUID();
+      expect((await receipts.correct(receipt.id, correction, token)).json()).toEqual(
+        insufficient([{ id: stockMaterial, name: await nameOf(stockMaterial), currentStock: '6', taken: '7', shortfall: '1' }])
+      );
+      await receipts.received([receipts.line(stockMaterial, ream, '1')]);
+
+      const res = await receipts.correct(receipt.id, correction, token);
+
+      expect(res.json()).toEqual({ material_receipt_id: receipt.id, version: 3 });
+      expect((await materials.materialOf(stockMaterial)).current_stock).toBe('0');
+    });
+
+    // No write through the API can now leave Current Stock below nothing, so this test puts it into the database
+    // directly, as a Material Receipt voided before this rule would have (review decision 7499896466 RD1), and says so.
+    it('accepts a correction that gives to, or leaves as it was, a Stock Material already below nothing (RD1)', async () => {
+      const { stockMaterial: below } = await receivedAndIssued('6');
+      await api.pool.query(
+        `INSERT INTO stock_movements (stock_material_id, kind, material_receipt_line_id, reverses_stock_movement_id, effective_date,
+                                      original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
+         SELECT stock_material_id, 'REVERSAL', material_receipt_line_id, id, effective_date,
+                original_quantity, original_unit_id, base_unit_id, conversion_factor, -base_quantity, recorded_by
+         FROM stock_movements WHERE stock_material_id = $1 AND material_receipt_line_id IS NOT NULL`,
+        [below]
+      );
+      expect((await materials.materialOf(below)).current_stock).toBe('-6');
+      const other = await inReams();
+      const receipt = await receipts.received([receipts.line(other, ream, '2')]);
+      const correction = receipts.correctionAsRead(await receipts.receiptOf(receipt.id));
+      correction.lines[0].stock_material_id = below;
+
+      const moved = await receipts.correct(receipt.id, correction);
+
+      expect(moved.statusCode, moved.body).toBe(200);
+      expect((await materials.materialOf(below)).current_stock).toBe('-4');
+      const dated = receipts.correctionAsRead(await receipts.receiptOf(receipt.id));
+      dated.received_date = '2026-11-02';
+
+      const res = await receipts.correct(receipt.id, dated);
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await materials.materialOf(below)).current_stock).toBe('-4');
+    });
+
     it('lists two Stock Materials short at once', async () => {
       const second = await materials.created({ name: `ข ${crypto.randomUUID().slice(0, 8)}`, base_unit: { unit_id: ream, whole_number_only: false } });
       const first = await materials.created({ name: `ก ${crypto.randomUUID().slice(0, 8)}`, base_unit: { unit_id: ream, whole_number_only: false } });

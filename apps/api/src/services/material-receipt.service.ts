@@ -5,7 +5,7 @@ import { normalizeQuantity } from './base-quantity.ts';
 import { catalogListHolds, lockedCatalogListEntry } from './catalog-list.service.ts';
 import { CATALOG_LISTS } from './catalog-list-entries.ts';
 import { parseDecimal } from './exact-decimal.ts';
-import { refuseNegativeStock, stockEffectsOf } from './negative-stock.ts';
+import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lineFactsOf, planCorrection, type CorrectionFacts, type ListEntryRead, type RecordedLine } from './material-receipt-correction.ts';
 import { stockOf } from './stock-line-correction.ts';
 import { materialReceiptState, type MaterialReceiptState } from './material-receipt-state.ts';
@@ -820,7 +820,7 @@ export class MaterialReceiptService {
       // F012-T7 (#311): today's Current Stock of each, read under that lock, must not end below nothing (#231 P11).
       await refuseNegativeStock(
         client,
-        { reversed: lines.map((line) => ({ stock_material_id: line.stock_material_id, base_quantity: movements.get(line.stock_movement_id!)!.base_quantity })), recorded: [] },
+        { reversed: voidEffectsOf(lines, movements), recorded: [] },
         units
       );
 
