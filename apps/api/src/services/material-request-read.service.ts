@@ -87,7 +87,7 @@ export interface RequestedItem {
   // F011-T4 (#270 P6, Q19): for a holder of material-request:view, every Decision before the current one, newest first;
   // for anyone else the key is absent.
   earlier_decisions?: Decision[];
-  // F011-T6 (#276 SQ1): for a holder of material-request:view, whether it is ให้จ่าย with a row of its current Decision
+  // F011-T6 (#276 SQ1): for a holder of material-request:view, whether it is ให้จ่าย or จ่ายบางส่วน (#310 SQ1) with a row of its current Decision
   // whose Compatible Stock Material was ended or whose Stock Material is Inactive, so that the Supply Officer knows to
   // revise it (Q18, P10); for anyone else the key is absent.
   has_plan_warning?: boolean;

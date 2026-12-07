@@ -128,7 +128,7 @@ export interface StockMaterialDetail extends StockFigures {
   units: StockMaterialUnit[];
   // Oldest first.
   history: StockMaterialHistoryEntry[];
-  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย, of every Requestable Material, plan it, for the
+  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย or จ่ายบางส่วน (#310 R9), of every Requestable Material, plan it, for the
   // confirmation of making it Inactive (#270 Q18, P10). The list gains no such field (user story 32).
   allowed_requested_item_count: number;
 }

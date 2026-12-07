@@ -607,7 +607,7 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     await page.locator('#stock-material-inactivate').click();
     await expect(page.locator('#stock-material-inactivate')).toHaveCount(0);
     await expect(page.locator('[data-testid="stock-material-status-notice"]')).toContainText('เปิดใช้อีกครั้งได้ภายหลัง');
-    // F011-T6 (#276 SQ4): the count is shown when no ให้จ่าย Requested Item plans it too.
+    // F011-T6 (#276 SQ4): the count is shown when no ให้จ่าย or จ่ายบางส่วน Requested Item plans it too (F012-T6, #310 SQ2).
     await expect(page.locator('[data-testid="stock-material-status-allowed-count"]')).toHaveText('มีรายการที่ขอ 0 รายการที่ให้จ่ายหรือจ่ายบางส่วนโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน');
     // Cancelled, nothing changes.
     await page.locator('#stock-material-status-cancel').click();

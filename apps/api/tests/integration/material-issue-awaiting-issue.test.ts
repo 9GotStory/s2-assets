@@ -163,6 +163,19 @@ describe('Awaiting Issue after a Material Issue (Seam A - F012-T6)', () => {
     expect(await awaitingOn(pending)).toEqual({ [a]: '0', [b]: '4', [c]: '4' });
   });
 
+  it('subtracts what every Material Issue handed out of a Stock Material, under whichever Decision it was issued (R2; #310 review P1)', async () => {
+    const { a, b, c, planned, pending } = await planOfQ18();
+    // Two Material Issues of A 1 each, under Decision 1.
+    await issued(planned.id, [[planned.itemId, a, '1']]);
+    await issued(planned.id, [[planned.itemId, a, '1']]);
+    expect(await awaitingOn(pending)).toEqual({ [a]: '4', [b]: '4', [c]: '0' });
+
+    // Decision 2 plans A 6 again and B 2: the 2 issued under Decision 1 still count against A.
+    expect((await reviseAllow(planned.id, planned.itemId, [[a, '6'], [b, '2']])).statusCode).toBe(200);
+
+    expect(await awaitingOn(pending)).toEqual({ [a]: '4', [b]: '2', [c]: '0' });
+  });
+
   it('takes part in no check: a Material Issue of all the Current Stock is accepted while another plan still awaits it (MSL-08, MC-19, R8)', async () => {
     const { a, b, c, requestable, pending } = await planOfQ18();
     // A holds 100 รีม, of which the first plan awaits 6; another Requested Item is given all 100 and handed them.
@@ -194,6 +207,9 @@ describe('Awaiting Issue after a Material Issue (Seam A - F012-T6)', () => {
     const remainderCancelled = await allowedFor();
     await issued(remainderCancelled.id, [[remainderCancelled.itemId, going, '1']]);
     expect((await cancelItem(remainderCancelled.id, remainderCancelled.itemId)).statusCode).toBe(200);
+    // One more ให้จ่าย from `ending` alone, so the two counts differ (#310 review S3).
+    const endingOnly = await requestFor(requestable, '1');
+    expect((await allow(endingOnly.id, endingOnly.itemId, [[ending, '1']])).statusCode).toBe(200);
     const itemOf = async ({ id }: { id: string }) => (await requestOf(id, officer)).requested_items[0];
     expect(await Promise.all([allowed, partly, complete, remainderCancelled].map(async (made) => (await itemOf(made)).state))).toEqual([
       'ALLOWED',
@@ -207,7 +223,8 @@ describe('Awaiting Issue after a Material Issue (Seam A - F012-T6)', () => {
     expect(requestableRead.statusCode).toBe(200);
     expect(
       Object.fromEntries(requestableRead.json().compatible_stock_materials.map(({ stock_material_id, allowed_requested_item_count }: any) => [stock_material_id, allowed_requested_item_count]))
-    ).toEqual({ [ending]: 2, [going]: 2 });
+    ).toEqual({ [ending]: 3, [going]: 2 });
+    expect((await materials.materialOf(ending)).allowed_requested_item_count).toBe(3);
     expect((await materials.materialOf(going)).allowed_requested_item_count).toBe(2);
 
     // Neither catalog change is refused by a remainder (R11).
