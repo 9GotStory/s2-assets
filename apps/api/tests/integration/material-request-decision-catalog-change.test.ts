@@ -337,7 +337,7 @@ describe('Counts and warnings when the catalog changes (Seam A - F011-T6)', () =
     for (const url of [`/requestable-materials/${paper}`, `/stock-materials/${copier}`]) {
       const res = await api.get(requester, url);
       expect(res.statusCode).toBe(403);
-      expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       expect(res.body).not.toContain('allowed_requested_item_count');
     }
   });

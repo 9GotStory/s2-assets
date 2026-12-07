@@ -258,7 +258,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
         () => api.get(officer, `/stock-materials/${stockMaterial}/stock-movements`)
       );
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       expect(failed.body).not.toContain(issueId);
     });
   });
@@ -331,11 +331,11 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
         for (const other of [...others, requester]) {
           const res = await read(other);
           expect(res.statusCode).toBe(403);
-          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         }
         const denied = await withCapabilityAnswer(api.app, 'material-request:view', async () => false, () => read(officer));
         expect(denied.statusCode).toBe(403);
-        expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         const failed = await withCapabilityAnswer(
           api.app,
           'material-request:view',
@@ -345,7 +345,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
           () => read(officer)
         );
         expect(failed.statusCode).toBe(500);
-        expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+        expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       }
       for (const url of ['/material-issues', `/material-issues/${issueId}`]) {
         const anonymous = await api.app.inject({ method: 'GET', url });

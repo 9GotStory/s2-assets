@@ -57,11 +57,11 @@ describe('Material Request (Seam A - F009-T4)', () => {
   };
 
   // A refused create: 400 with Feature 002's validation shape, its message holding each of `parts`, and nothing saved.
-  const expectRefused = async (payload: Record<string, unknown>, parts: string[]) => {
+  const expectRefused = async (payload: Record<string, unknown>, parts: [string, ...string[]]) => {
     const before = await requestCount();
     const res = await createRequest(payload);
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.any(String) });
+    expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(parts[0]) });
     for (const part of parts) {
       expect(res.json().message).toContain(part);
     }

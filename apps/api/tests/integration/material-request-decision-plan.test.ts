@@ -370,7 +370,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       expect(denied.json().requested_items[0]).not.toHaveProperty('has_plan_warning');
       const failed = await withCapabilityAnswer(api.app, 'material-request:view', async () => { throw new Error('lookup failed'); }, read);
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
     });
   });
 
@@ -469,16 +469,16 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       for (const other of others) {
         const res = await contextOf(id, itemId, other);
         expect(res.statusCode).toBe(403);
-        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({ method: 'GET', url: `/material-requests/${id}/requested-items/${itemId}/decision-context` });
       expect([401, 403]).toContain(anonymous.statusCode);
       const denied = await withCapabilityAnswer(api.app, 'material-request:decide', async () => false, () => contextOf(id, itemId));
       expect(denied.statusCode).toBe(403);
-      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       const failed = await withCapabilityAnswer(api.app, 'material-request:decide', async () => { throw new Error('lookup failed'); }, () => contextOf(id, itemId));
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       expect((await contextOf(id, itemId)).statusCode).toBe(200);
     });
   });

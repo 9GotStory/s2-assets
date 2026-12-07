@@ -105,7 +105,7 @@ describe('Retirement Conflict (Seam A - F007-T6)', () => {
       const res = await retire(assetId, base({ retirement_date: '2026-10-01' }));
 
       expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({ code: 'RETIREMENT_CONFLICTS_FOUND', error: 'RETIREMENT_CONFLICTS_FOUND', message: expect.any(String) });
+      expect(res.json()).toMatchObject({ code: 'RETIREMENT_CONFLICTS_FOUND', error: 'RETIREMENT_CONFLICTS_FOUND', message: 'This Retirement Date falls before other facts of the Asset. Confirm each one to save it.' });
       expect(res.json().retirement_conflicts).toEqual([
         { kind: 'LOAN_DATE', fact_id: loan.loanItemId, fact_date: '2026-10-10', record_id: loan.loanId },
         { kind: 'LOAN_RETURN', fact_id: loan.loanReturnId, fact_date: '2026-10-20', record_id: loan.loanId },

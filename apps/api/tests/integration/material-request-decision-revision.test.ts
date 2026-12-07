@@ -685,7 +685,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       for (const other of [admin, readonly, custodian, staff, maintainer, requester]) {
         const res = await revise(id, items[0], { version: version + 1, reason: 'แก้', actor: other });
         expect(res.statusCode).toBe(403);
-        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({
         method: 'POST',
@@ -712,10 +712,10 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
 
       const denied = await withCapabilityAnswer(api.app, 'material-request:decide', async () => false, write);
       expect(denied.statusCode).toBe(403);
-      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       const failed = await withCapabilityAnswer(api.app, 'material-request:decide', async () => { throw new Error('lookup failed'); }, write);
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       expect(await requestOf(id, everyone)).toEqual(before);
       expect((await write()).statusCode).toBe(200);
     });
