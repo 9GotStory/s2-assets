@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
-import { convertedScaled, DECIMAL_SCALE, formatScaled, scaled } from '../components/exactDecimal';
+import { convertedScaled, DECIMAL_SCALE, formatScaled, scaled, type ConvertedScaled } from '../components/exactDecimal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { OffPlanTag } from '../components/OffPlanTag';
 import { CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
@@ -63,10 +63,11 @@ const unitChoices = (item: IssueContextRequestedItem, stockMaterial: IssueContex
 ];
 
 // A row's quantity counted in the Request Unit (#307 R13, ADR 0005): a count of ten-thousandths; 'inexact' when it does
-// not come out within four places; null while it is not a decimal of at most four places. A row with a field is a current
-// Compatible Stock Material, which F009-T3's Units guard keeps counting the Request Unit as an active Unit (#307 R3), and
-// its Unit is one of its active Units, so both factors are among `units`.
-const inRequestUnit = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial, unitId: string, quantity: string): bigint | 'inexact' | null => {
+// not come out within four places; null while it is not a decimal of at most four places. Only a row with a field is
+// counted: a current Compatible Stock Material, which F009-T3's Units guard keeps counting the Request Unit as an active
+// Unit (#307 R3), and its Unit is one of its active Units, so both factors are among `units`. A planned row whose
+// compatibility ended may have lost the Request Unit (#307 review P1).
+const inRequestUnit = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial, unitId: string, quantity: string): ConvertedScaled => {
   const factorOf = (id: string): string => stockMaterial.units.find(({ unit_id }) => unit_id === id)!.conversion_factor;
   return convertedScaled(quantity, factorOf(unitId), factorOf(item.request_unit.unit_id));
 };
@@ -79,22 +80,27 @@ interface IssueLine {
   stockMaterial: IssueContextStockMaterial;
   quantity: string;
   unit: { unit_id: string; name: string };
-  inRequestUnit: bigint | 'inexact' | null;
+  inRequestUnit: ConvertedScaled;
 }
 
-// What a row in another Unit, or one that cannot be counted as it is, says under its field (#307 R13): what it counts in
-// the Request Unit, that it does not come out, or that a whole-number Request Unit takes no fraction; null otherwise.
-const conversionNote = (line: IssueLine): string | null => {
+// What a row in another Unit says under its field (#307 R13): what it counts in the Request Unit, and that a whole-number
+// Request Unit takes no fraction, or that it does not come out; nothing in the Request Unit (#307 review S2) or while
+// the quantity is not a decimal.
+const ConversionNote: React.FC<{ line: IssueLine; testId: string }> = ({ line, testId }) => {
   const requestUnit = line.item.request_unit;
-  if (line.inRequestUnit === 'inexact') {
-    return `ไม่ลงตัวเป็น${requestUnit.name}ในทศนิยม 4 ตำแหน่ง`;
-  }
-  if (line.inRequestUnit === null) {
+  if (line.unit.unit_id === requestUnit.unit_id || line.inRequestUnit === null) {
     return null;
   }
-  const notWhole = line.item.requestable_material.whole_number_only && line.inRequestUnit % DECIMAL_SCALE !== 0n ? `ต้องเป็นจำนวนเต็ม${requestUnit.name}` : null;
-  const converted = line.unit.unit_id === requestUnit.unit_id ? null : `= ${formatScaled(line.inRequestUnit)} ${requestUnit.name}`;
-  return [converted, notWhole].filter((part) => part !== null).join(' — ') || null;
+  let note = `ไม่ลงตัวเป็น${requestUnit.name}ในทศนิยม 4 ตำแหน่ง`;
+  if (line.inRequestUnit !== 'inexact') {
+    const converted = `= ${formatScaled(line.inRequestUnit)} ${requestUnit.name}`;
+    note = line.item.requestable_material.whole_number_only && line.inRequestUnit % DECIMAL_SCALE !== 0n ? `${converted} — ต้องเป็นจำนวนเต็ม${requestUnit.name}` : converted;
+  }
+  return (
+    <p data-testid={testId} style={factStyle}>
+      {note}
+    </p>
+  );
 };
 
 // คงเหลือ in the Base Unit, or "ยังไม่มีรายการเคลื่อนไหว" while there is no Stock Movement (#270 Q20).
@@ -198,7 +204,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
 
   // This Material Issue's total for a Requested Item in its Request Unit, every row counted in it exactly (#304 Web, #307
   // R13): 'inexact' while a row does not come out, null while a quantity is not a decimal of at most four places.
-  const totalOf = (item: IssueContextRequestedItem): bigint | 'inexact' | null => {
+  const totalOf = (item: IssueContextRequestedItem): ConvertedScaled => {
     const amounts = lines.filter((line) => line.item.id === item.id).map((line) => line.inRequestUnit);
     if (amounts.some((amount) => amount === null)) {
       return null;
@@ -337,7 +343,6 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                           {rowsOf(item).map((stockMaterial, index) => {
                             const key = rowKey(item, stockMaterial);
                             const name = stockMaterialName(stockMaterial);
-                            const note = conversionNote(lineOf(item, stockMaterial, (quantities[key] ?? '').trim()));
                             return (
                               <tr key={key} data-testid={`issue-row-${item.position}-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                                 <td style={cellStyle}>{name}</td>
@@ -371,11 +376,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                                           </option>
                                         ))}
                                       </select>
-                                      {note !== null && (
-                                        <p data-testid={`issue-row-conversion-${item.position}-${index}`} style={factStyle}>
-                                          {note}
-                                        </p>
-                                      )}
+                                      <ConversionNote line={lineOf(item, stockMaterial, (quantities[key] ?? '').trim())} testId={`issue-row-conversion-${item.position}-${index}`} />
                                     </>
                                   )}
                                   <LineProblems problems={lineProblems[key]} testId={`issue-row-problems-${item.position}-${index}`} />
@@ -525,16 +526,15 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
 };
 
 /**
- * F012-T3 (#307 R13): each row also chooses the Unit handed over, the Request Unit first, and shows what a row in another
- * Unit counts in the Request Unit or that it does not come out; the unplanned current Compatible Stock Materials that
- * hold stock follow the planned ones, and the summary marks them "จ่ายต่างจากแผน".
- * F012-T1 (#305): the issue form of a Material Request (การจ่ายวัสดุ), for a holder of material-issue:record. It lists
- * every Requested Item with Remaining-to-Issue with its quantities in the Request Unit, and under each a row per
- * Stock Material its current Decision plans, with the planned quantity, คงเหลือ and a quantity field; one no longer
- * compatible shows "(เลิกแล้ว)" with no field. A running total per Requested Item is shown against ค้างจ่าย. วันที่จ่าย
- * starts as today; ผู้รับวัสดุ and หมายเหตุ are optional. A summary of every line comes before "ยืนยันการจ่าย", and a
- * saved Material Issue returns to the Material Request page (#304 Q3, Q4, Q6, Q19, Q20; Q34: planned Stock Materials and
- * the Request Unit only until T3).
+ * F012-T1 (#305), F012-T3 (#307): the issue form of a Material Request (การจ่ายวัสดุ), for a holder of
+ * material-issue:record. It lists every Requested Item with Remaining-to-Issue with its quantities in the Request Unit,
+ * and under each a row per Stock Material its current Decision plans, with the planned quantity, then a row per unplanned
+ * current Compatible Stock Material that holds stock, its planned quantity "-" (#307 R9, R13); each with คงเหลือ, a
+ * quantity field and the Unit handed over, the Request Unit first. A row in another Unit says what it counts in the
+ * Request Unit, or that it does not come out. One no longer compatible shows "(เลิกแล้ว)" with no field. A running total
+ * per Requested Item, every row counted in the Request Unit, is shown against ค้างจ่าย. วันที่จ่าย starts as today;
+ * ผู้รับวัสดุ and หมายเหตุ are optional. A summary of every line, the unplanned marked "จ่ายต่างจากแผน", comes before
+ * "ยืนยันการจ่าย", and a saved Material Issue returns to the Material Request page (#304 Q3, Q4, Q6, Q7, Q12, Q19, Q20).
  */
 export const MaterialIssueCreate: React.FC = () => {
   const { id = '' } = useParams();

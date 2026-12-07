@@ -431,27 +431,32 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       const tag = crypto.randomUUID().slice(0, 6);
       const named = (name: string, units: Record<string, unknown> = { base_unit: { unit_id: ream, whole_number_only: false } }) => ({ ...units, name: `${name} ${tag}` });
       const plannedAtNothing = await stocked(requestable, '1', named('A'));
-      const plannedInactive = await stocked(requestable, null, named('B'));
+      const plannedInactive = await stocked(requestable, '1', named('B'));
       const withStock = await stocked(requestable, '10', named('C', inSheets()));
       await unitChanged(withStock, pack, { is_active: false });
       const noMovement = await stocked(requestable, null, named('D'));
       const atNothing = await stocked(requestable, '1', named('E'));
       const inactiveWithStock = await stocked(requestable, '2', named('F'));
-      const inactiveNoStock = await stocked(requestable, null, named('G'));
+      const inactiveNoStock = await stocked(requestable, '1', named('G'));
       const ended = await stocked(requestable, '3', named('H'));
       // Planned and holding stock: a planned row alone.
       const plannedWithStock = await stocked(requestable, '5', named('I'));
       // A current Compatible Stock Material of the second Requested Item's Requestable Material alone, holding stock.
       const otherRequestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
       const elsewhere = await stocked(otherRequestable, '4', named('J'));
-      // Another Material Request takes A and E down to nothing.
-      const other = await allowedFor(requestable, '2', [
+      // Another Material Request takes A, B, E and G down to nothing (#307 review S3: an Inactive one at exactly 0, planned
+      // and shown, unplanned and left out).
+      const other = await allowedFor(requestable, '4', [
         [plannedAtNothing, '1'],
+        [plannedInactive, '1'],
         [atNothing, '1'],
+        [inactiveNoStock, '1'],
       ]);
       await issued(other.id, [
         [other.itemId, plannedAtNothing, '1'],
+        [other.itemId, plannedInactive, '1'],
         [other.itemId, atNothing, '1'],
+        [other.itemId, inactiveNoStock, '1'],
       ]);
       const { material_request_id: id } = await created([item(requestable, '5'), item(otherRequestable, '1')]);
       const [itemId, otherItemId] = (await requestOf(id)).requested_items.map(({ id: requestedItemId }: { id: string }) => requestedItemId);
@@ -488,7 +493,7 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       expect(read.id).toBe(itemId);
       expect(read.planned_stock_materials).toEqual([
         row(plannedAtNothing, 'A', '2', { current_stock: '0' }),
-        row(plannedInactive, 'B', '2', { current_stock: null, is_active: false }),
+        row(plannedInactive, 'B', '2', { current_stock: '0', is_active: false }),
         row(plannedWithStock, 'I', '1', { current_stock: '5' }),
       ]);
       // J, compatible with the second Requested Item's Requestable Material alone, is no row of the first; the second's

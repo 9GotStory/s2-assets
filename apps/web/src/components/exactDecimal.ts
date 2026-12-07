@@ -40,7 +40,8 @@ export const productAbove = (product: bigint, text: string): boolean => product 
 // Material, as a count of ten-thousandths; 'inexact' when it does not come out within four places, which the API refuses
 // and never rounds (ADR 0005); null when `text` is not a decimal string of at most four places. Both factors are
 // decimal strings as the API writes them.
-export const convertedScaled = (text: string, factor: string, toFactor: string): bigint | 'inexact' | null => {
+export type ConvertedScaled = bigint | 'inexact' | null;
+export const convertedScaled = (text: string, factor: string, toFactor: string): ConvertedScaled => {
   const product = scaledProduct(text, factor);
   if (product === null) {
     return null;

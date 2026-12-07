@@ -1190,7 +1190,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   }) => {
     // Its own fixture (#307 SQ2, its ด้าม named แท่ง here, since T2.4 holds the Unit ด้าม): ปากกาน้ำเงิน, asked for in whole โหล, ให้จ่าย 2 โหล from ปากกาน้ำเงิน (กล่อง); ปากกาน้ำเงิน
     // (แท่ง), counted in แท่ง with โหล at 12, holds 30 แท่ง; (เก่า), Inactive, holds 1 โหล; (ใหม่) and (เลิกผลิต), Inactive,
-    // hold nothing.
+    // hold nothing. #307 review P1: (ซอง), counted in แท่ง, ให้จ่าย 1 โหล beside (กล่อง)'s 1, then no longer compatible and
+    // its โหล made Inactive, so its row has no Request Unit.
     const retry = () => ({ retryToken: crypto.randomUUID() });
     const lists = new CatalogListService({ db: pool });
     const dozen = await lists.add(officerUserId, 'unit', { name: 'โหล' }, retry());
@@ -1206,9 +1207,18 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const old = await inDozens('ปากกาน้ำเงิน (เก่า)');
     const fresh = await inDozens('ปากกาน้ำเงิน (ใหม่)');
     const discontinued = await inDozens('ปากกาน้ำเงิน (เลิกผลิต)');
+    const sachetUnits = (isActive: boolean) => ({
+      base_unit: { unit_id: pen.id, whole_number_only: true },
+      alternate_units: [{ unit_id: dozen.id, conversion_factor: '12', whole_number_only: false, is_active: isActive }],
+    });
+    const { stock_material_id: sachet } = await stockMaterials.create(
+      officerUserId,
+      { name: 'ปากกาน้ำเงิน (ซอง)', base_unit: sachetUnits(true).base_unit, alternate_units: [{ unit_id: dozen.id, conversion_factor: '12', whole_number_only: false }] },
+      retry()
+    );
     const requestables = new RequestableMaterialService({ db: pool });
     const { requestable_material_id: blue } = await requestables.create(officerUserId, { name: 'ปากกาน้ำเงิน', request_unit_id: dozen.id, whole_number_only: true }, retry());
-    for (const [index, stockMaterial] of [box, pens, old, fresh, discontinued].entries()) {
+    for (const [index, stockMaterial] of [box, pens, old, fresh, discontinued, sachet].entries()) {
       await requestables.addCompatibleStockMaterial(officerUserId, blue, { stock_material_id: stockMaterial, expected_version: index + 1 }, retry());
     }
     const openingBalances = new OpeningBalanceService({ db: pool });
@@ -1221,6 +1231,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
           { stock_material_id: box, unit_id: dozen.id, quantity: '2' },
           { stock_material_id: pens, unit_id: pen.id, quantity: '30' },
           { stock_material_id: old, unit_id: dozen.id, quantity: '1' },
+          { stock_material_id: sachet, unit_id: pen.id, quantity: '24' },
         ],
       },
       retry()
@@ -1238,28 +1249,39 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
       officerUserId,
       penRequestId,
       penItemId,
-      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: box, quantity: '2' }] },
+      {
+        expected_version: 1,
+        outcome: 'ALLOWED',
+        planned_allocations: [
+          { stock_material_id: box, quantity: '1' },
+          { stock_material_id: sachet, quantity: '1' },
+        ],
+      },
       { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
       retry()
     );
+    await requestables.endCompatibleStockMaterial(officerUserId, blue, sachet, { expected_version: 7 }, retry());
+    await stockMaterials.replaceUnits(officerUserId, sachet, { expected_version: 1, ...sachetUnits(false) }, retry());
 
     await switchActor(page, context, officerUserId);
     await page.goto(`${targetBaseUrl}/material-requests/${penRequestId}`);
     await page.locator('#material-request-issue-action').click();
     await expect(page).toHaveURL(new RegExp(`/material-requests/${penRequestId}/issue$`));
-    // The planned row, then the unplanned ones that hold stock by name; (ใหม่) and (เลิกผลิต) hold none and are not shown.
+    // The planned rows, then the unplanned ones that hold stock by name; (ใหม่) and (เลิกผลิต) hold none and are not shown.
     const rows = page.locator('[data-testid^="issue-row-0-"]');
-    await expect(rows.locator('td:first-child')).toHaveText(['ปากกาน้ำเงิน (กล่อง)', 'ปากกาน้ำเงิน (เก่า) (หยุดใช้)', 'ปากกาน้ำเงิน (แท่ง)']);
-    await expect(page.locator('[data-testid="issue-row-0-2"] td').nth(1)).toHaveText('-');
-    await expect(page.locator('[data-testid="issue-row-0-2"] td').nth(2)).toHaveText('คงเหลือ 30 แท่ง');
+    await expect(rows.locator('td:first-child')).toHaveText(['ปากกาน้ำเงิน (กล่อง)', 'ปากกาน้ำเงิน (ซอง) (เลิกแล้ว)', 'ปากกาน้ำเงิน (เก่า) (หยุดใช้)', 'ปากกาน้ำเงิน (แท่ง)']);
+    // (ซอง), with no Request Unit left, is shown with no field (#307 review P1).
+    await expect(page.locator('[data-testid="issue-row-0-1"] td')).toHaveText(['ปากกาน้ำเงิน (ซอง) (เลิกแล้ว)', '1 โหล', 'คงเหลือ 24 แท่ง', '']);
+    await expect(page.locator('[data-testid="issue-row-0-3"] td').nth(1)).toHaveText('-');
+    await expect(page.locator('[data-testid="issue-row-0-3"] td').nth(2)).toHaveText('คงเหลือ 30 แท่ง');
     await expect(page.locator('#issue-unit-0-0 option')).toHaveText(['โหล']);
-    await expect(page.locator('#issue-unit-0-2 option')).toHaveText(['โหล', 'แท่ง']);
-    await expect(page.locator('#issue-unit-0-2 option:checked')).toHaveText('โหล');
+    await expect(page.locator('#issue-unit-0-3 option')).toHaveText(['โหล', 'แท่ง']);
+    await expect(page.locator('#issue-unit-0-3 option:checked')).toHaveText('โหล');
 
     // In แท่ง: 5 แท่ง is not a number of โหล within four places, 6 แท่ง is half a โหล, and 12 แท่ง is 1 โหล.
-    await page.locator('#issue-unit-0-2').selectOption({ label: 'แท่ง' });
-    const pensQuantity = page.locator('#issue-quantity-0-2');
-    const conversion = page.locator('[data-testid="issue-row-conversion-0-2"]');
+    await page.locator('#issue-unit-0-3').selectOption({ label: 'แท่ง' });
+    const pensQuantity = page.locator('#issue-quantity-0-3');
+    const conversion = page.locator('[data-testid="issue-row-conversion-0-3"]');
     const total = page.locator('[data-testid="issue-item-total-0"]');
     // What is not a decimal of at most four places says nothing under its row, and the total says so as in the Request Unit.
     await pensQuantity.fill('abc');
@@ -1272,12 +1294,16 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await page.locator('#material-issue-review').click();
     await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (แท่ง) จ่ายต่างจากแผน', '5 แท่ง']);
     await page.locator('#material-issue-cancel').click();
-    await expect(page.locator('#issue-unit-0-2 option:checked')).toHaveText('แท่ง');
+    await expect(page.locator('#issue-unit-0-3 option:checked')).toHaveText('แท่ง');
     await pensQuantity.fill('6');
     await expect(conversion).toHaveText('= 0.5 โหล — ต้องเป็นจำนวนเต็มโหล');
     await expect(total).toHaveText('รวมที่จ่ายครั้งนี้ 0.5 จากค้างจ่าย 2 โหล');
     await pensQuantity.fill('12');
     await expect(conversion).toHaveText('= 1 โหล');
+    // A row in the Request Unit says nothing under it, a fraction of a โหล too: the API refuses it (#307 review S2, R13).
+    await page.locator('#issue-quantity-0-0').fill('0.5');
+    await expect(total).toHaveText('รวมที่จ่ายครั้งนี้ 1.5 จากค้างจ่าย 2 โหล');
+    await expect(page.locator('[data-testid="issue-row-conversion-0-0"]')).toHaveCount(0);
     await page.locator('#issue-quantity-0-0').fill('1');
     await expect(total).toHaveText('รวมที่จ่ายครั้งนี้ 2 จากค้างจ่าย 2 โหล');
     await expect(page.locator('[data-testid="issue-row-conversion-0-0"]')).toHaveCount(0);
