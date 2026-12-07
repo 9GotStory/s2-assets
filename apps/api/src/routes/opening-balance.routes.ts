@@ -15,6 +15,7 @@ import {
   OpeningBalanceVoidedError,
   type OpeningBalanceService,
 } from '../services/opening-balance.service.ts';
+import { InsufficientStockError } from '../services/negative-stock.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
@@ -103,6 +104,10 @@ const OpeningBalanceListQuerySchema = z
 const refusalOf = (err: unknown) => {
   if (err instanceof OpeningBalanceNotConfirmableError || err instanceof OpeningBalanceNotCorrectableError) {
     return { ...errorBody(err.statusCode, err.code, err.message), problems: err.problems };
+  }
+  // F012-T7 (#311): the negative-stock rule's Stock Materials short (#304 P6).
+  if (err instanceof InsufficientStockError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), shortfalls: err.shortfalls };
   }
   if (err instanceof StaleBeforeConflictError || err instanceof OpeningBalanceNotDraftError || err instanceof OpeningBalanceNotConfirmedError || err instanceof OpeningBalanceVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };

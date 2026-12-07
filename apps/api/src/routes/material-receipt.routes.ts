@@ -15,6 +15,7 @@ import {
   MaterialReceiptVoidedError,
   type MaterialReceiptService,
 } from '../services/material-receipt.service.ts';
+import { InsufficientStockError } from '../services/negative-stock.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
@@ -111,6 +112,10 @@ const MaterialReceiptListQuerySchema = z
 const refusalOf = (err: unknown) => {
   if (err instanceof MaterialReceiptNotConfirmableError || err instanceof MaterialReceiptNotCorrectableError) {
     return { ...errorBody(err.statusCode, err.code, err.message), problems: err.problems };
+  }
+  // F012-T7 (#311): the negative-stock rule's Stock Materials short (#304 P6).
+  if (err instanceof InsufficientStockError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), shortfalls: err.shortfalls };
   }
   if (err instanceof StaleBeforeConflictError || err instanceof MaterialReceiptNotDraftError || err instanceof MaterialReceiptNotReceivedError || err instanceof MaterialReceiptVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };

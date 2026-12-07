@@ -11,6 +11,7 @@ import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { stockOf, type RecordedStockLine } from './stock-line-correction.ts';
 import { asStored, draftQuantityOf, QUANTITY_REFUSALS, uuidOf, uuidOrNull } from './stock-line-input.ts';
+import { refuseNegativeStock, stockEffectsOf } from './negative-stock.ts';
 import { lockedStockMaterialsForStock, stockMaterialSummariesOf, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
 import { ValidationError } from './validation-error.ts';
@@ -647,6 +648,9 @@ export class OpeningBalanceService {
       if (plan.history === null) {
         throw new ValidationError('This correction changes nothing');
       }
+      // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
+      // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, SQ2).
+      await refuseNegativeStock(client, stockEffectsOf(plan, movements), units);
 
       const { version } = (
         await client.query('UPDATE opening_balances SET as_of_date = $2, source = $3, note = $4, version = version + 1 WHERE id = $1 RETURNING version', [
@@ -741,6 +745,12 @@ export class OpeningBalanceService {
       const movements = await stockMovementsInEffectOf(
         client,
         lines.map(({ stock_movement_id: movementId }) => movementId!)
+      );
+      // F012-T7 (#311): today's Current Stock of each, read under that lock, must not end below nothing (#231 P11, Q14).
+      await refuseNegativeStock(
+        client,
+        { reversed: lines.map((line) => ({ stock_material_id: line.stock_material_id, base_quantity: movements.get(line.stock_movement_id!)!.base_quantity })), recorded: [] },
+        units
       );
 
       for (const { stock_movement_id: movementId } of lines) {
