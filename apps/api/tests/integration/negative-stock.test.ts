@@ -424,7 +424,7 @@ describe('Negative stock (Seam A - F012-T7)', () => {
       expect((await materials.materialOf(stockMaterial)).current_stock).toBe('1');
     });
 
-    it('refuses a line lowered below what was handed over', async () => {
+    it('refuses an Opening Balance line lowered below what was handed over (SQ2)', async () => {
       const { stockMaterial, openingBalance, correction } = await openedAndIssued('4');
       correction.lines[0].quantity = '3.5';
 
