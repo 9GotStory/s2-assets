@@ -745,28 +745,10 @@ describe('Material Issue (Seam A - F012-T1)', () => {
     });
   });
 
-  describe('Left as it is until later tickets (Q34; #305 R14)', () => {
-    // F012-T4 (#308 R5): a revise of such a Requested Item is accepted; material-request-decision-revision-after-issue.test.ts.
-    // F012-T5 (#309 R10): its Cancel too, which withdraws the remainder; material-request-cancel-remainder.test.ts.
-    it('leaves a Requested Item that is จ่ายบางส่วน out of Awaiting Issue and the count of Requested Items planning a Stock Material until T6', async () => {
-      const requestable = await requestableIn(ream);
-      const stockMaterial = await stocked(requestable, '10');
-      const { id, itemId } = await allowedFor(requestable, '4', [[stockMaterial, '4']]);
-      const pending = await created([item(requestable, '1')]);
-      const pendingItem = (await requestOf(pending.material_request_id)).requested_items[0].id;
-      const awaiting = async () =>
-        (await api.get(officer, `/material-requests/${pending.material_request_id}/requested-items/${pendingItem}/decision-context`))
-          .json()
-          .compatible_stock_materials.find(({ stock_material_id }: any) => stock_material_id === stockMaterial).awaiting_issue;
-      expect(await awaiting()).toBe('4');
-      expect((await materials.materialOf(stockMaterial)).allowed_requested_item_count).toBe(1);
-
-      await issued(id, [[itemId, stockMaterial, '1']]);
-
-      expect(await awaiting()).toBe('0');
-      expect((await materials.materialOf(stockMaterial)).allowed_requested_item_count).toBe(0);
-    });
-  });
+  // What #305 R14 left as it was until later tickets (Q34) is built: a revise of a Requested Item that is จ่ายบางส่วน
+  // (F012-T4, material-request-decision-revision-after-issue.test.ts), its Cancel (F012-T5,
+  // material-request-cancel-remainder.test.ts), and its Awaiting Issue and the counts (F012-T6,
+  // material-issue-awaiting-issue.test.ts).
 
   describe('Reads (Q19, Q21, P7, P8; #305 R9, R11)', () => {
     it('gives the issue form each Requested Item with Remaining-to-Issue in the order asked, with each Stock Material its current Decision plans, even one ended, Inactive, with no stock or no longer counting the Request Unit', async () => {
