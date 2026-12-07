@@ -15,10 +15,11 @@ export interface StockShortfall {
 
 /**
  * The refusal of the negative-stock rule (#231 P11) for a save form's `refusedList`: a line per Stock Material short with
- * its name, คงเหลือ and how much is short (start decision 7486850975 R11), or null for any other refusal.
+ * its name, คงเหลือ and how much is short (start decision 7486850975 R11), or null for any other refusal: only
+ * INSUFFICIENT_STOCK carries `shortfalls`.
  */
 export const stockShortfallRefusal = (body: any, testId: string): React.ReactNode =>
-  body?.code === 'INSUFFICIENT_STOCK' && Array.isArray(body.shortfalls) ? (
+  Array.isArray(body?.shortfalls) ? (
     <>
       <p style={{ margin: '0 0 0.5rem 0' }}>
         บันทึกไม่ได้ เพราะ{CURRENT_STOCK_LABEL}ของ{STOCK_MATERIAL_LABEL}ต่อไปนี้จะต่ำกว่า 0
