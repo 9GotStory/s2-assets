@@ -7,7 +7,11 @@
 #       body of the helpers defined in it;
 #   (5) a const of a helper's own body (const actor = …) leaves the route line to the helper;
 #   (6) a file under support/ is never listed, and a file under a subdirectory is;
-#   (7) no match exits 1, and no pattern exits 2.
+#   (7) no match exits 1, and no pattern exits 2;
+#   (8) a pattern in a code line of a service lists the files that call a GET route of a route file importing that
+#       service, through a helper too, and stderr names the paths added; a route the file does not declare as GET, and
+#       a route file that does not import the service, add nothing (#310 retro, decision 7484981048);
+#   (9) a pattern only in a service's comment or import line adds no route.
 # quality.sh runs it after the steps --quick stops at. Each case prints ok, or × with what it saw; the script exits 1
 # when one failed.
 #
@@ -17,7 +21,35 @@ cd "$(dirname "$0")/../.."
 
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-mkdir -p "$tmp/support" "$tmp/nested"
+mkdir -p "$tmp/support" "$tmp/nested" "$tmp/src/services" "$tmp/src/routes"
+export PRE_RUN_FILES_SRC=$tmp/src
+cat >"$tmp/src/services/item-read.service.ts" <<'TS'
+import { unitOf } from './import_only.ts';
+// comment_only is named here alone.
+export const itemRead = (row: Row) => ({ id: row.id, allowed_count: row.count });
+TS
+cat >"$tmp/src/routes/item.routes.ts" <<'TS'
+import type { ItemRead } from '../services/item-read.service.ts';
+export const itemRoutes = (fastify: Fastify) => {
+  fastify.get('/stock-items/:id', async () => read());
+  fastify.get(
+    '/stock-items',
+    async () => list(),
+  );
+  fastify.post('/stock-items/:id/moves', async () => move());
+};
+TS
+cat >"$tmp/src/routes/other.routes.ts" <<'TS'
+import type { Other } from '../services/other.service.ts';
+export const otherRoutes = (fastify: Fastify) => { fastify.get('/others/:id', async () => other()); };
+TS
+cat >"$tmp/support/item-helpers.ts" <<'TS'
+export const itemOf = async (id: string) => (await api.get(viewer, `/stock-items/${id}`)).json();
+TS
+echo "const page = await itemOf(itemId); expect(page).toEqual(before);" >"$tmp/whole-read.test.ts"
+echo "const listed = (await api.get(viewer, '/stock-items?limit=100')).json();" >"$tmp/list-read.test.ts"
+echo "await api.post(manager, \`/stock-items/\${id}/moves\`, {});" >"$tmp/write-only.test.ts"
+echo "await api.get(viewer, \`/others/\${id}\`);" >"$tmp/other-read.test.ts"
 cat >"$tmp/support/request-helpers.ts" <<'TS'
 export const requestHelpers = (context: () => Context) => {
   const requestOf = async (id: string) => context().api.get(`/material-requests/${id}`);
@@ -51,4 +83,11 @@ status=0; PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh 'no-such-route' >
 check '(7) no match exits 1' 1 "$status"
 status=0; PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh 2>/dev/null || status=$?
 check '(7) no pattern exits 2' 2 "$status"
+listed=$( (PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh allowed_count 2>"$tmp/stderr" || true) | tr '\n' ' ')
+check '(8) a service field lists the callers of its GET routes' 'tests/integration/list-read.test.ts tests/integration/whole-read.test.ts ' "$listed"
+check '(8) stderr names the paths added' 'pre-run-files.sh: routes/item.routes.ts imports item-read.service; added GET /stock-items/:id /stock-items' "$(cat "$tmp/stderr")"
+for pattern in comment_only import_only; do
+  status=0; PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh "$pattern" >/dev/null 2>&1 || status=$?
+  check "(9) $pattern adds no route" 1 "$status"
+done
 exit "$failed"

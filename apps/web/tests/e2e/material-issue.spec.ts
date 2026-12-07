@@ -924,7 +924,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(heading).toBeVisible();
     await expect(pageLoading).toHaveCount(0);
     await expect(page.locator('#material-issue-note')).toHaveText('จ่ายให้ฝ่ายธุรการ');
-    // Handed over and counted in the Request Unit until T3, and in the Base Unit apart (#304 breakdown).
+    // Handed over in its Request Unit, so the quantity handed over and the count in the Request Unit read alike, and in
+    // the Base Unit apart (#304 breakdown; another Unit since T3, #307).
     await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['ปากกา', 'ปากกา (คลัง)', '1 กล่อง', '1 กล่อง', '12 ด้าม']);
 
     // A read again that fails hides what the page showed, and is offered again. React Query reads again on the window's
