@@ -439,6 +439,11 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       const inactiveWithStock = await stocked(requestable, '2', named('F'));
       const inactiveNoStock = await stocked(requestable, null, named('G'));
       const ended = await stocked(requestable, '3', named('H'));
+      // Planned and holding stock: a planned row alone.
+      const plannedWithStock = await stocked(requestable, '5', named('I'));
+      // A current Compatible Stock Material of the second Requested Item's Requestable Material alone, holding stock.
+      const otherRequestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
+      const elsewhere = await stocked(otherRequestable, '4', named('J'));
       // Another Material Request takes A and E down to nothing.
       const other = await allowedFor(requestable, '2', [
         [plannedAtNothing, '1'],
@@ -448,10 +453,18 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         [other.itemId, plannedAtNothing, '1'],
         [other.itemId, atNothing, '1'],
       ]);
-      const { id, itemId } = await allowedFor(requestable, '4', [
-        [plannedAtNothing, '2'],
-        [plannedInactive, '2'],
-      ]);
+      const { material_request_id: id } = await created([item(requestable, '5'), item(otherRequestable, '1')]);
+      const [itemId, otherItemId] = (await requestOf(id)).requested_items.map(({ id: requestedItemId }: { id: string }) => requestedItemId);
+      expect(
+        (
+          await allow(id, itemId, [
+            [plannedAtNothing, '2'],
+            [plannedInactive, '2'],
+            [plannedWithStock, '1'],
+          ])
+        ).statusCode
+      ).toBe(200);
+      expect((await allow(id, otherItemId, [[elsewhere, '1']])).statusCode).toBe(200);
       for (const stockMaterial of [plannedInactive, inactiveWithStock, inactiveNoStock]) {
         expect((await materials.inactivate(stockMaterial, { expected_version: (await materials.materialOf(stockMaterial)).version })).statusCode).toBe(200);
       }
@@ -470,10 +483,17 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         ...figures,
       });
 
-      const [read] = (await issueContextOf(id)).requested_items;
+      const [read, otherRead] = (await issueContextOf(id)).requested_items;
 
       expect(read.id).toBe(itemId);
-      expect(read.planned_stock_materials).toEqual([row(plannedAtNothing, 'A', '2', { current_stock: '0' }), row(plannedInactive, 'B', '2', { current_stock: null, is_active: false })]);
+      expect(read.planned_stock_materials).toEqual([
+        row(plannedAtNothing, 'A', '2', { current_stock: '0' }),
+        row(plannedInactive, 'B', '2', { current_stock: null, is_active: false }),
+        row(plannedWithStock, 'I', '1', { current_stock: '5' }),
+      ]);
+      // J, compatible with the second Requested Item's Requestable Material alone, is no row of the first; the second's
+      // one Compatible Stock Material is planned.
+      expect(otherRead.unplanned_stock_materials).toEqual([]);
       expect(read.unplanned_stock_materials).toEqual([
         row(withStock, 'C', null, {
           current_stock: '10',
