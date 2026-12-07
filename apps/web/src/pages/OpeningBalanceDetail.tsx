@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
-import { stockShortfallRefusal } from '../components/StockShortfallList';
+import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, INACTIVE_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL } from '../components/materialFacts';

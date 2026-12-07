@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { ListEntryAddField, ListEntrySelect } from '../components/ListEntryFields';
-import { stockShortfallRefusal } from '../components/StockShortfallList';
+import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import {
   ADD_SOURCE_PARTY_LABEL,

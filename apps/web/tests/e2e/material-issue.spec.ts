@@ -77,10 +77,6 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   // แฟ้มเอกสาร and แฟ้มเอกสาร (ใหม่), whose compatibility ends while the issue form is open.
   let folderId: string;
   let folderNewId: string;
-  // F012-T7 (#311): เทปใส (คลัง), received 10 ม้วน on a Material Receipt, and เทปกาว (คลัง), opened at 10 ม้วน beside
-  // 1 ม้วน of เทปผ้า (คลัง), each with 4 ม้วน handed over (T7.1).
-  let tapeReceiptId: string;
-  let tapeBalanceId: string;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -1332,12 +1328,13 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator(`[data-testid="material-request-issue-line-off-plan-${issueNumber}-0"]`)).toHaveCount(0);
   });
 
-  test('Journey F012-T7.1 (J3): after a Material Issue, the Supply Officer voids the Material Receipt whose stock was handed out and is refused with each Stock Material\'s คงเหลือ and the shortfall; the Material Receipt stays รับแล้ว', async ({
-    page,
-    context,
-  }) => {
-    // The fixture of T7.1 and T7.2, through the services: เทปใส (คลัง) received 10 ม้วน, เทปกาว (คลัง) opened at 10 ม้วน,
-    // and one Material Request handing over 4 ม้วน of each.
+  // The fixture of T7.1 and T7.2, built once by whichever runs first, so each journey can run alone: เทปใส (คลัง)
+  // received 10 ม้วน on a Material Receipt, and เทปกาว (คลัง), opened at 10 ม้วน beside 1 ม้วน of เทปผ้า (คลัง), each
+  // with 4 ม้วน handed over.
+  let tapes: Promise<{ clear: string; receiptId: string; balanceId: string }> | undefined;
+  const tapeFixture = () => (tapes ??= buildTapes());
+  const buildTapes = async () => {
+    // Through the services, one Material Request handing over both.
     const retry = () => ({ retryToken: crypto.randomUUID() });
     const roll = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'ม้วน' }, retry());
     const stockMaterials = new StockMaterialService({ db: pool });
@@ -1346,10 +1343,10 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const glue = await tapeStock('เทปกาว (คลัง)');
     const cloth = await tapeStock('เทปผ้า (คลัง)');
     const receipts = new MaterialReceiptService({ db: pool });
-    ({ material_receipt_id: tapeReceiptId } = await receipts.create(officerUserId, { received_date: '2026-11-01', lines: [{ stock_material_id: clear, unit_id: roll.id, quantity: '10' }] }, retry()));
-    await receipts.confirm(officerUserId, tapeReceiptId, { expected_version: 1 }, retry());
+    const { material_receipt_id: receiptId } = await receipts.create(officerUserId, { received_date: '2026-11-01', lines: [{ stock_material_id: clear, unit_id: roll.id, quantity: '10' }] }, retry());
+    await receipts.confirm(officerUserId, receiptId, { expected_version: 1 }, retry());
     const openingBalances = new OpeningBalanceService({ db: pool });
-    ({ opening_balance_id: tapeBalanceId } = await openingBalances.create(
+    const { opening_balance_id: balanceId } = await openingBalances.create(
       officerUserId,
       {
         as_of_date: '2026-09-30',
@@ -1360,8 +1357,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
         ],
       },
       retry()
-    ));
-    await openingBalances.confirm(officerUserId, tapeBalanceId, { expected_version: 1 }, retry());
+    );
+    await openingBalances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
     const requestables = new RequestableMaterialService({ db: pool });
     const tapeRequestable = async (name: string, stockMaterial: string) => {
       const { requestable_material_id: id } = await requestables.create(officerUserId, { name, request_unit_id: roll.id }, retry());
@@ -1404,6 +1401,14 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
       },
       retry()
     );
+    return { clear, receiptId, balanceId };
+  };
+
+  test('Journey F012-T7.1 (J3): after a Material Issue, the Supply Officer voids the Material Receipt whose stock was handed out and is refused with each Stock Material\'s คงเหลือ and the shortfall; the Material Receipt stays รับแล้ว', async ({
+    page,
+    context,
+  }) => {
+    const { clear, receiptId: tapeReceiptId } = await tapeFixture();
 
     await switchActor(page, context, officerUserId);
     await page.goto(`${targetBaseUrl}/material-receipts/${tapeReceiptId}`);
@@ -1420,6 +1425,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   });
 
   test('Journey F012-T7.2: the Receipt Correction form, the Opening Balance\'s void and its correction form refuse what would take more than คงเหลือ, naming the Stock Material with คงเหลือ and the shortfall', async ({ page, context }) => {
+    const { receiptId: tapeReceiptId, balanceId: tapeBalanceId } = await tapeFixture();
     await switchActor(page, context, officerUserId);
 
     // Any other refusal shows as before, with no list: a correction that changes nothing.
