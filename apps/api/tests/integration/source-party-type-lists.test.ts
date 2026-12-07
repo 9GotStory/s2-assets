@@ -136,7 +136,7 @@ describe.each([
 
       const mismatch = await add({ name: `${name} อื่น` }, token);
       expect(mismatch.statusCode).toBe(409);
-      expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: expect.any(String) });
+      expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
       expect((await listOf()).items.some((entry: { name: string }) => entry.name === `${name} อื่น`)).toBe(false);
 
       // Another Supply Officer's write under the same token is their own.
@@ -221,7 +221,7 @@ describe.each([
       expect((await inactivate(id, { expected_version: 1 }, token)).json()).toEqual(first.json());
       const mismatch = await inactivate(id, { expected_version: 2 }, token);
       expect(mismatch.statusCode).toBe(409);
-      expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: expect.any(String) });
+      expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
       expect(await listed(id)).toMatchObject({ is_active: false, version: 2 });
     });
   });
@@ -231,7 +231,7 @@ describe.each([
   describe('retry token fingerprint', () => {
     const mismatched = async (res: { statusCode: number; json: () => unknown }) => {
       expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: expect.any(String) });
+      expect(res.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
     };
 
     it('refuses a rename token reused with another entry, version or name', async () => {
@@ -476,7 +476,7 @@ describe('Source Party note (Seam A - F010-T1)', () => {
     expect((await add({ name, note: 'หมายเหตุแรก' }, '/source-parties', token)).statusCode).toBe(201);
     const mismatch = await add({ name, note: 'หมายเหตุอื่น' }, '/source-parties', token);
     expect(mismatch.statusCode).toBe(409);
-    expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: expect.any(String) });
+    expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
     expect((await listOf()).items.find((entry: { name: string }) => entry.name === name)).toMatchObject({ note: 'หมายเหตุแรก', version: 1 });
   });
 
@@ -609,7 +609,7 @@ describe('Source Party note (Seam A - F010-T1)', () => {
 
       const mismatch = await changeNote(id, { expected_version: 1, note: 'อื่น' }, token);
       expect(mismatch.statusCode).toBe(409);
-      expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: expect.any(String) });
+      expect(mismatch.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
       expect(await listed(id)).toMatchObject({ note: 'ใหม่', version: 2 });
     });
 
@@ -620,7 +620,7 @@ describe('Source Party note (Seam A - F010-T1)', () => {
       expect((await changeNote(id, { expected_version: 1, note: 'ใหม่' }, token)).statusCode).toBe(200);
       for (const res of [await changeNote(other, { expected_version: 1, note: 'ใหม่' }, token), await changeNote(id, { expected_version: 2, note: 'ใหม่' }, token)]) {
         expect(res.statusCode).toBe(409);
-        expect(res.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: expect.any(String) });
+        expect(res.json()).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
       }
       expect(await listed(other)).toMatchObject({ note: 'เดิม', version: 1 });
       expect(await listed(id)).toMatchObject({ note: 'ใหม่', version: 2 });

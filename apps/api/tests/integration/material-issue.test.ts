@@ -878,16 +878,16 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       for (const other of others) {
         const res = await read(other);
         expect(res.statusCode).toBe(403);
-        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({ method: 'GET', url: `/material-requests/${id}/issue-context` });
       expect([401, 403]).toContain(anonymous.statusCode);
       const denied = await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => read(officer));
       expect(denied.statusCode).toBe(403);
-      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       const failed = await withCapabilityAnswer(api.app, 'material-issue:record', async () => { throw new Error('lookup failed'); }, () => read(officer));
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       expect((await read(officer)).statusCode).toBe(200);
       const missing = await api.get(officer, `/material-requests/${crypto.randomUUID()}/issue-context`);
       expect(missing.statusCode).toBe(404);
@@ -932,7 +932,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       for (const other of others) {
         const res = await issue(id, [[itemId, stockMaterial, '1']], { version: 2, actor: other });
         expect(res.statusCode).toBe(403);
-        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({ method: 'POST', url: `/material-requests/${id}/material-issues`, headers: { 'content-type': 'application/json', 'x-retry-token': crypto.randomUUID() }, payload: body });
       expect([401, 403]).toContain(anonymous.statusCode);
@@ -945,10 +945,10 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       expect(withoutCsrf.statusCode).toBe(403);
       const denied = await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => issue(id, [[itemId, stockMaterial, '1']], { version: 2 }));
       expect(denied.statusCode).toBe(403);
-      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       const failed = await withCapabilityAnswer(api.app, 'material-issue:record', async () => { throw new Error('lookup failed'); }, () => issue(id, [[itemId, stockMaterial, '1']], { version: 2 }));
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       expect(await snapshotOf(id, [stockMaterial])).toEqual(before);
       expect((await issue(id, [[itemId, stockMaterial, '1']], { version: 2 })).statusCode).toBe(201);
     });

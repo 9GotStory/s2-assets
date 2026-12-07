@@ -157,10 +157,12 @@ const REFUSAL_LOOP_NAMES_NO_RULE = {
 // #210 retro: a validation refusal's message held as any string stays green when another rule refuses the request;
 // a loop over a named array of payloads slipped past REFUSAL_LOOP_NAMES_NO_RULE this way. A helper that checks each
 // part of the message off res.json().message is let through.
-const VALIDATION_MESSAGE_ANY = {
+// #309 retro item 2 (decision 7470430272): every refusal code, not VALIDATION_FAILED alone. A 403's message held as any
+// string passed REFUSAL_BODY_HALF in #309 (review S1), and 38 such assertions stood in 13 files.
+const REFUSAL_MESSAGE_ANY = {
   selector:
-    ":function > BlockStatement:not(:has(MemberExpression[property.name='message'])) ObjectExpression:has(> Property[key.name='code'][value.value='VALIDATION_FAILED']):has(> Property[key.name='message'][value.callee.object.name='expect'][value.callee.property.name='any'])",
-  message: "Assert which rule refused the request by its message, not expect.any(String): a validation code holds for every rule (CODING_STANDARDS.md, #210 retro).",
+    ":function > BlockStatement:not(:has(MemberExpression[property.name='message'])) ObjectExpression:has(> Property[key.name='code']):has(> Property[key.name='message'][value.callee.object.name='expect'][value.callee.property.name='any'])",
+  message: "Assert the refusal's message itself, not expect.any(String): the code holds for every rule that answers it (CODING_STANDARDS.md, #210 and #309 retros).",
 };
 
 // #235 retro: an absence check on a number, such as a Receipt Number of one or two digits, over a body that holds a
@@ -494,7 +496,7 @@ export default tseslint.config(
         'error',
         AFTER_ALL_TIMEOUT,
         REFUSAL_LOOP_NAMES_NO_RULE,
-        VALIDATION_MESSAGE_ANY,
+        REFUSAL_MESSAGE_ANY,
         ABSENCE_OF_A_NUMBER,
       ],
     },
@@ -509,7 +511,7 @@ export default tseslint.config(
         'error',
         AFTER_ALL_TIMEOUT,
         REFUSAL_LOOP_NAMES_NO_RULE,
-        VALIDATION_MESSAGE_ANY,
+        REFUSAL_MESSAGE_ANY,
         ABSENCE_OF_A_NUMBER,
         ...REFUSAL_BODY_HALF,
       ],
@@ -523,7 +525,7 @@ export default tseslint.config(
         'error',
         AFTER_ALL_TIMEOUT,
         REFUSAL_LOOP_NAMES_NO_RULE,
-        VALIDATION_MESSAGE_ANY,
+        REFUSAL_MESSAGE_ANY,
         ABSENCE_OF_A_NUMBER,
         ...REFUSAL_BODY_HALF,
         HELPER_STATUS_WITHOUT_BODY,

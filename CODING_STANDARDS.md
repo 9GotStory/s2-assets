@@ -71,7 +71,9 @@ thrown service error with the same status in its own envelope, so a status alone
 route's own answer goes. In F009-T2 (#204), `refusalOf` without its NotFoundError branch still answered
 404; the tests now assert the route's `{ code: 'NOT_FOUND', message }`. ESLint flags a code or a
 message asserted alone in an integration file (`REFUSAL_BODY_HALF` in `eslint.config.mjs`, #206); the files
-from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches one.
+from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches one. The message asserted is
+its text, or the part a helper checks, never `expect.any(String)`: `REFUSAL_MESSAGE_ANY` flags it beside any code in
+every integration file (#309 retro: a 403's any-string message passed in #309's review S1).
 
 A retry-token mismatch case replays the token with one field of the payload changed, one case per field
 the fingerprint covers, so each case goes red when that field leaves the fingerprint. In F009-T5 (#207),

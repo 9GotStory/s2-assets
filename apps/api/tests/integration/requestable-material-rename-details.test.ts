@@ -390,7 +390,7 @@ describe('Rename and Other Details of a Requestable Material (Seam A - F009-T8)'
       for (const other of [admin, readonly, custodian, staff, maintainer, requester]) {
         for (const res of [await rename(page.id, 'ชื่อที่ไม่ได้รับสิทธิ์', { version: page.version, actor: other }), await changeDetails(page.id, { description: 'ไม่ได้รับสิทธิ์' }, { actor: other })]) {
           expect(res.statusCode).toBe(403);
-          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         }
       }
       expect(await requestableOf(page.id)).toEqual(page);

@@ -42,11 +42,11 @@ describe('Units write and the Request Unit (Seam A - F009-T3)', () => {
 
   // A refused Units write: 400 with Feature 002's validation shape, its message holding each of `parts`, and the Stock
   // Material left as it was.
-  const expectUnitsRefused = async (id: string, payload: Record<string, unknown>, parts: string[]) => {
+  const expectUnitsRefused = async (id: string, payload: Record<string, unknown>, parts: [string, ...string[]]) => {
     const before = await materialOf(id);
     const res = await replaceUnits(id, payload);
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.any(String) });
+    expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(parts[0]) });
     for (const part of parts) {
       expect(res.json().message).toContain(part);
     }

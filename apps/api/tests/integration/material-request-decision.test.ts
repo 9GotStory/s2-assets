@@ -554,7 +554,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       for (const other of [admin, readonly, custodian, staff, maintainer, requester]) {
         const res = await decide(id, items[0], { version, actor: other });
         expect(res.statusCode).toBe(403);
-        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({
         method: 'POST',
@@ -579,10 +579,10 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
 
       const denied = await withCapabilityAnswer(api.app, 'material-request:decide', async () => false, write);
       expect(denied.statusCode).toBe(403);
-      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       const failed = await withCapabilityAnswer(api.app, 'material-request:decide', async () => { throw new Error('lookup failed'); }, write);
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       expect(await requestOf(id, everyone)).toEqual(before);
       expect((await write()).statusCode).toBe(200);
     });
@@ -598,7 +598,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       expect(denied.json().requested_items[0].can_decide).toBe(false);
       const failed = await withCapabilityAnswer(api.app, 'material-request:decide', async () => { throw new Error('lookup failed'); }, read);
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
     });
 
     it('needs the CSRF token, and an inactive user is refused', async () => {
