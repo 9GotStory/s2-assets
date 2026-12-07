@@ -111,7 +111,12 @@
 # a reason it has none. Code no test can turn red, a branch or not, is deleted only when neither the spec nor a
 # Product Owner decision names what it does; otherwise write the test that turns it red (#210 retro). In #212,
 # 85458cf deleted the key's trim, which decision 7253261853 implied ("the secret the plugin already signs cookies
-# with"), and only the Spec review found it. A page's line has a reason only when no journey can reach it: a Seam A test covers the
+# with"), and only the Spec review found it. A branch for a value its input's type admits (null, an optional field, a
+# find that finds nothing) is reachable until a test shows otherwise: build that state through the API in the test
+# that covers the line, and delete the branch only when that state passes without it or the type itself rules the
+# value out (#307 retro). In #307, 578f4ef dropped inRequestUnit's unknown-factor branch and the row note's empty-text
+# guard as unreachable, and a planned row whose compatibility had ended, its Request Unit Inactive, crashed the issue
+# form. A page's line has a reason only when no journey can reach it: a Seam A test covers the
 # API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It lists
 # each test added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or through a helper
 # of its file, an order test, when no
