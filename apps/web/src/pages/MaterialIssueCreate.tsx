@@ -97,7 +97,6 @@ const conversionNote = (line: IssueLine): string | null => {
   return [converted, notWhole].filter((part) => part !== null).join(' — ') || null;
 };
 
-
 // คงเหลือ in the Base Unit, or "ยังไม่มีรายการเคลื่อนไหว" while there is no Stock Movement (#270 Q20).
 const stockLine = (stockMaterial: IssueContextStockMaterial): string =>
   stockMaterial.current_stock === null ? NO_STOCK_MOVEMENT_LABEL : `${CURRENT_STOCK_LABEL} ${stockMaterial.current_stock} ${stockMaterial.base_unit.name}`;
