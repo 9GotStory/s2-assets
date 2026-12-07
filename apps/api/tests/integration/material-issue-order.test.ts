@@ -597,24 +597,28 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
         expect(decision.rows).toEqual([{ number: 2 }]);
       });
 
-      it('L9: a Requested Item Cancel waits for it and then is refused as not cancellable, naming จ่ายบางส่วน (T5 cancels the remainder)', async () => {
+      // F012-T5 (#309 P2, P6): a Requested Item that is จ่ายบางส่วน is Cancellable, so L9 and L10 cancel the remainder the
+      // revise left; read ahead of the lock, the Requested Item is still จ่ายเสร็จแล้ว and the Cancel is refused.
+      it('L9 (P2): a Requested Item Cancel waits for it and then cancels the remainder it left', async () => {
         const { id, version, itemId, raise } = await raised();
 
         const [first, second] = await inTurn(id, raise, () => cancelItem(id, itemId, { version: version + 1 }));
 
         expect(first.statusCode).toBe(200);
-        expect(second.json()).toEqual(
-          refused('NOT_CANCELLABLE', 'The Requested Item is PARTLY_ISSUED and cannot be Cancelled', { version: version + 1, state: 'PARTLY_ISSUED', requested_item_state: 'PARTLY_ISSUED' })
-        );
+        expect(second.json()).toEqual({ material_request_id: id, version: version + 2 });
+        expect((await requestOf(id)).requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', is_remainder_cancelled: true, issued_quantity: '3', remaining_to_issue: '0' });
       });
 
-      it('L10: a Material Request Cancel waits for it and then is refused as not cancellable, naming the Material Request จ่ายบางส่วน (T5 cancels the remainder)', async () => {
-        const { id, version, raise } = await raised();
+      it('L10 (P6): a Material Request Cancel waits for it and then cancels the remainder it left, naming it', async () => {
+        const { id, version, itemId, raise } = await raised();
 
         const [first, second] = await inTurn(id, raise, () => cancelRequest(id, { version: version + 1 }));
 
         expect(first.statusCode).toBe(200);
-        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', NOT_CANCELLABLE_REQUEST, { version: version + 1, state: 'PARTLY_ISSUED' }));
+        expect(second.json()).toEqual({ material_request_id: id, version: version + 2 });
+        const page = await requestOf(id);
+        expect(page.requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', is_remainder_cancelled: true });
+        expect(page.history.at(-1)).toMatchObject({ kind: 'MATERIAL_REQUEST_CANCELLED', requested_item_ids: [itemId] });
       });
 
       it('L11: a decide waits for it and then is refused as not Pending, naming จ่ายบางส่วน', async () => {
@@ -671,6 +675,119 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
 
         expect(first.statusCode).toBe(200);
         expect(second.json()).toEqual(refused('NOT_PENDING', NOT_PENDING, { version: version + 1, state: 'ISSUE_COMPLETE', requested_item_state: 'ISSUE_COMPLETE' }));
+      });
+    });
+
+    // F012-T5 (#309, start decision 7456753384, lock plan P1–P12; P2 and P6 are L9 and L10 above): a Cancel of a remainder
+    // against the writes that change whether a Requested Item is Cancellable, and the writes that read whether its
+    // remainder was Cancelled. Each queued write expects the version the held one leaves, so only the rule under test
+    // decides, and each refusal names the state the held write left.
+    describe('Cancel of a remainder (P1, P3–P5, P7–P12)', () => {
+      const ITEM_NOT_CANCELLABLE = 'The Requested Item is ISSUE_COMPLETE and cannot be Cancelled';
+      const complete = { state: 'ISSUE_COMPLETE', requested_item_state: 'ISSUE_COMPLETE' };
+      // จ่ายบางส่วน at 2 of 5 รีม: the remainder is 3.
+      const partly = async () => {
+        const stockMaterial = await stocked(null, '10');
+        const { id, version, itemId } = await issuedRequest(stockMaterial, '5', '2');
+        return {
+          stockMaterial,
+          id,
+          version,
+          itemId,
+          cancelRemainder: () => cancelItem(id, itemId, { version }),
+          cancelWhole: () => cancelRequest(id, { version }),
+          issueRest: issueAt(id, version, [[itemId, stockMaterial, '3']]),
+        };
+      };
+
+      it('P1: a Requested Item Cancel waits for a Material Issue of its whole remainder and then is refused, naming จ่ายเสร็จแล้ว', async () => {
+        const { id, version, itemId, issueRest } = await partly();
+
+        const [first, second] = await inTurn(id, issueRest, () => cancelItem(id, itemId, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(201);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', ITEM_NOT_CANCELLABLE, { version: version + 1, ...complete }));
+      });
+
+      it('P3: a Requested Item Cancel waits for a Cancel of the same remainder and then is refused, naming จ่ายเสร็จแล้ว', async () => {
+        const { id, version, itemId, cancelRemainder } = await partly();
+
+        const [first, second] = await inTurn(id, cancelRemainder, () => cancelItem(id, itemId, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', ITEM_NOT_CANCELLABLE, { version: version + 1, ...complete }));
+      });
+
+      it('P4: a Requested Item Cancel waits for a Material Request Cancel of its remainder and then is refused, naming จ่ายเสร็จแล้ว', async () => {
+        const { id, version, itemId, cancelWhole } = await partly();
+
+        const [first, second] = await inTurn(id, cancelWhole, () => cancelItem(id, itemId, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', ITEM_NOT_CANCELLABLE, { version: version + 1, ...complete }));
+      });
+
+      it('P5: a Material Request Cancel waits for a Material Issue of its one remainder and then is refused, naming the Material Request จ่ายเสร็จแล้ว', async () => {
+        const { id, version, issueRest } = await partly();
+
+        const [first, second] = await inTurn(id, issueRest, () => cancelRequest(id, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(201);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', NOT_CANCELLABLE_REQUEST, { version: version + 1, state: 'ISSUE_COMPLETE' }));
+      });
+
+      it('P7: a Material Request Cancel waits for a Cancel of its one remainder and then is refused, naming the Material Request จ่ายเสร็จแล้ว', async () => {
+        const { id, version, cancelRemainder } = await partly();
+
+        const [first, second] = await inTurn(id, cancelRemainder, () => cancelRequest(id, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', NOT_CANCELLABLE_REQUEST, { version: version + 1, state: 'ISSUE_COMPLETE' }));
+      });
+
+      it('P8: a Material Request Cancel waits for another Material Request Cancel of the remainder and then is refused, naming the Material Request จ่ายเสร็จแล้ว', async () => {
+        const { id, version, cancelWhole } = await partly();
+
+        const [first, second] = await inTurn(id, cancelWhole, () => cancelRequest(id, { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_CANCELLABLE', NOT_CANCELLABLE_REQUEST, { version: version + 1, state: 'ISSUE_COMPLETE' }));
+      });
+
+      it('P9: a Material Issue waits for a Cancel of the remainder and then refuses the Requested Item as จ่ายเสร็จแล้ว', async () => {
+        const { stockMaterial, id, version, itemId, cancelRemainder } = await partly();
+
+        const [first, second] = await inTurn(id, cancelRemainder, issueAt(id, version + 1, [[itemId, stockMaterial, '1']]));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(notIssuable([noRemaining('ISSUE_COMPLETE')]));
+      });
+
+      it('P10: a Material Issue waits for a Material Request Cancel of the remainder and then refuses the Requested Item as จ่ายเสร็จแล้ว', async () => {
+        const { stockMaterial, id, version, itemId, cancelWhole } = await partly();
+
+        const [first, second] = await inTurn(id, cancelWhole, issueAt(id, version + 1, [[itemId, stockMaterial, '1']]));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(notIssuable([noRemaining('ISSUE_COMPLETE')]));
+      });
+
+      it('P11: a revise waits for a Cancel of the remainder and then is refused as not revisable, naming จ่ายเสร็จแล้ว', async () => {
+        const { stockMaterial, id, version, itemId, cancelRemainder } = await partly();
+
+        const [first, second] = await inTurn(id, cancelRemainder, () => reviseAllow(id, itemId, [[stockMaterial, '4']], { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_REVISABLE', "The Requested Item's remainder was Cancelled", { version: version + 1, ...complete }));
+      });
+
+      it('P12: a revise waits for a Material Request Cancel of the remainder and then is refused as not revisable, naming จ่ายเสร็จแล้ว', async () => {
+        const { stockMaterial, id, version, itemId, cancelWhole } = await partly();
+
+        const [first, second] = await inTurn(id, cancelWhole, () => reviseAllow(id, itemId, [[stockMaterial, '4']], { version: version + 1 }));
+
+        expect(first.statusCode).toBe(200);
+        expect(second.json()).toEqual(refused('NOT_REVISABLE', "The Requested Item's remainder was Cancelled", { version: version + 1, ...complete }));
       });
     });
   });
