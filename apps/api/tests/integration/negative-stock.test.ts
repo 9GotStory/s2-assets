@@ -36,13 +36,13 @@ describe('Negative stock (Seam A - F012-T7)', () => {
   const inReams = () => materials.created({ base_unit: { unit_id: ream, whole_number_only: false } });
 
   // Hands over `quantity` รีม of the Stock Material `stockMaterial` through a Material Request allowed in full from it.
-  const handedOver = async (stockMaterial: string, quantity: string) => {
+  const handedOver = async (stockMaterial: string, quantity: string, issueDate = today()) => {
     const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
     expect((await add(requestable, stockMaterial)).statusCode).toBe(200);
     const { material_request_id: id } = await created([item(requestable, quantity)]);
     const [requestedItem] = (await requestOf(id)).requested_items.map(({ id: itemId }: any) => itemId) as string[];
     expect((await allow(id, requestedItem, [[stockMaterial, quantity]])).statusCode).toBe(200);
-    await issued(id, [[requestedItem, stockMaterial, quantity]]);
+    await issued(id, [[requestedItem, stockMaterial, quantity]], { issueDate });
   };
 
   // The refusal of R2, its entries `shortfalls`.
@@ -122,6 +122,22 @@ describe('Negative stock (Seam A - F012-T7)', () => {
       expect(res.json()).toEqual({ material_receipt_id: receipt.id, version: 3 });
       expect((await receipts.receiptOf(receipt.id)).state).toBe('VOIDED');
       expect((await materials.materialOf(stockMaterial)).current_stock).toBe('0');
+    });
+
+    it('checks only today\'s Current Stock, not the running balance at an earlier date (R7, Q4)', async () => {
+      const stockMaterial = await inReams();
+      const receipt = await receipts.received([receipts.line(stockMaterial, ream, '10')]);
+      // Handed over on the day the Material Request was made, before a later Material Receipt of 10 รีม.
+      await handedOver(stockMaterial, '6', bangkokDate(new Date()));
+      await receipts.received([receipts.line(stockMaterial, ream, '10')], { received_date: today() });
+
+      const res = await receipts.voidReceipt(receipt.id, (await receipts.receiptOf(receipt.id)).version);
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await materials.materialOf(stockMaterial)).current_stock).toBe('4');
+      // The running balance right after the Material Issue is now below nothing: Feature 013's.
+      const movements = await api.get(readonly, `/stock-materials/${stockMaterial}/stock-movements`);
+      expect(movements.json().items.find(({ kind }: { kind: string }) => kind === 'MATERIAL_ISSUE').balance).toBe('-6');
     });
 
     it('lists every Stock Material short, by name', async () => {
