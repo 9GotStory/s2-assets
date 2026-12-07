@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { thaiDate } from '../components/assignmentFacts';
 import { BASE_UNIT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
 import { readJson } from '../components/materialQueries';
+import { OffPlanTag } from '../components/OffPlanTag';
 import { ISSUE_DATE_LABEL, MATERIAL_ISSUE_LABEL, RECIPIENT_NAME_LABEL, issueNumberLine, type MaterialIssueDetail as IssueDetail } from '../components/materialIssueFacts';
 import { MATERIAL_REQUEST_LABEL, REQUESTED_ITEM_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
@@ -113,7 +114,11 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
                   {detail.lines.map((line) => (
                     <tr key={line.id} data-testid={`material-issue-line-${line.position}`} style={{ borderBottom: '1px solid #e5e7eb' }}>
                       <td style={cellStyle}>{line.requestable_material_name}</td>
-                      <td style={cellStyle}>{line.stock_material_name}</td>
+                      <td style={cellStyle}>
+                        {line.stock_material_name}
+                        {/* F012-T3 (#307 R14): "จ่ายต่างจากแผน" on a line outside the plan of the Decision it keeps. */}
+                        {line.is_off_plan && <OffPlanTag testId={`material-issue-line-off-plan-${line.position}`} />}
+                      </td>
                       <td style={cellStyle}>
                         {line.quantity} {line.unit.name}
                       </td>

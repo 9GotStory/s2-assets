@@ -604,7 +604,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       );
     });
 
-    it('refuses a request of the wrong shape with 400 before reading the Material Request: a Unit on a line until T3, an id that is not a UUID, more than 200 lines, ผู้รับวัสดุ or the note too long or with a control character, an Issue Date that is not a date', async () => {
+    it('refuses a request of the wrong shape with 400 before reading the Material Request: a Unit that is not a string (#307 R1), an id that is not a UUID, more than 200 lines, ผู้รับวัสดุ or the note too long or with a control character, an Issue Date that is not a date', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');
       const { id, itemId } = await allowedFor(requestable, '5', [[stockMaterial, '5']]);
@@ -618,12 +618,13 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const post = (body: Record<string, unknown>) =>
         api.post(officer, `/material-requests/${id}/material-issues`, { expected_version: 2, issue_date: today(), lines: [line], ...body }, { 'x-retry-token': crypto.randomUUID() });
 
-      await invalid(await post({ lines: [{ ...line, unit_id: ream }] }), /^Invalid request payload: lines\.0/);
+      await invalid(await post({ lines: [{ ...line, unit_id: 1 }] }), /^Invalid request payload: lines\.0\.unit_id/);
       await invalid(await post({ lines: [{ ...line, quantity: 1 }] }), /^Invalid request payload: lines\.0\.quantity/);
       await invalid(await post({ lines: Array.from({ length: 201 }, () => ({ ...line, requested_item_id: crypto.randomUUID() })) }), /^Invalid request payload: lines/);
       await invalid(await post({ expected_version: undefined }), /^Invalid request payload: expected_version/);
       await invalid(await post({ lines: [{ ...line, requested_item_id: 'กระดาษ' }] }), 'lines[0].requested_item_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, stock_material_id: '1' }] }), 'lines[1].stock_material_id must be a valid UUID');
+      await invalid(await post({ lines: [line, { ...line, unit_id: 'รีม' }] }), 'lines[1].unit_id must be a valid UUID');
       await invalid(await post({ issue_date: '2026-02-30' }), 'issue_date must be a date (YYYY-MM-DD)');
       await invalid(await post({ issue_date: `${today()}T00:00:00Z` }), 'issue_date must be a date (YYYY-MM-DD)');
       await invalid(await post({ recipient_name: 'ก'.repeat(201) }), 'recipient_name must be at most 200 characters');
@@ -806,12 +807,16 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         const unit = (await materials.materialOf(stockMaterial)).units.find(({ unit_id }: any) => unit_id === ream);
         return { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active };
       };
+      // F012-T3 (#307 R9): each row's active Units, the Base Unit first.
+      const inReams = [{ unit_id: ream, name: 'รีม', conversion_factor: '1', whole_number_only: false, is_base: true }];
+      const sheetBase = { unit_id: sheet, name: 'แผ่น', conversion_factor: '1', whole_number_only: true, is_base: true };
       const planned = async (stockMaterial: string, plannedQuantity: string, figures: Record<string, unknown>) => ({
         stock_material_id: stockMaterial,
         name: (await materials.materialOf(stockMaterial)).name,
         planned_quantity: plannedQuantity,
         request_unit: await unitOf(stockMaterial),
         base_unit: { unit_id: ream, name: 'รีม' },
+        units: inReams,
         is_active: true,
         is_compatible: true,
         in_effect_opening_balance: null,
@@ -842,13 +847,16 @@ describe('Material Issue (Seam A - F012-T1)', () => {
                 current_stock: '5000',
                 base_unit: { unit_id: sheet, name: 'แผ่น' },
                 request_unit: { conversion_factor: '500', whole_number_only: true, is_active: true },
+                units: [sheetBase, { unit_id: ream, name: 'รีม', conversion_factor: '500', whole_number_only: true, is_base: false }],
                 in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number, as_of_date: '2026-09-30' },
               }),
               await planned(ended, '2', { current_stock: '10', is_compatible: false }),
               await planned(inactive, '2', { current_stock: '10', is_active: false }),
               await planned(empty, '1', { current_stock: null }),
-              { ...(await planned(active, '1', {})), stock_material_id: lost, name: `G ${tag}`, current_stock: '5000', base_unit: { unit_id: sheet, name: 'แผ่น' }, request_unit: null },
+              { ...(await planned(active, '1', {})), stock_material_id: lost, name: `G ${tag}`, current_stock: '5000', base_unit: { unit_id: sheet, name: 'แผ่น' }, request_unit: null, units: [sheetBase] },
             ],
+            // Every current Compatible Stock Material of กระดาษ is planned.
+            unplanned_stock_materials: [],
           },
           {
             id: inkItem,
@@ -860,6 +868,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
             issued_quantity: '1.5',
             remaining_to_issue: '2.5',
             planned_stock_materials: [await planned(inkStock, '4', { current_stock: '8.5' })],
+            unplanned_stock_materials: [],
           },
         ],
       });

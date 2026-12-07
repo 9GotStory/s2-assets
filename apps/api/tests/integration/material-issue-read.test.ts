@@ -305,6 +305,8 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
             request_unit_quantity: '2.5',
             base_quantity: '1250',
             base_unit: { unit_id: sheet, name: 'แผ่น' },
+            // F012-T3 (#307 R11): planned, so not "จ่ายต่างจากแผน".
+            is_off_plan: false,
           },
         ],
       });

@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
-import { formatScaled, scaled } from '../components/exactDecimal';
+import { convertedScaled, DECIMAL_SCALE, formatScaled, scaled, type ConvertedScaled } from '../components/exactDecimal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
+import { OffPlanTag } from '../components/OffPlanTag';
 import { CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
 import {
   CONFIRM_ISSUE_LABEL,
@@ -48,16 +49,59 @@ const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', borderRadius:
 const primaryStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const secondaryStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem', textDecoration: 'none' };
 
-// A row's place in the form: its Requested Item and planned Stock Material.
+// A row's place in the form: its Requested Item and Stock Material.
 const rowKey = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial): string => `${item.id}/${stockMaterial.stock_material_id}`;
 
-// One line the summary shows and the write sends.
+// F012-T3 (#307 R13): the rows of a Requested Item, the planned Stock Materials first and the unplanned after, each row
+// numbered in that order.
+const rowsOf = (item: IssueContextRequestedItem): IssueContextStockMaterial[] => [...item.planned_stock_materials, ...item.unplanned_stock_materials];
+
+// The Units a row offers: the Request Unit first, then the row's other active Units in the read's order (#307 R13).
+const unitChoices = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial): { unit_id: string; name: string }[] => [
+  item.request_unit,
+  ...stockMaterial.units.filter(({ unit_id }) => unit_id !== item.request_unit.unit_id),
+];
+
+// A row's quantity counted in the Request Unit (#307 R13, ADR 0005): a count of ten-thousandths; 'inexact' when it does
+// not come out within four places; null while it is not a decimal of at most four places. Only a row with a field is
+// counted: a current Compatible Stock Material, which F009-T3's Units guard keeps counting the Request Unit as an active
+// Unit (#307 R3), and its Unit is one of its active Units, so both factors are among `units`. A planned row whose
+// compatibility ended may have lost the Request Unit (#307 review P1).
+const inRequestUnit = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial, unitId: string, quantity: string): ConvertedScaled => {
+  const factorOf = (id: string): string => stockMaterial.units.find(({ unit_id }) => unit_id === id)!.conversion_factor;
+  return convertedScaled(quantity, factorOf(unitId), factorOf(item.request_unit.unit_id));
+};
+
+// One line the summary shows and the write sends: the quantity in the Unit handed over, and what it counts in the
+// Request Unit.
 interface IssueLine {
   key: string;
   item: IssueContextRequestedItem;
   stockMaterial: IssueContextStockMaterial;
   quantity: string;
+  unit: { unit_id: string; name: string };
+  inRequestUnit: ConvertedScaled;
 }
+
+// What a row in another Unit says under its field (#307 R13): what it counts in the Request Unit, and that a whole-number
+// Request Unit takes no fraction, or that it does not come out; nothing in the Request Unit (#307 review S2) or while
+// the quantity is not a decimal.
+const ConversionNote: React.FC<{ line: IssueLine; testId: string }> = ({ line, testId }) => {
+  const requestUnit = line.item.request_unit;
+  if (line.unit.unit_id === requestUnit.unit_id || line.inRequestUnit === null) {
+    return null;
+  }
+  let note = `ไม่ลงตัวเป็น${requestUnit.name}ในทศนิยม 4 ตำแหน่ง`;
+  if (line.inRequestUnit !== 'inexact') {
+    const converted = `= ${formatScaled(line.inRequestUnit)} ${requestUnit.name}`;
+    note = line.item.requestable_material.whole_number_only && line.inRequestUnit % DECIMAL_SCALE !== 0n ? `${converted} — ต้องเป็นจำนวนเต็ม${requestUnit.name}` : converted;
+  }
+  return (
+    <p data-testid={testId} style={factStyle}>
+      {note}
+    </p>
+  );
+};
 
 // คงเหลือ in the Base Unit, or "ยังไม่มีรายการเคลื่อนไหว" while there is no Stock Movement (#270 Q20).
 const stockLine = (stockMaterial: IssueContextStockMaterial): string =>
@@ -100,6 +144,8 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
   // #304 Q3: entry, then a summary of every line before "ยืนยันการจ่าย"; nothing is saved before it.
   const [step, setStep] = useState<'entry' | 'summary'>('entry');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
+  // The Unit chosen on each row, by row; the Request Unit until another is chosen (#307 R13).
+  const [units, setUnits] = useState<Record<string, string>>({});
   // null until changed: the Issue Date starts as today (#304 Q4).
   const [issueDate, setIssueDate] = useState<string | null>(null);
   const [recipient, setRecipient] = useState('');
@@ -138,19 +184,32 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
   const csrfToken = session.data ?? null;
 
   const date = issueDate ?? context?.today;
+  // The Unit a row hands over in: the one chosen while the read still offers it, the Request Unit otherwise, as its
+  // choice shows (#307 R13; CODING_STANDARDS, "A form sends only what it shows").
+  const unitOf = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial): { unit_id: string; name: string } => {
+    const choices = unitChoices(item, stockMaterial);
+    return choices.find(({ unit_id }) => unit_id === units[rowKey(item, stockMaterial)]) ?? choices[0];
+  };
+  const lineOf = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial, quantity: string): IssueLine => {
+    const unit = unitOf(item, stockMaterial);
+    return { key: rowKey(item, stockMaterial), item, stockMaterial, quantity, unit, inRequestUnit: inRequestUnit(item, stockMaterial, unit.unit_id, quantity) };
+  };
   // Every row with a quantity, in the form's order. A row no longer compatible has no field, and what was typed on it
   // before a new read is not sent: it cannot be entered (#305 R15).
   const lines: IssueLine[] = (context?.requested_items ?? []).flatMap((item) =>
-    item.planned_stock_materials
+    rowsOf(item)
       .filter((stockMaterial) => stockMaterial.is_compatible && (quantities[rowKey(item, stockMaterial)] ?? '').trim() !== '')
-      .map((stockMaterial) => ({ key: rowKey(item, stockMaterial), item, stockMaterial, quantity: quantities[rowKey(item, stockMaterial)].trim() }))
+      .map((stockMaterial) => lineOf(item, stockMaterial, quantities[rowKey(item, stockMaterial)].trim()))
   );
 
-  // This Material Issue's total for a Requested Item in its Request Unit, worked out exactly (#304 Web), or null while a
-  // quantity is not a decimal of at most four places.
-  const totalOf = (item: IssueContextRequestedItem): bigint | null => {
-    const amounts = lines.filter((line) => line.item.id === item.id).map((line) => scaled(line.quantity));
-    return amounts.some((amount) => amount === null) ? null : amounts.reduce<bigint>((total, amount) => total + amount!, 0n);
+  // This Material Issue's total for a Requested Item in its Request Unit, every row counted in it exactly (#304 Web, #307
+  // R13): 'inexact' while a row does not come out, null while a quantity is not a decimal of at most four places.
+  const totalOf = (item: IssueContextRequestedItem): ConvertedScaled => {
+    const amounts = lines.filter((line) => line.item.id === item.id).map((line) => line.inRequestUnit);
+    if (amounts.some((amount) => amount === null)) {
+      return null;
+    }
+    return amounts.some((amount) => amount === 'inexact') ? 'inexact' : amounts.reduce<bigint>((total, amount) => total + (amount as bigint), 0n);
   };
 
   const toSummary = (e: React.FormEvent) => {
@@ -178,7 +237,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
       issue_date: date,
       recipient_name: recipient,
       note,
-      lines: lines.map((line) => ({ requested_item_id: line.item.id, stock_material_id: line.stockMaterial.stock_material_id, quantity: line.quantity })),
+      lines: lines.map((line) => ({ requested_item_id: line.item.id, stock_material_id: line.stockMaterial.stock_material_id, quantity: line.quantity, unit_id: line.unit.unit_id })),
     };
   };
 
@@ -281,15 +340,13 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                           </tr>
                         </thead>
                         <tbody>
-                          {item.planned_stock_materials.map((stockMaterial, index) => {
+                          {rowsOf(item).map((stockMaterial, index) => {
                             const key = rowKey(item, stockMaterial);
                             const name = stockMaterialName(stockMaterial);
                             return (
                               <tr key={key} data-testid={`issue-row-${item.position}-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                                 <td style={cellStyle}>{name}</td>
-                                <td style={cellStyle}>
-                                  {stockMaterial.planned_quantity} {item.request_unit.name}
-                                </td>
+                                <td style={cellStyle}>{stockMaterial.planned_quantity === null ? '-' : `${stockMaterial.planned_quantity} ${item.request_unit.name}`}</td>
                                 <td style={cellStyle}>{stockLine(stockMaterial)}</td>
                                 <td style={cellStyle}>
                                   {/* A Stock Material no longer compatible is shown and cannot be handed over (#305 R15). */}
@@ -305,7 +362,21 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                                         onChange={(e) => setQuantities((current) => ({ ...current, [key]: e.target.value }))}
                                         style={{ ...fieldInputStyle, width: '8rem' }}
                                       />{' '}
-                                      {item.request_unit.name}
+                                      {/* F012-T3 (#307 R13): the Unit handed over, the Request Unit first and chosen. */}
+                                      <select
+                                        id={`issue-unit-${item.position}-${index}`}
+                                        aria-label={`หน่วยที่จ่าย ${stockMaterial.name} สำหรับ ${item.requestable_material.name}`}
+                                        value={unitOf(item, stockMaterial).unit_id}
+                                        onChange={(e) => setUnits((current) => ({ ...current, [key]: e.target.value }))}
+                                        style={{ ...fieldInputStyle, width: 'auto' }}
+                                      >
+                                        {unitChoices(item, stockMaterial).map((unit) => (
+                                          <option key={unit.unit_id} value={unit.unit_id}>
+                                            {unit.name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <ConversionNote line={lineOf(item, stockMaterial, (quantities[key] ?? '').trim())} testId={`issue-row-conversion-${item.position}-${index}`} />
                                     </>
                                   )}
                                   <LineProblems problems={lineProblems[key]} testId={`issue-row-problems-${item.position}-${index}`} />
@@ -319,6 +390,8 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                       <p data-testid={`issue-item-total-${item.position}`} style={factStyle}>
                         {total === null
                           ? 'จำนวนที่กรอกไม่ใช่ตัวเลขทศนิยมไม่เกิน 4 ตำแหน่ง'
+                          : total === 'inexact'
+                          ? `มีแถวที่ไม่ลงตัวเป็น${item.request_unit.name}ในทศนิยม 4 ตำแหน่ง`
                           : `รวมที่จ่ายครั้งนี้ ${formatScaled(total)} จาก${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}${total > scaled(item.remaining_to_issue)! ? ` — เกิน${REMAINING_TO_ISSUE_LABEL}` : ''}`}
                       </p>
                     </section>
@@ -428,9 +501,13 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                         {lines.map((line, index) => (
                           <tr key={line.key} data-testid={`issue-summary-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                             <td style={cellStyle}>{line.item.requestable_material.name}</td>
-                            <td style={cellStyle}>{stockMaterialName(line.stockMaterial)}</td>
                             <td style={cellStyle}>
-                              {line.quantity} {line.item.request_unit.name}
+                              {stockMaterialName(line.stockMaterial)}
+                              {line.stockMaterial.planned_quantity === null && <OffPlanTag testId={`issue-summary-off-plan-${index}`} />}
+                            </td>
+                            <td style={cellStyle}>
+                              {line.quantity} {line.unit.name}
+                              {line.unit.unit_id !== line.item.request_unit.unit_id && typeof line.inRequestUnit === 'bigint' && ` (= ${formatScaled(line.inRequestUnit)} ${line.item.request_unit.name})`}
                               <LineProblems problems={lineProblems[line.key]} testId={`issue-summary-problems-${index}`} />
                             </td>
                           </tr>
@@ -449,13 +526,15 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
 };
 
 /**
- * F012-T1 (#305): the issue form of a Material Request (การจ่ายวัสดุ), for a holder of material-issue:record. It lists
- * every Requested Item with Remaining-to-Issue with its quantities in the Request Unit, and under each a row per
- * Stock Material its current Decision plans, with the planned quantity, คงเหลือ and a quantity field; one no longer
- * compatible shows "(เลิกแล้ว)" with no field. A running total per Requested Item is shown against ค้างจ่าย. วันที่จ่าย
- * starts as today; ผู้รับวัสดุ and หมายเหตุ are optional. A summary of every line comes before "ยืนยันการจ่าย", and a
- * saved Material Issue returns to the Material Request page (#304 Q3, Q4, Q6, Q19, Q20; Q34: planned Stock Materials and
- * the Request Unit only until T3).
+ * F012-T1 (#305), F012-T3 (#307): the issue form of a Material Request (การจ่ายวัสดุ), for a holder of
+ * material-issue:record. It lists every Requested Item with Remaining-to-Issue with its quantities in the Request Unit,
+ * and under each a row per Stock Material its current Decision plans, with the planned quantity, then a row per unplanned
+ * current Compatible Stock Material that holds stock, its planned quantity "-" (#307 R9, R13); each with คงเหลือ, a
+ * quantity field and the Unit handed over, the Request Unit first. A row in another Unit says what it counts in the
+ * Request Unit, or that it does not come out. One no longer compatible shows "(เลิกแล้ว)" with no field. A running total
+ * per Requested Item, every row counted in the Request Unit, is shown against ค้างจ่าย. วันที่จ่าย starts as today;
+ * ผู้รับวัสดุ and หมายเหตุ are optional. A summary of every line, the unplanned marked "จ่ายต่างจากแผน", comes before
+ * "ยืนยันการจ่าย", and a saved Material Issue returns to the Material Request page (#304 Q3, Q4, Q6, Q7, Q12, Q19, Q20).
  */
 export const MaterialIssueCreate: React.FC = () => {
   const { id = '' } = useParams();

@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
-import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
+import { formatDecimal, isWhole, parseDecimal, SCALE } from './exact-decimal.ts';
 import { materialRequestForIssue, requestedItemsForIssue, type RequestedItemForIssue } from './material-request-issuable.ts';
 import { ISSUABLE_STATES } from './material-request-state.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
@@ -15,19 +15,20 @@ import { QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
 
 // F012-T1 (#305): the Material Issue (การจ่ายวัสดุ), the hand-over of Stock Materials against the Allowed Quantity of a
-// Material Request's Requested Items, written once with no Draft (#304 P1, P2, Q2, Q3). Until T3 a line is counted in
-// the Request Unit; T3 lets it name another active Unit of its Stock Material.
+// Material Request's Requested Items, written once with no Draft (#304 P1, P2, Q2, Q3). F012-T3 (#307): a line may be
+// handed over in any active Unit of its Stock Material and counts in the Request Unit exactly (ADR 0005).
 
 // P11: the lengths of ผู้รับวัสดุ and the note, as a Material Receipt's note.
 export const RECIPIENT_NAME_MAX_LENGTH = 200;
 export const ISSUE_NOTE_MAX_LENGTH = 2000;
 
-// One line as the write takes it: a Requested Item of the Material Request, a Stock Material and the quantity handed
-// over in the Request Unit, a decimal string (#175 P1).
+// One line as the write takes it: a Requested Item of the Material Request, a Stock Material, the quantity handed over,
+// a decimal string (#175 P1), and the Unit it was handed over in, the Request Unit when it names none (#307 R1).
 export interface IssueLineInput {
   requested_item_id: string;
   stock_material_id: string;
   quantity: string;
+  unit_id?: string | null;
 }
 
 export interface RecordIssueInput {
@@ -73,19 +74,31 @@ export class MaterialIssueNotIssuableError extends Error {
   }
 }
 
-// A planned Stock Material as the issue form offers it (R11): its name and status now, whether it is still a current
-// Compatible Stock Material, the planned quantity, its stock, its Base Unit, how it counts the Request Unit, and the
-// Opening Balance in effect whose As-of Date the Issue Date must follow.
+// An active Unit of a Stock Material as the issue form offers it for a line (#307 R9).
+export interface IssueContextUnit {
+  unit_id: string;
+  name: string;
+  conversion_factor: string;
+  whole_number_only: boolean;
+  is_base: boolean;
+}
+
+// A Stock Material as the issue form offers it (#305 R11): its name and status now, whether it is still a current
+// Compatible Stock Material, the planned quantity (null when the Decision did not plan it, #307 R9), its stock, its
+// Base Unit, how it counts the Request Unit, its active Units, and the Opening Balance in effect whose As-of Date the
+// Issue Date must follow.
 export interface IssueContextStockMaterial {
   stock_material_id: string;
   name: string;
   is_active: boolean;
   is_compatible: boolean;
-  planned_quantity: string;
+  planned_quantity: string | null;
   // In the Base Unit, null while it has no Stock Movement (#270 Q20).
   current_stock: string | null;
   base_unit: { unit_id: string; name: string };
   request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+  // The Base Unit first, then by name (#307 R9).
+  units: IssueContextUnit[];
   in_effect_opening_balance: InEffectOpeningBalance | null;
 }
 
@@ -100,6 +113,9 @@ export interface IssueContextRequestedItem {
   issued_quantity: string;
   remaining_to_issue: string;
   planned_stock_materials: IssueContextStockMaterial[];
+  // F012-T3 (#307 R9): the other current Compatible Stock Materials while they hold stock, Inactive ones included, by
+  // name (#304 Q7, Q20, MC-14).
+  unplanned_stock_materials: IssueContextStockMaterial[];
 }
 
 // What the issue form reads (R11): the Material Request's version and Thai day, which bound the Issue Date with today.
@@ -112,17 +128,21 @@ export interface IssueContext {
   requested_items: IssueContextRequestedItem[];
 }
 
-// A line once its own rules pass: what it stores and the Stock Movement it adds.
+// A line once its own rules pass: what it stores and the Stock Movement it adds. `scaled` is what it counts in the
+// Request Unit (ADR 0005).
 interface IssuableLine {
   position: number;
   item: RequestedItemForIssue;
   stock_material_id: string;
   quantity: string;
-  scaled: bigint;
+  unit_id: string;
   base_unit_id: string;
   conversion_factor: string;
   base_quantity: string;
   base_scaled: bigint;
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+  scaled: bigint;
 }
 
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
@@ -158,7 +178,8 @@ export class MaterialIssueService {
 
   /**
    * The issue form of the Material Request `requestId` (R11), its reads in one snapshot: each Requested Item with
-   * Remaining-to-Issue in the order asked, with each Stock Material its current Decision plans.
+   * Remaining-to-Issue in the order asked, with each Stock Material its current Decision plans and, from F012-T3 (#307
+   * R9), the other current Compatible Stock Materials that hold stock.
    */
   async context(requestId: string): Promise<IssueContext> {
     const client: pg.PoolClient = await this.db.connect();
@@ -181,13 +202,50 @@ export class MaterialIssueService {
       throw new NotFoundError('Material Request not found');
     }
     const items = (await requestedItemsForIssue(client, requestId)).filter(({ state }) => ISSUABLE_STATES.includes(state));
-    const plannedIds = [...new Set(items.flatMap(({ planned_allocations }) => planned_allocations.map(({ stock_material_id }) => stock_material_id)))];
-    const summaries = new Map((await stockMaterialSummariesOf(client, plannedIds)).map((summary) => [summary.stock_material_id, summary]));
-    const figures = await stockFiguresOfStockMaterials(client, plannedIds);
-    const openingBalances = await openingBalancesInEffectOf(client, plannedIds);
+    const requestables = new Map<string, RequestableMaterialForDecision>();
+    for (const id of new Set(items.map(({ requestable_material_id }) => requestable_material_id))) {
+      requestables.set(id, await requestableMaterialForDecision(client, id));
+    }
+    const shownIds = [
+      ...new Set([
+        ...items.flatMap(({ planned_allocations }) => planned_allocations.map(({ stock_material_id }) => stock_material_id)),
+        ...[...requestables.values()].flatMap(({ compatible_stock_material_ids }) => compatible_stock_material_ids),
+      ]),
+    ];
+    // By name, as the Planned Allocations are read.
+    const summaries = await stockMaterialSummariesOf(client, shownIds);
+    const summaryOf = new Map(summaries.map((summary) => [summary.stock_material_id, summary]));
+    const figures = await stockFiguresOfStockMaterials(client, shownIds);
+    const openingBalances = await openingBalancesInEffectOf(client, shownIds);
+    const rowOf = (item: RequestedItemForIssue, requestable: RequestableMaterialForDecision, stockMaterialId: string, plannedQuantity: string | null): IssueContextStockMaterial => {
+      const { name, is_active, units } = summaryOf.get(stockMaterialId)!;
+      const base = units.find(({ is_base }) => is_base)!;
+      const unit = units.find(({ unit_id }) => unit_id === item.request_unit.unit_id);
+      return {
+        stock_material_id: stockMaterialId,
+        name,
+        is_active,
+        is_compatible: requestable.compatible_stock_material_ids.includes(stockMaterialId),
+        planned_quantity: plannedQuantity,
+        current_stock: figures.get(stockMaterialId)!.current_stock,
+        base_unit: { unit_id: base.unit_id, name: base.name },
+        request_unit: unit ? { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active } : null,
+        // An active Unit always has its Conversion Factor (0026).
+        units: units
+          .filter(({ is_active: active }) => active)
+          .map(({ unit_id, name: unitName, conversion_factor, whole_number_only, is_base }) => ({ unit_id, name: unitName, conversion_factor: conversion_factor!, whole_number_only, is_base })),
+        in_effect_opening_balance: openingBalances.get(stockMaterialId) ?? null,
+      };
+    };
+    // Above nothing: a Stock Material with no Stock Movement, or at 0, is left out (#304 Q20).
+    const holdsStock = (stockMaterialId: string): boolean => {
+      const currentStock = figures.get(stockMaterialId)!.current_stock;
+      return currentStock !== null && scaledOf(currentStock) > 0n;
+    };
     const requestedItems: IssueContextRequestedItem[] = [];
     for (const item of items) {
-      const requestable = await requestableMaterialForDecision(client, item.requestable_material_id);
+      const requestable = requestables.get(item.requestable_material_id)!;
+      const planned = new Set(item.planned_allocations.map(({ stock_material_id }) => stock_material_id));
       requestedItems.push({
         id: item.id,
         position: item.position,
@@ -197,22 +255,10 @@ export class MaterialIssueService {
         allowed_quantity: item.allowed_quantity!,
         issued_quantity: item.issued_quantity,
         remaining_to_issue: item.remaining_to_issue!,
-        planned_stock_materials: item.planned_allocations.map(({ stock_material_id, quantity }) => {
-          const { name, is_active, units } = summaries.get(stock_material_id)!;
-          const base = units.find(({ is_base }) => is_base)!;
-          const unit = units.find(({ unit_id }) => unit_id === item.request_unit.unit_id);
-          return {
-            stock_material_id,
-            name,
-            is_active,
-            is_compatible: requestable.compatible_stock_material_ids.includes(stock_material_id),
-            planned_quantity: quantity,
-            current_stock: figures.get(stock_material_id)!.current_stock,
-            base_unit: { unit_id: base.unit_id, name: base.name },
-            request_unit: unit ? { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active } : null,
-            in_effect_opening_balance: openingBalances.get(stock_material_id) ?? null,
-          };
-        }),
+        planned_stock_materials: item.planned_allocations.map(({ stock_material_id, quantity }) => rowOf(item, requestable, stock_material_id, quantity)),
+        unplanned_stock_materials: summaries
+          .filter(({ stock_material_id: id }) => requestable.compatible_stock_material_ids.includes(id) && !planned.has(id) && holdsStock(id))
+          .map(({ stock_material_id: id }) => rowOf(item, requestable, id, null)),
       });
     }
     return {
@@ -236,12 +282,14 @@ export class MaterialIssueService {
       requested_item_id: uuidOf(line.requested_item_id, `lines[${position}].requested_item_id`),
       stock_material_id: uuidOf(line.stock_material_id, `lines[${position}].stock_material_id`),
       quantity: line.quantity,
+      unit_id: line.unit_id == null ? null : uuidOf(line.unit_id, `lines[${position}].unit_id`),
     }));
     const payload = {
       material_request_id: requestId,
       expected_version: input.expected_version,
       ...header,
-      lines: lines.map(({ requested_item_id, stock_material_id, quantity }) => ({ requested_item_id, stock_material_id, quantity: storedOf(quantity) })),
+      // The Unit as given, null when absent: the write alone knows the Request Unit (#307 R15).
+      lines: lines.map(({ requested_item_id, stock_material_id, quantity, unit_id }) => ({ requested_item_id, stock_material_id, quantity: storedOf(quantity), unit_id })),
     };
     return commitOnce(this.db, { actorId, operation: 'material-issue:record', retryToken, payload, explicitContinuation: false }, async (client) => {
       const lockedRequest = await lockedMaterialRequest(client, requestId);
@@ -309,8 +357,10 @@ export class MaterialIssueService {
           continue;
         }
         const materialUnits = units.get(line.stock_material_id)!;
-        // The Request Unit an active Unit of it; an active Unit always has its Conversion Factor (0026).
-        if (!materialUnits.find(({ unit_id }) => unit_id === item.request_unit.unit_id)?.is_active) {
+        // The Request Unit an active Unit of it, whose Conversion Factor counts the line in the Request Unit; an active
+        // Unit always has its Conversion Factor (0026).
+        const requestUnit = materialUnits.find(({ unit_id }) => unit_id === item.request_unit.unit_id);
+        if (!requestUnit?.is_active) {
           refuse('stock_material_id', `names ${name}, which does not count the Request Unit as an active Unit`);
           continue;
         }
@@ -321,16 +371,38 @@ export class MaterialIssueService {
           });
           continue;
         }
-        // Every rule of the converter (SQ2), then a whole number while the Requestable Material counts in whole numbers
-        // (MC-07), in the order R5 names them.
-        const normalized = normalizeQuantity(materialUnits, item.request_unit.unit_id, line.quantity);
+        // The Unit handed over, an active Unit of the Stock Material (#307 R2), then every rule of the converter in it
+        // (#305 SQ2), then the quantity it counts in the Request Unit: exact, and whole while the Requestable Material
+        // counts in whole numbers (MC-07, ADR 0005), in the order R6 names them.
+        const unitId = line.unit_id ?? item.request_unit.unit_id;
+        const handedOver = materialUnits.find(({ unit_id }) => unit_id === unitId);
+        if (handedOver === undefined) {
+          refuse('unit_id', 'names a Unit its Stock Material does not have');
+          continue;
+        }
+        if (!handedOver.is_active) {
+          refuse('unit_id', 'names a Unit that is not active on its Stock Material');
+          continue;
+        }
+        const normalized = normalizeQuantity(materialUnits, unitId, line.quantity);
         if (!normalized.ok) {
           refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
           continue;
         }
-        const scaled = scaledOf(normalized.original_quantity);
+        const baseScaled = scaledOf(normalized.base_quantity);
+        const requestFactor = scaledOf(requestUnit.conversion_factor!);
+        if ((baseScaled * SCALE) % requestFactor !== 0n) {
+          refuse('quantity', `does not come out in the Request Unit (${item.request_unit.name}) within four decimal places`);
+          continue;
+        }
+        const scaled = (baseScaled * SCALE) / requestFactor;
         if (requestable.whole_number_only && !isWhole(scaled)) {
-          refuse('quantity', 'must be a whole number, as its Requestable Material counts in whole numbers');
+          refuse(
+            'quantity',
+            unitId === item.request_unit.unit_id
+              ? 'must be a whole number, as its Requestable Material counts in whole numbers'
+              : `comes to ${formatDecimal(scaled)} ${item.request_unit.name} in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers`
+          );
           continue;
         }
         issuable.push({
@@ -338,11 +410,14 @@ export class MaterialIssueService {
           item,
           stock_material_id: line.stock_material_id,
           quantity: normalized.original_quantity,
-          scaled,
+          unit_id: unitId,
           base_unit_id: normalized.conversion_snapshot.base_unit_id,
           conversion_factor: normalized.conversion_snapshot.conversion_factor,
           base_quantity: normalized.base_quantity,
-          base_scaled: scaledOf(normalized.base_quantity),
+          base_scaled: baseScaled,
+          request_unit_quantity: formatDecimal(scaled),
+          request_unit_conversion_factor: formatDecimal(requestFactor),
+          scaled,
         });
       }
       problems.push(...beyondRemaining(issuable), ...beyondStock(issuable, figures, units));
@@ -357,13 +432,26 @@ export class MaterialIssueService {
       );
       const { id: issueId, issue_number: issueNumber } = issue.rows[0];
       for (const line of issuable) {
-        // Until T3 the Unit handed over is the Request Unit, so the line counts its own quantity at its own factor.
         const insertedLine = await client.query(
           `INSERT INTO material_issue_lines (material_issue_id, material_request_id, position, requested_item_id, stock_material_id, decision_id, quantity, unit_id,
                                              base_unit_id, conversion_factor, base_quantity, request_unit_quantity, request_unit_conversion_factor)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $7, $10)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            RETURNING id`,
-          [issueId, requestId, line.position, line.item.id, line.stock_material_id, line.item.decision_id, line.quantity, line.item.request_unit.unit_id, line.base_unit_id, line.conversion_factor, line.base_quantity]
+          [
+            issueId,
+            requestId,
+            line.position,
+            line.item.id,
+            line.stock_material_id,
+            line.item.decision_id,
+            line.quantity,
+            line.unit_id,
+            line.base_unit_id,
+            line.conversion_factor,
+            line.base_quantity,
+            line.request_unit_quantity,
+            line.request_unit_conversion_factor,
+          ]
         );
         await recordStockMovement(client, {
           stock_material_id: line.stock_material_id,
@@ -371,8 +459,8 @@ export class MaterialIssueService {
           material_issue_line_id: insertedLine.rows[0].id,
           effective_date: header.issue_date,
           original_quantity: line.quantity,
-          original_unit_id: line.item.request_unit.unit_id,
-          conversion_snapshot: { unit_id: line.item.request_unit.unit_id, base_unit_id: line.base_unit_id, conversion_factor: line.conversion_factor },
+          original_unit_id: line.unit_id,
+          conversion_snapshot: { unit_id: line.unit_id, base_unit_id: line.base_unit_id, conversion_factor: line.conversion_factor },
           base_quantity: `-${line.base_quantity}`,
           recorded_by: actorId,
         });

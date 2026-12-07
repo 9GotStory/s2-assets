@@ -1,6 +1,7 @@
 // F012-T1 (#305): what the API answers to the issue form of a Material Request, and the labels of Material Issues from
 // GLOSSARY.md (Material Issues; #304 P14). F012-T2 (#306): what it answers to the "จ่ายวัสดุ" list, a Material Issue's
-// page and a Material Request's Material Issues. A leaf: it imports nothing.
+// page and a Material Request's Material Issues. F012-T3 (#307): the Units a line may be handed over in, the
+// unplanned Compatible Stock Materials and "จ่ายต่างจากแผน". A leaf: it imports nothing.
 
 export const ISSUE_MATERIAL_LABEL = 'จ่ายวัสดุ';
 // F012-T2 (#306 R8, R9): the Material Issue itself, which heads its list and its page.
@@ -18,6 +19,10 @@ export const CONFIRM_ISSUE_LABEL = 'ยืนยันการจ่าย';
 export const RECIPIENT_NAME_MAX_LENGTH = 200;
 export const ISSUE_NOTE_MAX_LENGTH = 2000;
 
+// F012-T3 (#307 R11, R14): an Issue Line whose Stock Material the Decision it keeps did not plan (GLOSSARY.md, Issue
+// Line; #304 Q20), shown to the office alone.
+export const OFF_PLAN_LABEL = 'จ่ายต่างจากแผน';
+
 // An Issue Number as shown: a plain number (#304 Q1).
 export const issueNumberLine = (issueNumber: string): string => `${ISSUE_NUMBER_LABEL} ${issueNumber}`;
 
@@ -28,18 +33,28 @@ export interface InEffectOpeningBalance {
   as_of_date: string;
 }
 
-// One Stock Material the current Decision plans for a Requested Item, as the issue form lists it (#305 R11): its name
-// and status now, whether it is still a current Compatible Stock Material, the planned quantity in the Request Unit, and
-// its stock in the Base Unit, null while it has no Stock Movement.
+// An active Unit of a Stock Material that a line may be handed over in (#307 R9).
+export interface IssueContextUnit {
+  unit_id: string;
+  name: string;
+  conversion_factor: string;
+  whole_number_only: boolean;
+  is_base: boolean;
+}
+
+// One Stock Material the issue form lists for a Requested Item (#305 R11): its name and status now, whether it is still
+// a current Compatible Stock Material, the planned quantity in the Request Unit (null when the Decision did not plan it,
+// #307 R9), its stock in the Base Unit, null while it has no Stock Movement, and its active Units, the Base Unit first.
 export interface IssueContextStockMaterial {
   stock_material_id: string;
   name: string;
   is_active: boolean;
   is_compatible: boolean;
-  planned_quantity: string;
+  planned_quantity: string | null;
   current_stock: string | null;
   base_unit: { unit_id: string; name: string };
   request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
+  units: IssueContextUnit[];
   in_effect_opening_balance: InEffectOpeningBalance | null;
 }
 
@@ -54,6 +69,8 @@ export interface IssueContextRequestedItem {
   issued_quantity: string;
   remaining_to_issue: string;
   planned_stock_materials: IssueContextStockMaterial[];
+  // F012-T3 (#307 R9): the other current Compatible Stock Materials that hold stock, by name.
+  unplanned_stock_materials: IssueContextStockMaterial[];
 }
 
 // What the issue form reads: the Material Request's version and Thai day, today, and each Requested Item with
@@ -95,6 +112,8 @@ export interface MaterialIssueLine {
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
+  // F012-T3 (#307 R11): "จ่ายต่างจากแผน".
+  is_off_plan: boolean;
 }
 
 // A Material Issue's page, which a holder of material-request:view reads, also on its Material Request's page (#306 R2,
@@ -120,7 +139,8 @@ export interface RequesterMaterialIssue {
   issue_number: string;
   issue_date: string;
   recipient_name: string | null;
-  lines: { requested_item_id: string; stock_material_name: string; quantity: string; unit: { unit_id: string; name: string } }[];
+  // No "จ่ายต่างจากแผน" for the Requester (#307 R11).
+  lines: { requested_item_id: string; stock_material_name: string; quantity: string; unit: { unit_id: string; name: string }; is_off_plan?: never }[];
 }
 
 // One row of the "จ่ายวัสดุ" list, newest first (#306 R1, SQ2).
