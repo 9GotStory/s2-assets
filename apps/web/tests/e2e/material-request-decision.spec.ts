@@ -950,7 +950,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
 
   test('Journey F011-T6.1: the Supply Officer reads on the "เลิก" form of กระดาษ A4 (คลัง), which is not the last, how many ให้จ่าย Requested Items plan it and no Pending notice, reads the same count on its "หยุดใช้" form, and ends แฟ้มเอกสาร (คลัง), the last one, beside the Pending notice; J1\'s แฟ้มเอกสาร then shows its row เลิกแล้ว with the warning, and its revise form lists that row and offers only ไม่ให้จ่าย; T4.1\'s กระดาษ A4 shows its Inactive Stock Material หยุดใช้ with the warning; the Requester sees none of it', async ({ page, context }) => {
     // F011-T6 (#276 SQ3, #270 Q30): J3's last part.
-    const allowedCount = (count: number) => `มีรายการที่ขอ ${count} รายการที่ให้จ่ายโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน`;
+    const allowedCount = (count: number) => `มีรายการที่ขอ ${count} รายการที่ให้จ่ายหรือจ่ายบางส่วนโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน`;
     const PLAN_WARNING = 'วัสดุที่จะจ่ายบางรายการเลิกแล้วหรือหยุดใช้ — ตรวจสอบแล้วแก้ผลการพิจารณาหากต้องเปลี่ยน';
     const endCount = page.locator('[data-testid="compatible-stock-material-end-allowed-count"]');
     const endPending = page.locator('[data-testid="compatible-stock-material-end-pending-count"]');

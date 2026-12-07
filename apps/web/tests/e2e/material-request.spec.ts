@@ -382,7 +382,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await page.locator(`[data-testid="compatible-stock-material-end-${copyPaperId}"]`).click();
     await expect(page.locator('[data-testid="compatible-stock-material-end-notice"]')).toContainText('เพิ่มกลับได้ภายหลัง');
     // F011-T6 (#276 SQ4): the count is shown when no ให้จ่าย Requested Item plans it too.
-    await expect(page.locator('[data-testid="compatible-stock-material-end-allowed-count"]')).toHaveText('มีรายการที่ขอ 0 รายการที่ให้จ่ายโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน');
+    await expect(page.locator('[data-testid="compatible-stock-material-end-allowed-count"]')).toHaveText('มีรายการที่ขอ 0 รายการที่ให้จ่ายหรือจ่ายบางส่วนโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน');
     // Every form but a Cancel's keeps "ยกเลิก" for closing it (#207 start decision 3).
     await expect(page.locator('#compatible-stock-material-end-cancel')).toHaveText('ยกเลิก');
     await expect(page.locator('#compatible-stock-material-add-action')).toHaveCount(0);
