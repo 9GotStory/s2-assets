@@ -141,10 +141,16 @@ describe('Cancel of a remainder (Seam A - F012-T5)', () => {
       const before = await kept();
       expect(before.item).toMatchObject({ issued_quantity: '2.5', decision: { number: 2, allowed_quantity: '4' }, earlier_decisions: [{ number: 1, allowed_quantity: '5' }] });
       expect(before.stock.map(({ material }) => material.current_stock)).toEqual(['8.5', '6']);
+      expect(before.stock.map(({ material }) => material.allowed_requested_item_count)).toEqual([1, 0]);
 
       expect((await cancelItem(id, itemId)).statusCode).toBe(200);
 
-      expect(await kept()).toEqual(before);
+      // F012-T6 (#310 R9): the count of Requested Items with Remaining-to-Issue that plan the Stock Material falls, as
+      // the Requested Item is จ่ายเสร็จแล้ว; everything else reads as it was.
+      const after = await kept();
+      expect(after.stock.map(({ material }) => material.allowed_requested_item_count)).toEqual([0, 0]);
+      const withoutCount = ({ material: { allowed_requested_item_count: _count, ...material }, ...read }: any) => ({ ...read, material });
+      expect({ ...after, stock: after.stock.map(withoutCount) }).toEqual({ ...before, stock: before.stock.map(withoutCount) });
       expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', is_remainder_cancelled: true, remaining_to_issue: '0' });
     });
 

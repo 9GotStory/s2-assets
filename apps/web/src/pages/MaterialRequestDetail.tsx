@@ -398,7 +398,7 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                         {item.decision !== null && (
                           <DecisionFacts item={item} decision={item.decision} testId={`requested-item-decision-${item.position}`} planTestId={`requested-item-plan-${item.position}`} />
                         )}
-                        {/* F011-T6 (#276 SQ1): a ให้จ่าย Requested Item whose plan names an ended or Inactive Stock Material,
+                        {/* F011-T6 (#276 SQ1): a ให้จ่าย or จ่ายบางส่วน (#310 SQ1) Requested Item whose plan names an ended or Inactive Stock Material,
                             for a reader holding material-request:view. */}
                         {item.has_plan_warning && (
                           <p data-testid={`requested-item-plan-warning-${item.position}`} role="status" style={warningStyle}>

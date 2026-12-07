@@ -69,7 +69,7 @@ export interface RequestedItem {
   can_revise: boolean;
   decision: Decision | null;
   earlier_decisions?: Decision[];
-  // F011-T6 (#276 SQ1): for a reader holding material-request:view, whether it is ให้จ่าย with a row of its current
+  // F011-T6 (#276 SQ1): for a reader holding material-request:view, whether it is ให้จ่าย or จ่ายบางส่วน (#310 SQ1) with a row of its current
   // Decision whose Compatible Stock Material was ended or whose Stock Material is Inactive.
   has_plan_warning?: boolean;
   // F012-T1 (#305 R12): จ่ายแล้ว and ค้างจ่าย in the Request Unit; ค้างจ่าย is null once it is Cancelled or has no

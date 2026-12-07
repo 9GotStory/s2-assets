@@ -87,7 +87,7 @@ export interface RequestedItem {
   // F011-T4 (#270 P6, Q19): for a holder of material-request:view, every Decision before the current one, newest first;
   // for anyone else the key is absent.
   earlier_decisions?: Decision[];
-  // F011-T6 (#276 SQ1): for a holder of material-request:view, whether it is ให้จ่าย with a row of its current Decision
+  // F011-T6 (#276 SQ1): for a holder of material-request:view, whether it is ให้จ่าย or จ่ายบางส่วน (#310 SQ1) with a row of its current Decision
   // whose Compatible Stock Material was ended or whose Stock Material is Inactive, so that the Supply Officer knows to
   // revise it (Q18, P10); for anyone else the key is absent.
   has_plan_warning?: boolean;
@@ -436,8 +436,9 @@ const plannedAllocationsOf = async (client: pg.PoolClient, decisionIds: string[]
 /**
  * F011-T6 (#276 SQ1): whether the Requested Item in `state`, whose current Decision has the Planned Allocations `plan`,
  * warns: it is ให้จ่าย and a row's Compatible Stock Material was ended or its Stock Material is Inactive (Q18, P10). A
- * Cancelled one is never revised (Q14), so it does not warn. A ให้จ่าย one always has a plan (#270 MRQ-26); a Pending
- * or ไม่ให้จ่าย one has none, and is not read.
+ * Cancelled one is never revised (Q14), so it does not warn. F012-T6 (#304 Q25; #310 SQ1): จ่ายบางส่วน warns too, as
+ * every Requested Item with Remaining-to-Issue; one that is จ่ายเสร็จแล้ว does not. One with Remaining-to-Issue always
+ * has a plan (#270 MRQ-26); a Pending or ไม่ให้จ่าย one has none, and is not read.
  */
 const warnsOfPlan = (state: RequestedItemState, plan: PlannedAllocation[] | undefined): boolean =>
-  state === 'ALLOWED' && plan!.some((row) => !row.is_compatible || !row.stock_material.is_active);
+  ISSUABLE_STATES.includes(state) && plan!.some((row) => !row.is_compatible || !row.stock_material.is_active);

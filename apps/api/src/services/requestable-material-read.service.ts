@@ -69,7 +69,7 @@ export interface RequestableMaterialHistoryEntry {
 // now, current (ใช้อยู่) or ended (เลิกแล้ว) (#202 P1, Q19).
 export interface CompatibleStockMaterial extends StockMaterialSummary {
   is_current: boolean;
-  // F011-T6 (#276 R2): how many Requested Items of this Requestable Material that are ให้จ่าย plan it, for the
+  // F011-T6 (#276 R2): how many Requested Items of this Requestable Material that are ให้จ่าย or จ่ายบางส่วน (#310 R9) plan it, for the
   // confirmation of ending it (#270 Q18, P10).
   allowed_requested_item_count: number;
 }
