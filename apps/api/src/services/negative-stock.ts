@@ -79,8 +79,8 @@ export async function refuseNegativeStock(
     changes.set(id, (changes.get(id) ?? 0n) + sign * scaledOf(baseQuantity));
   reversed.forEach((effect) => change(effect, -1n));
   recorded.forEach((effect) => change(effect, 1n));
-  const taking = [...changes].filter(([, scaled]) => scaled < 0n).map(([id]) => id);
-  const stocks = await currentStocksByName(client, taking);
+  // A Stock Material the write gives to, or leaves as it was, takes nothing and is never short.
+  const stocks = await currentStocksByName(client, [...changes.keys()]);
   const shortfalls = stocks.flatMap(({ id, name, current_stock: currentStock }): StockShortfall[] => {
     const taken = -changes.get(id)!;
     const shortfall = taken - scaledOf(currentStock);

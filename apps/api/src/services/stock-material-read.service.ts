@@ -245,12 +245,12 @@ export async function stockFiguresOfStockMaterials(runner: pg.Pool | pg.PoolClie
 
 /**
  * F012-T7 (#311): the name and Current Stock of the Stock Materials `ids`, by name as the list orders them, from the one
- * SQL source (current-stock.ts), for the negative-stock rule. Each has a Stock Movement, so its Current Stock is a
- * number. An id with no Stock Material is left out.
+ * SQL source (current-stock.ts), for the negative-stock rule: 0 for one with no Stock Movement, such as a Stock
+ * Material a correction moves a line to. An id with no Stock Material is left out.
  */
 export async function currentStocksByName(client: pg.PoolClient, ids: string[]): Promise<{ id: string; name: string; current_stock: string }[]> {
   const res = await client.query(
-    `SELECT m.id, m.name, trim_scale(f.current_stock)::text AS current_stock
+    `SELECT m.id, m.name, trim_scale(coalesce(f.current_stock, 0))::text AS current_stock
      FROM stock_materials m
      CROSS JOIN LATERAL ${stockFiguresOf('m.id')} f
      WHERE m.id = ANY($1::uuid[])

@@ -20,6 +20,7 @@ describe('Negative stock (Seam A - F012-T7)', () => {
   let officer: Actor;
   let readonly: Actor;
   let ream: string;
+  let pack: string;
   // The application's today runs ten days after the real one, the day every Material Request here is made (Q4).
   const clock = () => new Date(Date.now() + 10 * DAY);
   const today = () => bangkokDate(clock());
@@ -67,6 +68,7 @@ describe('Negative stock (Seam A - F012-T7)', () => {
     officer = await api.actor('officer_negative_stock', 'SUPPLY_OFFICER');
     readonly = await api.actor('readonly_negative_stock', 'READ_ONLY');
     ream = await materials.unitNamed('รีม');
+    pack = await materials.unitNamed('ห่อ');
   }, 120_000);
 
   afterAll(async () => {
@@ -196,7 +198,6 @@ describe('Negative stock (Seam A - F012-T7)', () => {
     });
 
     it('refuses a Unit changed to one that counts less', async () => {
-      const pack = await materials.unitNamed('ห่อ');
       const stockMaterial = await materials.created({
         base_unit: { unit_id: ream, whole_number_only: false },
         alternate_units: [{ unit_id: pack, conversion_factor: '2', whole_number_only: false }],
@@ -220,6 +221,38 @@ describe('Negative stock (Seam A - F012-T7)', () => {
 
       expect(res.json()).toEqual(insufficient([{ id: stockMaterial, name: await nameOf(stockMaterial), currentStock: '6', taken: '10', shortfall: '4' }]));
       expect((await materials.materialOf(other)).current_stock).toBeNull();
+    });
+
+    it('accepts a line lowered when a line added on the same Stock Material makes up for it', async () => {
+      const stockMaterial = await materials.created({
+        base_unit: { unit_id: ream, whole_number_only: false },
+        alternate_units: [{ unit_id: pack, conversion_factor: '2', whole_number_only: false }],
+      });
+      const receipt = await receipts.received([receipts.line(stockMaterial, ream, '10')]);
+      await handedOver(stockMaterial, '4');
+      const correction = receipts.correctionAsRead(await receipts.receiptOf(receipt.id));
+      // Lowered by 7 รีม, 1 short of the 6 left, and 1 ห่อ of 2 รีม added.
+      correction.lines[0].quantity = '3';
+      correction.lines.push({ line_id: null, stock_material_id: stockMaterial, unit_id: pack, quantity: '1', unit_price: null, note: null } as any);
+
+      const res = await receipts.correct(receipt.id, correction);
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await materials.materialOf(stockMaterial)).current_stock).toBe('1');
+    });
+
+    it('takes nothing for a line kept as it was', async () => {
+      const stockMaterial = await inReams();
+      const kept = await inReams();
+      const receipt = await receipts.received([receipts.line(stockMaterial, ream, '10'), receipts.line(kept, ream, '2')]);
+      await handedOver(kept, '1');
+      const correction = receipts.correctionAsRead(await receipts.receiptOf(receipt.id));
+      correction.lines[0].quantity = '9';
+
+      const res = await receipts.correct(receipt.id, correction);
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await materials.materialOf(kept)).current_stock).toBe('1');
     });
 
     it('accepts a Received Date changed alone, which takes nothing', async () => {
