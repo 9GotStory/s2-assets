@@ -17,7 +17,8 @@ const DAY = 86_400_000;
 // committed, passing the rules checked before its own at the version that write leaves. I17 has no test: the Units
 // write refuses to make the Request Unit inactive while the Stock Material is a current Compatible Stock Material.
 // F012-T4 (#308): L1–L11 at the end order a Decision Revision of a Requested Item with something issued (lock plan of
-// start decision 7435646449).
+// start decision 7435646449). F012-T3 (#307): U1–U6 order a line handed over in another Unit against a Units write
+// (lock plan of start decision 7471938187; U7 and U8 are I16 and I20).
 describe('Material Issue order (Seam A - F012-T1)', () => {
   let api: ApiHarness;
   let requester: Actor;
@@ -25,6 +26,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
   let readonly: Actor;
   let ream: string;
   let sheet: string;
+  let pack: string;
   // The application's today runs ten days after the real one, the day every Material Request here is made (Q4).
   const clock = () => new Date(Date.now() + 10 * DAY);
   const today = () => bangkokDate(clock());
@@ -140,6 +142,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
     readonly = await api.actor('readonly_issue_order', 'READ_ONLY');
     ream = await materials.unitNamed('รีม');
     sheet = await materials.unitNamed('แผ่น');
+    pack = await materials.unitNamed('ห่อ');
   }, 120_000);
 
   afterAll(async () => {
@@ -368,6 +371,104 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
 
       expect(changed.statusCode).toBe(200);
       expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' }]));
+    });
+  });
+
+
+  describe('the Unit handed over (U1–U6; #307)', () => {
+    // Counted in แผ่น, รีม at 500 แผ่น and, unless `withPack` is false, ห่อ at 100 แผ่น.
+    const inPacks = ({ withPack = true } = {}) => ({
+      base_unit: { unit_id: sheet, whole_number_only: false },
+      alternate_units: [
+        { unit_id: ream, conversion_factor: '500', whole_number_only: false },
+        ...(withPack ? [{ unit_id: pack, conversion_factor: '100', whole_number_only: false }] : []),
+      ],
+    });
+    // A Units write of `stockMaterial` changing its Unit `unitId` by `change`.
+    const unitWrite = async (stockMaterial: string, unitId: string, change: Record<string, unknown>) => {
+      const units = materials.unitsAsRead(await materials.materialOf(stockMaterial));
+      return { ...units, alternate_units: units.alternate_units.map((unit: any) => (unit.unit_id === unitId ? { ...unit, ...change } : unit)) };
+    };
+    // The line of the Material Issue `res` answered, as stored.
+    const storedLine = async (res: Answer) =>
+      (
+        await api.pool.query(
+          `SELECT trim_scale(l.quantity)::text AS quantity, l.unit_id, trim_scale(l.conversion_factor)::text AS conversion_factor, trim_scale(l.base_quantity)::text AS base_quantity,
+                  trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.request_unit_conversion_factor)::text AS request_unit_conversion_factor
+           FROM material_issue_lines l WHERE l.material_issue_id = $1`,
+          [res.json().material_issue_id]
+        )
+      ).rows;
+    const exactness = { field: 'lines[0].quantity', message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places' };
+
+    it('U1: waits for a Units write adding ห่อ and then issues in it', async () => {
+      const stockMaterial = await stocked(null, '5000', inPacks({ withPack: false }));
+      const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2']]);
+      const units = materials.unitsAsRead(await materials.materialOf(stockMaterial));
+      const write = { ...units, alternate_units: [...units.alternate_units, { unit_id: pack, conversion_factor: '100', whole_number_only: false, is_active: true }] };
+
+      const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '3', pack]]));
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(201);
+      expect(await storedLine(res)).toEqual([{ quantity: '3', unit_id: pack, conversion_factor: '100', base_quantity: '300', request_unit_quantity: '0.6', request_unit_conversion_factor: '500' }]);
+    });
+
+    it('U2: waits for a Units write making ห่อ Inactive and then refuses the line', async () => {
+      const stockMaterial = await stocked(null, '5000', inPacks());
+      const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2']]);
+      const write = await unitWrite(stockMaterial, pack, { is_active: false });
+
+      const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '3', pack]]));
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]));
+    });
+
+    it('U3: waits for a Units write changing the Conversion Factor of ห่อ and then stores the line at the new factor', async () => {
+      const stockMaterial = await stocked(null, '5000', inPacks());
+      const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2']]);
+      const write = await unitWrite(stockMaterial, pack, { conversion_factor: '200' });
+
+      const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '3', pack]]));
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(201);
+      expect(await storedLine(res)).toEqual([{ quantity: '3', unit_id: pack, conversion_factor: '200', base_quantity: '600', request_unit_quantity: '1.2', request_unit_conversion_factor: '500' }]);
+    });
+
+    it('U4: waits for a Units write turning ห่อ whole-number only and then refuses the fraction', async () => {
+      const stockMaterial = await stocked(null, '5000', inPacks());
+      const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2']]);
+      const write = await unitWrite(stockMaterial, pack, { whole_number_only: true });
+
+      const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '2.5', pack]]));
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' }]));
+    });
+
+    it('U5: waits for a Units write changing the Conversion Factor of the Request Unit and then counts a line in ห่อ by it', async () => {
+      const stockMaterial = await stocked(null, '5000', inPacks());
+      const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2']]);
+      const write = await unitWrite(stockMaterial, ream, { conversion_factor: '400' });
+
+      const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '3', pack]]));
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.statusCode, JSON.stringify(res.json())).toBe(201);
+      expect(await storedLine(res)).toEqual([{ quantity: '3', unit_id: pack, conversion_factor: '100', base_quantity: '300', request_unit_quantity: '0.75', request_unit_conversion_factor: '400' }]);
+    });
+
+    it('U6: waits for a Units write making the line no longer come out in the Request Unit and then refuses it', async () => {
+      const stockMaterial = await stocked(null, '5000', inPacks());
+      const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2']]);
+      const write = await unitWrite(stockMaterial, ream, { conversion_factor: '300' });
+
+      const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '1', pack]]));
+
+      expect(changed.statusCode).toBe(200);
+      expect(res.json()).toEqual(notIssuable([exactness]));
     });
   });
 

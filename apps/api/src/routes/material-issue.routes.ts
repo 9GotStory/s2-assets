@@ -18,16 +18,18 @@ export interface MaterialIssueRoutesOptions {
 const MAX_ISSUE_LINES = 200;
 
 // F012-T1 (#305 R3): a Material Issue at the version of the Material Request the form read, with its Issue Date,
-// ผู้รับวัสดุ, note and lines, each a Requested Item, a Stock Material and a quantity in the Request Unit as a decimal
-// string (#175 P1). A line names no Unit until T3. Only the request's shape answers 400; every rule on what a line
-// holds answers NOT_ISSUABLE (#305 SQ1).
+// ผู้รับวัสดุ, note and lines, each a Requested Item, a Stock Material and a quantity as a decimal string (#175 P1).
+// F012-T3 (#307 R1): a line may name the Unit handed over, the Request Unit when it names none. Only the request's
+// shape answers 400; every rule on what a line holds answers NOT_ISSUABLE (#305 SQ1).
 const RecordIssueSchema = z
   .object({
     expected_version: z.number().int().positive(),
     issue_date: z.string(),
     recipient_name: z.string().nullable().optional(),
     note: z.string().nullable().optional(),
-    lines: z.array(z.object({ requested_item_id: z.string(), stock_material_id: z.string(), quantity: z.string() }).strict()).max(MAX_ISSUE_LINES),
+    lines: z
+      .array(z.object({ requested_item_id: z.string(), stock_material_id: z.string(), quantity: z.string(), unit_id: z.string().nullable().optional() }).strict())
+      .max(MAX_ISSUE_LINES),
     retry_token: z.string().optional(),
   })
   .strict();

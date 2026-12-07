@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { joinMaterialRequest, joinRequestedItem } from './material-request-joins.ts';
+import { plannedIn } from './material-request-plan.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
@@ -10,6 +11,8 @@ import { joinStockMaterial } from './stock-material-joins.ts';
 // An Issue Line as a Material Issue's page shows it: its Requested Item, under its Requestable Material's name and with
 // its Request Unit, the Stock Material handed over, the quantity and Unit handed over, what it counts in the Request
 // Unit, and its Base Quantity in the Base Unit (#306 R2). Quantities are decimal strings without trailing zeros.
+// F012-T3 (#307 R11): and whether it is "จ่ายต่างจากแผน": its Stock Material is not among the Planned Allocations of the
+// Decision it keeps, whatever a later Decision plans (#304 Q20, P2).
 export interface MaterialIssueLine {
   id: string;
   position: number;
@@ -23,6 +26,7 @@ export interface MaterialIssueLine {
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
+  is_off_plan: boolean;
 }
 
 // A Material Issue's page (#306 R2).
@@ -87,7 +91,8 @@ const materialIssuesWhere = async (runner: pg.Pool | pg.PoolClient, condition: s
   const lines = await runner.query(
     `SELECT l.material_issue_id, l.id, l.position, l.requested_item_id, ri.requestable_material_id, ru.id AS request_unit_id, ru.name AS request_unit_name,
             l.stock_material_id, sm.name AS stock_material_name, trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name,
-            trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name
+            trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name,
+            NOT ${plannedIn('l.decision_id', 'l.stock_material_id')} AS is_off_plan
      FROM material_issue_lines l
      JOIN material_issues mi ON mi.id = l.material_issue_id
      ${joinRequestedItem('ri', 'l.requested_item_id')}
@@ -118,6 +123,7 @@ const materialIssuesWhere = async (runner: pg.Pool | pg.PoolClient, condition: s
         request_unit_quantity: line.request_unit_quantity,
         base_quantity: line.base_quantity,
         base_unit: { unit_id: line.base_unit_id, name: line.base_unit_name },
+        is_off_plan: line.is_off_plan,
       })),
   }));
 };

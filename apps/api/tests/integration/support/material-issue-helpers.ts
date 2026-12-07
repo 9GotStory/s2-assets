@@ -2,9 +2,9 @@ import * as crypto from 'node:crypto';
 import { expect } from 'vitest';
 import type { Actor, ApiHarness } from './api-harness.ts';
 
-// One line of a Material Issue as a test names it: the Requested Item, the Stock Material and the quantity in the
-// Request Unit.
-export type IssueLine = [requestedItemId: string, stockMaterialId: string, quantity: string];
+// One line of a Material Issue as a test names it: the Requested Item, the Stock Material, the quantity and, from F012-T3
+// (#307 R1), the Unit handed over, sent only when named (the Request Unit otherwise).
+export type IssueLine = [requestedItemId: string, stockMaterialId: string, quantity: string, unitId?: string | null];
 
 export interface IssueOptions {
   // The version the write expects, the Material Request's current one when left out.
@@ -33,7 +33,7 @@ export function materialIssueHelpers(context: () => { api: ApiHarness; officer: 
       {
         expected_version: version ?? (await versionOf(id)),
         issue_date: issueDate ?? context().issueDate,
-        lines: lines.map(([requested_item_id, stock_material_id, quantity]) => ({ requested_item_id, stock_material_id, quantity })),
+        lines: lines.map(([requested_item_id, stock_material_id, quantity, unit_id]) => ({ requested_item_id, stock_material_id, quantity, ...(unit_id === undefined ? {} : { unit_id }) })),
         ...extra,
       },
       { 'x-retry-token': token }
