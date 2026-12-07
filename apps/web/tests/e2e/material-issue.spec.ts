@@ -1261,9 +1261,18 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const pensQuantity = page.locator('#issue-quantity-0-2');
     const conversion = page.locator('[data-testid="issue-row-conversion-0-2"]');
     const total = page.locator('[data-testid="issue-item-total-0"]');
+    // What is not a decimal of at most four places says nothing under its row, and the total says so as in the Request Unit.
+    await pensQuantity.fill('abc');
+    await expect(total).toHaveText('จำนวนที่กรอกไม่ใช่ตัวเลขทศนิยมไม่เกิน 4 ตำแหน่ง');
+    await expect(conversion).toHaveCount(0);
     await pensQuantity.fill('5');
     await expect(conversion).toHaveText('ไม่ลงตัวเป็นโหลในทศนิยม 4 ตำแหน่ง');
     await expect(total).toHaveText('มีแถวที่ไม่ลงตัวเป็นโหลในทศนิยม 4 ตำแหน่ง');
+    // Its summary shows what was typed, with no figure in โหล, and goes back to the entry as it was.
+    await page.locator('#material-issue-review').click();
+    await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (แท่ง) จ่ายต่างจากแผน', '5 แท่ง']);
+    await page.locator('#material-issue-cancel').click();
+    await expect(page.locator('#issue-unit-0-2 option:checked')).toHaveText('แท่ง');
     await pensQuantity.fill('6');
     await expect(conversion).toHaveText('= 0.5 โหล — ต้องเป็นจำนวนเต็มโหล');
     await expect(total).toHaveText('รวมที่จ่ายครั้งนี้ 0.5 จากค้างจ่าย 2 โหล');

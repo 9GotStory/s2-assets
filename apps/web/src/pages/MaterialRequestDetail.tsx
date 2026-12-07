@@ -197,7 +197,7 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
                 <td style={cellStyle}>
                   {line.stock_material_name}
                   {/* F012-T3 (#307 R14): "จ่ายต่างจากแผน" for a reader given it, the office alone (#304 Q21). */}
-                  {'is_off_plan' in line && line.is_off_plan && <OffPlanTag testId={`material-request-issue-line-off-plan-${issue.issue_number}-${index}`} />}
+                  {line.is_off_plan && <OffPlanTag testId={`material-request-issue-line-off-plan-${issue.issue_number}-${index}`} />}
                 </td>
                 <td style={cellStyle}>
                   {line.quantity} {line.unit.name}

@@ -18,7 +18,6 @@ import {
   type IssueContext,
   type IssueContextRequestedItem,
   type IssueContextStockMaterial,
-  type IssueContextUnit,
   type IssueProblem,
 } from '../components/materialIssueFacts';
 import { useCsrfToken } from '../components/materialQueries';
@@ -64,15 +63,12 @@ const unitChoices = (item: IssueContextRequestedItem, stockMaterial: IssueContex
 ];
 
 // A row's quantity counted in the Request Unit (#307 R13, ADR 0005): a count of ten-thousandths; 'inexact' when it does
-// not come out within four places; null while it is not a decimal of at most four places, or its Unit's factors are not
-// known.
+// not come out within four places; null while it is not a decimal of at most four places. A row with a field is a current
+// Compatible Stock Material, which F009-T3's Units guard keeps counting the Request Unit as an active Unit (#307 R3), and
+// its Unit is one of its active Units, so both factors are among `units`.
 const inRequestUnit = (item: IssueContextRequestedItem, stockMaterial: IssueContextStockMaterial, unitId: string, quantity: string): bigint | 'inexact' | null => {
-  if (unitId === item.request_unit.unit_id) {
-    return scaled(quantity);
-  }
-  const unit: IssueContextUnit | undefined = stockMaterial.units.find(({ unit_id }) => unit_id === unitId);
-  const requestFactor = stockMaterial.request_unit?.conversion_factor ?? null;
-  return unit === undefined || requestFactor === null ? null : convertedScaled(quantity, unit.conversion_factor, requestFactor);
+  const factorOf = (id: string): string => stockMaterial.units.find(({ unit_id }) => unit_id === id)!.conversion_factor;
+  return convertedScaled(quantity, factorOf(unitId), factorOf(item.request_unit.unit_id));
 };
 
 // One line the summary shows and the write sends: the quantity in the Unit handed over, and what it counts in the
@@ -342,8 +338,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                           {rowsOf(item).map((stockMaterial, index) => {
                             const key = rowKey(item, stockMaterial);
                             const name = stockMaterialName(stockMaterial);
-                            const typed = (quantities[key] ?? '').trim();
-                            const note = typed === '' ? null : conversionNote(lineOf(item, stockMaterial, typed));
+                            const note = conversionNote(lineOf(item, stockMaterial, (quantities[key] ?? '').trim()));
                             return (
                               <tr key={key} data-testid={`issue-row-${item.position}-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                                 <td style={cellStyle}>{name}</td>

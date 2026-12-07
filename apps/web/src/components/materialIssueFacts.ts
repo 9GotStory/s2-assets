@@ -139,7 +139,8 @@ export interface RequesterMaterialIssue {
   issue_number: string;
   issue_date: string;
   recipient_name: string | null;
-  lines: { requested_item_id: string; stock_material_name: string; quantity: string; unit: { unit_id: string; name: string } }[];
+  // No "จ่ายต่างจากแผน" for the Requester (#307 R11).
+  lines: { requested_item_id: string; stock_material_name: string; quantity: string; unit: { unit_id: string; name: string }; is_off_plan?: never }[];
 }
 
 // One row of the "จ่ายวัสดุ" list, newest first (#306 R1, SQ2).
