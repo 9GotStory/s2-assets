@@ -35,7 +35,9 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // the Requested Item to "จ่ายเสร็จแล้ว". Journey J2 starts: the Requester sees the state, จ่ายแล้ว and ค้างจ่าย, and no
 // stock figure. F012-T2 (#306 R13): J1 goes on through "จ่ายวัสดุ", a Material Issue's page and the links to it; J2 goes
 // on with what the Requester reads of a Material Issue; Journey J3 starts with the Administrator and the Read-only User;
-// T2.4 walks the list's and the page's own states.
+// T2.4 walks the list's and the page's own states. F012-T3 (#307 R16, start decision 7471938187): J1 ends: its first
+// Material Issue also hands over the unplanned กระดาษ A4 (แผ่น) in แผ่น, marked "จ่ายต่างจากแผน" for the office (SQ1);
+// Journey F012-T3.1 walks the Unit choice and the unplanned rows of the issue form (SQ2).
 test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -60,6 +62,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   // กระดาษ A4 and กระดาษ A4 (สำรอง), for the Material Request that J2 goes on with.
   let paperId: string;
   let spareId: string;
+  // F012-T3 (#307 SQ1): กระดาษ A4 (แผ่น), counted in แผ่น with รีม at 500 แผ่น, which the Decision of J1 does not plan.
+  let sheetsId: string;
   // A Material Request of 4 แฟ้ม of แฟ้มเอกสาร, ให้จ่าย 1 from each of แฟ้มเอกสาร (คลัง), the Inactive แฟ้มเอกสาร (เก่า),
   // แฟ้มเอกสาร (เลิก), whose compatibility then ended, and แฟ้มเอกสาร (ใหม่), with no Stock Movement; and of 1 รีม of
   // กระดาษ A4, still Pending.
@@ -124,6 +128,13 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: store, expected_version: 1 }, retry());
     await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: spare, expected_version: 2 }, retry());
     paperId = paper;
+    const sheet = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'แผ่น' }, retry());
+    ({ stock_material_id: sheetsId } = await stockMaterials.create(
+      officerUserId,
+      { name: 'กระดาษ A4 (แผ่น)', base_unit: { unit_id: sheet.id, whole_number_only: true }, alternate_units: [{ unit_id: ream.id, conversion_factor: '500', whole_number_only: false }] },
+      retry()
+    ));
+    await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: sheetsId, expected_version: 3 }, retry());
 
     const openingBalances = new OpeningBalanceService({ db: pool });
     const { opening_balance_id: openingBalanceId } = await openingBalances.create(
@@ -134,6 +145,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
         lines: [
           { stock_material_id: store, unit_id: ream.id, quantity: '3' },
           { stock_material_id: spare, unit_id: ream.id, quantity: '2' },
+          { stock_material_id: sheetsId, unit_id: sheet.id, quantity: '1000' },
         ],
       },
       retry()
@@ -247,7 +259,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
   // The Thai calendar day now, which the form fills in as วันที่จ่าย (#304 Q4).
   const bangkokToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
 
-  test('Journey F012-T1.1: a Supply Officer issues part of a Requested Item from a planned Stock Material and sees จ่ายบางส่วน, the fallen คงเหลือ and จ่ายวัสดุ in its movements; a second Material Issue above คงเหลือ is refused on its line with the shortfall, and once corrected it brings the Requested Item to จ่ายเสร็จแล้ว', async ({
+  test('Journey F012-T1.1: a Supply Officer issues part of a Requested Item from a planned Stock Material and, in แผ่น, from an unplanned one, sees the running total in รีม, the summary and the Material Issue page mark it จ่ายต่างจากแผน, จ่ายบางส่วน, the fallen คงเหลือ and จ่ายวัสดุ in its movements; a second Material Issue above คงเหลือ is refused on its line with the shortfall, and once corrected it brings the Requested Item to จ่ายเสร็จแล้ว', async ({
     page,
     context,
   }) => {
@@ -277,19 +289,30 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('[data-testid="issue-item-facts-0"]')).toHaveText('จำนวนที่ขอ 4 · จำนวนที่ให้จ่าย 4 · จ่ายแล้ว 0 · ค้างจ่าย 4 รีม');
     await expect(page.locator('[data-testid="issue-row-0-0"] td')).toHaveText(['กระดาษ A4 (คลัง)', '3 รีม', 'คงเหลือ 3 รีม', 'รีม']);
     await expect(page.locator('[data-testid="issue-row-0-1"] td')).toHaveText(['กระดาษ A4 (สำรอง)', '1 รีม', 'คงเหลือ 2 รีม', 'รีม']);
+    // F012-T3 (#307 SQ1): the unplanned กระดาษ A4 (แผ่น) follows the planned rows, its Units the Request Unit first.
+    await expect(page.locator('[data-testid="issue-row-0-2"] td')).toHaveText(['กระดาษ A4 (แผ่น)', '-', 'คงเหลือ 1000 แผ่น', 'รีมแผ่น']);
+    await expect(page.locator('#issue-unit-0-2 option')).toHaveText(['รีม', 'แผ่น']);
+    await expect(page.locator('#issue-unit-0-2 option:checked')).toHaveText('รีม');
     await expect(page.locator('#material-issue-date')).toHaveValue(bangkokToday());
     await expect(page.locator('#material-issue-recipient')).toHaveValue('');
 
-    // The running total is exact: 1.5 of the 4 รีม still owed.
-    await page.locator('#issue-quantity-0-0').fill('1.5');
+    // The running total is exact, each row in รีม: 1 รีม and 250 แผ่น, 0.5 รีม, are 1.5 of the 4 รีม still owed.
+    await page.locator('#issue-quantity-0-0').fill('1');
+    await page.locator('#issue-unit-0-2').selectOption({ label: 'แผ่น' });
+    await page.locator('#issue-quantity-0-2').fill('250');
+    await expect(page.locator('[data-testid="issue-row-conversion-0-2"]')).toHaveText('= 0.5 รีม');
     await expect(page.locator('[data-testid="issue-item-total-0"]')).toHaveText('รวมที่จ่ายครั้งนี้ 1.5 จากค้างจ่าย 4 รีม');
+    // A row in the Request Unit says nothing more.
+    await expect(page.locator('[data-testid="issue-row-conversion-0-0"]')).toHaveCount(0);
     await page.locator('#material-issue-recipient').fill('ผู้รับแทนฝ่ายธุรการ');
     await page.locator('#material-issue-review').click();
 
     await expect(page.locator('#material-issue-form')).toBeVisible();
     await expect(page.locator('#material-issue-entry')).toHaveCount(0);
-    await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1.5 รีม']);
-    await expect(page.locator('#material-issue-summary tbody tr')).toHaveCount(1);
+    await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1 รีม']);
+    await expect(page.locator('[data-testid="issue-summary-line-1"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (แผ่น) จ่ายต่างจากแผน', '250 แผ่น (= 0.5 รีม)']);
+    await expect(page.locator('[data-testid="issue-summary-off-plan-0"]')).toHaveCount(0);
+    await expect(page.locator('#material-issue-summary tbody tr')).toHaveCount(2);
     await expect(page.locator('#material-issue-summary-recipient')).toHaveText('ผู้รับแทนฝ่ายธุรการ');
     await expect(page.locator('#material-issue-summary-note')).toHaveText('-');
     expect(writes).toEqual([]);
@@ -304,26 +327,42 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(firstIssue).toContainText('จ่ายวัสดุ');
     await expect(firstIssue).toContainText('รายการที่ขอ: กระดาษ A4');
     expect(writes).toHaveLength(1);
+    // F012-T3 (#307 R14): the office reads the unplanned line marked, in the Unit handed over, and the planned one not.
+    await expect(page.locator('[data-testid="material-request-issue-line-1-1"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (แผ่น) จ่ายต่างจากแผน', '250 แผ่น']);
+    await expect(page.locator('[data-testid="material-request-issue-line-1-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1 รีม']);
+    await expect(page.locator('[data-testid="material-request-issue-line-off-plan-1-0"]')).toHaveCount(0);
+    // So does the Material Issue's page.
+    await firstIssue.getByRole('link', { name: 'เลขที่จ่าย 1' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'การจ่ายวัสดุ เลขที่จ่าย 1' })).toBeVisible();
+    await expect(page.locator('[data-testid="material-issue-line-off-plan-1"]')).toHaveText('จ่ายต่างจากแผน');
+    await expect(page.locator('[data-testid="material-issue-line-0"] td').nth(1)).toHaveText('กระดาษ A4 (คลัง)');
+    await expect(page.locator('[data-testid="material-issue-line-off-plan-0"]')).toHaveCount(0);
 
     // คงเหลือ fell, and the movement names its Material Issue; T2.1 opens it from there (#306 R13).
     await page.goto(`${targetBaseUrl}/stock-materials/${storeId}`);
-    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('1.5 รีม');
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('2 รีม');
     const movement = page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่าย 1' });
     await expect(movement).toContainText('จ่ายวัสดุ');
-    await expect(movement).toContainText('-1.5 รีม');
+    await expect(movement).toContainText('-1 รีม');
+    // กระดาษ A4 (แผ่น) gave 250 แผ่น of its 1000.
+    await page.goto(`${targetBaseUrl}/stock-materials/${sheetsId}`);
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('750 แผ่น');
+    const sheetsMovement = page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่าย 1' });
+    await expect(sheetsMovement).toContainText('จ่ายวัสดุ');
+    await expect(sheetsMovement).toContainText('-250 แผ่น');
 
-    // A second Material Issue of 3 รีม from กระดาษ A4 (คลัง) goes beyond its ค้างจ่าย of 2.5 รีม and its คงเหลือ of 1.5 รีม.
+    // A second Material Issue of 3 รีม from กระดาษ A4 (คลัง) goes beyond its ค้างจ่าย of 2.5 รีม and its คงเหลือ of 2 รีม.
     await page.goto(`${targetBaseUrl}/material-requests/${requestId}?from=all`);
     await page.locator('#material-request-issue-action').click();
     await expect(page.locator('[data-testid="issue-item-facts-0"]')).toHaveText('จำนวนที่ขอ 4 · จำนวนที่ให้จ่าย 4 · จ่ายแล้ว 1.5 · ค้างจ่าย 2.5 รีม');
-    await expect(page.locator('[data-testid="issue-row-0-0"] td').nth(2)).toHaveText('คงเหลือ 1.5 รีม');
+    await expect(page.locator('[data-testid="issue-row-0-0"] td').nth(2)).toHaveText('คงเหลือ 2 รีม');
     await page.locator('#issue-quantity-0-0').fill('3');
     await expect(page.locator('[data-testid="issue-item-total-0"]')).toHaveText('รวมที่จ่ายครั้งนี้ 3 จากค้างจ่าย 2.5 รีม — เกินค้างจ่าย');
     await page.locator('#material-issue-review').click();
     await page.locator('#material-issue-submit').click();
     await expect(page.locator('[data-testid="material-issue-refused"]')).toBeVisible();
     // Both problems show on the line, and none above it.
-    const lineProblems = ['เกินค้างจ่าย 2.5 รีม', 'มากกว่าคงเหลือ 1.5 รีม (ขาดอีก 1.5 รีม)'];
+    const lineProblems = ['เกินค้างจ่าย 2.5 รีม', 'มากกว่าคงเหลือ 2 รีม (ขาดอีก 1 รีม)'];
     await expect(page.locator('[data-testid="issue-summary-problems-0"] p')).toHaveText(lineProblems);
     await expect(page.locator('[data-testid="material-issue-problems"]')).toHaveCount(0);
     await expect(page.locator('#material-request-state')).toHaveCount(0);
@@ -425,6 +464,9 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-request-history li', { hasText: 'เลขที่จ่าย' })).toHaveCount(2);
     // The Requester reads no stock (#304 Q20); T2 shows them the name of each Stock Material handed over (#304 Q21).
     await expect(page.locator('main')).not.toContainText('คงเหลือ');
+    // F012-T3 (#307 R11, R16): nor "จ่ายต่างจากแผน" on the unplanned line T1.1 marks for the office.
+    await expect(page.locator('[data-testid="material-request-issue-line-1-1"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (แผ่น)', '250 แผ่น']);
+    await expect(page.locator('[data-testid^="material-request-issue-line-off-plan-"]')).toHaveCount(0);
 
     await page.goto(`${targetBaseUrl}/my-material-requests`);
     await page.locator('#material-request-state-filter').selectOption('partly_issued');
@@ -623,7 +665,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
       requestNumber,
       'requester_issue',
       'ผู้รับแทนฝ่ายธุรการ',
-      '1',
+      '2',
       'officer_issue',
     ]);
     await expect(page.locator(`[data-testid="material-issue-row-${secondIssueId}"] td`)).toHaveText(['2', THAI_DATE, requestNumber, 'requester_issue', '-', '2', 'officer_issue']);
@@ -638,8 +680,10 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-issue-recipient')).toHaveText('ผู้รับแทนฝ่ายธุรการ');
     await expect(page.locator('#material-issue-note')).toHaveText('-');
     await expect(page.locator('#material-issue-recorded')).toContainText('โดย officer_issue');
-    await expect(page.locator('#material-issue-lines tbody tr')).toHaveCount(1);
-    await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1.5 รีม', '1.5 รีม', '1.5 รีม']);
+    await expect(page.locator('#material-issue-lines tbody tr')).toHaveCount(2);
+    await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1 รีม', '1 รีม', '1 รีม']);
+    // F012-T3 (#307 SQ1): 250 แผ่น handed over, 0.5 รีม counted, outside the plan.
+    await expect(page.locator('[data-testid="material-issue-line-1"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (แผ่น) จ่ายต่างจากแผน', '250 แผ่น', '0.5 รีม', '250 แผ่น']);
 
     // Its Material Request, which leads back to "คำขอเบิก", lists both Material Issues, each linked, and so is the history line.
     await page.locator('#material-issue-request-link').click();
@@ -1138,5 +1182,109 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('[data-testid="requested-item-cancel-0"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="requested-item-cancel-1"]')).toHaveCount(0);
     await expect(page.locator('#material-request-cancel-action')).toHaveCount(0);
+  });
+
+  test('Journey F012-T3.1: the issue form lists the planned Stock Material first, then the unplanned ones holding stock, an Inactive one as หยุดใช้, none without stock; a row chooses its Unit, the Request Unit first, and says when it does not come out in โหล or is not a whole โหล; the summary and the Material Request page mark the unplanned line alone จ่ายต่างจากแผน (#307 SQ2)', async ({
+    page,
+    context,
+  }) => {
+    // Its own fixture (#307 SQ2, its ด้าม named แท่ง here, since T2.4 holds the Unit ด้าม): ปากกาน้ำเงิน, asked for in whole โหล, ให้จ่าย 2 โหล from ปากกาน้ำเงิน (กล่อง); ปากกาน้ำเงิน
+    // (แท่ง), counted in แท่ง with โหล at 12, holds 30 แท่ง; (เก่า), Inactive, holds 1 โหล; (ใหม่) and (เลิกผลิต), Inactive,
+    // hold nothing.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const lists = new CatalogListService({ db: pool });
+    const dozen = await lists.add(officerUserId, 'unit', { name: 'โหล' }, retry());
+    const pen = await lists.add(officerUserId, 'unit', { name: 'แท่ง' }, retry());
+    const stockMaterials = new StockMaterialService({ db: pool });
+    const inDozens = async (name: string) => (await stockMaterials.create(officerUserId, { name, base_unit: { unit_id: dozen.id, whole_number_only: true } }, retry())).stock_material_id;
+    const box = await inDozens('ปากกาน้ำเงิน (กล่อง)');
+    const { stock_material_id: pens } = await stockMaterials.create(
+      officerUserId,
+      { name: 'ปากกาน้ำเงิน (แท่ง)', base_unit: { unit_id: pen.id, whole_number_only: true }, alternate_units: [{ unit_id: dozen.id, conversion_factor: '12', whole_number_only: false }] },
+      retry()
+    );
+    const old = await inDozens('ปากกาน้ำเงิน (เก่า)');
+    const fresh = await inDozens('ปากกาน้ำเงิน (ใหม่)');
+    const discontinued = await inDozens('ปากกาน้ำเงิน (เลิกผลิต)');
+    const requestables = new RequestableMaterialService({ db: pool });
+    const { requestable_material_id: blue } = await requestables.create(officerUserId, { name: 'ปากกาน้ำเงิน', request_unit_id: dozen.id, whole_number_only: true }, retry());
+    for (const [index, stockMaterial] of [box, pens, old, fresh, discontinued].entries()) {
+      await requestables.addCompatibleStockMaterial(officerUserId, blue, { stock_material_id: stockMaterial, expected_version: index + 1 }, retry());
+    }
+    const openingBalances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: balanceId } = await openingBalances.create(
+      officerUserId,
+      {
+        as_of_date: '2026-09-30',
+        source: 'สมุดคุมวัสดุ',
+        lines: [
+          { stock_material_id: box, unit_id: dozen.id, quantity: '2' },
+          { stock_material_id: pens, unit_id: pen.id, quantity: '30' },
+          { stock_material_id: old, unit_id: dozen.id, quantity: '1' },
+        ],
+      },
+      retry()
+    );
+    await openingBalances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
+    await stockMaterials.inactivate(officerUserId, old, { expected_version: 1 }, retry());
+    await stockMaterials.inactivate(officerUserId, discontinued, { expected_version: 1 }, retry());
+    const { material_request_id: penRequestId } = await new MaterialRequestService({ db: pool }).create(
+      requesterUserId,
+      { requested_items: [{ requestable_material_id: blue, requested_quantity: '2' }] },
+      retry()
+    );
+    const penItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [penRequestId])).rows[0].id;
+    await new MaterialRequestDecisionService({ db: pool }).decide(
+      officerUserId,
+      penRequestId,
+      penItemId,
+      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: box, quantity: '2' }] },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+      retry()
+    );
+
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${penRequestId}`);
+    await page.locator('#material-request-issue-action').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${penRequestId}/issue$`));
+    // The planned row, then the unplanned ones that hold stock by name; (ใหม่) and (เลิกผลิต) hold none and are not shown.
+    const rows = page.locator('[data-testid^="issue-row-0-"]');
+    await expect(rows.locator('td:first-child')).toHaveText(['ปากกาน้ำเงิน (กล่อง)', 'ปากกาน้ำเงิน (เก่า) (หยุดใช้)', 'ปากกาน้ำเงิน (แท่ง)']);
+    await expect(page.locator('[data-testid="issue-row-0-2"] td').nth(1)).toHaveText('-');
+    await expect(page.locator('[data-testid="issue-row-0-2"] td').nth(2)).toHaveText('คงเหลือ 30 แท่ง');
+    await expect(page.locator('#issue-unit-0-0 option')).toHaveText(['โหล']);
+    await expect(page.locator('#issue-unit-0-2 option')).toHaveText(['โหล', 'แท่ง']);
+    await expect(page.locator('#issue-unit-0-2 option:checked')).toHaveText('โหล');
+
+    // In แท่ง: 5 แท่ง is not a number of โหล within four places, 6 แท่ง is half a โหล, and 12 แท่ง is 1 โหล.
+    await page.locator('#issue-unit-0-2').selectOption({ label: 'แท่ง' });
+    const pensQuantity = page.locator('#issue-quantity-0-2');
+    const conversion = page.locator('[data-testid="issue-row-conversion-0-2"]');
+    const total = page.locator('[data-testid="issue-item-total-0"]');
+    await pensQuantity.fill('5');
+    await expect(conversion).toHaveText('ไม่ลงตัวเป็นโหลในทศนิยม 4 ตำแหน่ง');
+    await expect(total).toHaveText('มีแถวที่ไม่ลงตัวเป็นโหลในทศนิยม 4 ตำแหน่ง');
+    await pensQuantity.fill('6');
+    await expect(conversion).toHaveText('= 0.5 โหล — ต้องเป็นจำนวนเต็มโหล');
+    await expect(total).toHaveText('รวมที่จ่ายครั้งนี้ 0.5 จากค้างจ่าย 2 โหล');
+    await pensQuantity.fill('12');
+    await expect(conversion).toHaveText('= 1 โหล');
+    await page.locator('#issue-quantity-0-0').fill('1');
+    await expect(total).toHaveText('รวมที่จ่ายครั้งนี้ 2 จากค้างจ่าย 2 โหล');
+    await expect(page.locator('[data-testid="issue-row-conversion-0-0"]')).toHaveCount(0);
+
+    await page.locator('#material-issue-review').click();
+    await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (กล่อง)', '1 โหล']);
+    await expect(page.locator('[data-testid="issue-summary-off-plan-0"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="issue-summary-line-1"] td')).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (แท่ง) จ่ายต่างจากแผน', '12 แท่ง (= 1 โหล)']);
+    await page.locator('#material-issue-submit').click();
+
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${penRequestId}$`));
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายเสร็จแล้ว');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 2 โหล\nค้างจ่าย 0 โหล');
+    const issueNumber = (await pool.query('SELECT issue_number::text FROM material_issues WHERE material_request_id = $1', [penRequestId])).rows[0].issue_number;
+    await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-1"] td`)).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (แท่ง) จ่ายต่างจากแผน', '12 แท่ง']);
+    await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-0"] td`)).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (กล่อง)', '1 โหล']);
+    await expect(page.locator(`[data-testid="material-request-issue-line-off-plan-${issueNumber}-0"]`)).toHaveCount(0);
   });
 });

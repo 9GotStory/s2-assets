@@ -5,6 +5,7 @@ import { useCsrfToken } from '../components/materialQueries';
 import { MaterialRequestCancelForm, RequestedItemCancelForm } from '../components/MaterialRequestCancelForms';
 import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionForm';
 import { catalogChangeNoticeStyle } from '../components/PendingCountNotice';
+import { OffPlanTag } from '../components/OffPlanTag';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import { thaiDate } from '../components/assignmentFacts';
@@ -193,7 +194,11 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
             {issue.lines.map((line, index) => (
               <tr key={index} data-testid={`material-request-issue-line-${issue.issue_number}-${index}`}>
                 <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
-                <td style={cellStyle}>{line.stock_material_name}</td>
+                <td style={cellStyle}>
+                  {line.stock_material_name}
+                  {/* F012-T3 (#307 R14): "จ่ายต่างจากแผน" for a reader given it, the office alone (#304 Q21). */}
+                  {'is_off_plan' in line && line.is_off_plan && <OffPlanTag testId={`material-request-issue-line-off-plan-${issue.issue_number}-${index}`} />}
+                </td>
                 <td style={cellStyle}>
                   {line.quantity} {line.unit.name}
                 </td>
