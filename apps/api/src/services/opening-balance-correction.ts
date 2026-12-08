@@ -1,5 +1,6 @@
 import type { DatedMaterialIssue, InEffectMaterialIssue } from './material-issue-read.service.ts';
 import type { DatedMaterialReceipt, InEffectMaterialReceipt } from './material-receipt-read.service.ts';
+import { firstHolder, holderLine } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import type { ConfirmProblem } from './opening-balance.service.ts';
 import {
@@ -118,24 +119,22 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
     if (recorded === undefined || changed.has(recorded.id)) {
       // Q28 (start decision 2): a new or changed line, on a Stock Material with no Stock Movement in effect that this
       // correction does not reverse. This Opening Balance's own one is its line's, reversed by the change.
+      // F012-T8 (#312): material already handed out holds the line where it is too, named last (#304 Q14; R3).
       const openingBalance = reads.openingBalances.get(line.stock_material_id);
-      const receipt = reads.receipts.get(line.stock_material_id);
-      const issue = reads.issues.get(line.stock_material_id);
-      const named = `${field} names ${nameOf(line.stock_material_id)}, a Stock Material with a Stock Movement in effect`;
-      if (openingBalance !== undefined && openingBalance.opening_balance_id !== reads.id) {
-        const { opening_balance_id: openingBalanceId, opening_balance_number: number } = openingBalance;
-        problems.push({ field, message: `${named}, from Opening Balance ${number}`, in_effect_opening_balance: { opening_balance_id: openingBalanceId, opening_balance_number: number } });
-      } else if (receipt !== undefined) {
-        problems.push({ field, message: `${named}, from Material Receipt ${receipt.receipt_number}`, in_effect_material_receipt: receipt });
-      } else if (issue !== undefined) {
-        // F012-T8 (#312): material already handed out holds the line where it is (#304 Q14; start decision R3).
-        problems.push({ field, message: `${named}, from Material Issue ${issue.issue_number}`, in_effect_material_issue: issue });
+      const holder = firstHolder(
+        openingBalance?.opening_balance_id === reads.id ? undefined : openingBalance,
+        reads.receipts.get(line.stock_material_id),
+        reads.issues.get(line.stock_material_id)
+      );
+      if (holder !== undefined) {
+        problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, a Stock Material with a Stock Movement in effect, from ${holderLine(holder)}`, ...holder });
       }
       // SQ1: a line moved off a Stock Material leaves material already handed out of it without its opening figure.
-      const left = recorded === undefined || recorded.stock_material_id === line.stock_material_id ? undefined : reads.issues.get(recorded.stock_material_id);
-      if (left !== undefined) {
-        const message = `${field} moves the line off ${nameOf(recorded!.stock_material_id)}, a Stock Material with a Stock Movement in effect, from Material Issue ${left.issue_number}`;
-        problems.push({ field, message, in_effect_material_issue: left });
+      const movedOff = recorded !== undefined && recorded.stock_material_id !== line.stock_material_id ? recorded.stock_material_id : undefined;
+      const handedOut = movedOff === undefined ? undefined : reads.issues.get(movedOff);
+      if (movedOff !== undefined && handedOut !== undefined) {
+        const message = `${field} moves the line off ${nameOf(movedOff)}, a Stock Material with a Stock Movement in effect, from ${holderLine({ in_effect_material_issue: handedOut })}`;
+        problems.push({ field, message, in_effect_material_issue: handedOut });
       }
       return;
     }

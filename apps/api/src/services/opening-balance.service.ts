@@ -6,6 +6,7 @@ import { stockFiguresOf } from './current-stock.ts';
 import { materialIssuesInEffectOf, materialIssuesInEffectOnOrBefore, type InEffectMaterialIssue } from './material-issue-read.service.ts';
 import { materialReceiptsInEffectOf, materialReceiptsInEffectOnOrBefore, type InEffectMaterialReceipt } from './material-receipt-read.service.ts';
 import { balanceLineFactsOf, planBalanceCorrection, type BalanceCorrectionFacts } from './opening-balance-correction.ts';
+import { firstHolder, holderLine, type InEffectHolder } from './opening-balance-holders.ts';
 import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import { openingBalanceState, type OpeningBalanceState } from './opening-balance-state.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -119,9 +120,6 @@ export interface ConfirmProblem {
   // (#304 Q13, Q14).
   in_effect_material_issue?: InEffectMaterialIssue;
 }
-
-// What holds a Stock Material's Stock Movement in effect: exactly one of the three, as a problem names it.
-type InEffectHolder = Pick<ConfirmProblem, 'in_effect_opening_balance' | 'in_effect_material_receipt' | 'in_effect_material_issue'>;
 
 /** F010-T7 (#238): a correction or a void of an Opening Balance that is still a Draft, at the version it has. */
 export class OpeningBalanceNotConfirmedError extends Error {
@@ -487,13 +485,7 @@ export class OpeningBalanceService {
         const holder = inEffect.get(line.stock_material_id);
         if (holder !== undefined) {
           const named = `${field}.stock_material_id names ${names.get(line.stock_material_id)!}, a Stock Material with a Stock Movement in effect`;
-          const from =
-            holder.in_effect_opening_balance !== undefined
-              ? `Opening Balance ${holder.in_effect_opening_balance.opening_balance_number}`
-              : holder.in_effect_material_receipt !== undefined
-                ? `Material Receipt ${holder.in_effect_material_receipt.receipt_number}`
-                : `Material Issue ${holder.in_effect_material_issue!.issue_number}`;
-          problems.push({ field: `${field}.stock_material_id`, message: `${named}, from ${from}`, ...holder });
+          problems.push({ field: `${field}.stock_material_id`, message: `${named}, from ${holderLine(holder)}`, ...holder });
         }
         if (line.unit_id === null) {
           problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id is required` });
@@ -806,19 +798,11 @@ export class OpeningBalanceService {
     const receipts = await materialReceiptsInEffectOf(client, ids);
     const issues = await materialIssuesInEffectOf(client, ids);
     const holderOf = (id: string): InEffectHolder => {
-      const openingBalance = openingBalances.get(id);
-      if (openingBalance !== undefined) {
-        return { in_effect_opening_balance: { opening_balance_id: openingBalance.opening_balance_id, opening_balance_number: openingBalance.opening_balance_number } };
+      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id));
+      if (holder === undefined) {
+        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line or Issue Line points at`);
       }
-      const receipt = receipts.get(id);
-      if (receipt !== undefined) {
-        return { in_effect_material_receipt: receipt };
-      }
-      const issue = issues.get(id);
-      if (issue !== undefined) {
-        return { in_effect_material_issue: issue };
-      }
-      throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance, Material Receipt or Issue Line points at`);
+      return holder;
     };
     return new Map(ids.map((id) => [id, holderOf(id)]));
   }

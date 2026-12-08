@@ -14,7 +14,7 @@ const DAY = 86_400_000;
 // F012-T8 (#312): the Material Issue as the third holder an Opening Balance confirmation or correction names (#255 Q28;
 // #304 Q13, Q14), and an As-of Date kept before the Issue Date of every Material Issue in effect (Q4, Q14), through the
 // composed application with real PostgreSQL (Seam A; start decision 7503732674, R1–R6, SQ1, SQ2). Every state comes
-// through the API but three, each planted in the database and said so in its test (SQ2).
+// through the API but two, each planted in the database and said so in its test (SQ2; decision 7503946411).
 describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () => {
   let api: ApiHarness;
   let requester: Actor;
@@ -249,7 +249,8 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
 
     // The one state of Q13: no write through the API can leave a Stock Material held by a Material Issue alone, because
     // the negative-stock rule refuses the void that would do it. This test puts that state into the database directly,
-    // the Material Receipt voided as its void writes it, after 3 รีม were handed over (SQ2).
+    // after 5 รีม were handed over: the Material Receipt voided as its void writes it (a Reversal, the line let go of
+    // its Stock Movement and marked voided, the version raised), with no history entry (SQ2).
     it('names the Material Issue of the lowest Issue Number when only Material Issues hold it (planted state)', async () => {
       const paper = await stockMaterial();
       const receipt = await receipts.received([receipts.line(paper.id, ream, '10')]);
@@ -262,11 +263,14 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
            SELECT stock_material_id, 'REVERSAL', material_receipt_line_id, id, effective_date,
                   original_quantity, original_unit_id, base_unit_id, conversion_factor, -base_quantity, recorded_by
            FROM stock_movements WHERE stock_material_id = $1 AND kind = 'MATERIAL_RECEIPT'
-           RETURNING material_receipt_line_id)
-         UPDATE material_receipt_lines SET stock_movement_id = NULL WHERE id IN (SELECT material_receipt_line_id FROM reversed)`,
+           RETURNING material_receipt_line_id),
+         voided AS (
+           UPDATE material_receipt_lines SET stock_movement_id = NULL, is_voided = true WHERE id IN (SELECT material_receipt_line_id FROM reversed)
+           RETURNING material_receipt_id)
+         UPDATE material_receipts SET version = version + 1 WHERE id IN (SELECT material_receipt_id FROM voided)`,
         [paper.id]
       );
-      expect((await receipts.receiptOf(receipt.id)).lines[0].stock_movement_id ?? null).toBeNull();
+      expect((await receipts.receiptOf(receipt.id)).lines[0]).toMatchObject({ is_voided: true });
       expect((await materials.materialOf(paper.id)).current_stock).toBe('-5');
 
       await expectNotConfirmable(paper, (field) => heldByIssue(field, paper, first));
