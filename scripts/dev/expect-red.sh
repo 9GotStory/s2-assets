@@ -127,7 +127,11 @@
 # renders it always, besides the breaks that drop each operand: it then goes red only in a journey that looks for it
 # absent, in a state where it would be there. In #308, W1-W3 dropped the operands of the form's จ่ายแล้ว line, none
 # rendered it on every form, and only the Standards review found that no journey looked for it where nothing was
-# issued (#308 retro, decision 7438534828). Exits 0 when every such line is covered and every old text
+# issued (#308 retro, decision 7438534828). A line added under apps/*/src that builds a path from a computed index
+# (`[${` in a template) also needs a break whose new text puts `[0]` there: it goes red only in a test whose line is
+# not the first. In #312, a refusal's field built from facts.lines.indexOf(line) stayed green under C-left-field, the
+# test having moved line 0, until review fixes added a test that moved the second (#312 retro, decision 7506835146).
+# Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
 # review found them. A change that adds no line there is told so, not that every branch line has a break: in #261
@@ -148,7 +152,7 @@ base, batch = sys.argv[1:]
 SCOPE = ['apps/*/src/*', 'packages/*/src/*', 'apps/*/tests/e2e/support/*']
 diff = subprocess.run(['git', 'diff', '--unified=0', '--no-color', base, '--', *SCOPE], capture_output=True, text=True, check=True).stdout
 breaks = json.load(open(batch, encoding='utf-8'))
-olds, always = {}, {}
+olds, always, zeroed = {}, {}, {}
 # A break whose new text opens `{true &&` renders a conditional render always (#308 retro).
 ALWAYS = re.compile(r'\{\s*true\s*&&')
 for b in breaks:
@@ -157,11 +161,15 @@ for b in breaks:
         olds.setdefault(e['file'], []).extend(parts)
         if ALWAYS.search(e['new']):
             always.setdefault(e['file'], []).extend(parts)
+        if '[0]' in e['new']:
+            zeroed.setdefault(e['file'], []).extend(parts)
 # A branch: if, throw, && or ||, ??, or the ? of a ? : choice (not ?. or an optional `name?:`).
 BRANCH = re.compile(r'\bif \(|\bthrow\b|&&|\|\||\?\?|\s\?\s')
 COMMENT = re.compile(r'^\s*(//|/?\*|\{/\*)')
 # A JSX line that renders on a condition: `{<condition> && (` or `{<condition> && <`.
 CONDITIONAL_RENDER = re.compile(r'^\{.*&&\s*[(<]')
+# A path built from a computed index: `[${` in a template (#312 retro).
+INDEXED = re.compile(r'\[\$\{')
 path, line, uncovered, added_lines = None, 0, [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
@@ -181,6 +189,9 @@ for raw in diff.splitlines():
             if path.startswith('apps/web/src/') and CONDITIONAL_RENDER.match(stripped) \
                     and not any(part in stripped for part in always.get(path, [])):
                 uncovered.append(f'{path}:{line}: a conditional render no break renders always ({{true && …}}): {stripped[:120]}')
+        if path.endswith(('.ts', '.tsx')) and path.split('/')[2] == 'src' and INDEXED.search(stripped) \
+                and not COMMENT.match(stripped) and not any(part in stripped or stripped in part for part in zeroed.get(path, [])):
+            uncovered.append(f'{path}:{line}: a path from a computed index no break puts [0] in: {stripped[:120]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
