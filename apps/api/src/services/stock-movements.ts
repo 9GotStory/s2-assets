@@ -2,6 +2,7 @@ import pg from 'pg';
 import type { ConversionSnapshot } from './base-quantity.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { fiscalYearsOf, inFiscalYear, stockLedgerOf } from './current-stock.ts';
+import { joinMaterialIssueOfLine } from './material-issue-joins.ts';
 import { joinMaterialReceiptOfLine } from './material-receipt-line-joins.ts';
 import { joinOpeningBalanceOfLine } from './opening-balance-line-joins.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
@@ -10,14 +11,19 @@ import { joinStockMaterial } from './stock-material-joins.ts';
 // Features 010 to 014 share (ADR 0003, #231 P2). Rows are only ever added: a trigger refuses every UPDATE and DELETE.
 // What they add up to is read through current-stock.ts.
 
-// The kinds 0032_opening_balances_stock_movements and 0034_material_receipts allow; T6 and T7 write the Reversals
-// through `reverseStockMovement`.
-export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'REVERSAL';
+// The kinds 0032_opening_balances_stock_movements, 0034_material_receipts and 0037_material_issues allow; T6 and T7
+// write the Reversals through `reverseStockMovement`.
+export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'REVERSAL';
 
-// A Stock Movement made by an Opening Balance line (T2) or a Receipt Line (T3), each kind naming its own source line,
-// as Feature 008's quantity normalization gave it (#231 Numbers).
+// A Stock Movement made by an Opening Balance line (T2), a Receipt Line (T3) or, from F012-T1 (#304 P3), an Issue Line
+// with a negative Base Quantity, each kind naming its own source line, as Feature 008's quantity normalization gave it
+// (#231 Numbers).
 export type NewStockMovement = NewStockMovementFacts &
-  ({ kind: 'OPENING_BALANCE'; opening_balance_line_id: string } | { kind: 'MATERIAL_RECEIPT'; material_receipt_line_id: string });
+  (
+    | { kind: 'OPENING_BALANCE'; opening_balance_line_id: string }
+    | { kind: 'MATERIAL_RECEIPT'; material_receipt_line_id: string }
+    | { kind: 'MATERIAL_ISSUE'; material_issue_line_id: string }
+  );
 
 interface NewStockMovementFacts {
   stock_material_id: string;
@@ -33,15 +39,16 @@ interface NewStockMovementFacts {
 /** Adds the Stock Movement `movement` through `client` inside its write's transaction, and answers its id. */
 export async function recordStockMovement(client: pg.PoolClient, movement: NewStockMovement): Promise<string> {
   const res = await client.query(
-    `INSERT INTO stock_movements (stock_material_id, kind, opening_balance_line_id, material_receipt_line_id, effective_date, original_quantity,
-                                  original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    `INSERT INTO stock_movements (stock_material_id, kind, opening_balance_line_id, material_receipt_line_id, material_issue_line_id, effective_date,
+                                  original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING id`,
     [
       movement.stock_material_id,
       movement.kind,
       movement.kind === 'OPENING_BALANCE' ? movement.opening_balance_line_id : null,
       movement.kind === 'MATERIAL_RECEIPT' ? movement.material_receipt_line_id : null,
+      movement.kind === 'MATERIAL_ISSUE' ? movement.material_issue_line_id : null,
       movement.effective_date,
       movement.original_quantity,
       movement.original_unit_id,
@@ -169,10 +176,11 @@ async function stockMovementsOfLines(
 }
 
 // F010-T4 (#235): the record a Stock Movement's source line belongs to, by the line it names, so a Reversal (T6, T7)
-// shows the record whose Stock Movement it reverses.
+// shows the record whose Stock Movement it reverses. F012-T2 (#306 R5): a Material Issue's id only for a holder of
+// material-request:view, who may open its page; null for anyone else (#304 Q24).
 export interface StockMovementSource {
-  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT';
-  id: string;
+  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE';
+  id: string | null;
   // Its running number, a bigint as digits.
   number: string;
 }
@@ -201,6 +209,18 @@ export interface StockLedger {
   fiscal_years: number[];
 }
 
+// The record of the source line a ledger row names: an Opening Balance, a Material Receipt or a Material Issue, whose id
+// only a reader who may open its page is given.
+const sourceOf = (row: any, mayOpenMaterialIssues: boolean): StockMovementSource => {
+  if (row.opening_balance_id !== null) {
+    return { kind: 'OPENING_BALANCE', id: row.opening_balance_id, number: row.opening_balance_number };
+  }
+  if (row.material_receipt_id !== null) {
+    return { kind: 'MATERIAL_RECEIPT', id: row.material_receipt_id, number: row.receipt_number };
+  }
+  return { kind: 'MATERIAL_ISSUE', id: mayOpenMaterialIssues ? row.material_issue_id : null, number: row.issue_number };
+};
+
 /** F010-T4 (#235): a Stock Material's Stock Movements (รายการเคลื่อนไหว), Inactive or not. */
 export class StockMovementReadService {
   private readonly db: pg.Pool | any;
@@ -212,9 +232,10 @@ export class StockMovementReadService {
   /**
    * The Stock Movements of the Stock Material `stockMaterialId`, oldest first in the business timeline, a page at a
    * time, each with the balance after it (#235 start decision 3), or null when there is no such Stock Material. A
-   * Fiscal Year filter keeps each balance the whole ledger's (start decision 4).
+   * Fiscal Year filter keeps each balance the whole ledger's (start decision 4). A Material Issue's id is given only when
+   * `mayOpenMaterialIssues`, for a holder of material-request:view (F012-T2, #306 R5).
    */
-  async ledgerOf(stockMaterialId: string, filters: StockLedgerFilters): Promise<StockLedger | null> {
+  async ledgerOf(stockMaterialId: string, filters: StockLedgerFilters, { mayOpenMaterialIssues }: { mayOpenMaterialIssues: boolean }): Promise<StockLedger | null> {
     const params: unknown[] = [stockMaterialId];
     const conditions: string[] = [];
     if (filters.fiscalYear !== undefined) {
@@ -234,7 +255,7 @@ export class StockMovementReadService {
             paged AS (SELECT * FROM filtered ORDER BY position LIMIT $${values.length - 1} OFFSET $${values.length})
        SELECT c.total_count, y.fiscal_years, ${stockMovementColumns('p')}, trim_scale(p.balance)::text AS balance,
               ob.id AS opening_balance_id, ob.opening_balance_number::text AS opening_balance_number,
-              mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number
+              mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number, mi.id AS material_issue_id, mi.issue_number::text AS issue_number
        FROM asked
        CROSS JOIN counted c
        CROSS JOIN years y
@@ -242,6 +263,7 @@ export class StockMovementReadService {
        ${joinStockMovementNames('p')}
        ${joinOpeningBalanceOfLine('ob', 'p.opening_balance_line_id')}
        ${joinMaterialReceiptOfLine('mr', 'p.material_receipt_line_id')}
+       ${joinMaterialIssueOfLine('mi', 'p.material_issue_line_id')}
        ORDER BY p.position`,
       values
     );
@@ -253,10 +275,7 @@ export class StockMovementReadService {
       .filter((row: any) => row.id !== null)
       .map((row: any) => ({
         ...stockMovementOf(row),
-        source:
-          row.opening_balance_id !== null
-            ? { kind: 'OPENING_BALANCE', id: row.opening_balance_id, number: row.opening_balance_number }
-            : { kind: 'MATERIAL_RECEIPT', id: row.material_receipt_id, number: row.receipt_number },
+        source: sourceOf(row, mayOpenMaterialIssues),
         balance: row.balance,
       }));
     return {

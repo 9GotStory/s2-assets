@@ -374,5 +374,68 @@ breaks order "[{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/hel
 run --uncovered "$base" "$tmp/order.json"
 check '--uncovered takes a break naming each order test in "red" as cover' 0 '4 added order test(s) named in "red"'
 
+# --uncovered lists a JSX line under apps/web/src that renders on a condition until a break renders it always: in #308,
+# W1-W3 dropped each operand of the form's จ่ายแล้ว line and none rendered it on every form, so no journey looked for
+# it where nothing was issued, and only the Standards review found it (#308 retro, decision 7438534828). An && that
+# renders nothing, a helper of the page's or a line of the API shaped like one, needs only its break; a break's old text
+# may be part of the line.
+mkdir -p apps/web/src apps/api/src
+cat >apps/web/src/Issued.tsx <<'TSX'
+export const Issued = ({ state }: { state: string }) => (
+  <div>
+    {(state === 'PARTLY_ISSUED' || state === 'ISSUE_COMPLETE') && (
+      <p>issued</p>
+    )}
+    {state === 'PENDING' && <p>pending</p>}
+  </div>
+);
+export const both = (a: boolean, b: boolean) => a && (b || a);
+TSX
+printf '%s\n' 'export const rules = (a: boolean, b: boolean) => [' "  { field: 'reason', required: a && (b || !a) }," '];' >apps/api/src/rules.ts
+git add apps/web/src/Issued.tsx apps/api/src/rules.ts
+git commit -q -m 'a conditional render'
+covered="{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]},
+  {\"name\": \"O-lock\", \"file\": \"apps/api/tests/integration/old-order.test.ts\", \"old\": \"    await read(write(label('page')));\", \"new\": \"\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]},
+  {\"name\": \"B-drop\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"(a: boolean, b: boolean) => a && (b || a);\", \"new\": \"(a: boolean, b: boolean) => a;\", \"test\": [\"true\"]},
+  {\"name\": \"Q-drop\", \"file\": \"apps/api/src/rules.ts\", \"old\": \"required: a && (b || !a)\", \"new\": \"required: a\", \"test\": [\"true\"]},
+  {\"name\": \"R-drop\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{(state === 'PARTLY_ISSUED' || state === 'ISSUE_COMPLETE') && (\", \"new\": \"{state === 'ISSUE_COMPLETE' && (\", \"test\": [\"true\"]},
+  {\"name\": \"P-drop\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{state === 'PENDING' && <p>pending</p>}\", \"new\": \"{shown === true && <p>pending</p>}\", \"test\": [\"true\"]}"
+breaks narrowed "[$covered]"
+run --uncovered "$base" "$tmp/narrowed.json"
+check '--uncovered lists a conditional render no break renders always' 1 \
+  "apps/web/src/Issued.tsx:3: a conditional render no break renders always ({true && …}): {(state === 'PARTLY_ISSUED'" \
+  "apps/web/src/Issued.tsx:6: a conditional render no break renders always ({true && …}): {state === 'PENDING' && <p>pending</p>}" \
+  '!Issued.tsx:9' '!rules.ts' '!held.ts'
+breaks always "[$covered,
+  {\"name\": \"R-always\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{(state === 'PARTLY_ISSUED' || state === 'ISSUE_COMPLETE') && (\", \"new\": \"{true && (\", \"test\": [\"true\"]},
+  {\"name\": \"P-always\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{state === 'PENDING' &&\", \"new\": \"{true &&\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/always.json"
+check '--uncovered takes a break that renders each conditional render always as cover' 0 'every added branch line has a break'
+
+# --uncovered lists a line under apps/*/src that builds a path from a computed index until a break puts [0] there: in
+# #312 a field built from facts.lines.indexOf(line) stayed green under C-left-field, the test having moved line 0 (#312
+# retro, decision 7506835146). A break of the line that leaves its index is no cover; a comment and an e2e support
+# helper are left out.
+cat >apps/api/src/moved.ts <<'TS'
+export const fieldOf = (lines: string[], line: string) => `lines[${lines.indexOf(line)}].stock_material_id`;
+// a field is `lines[${index}]`
+TS
+printf '%s\n' 'export const at = (i: number) => `rows[${i}]`;' >apps/web/tests/e2e/support/rows.ts
+git add apps/api/src/moved.ts apps/web/tests/e2e/support/rows.ts
+git commit -q -m 'a path from a computed index'
+indexed="$covered,
+  {\"name\": \"R-always\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{(state === 'PARTLY_ISSUED' || state === 'ISSUE_COMPLETE') && (\", \"new\": \"{true && (\", \"test\": [\"true\"]},
+  {\"name\": \"P-always\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{state === 'PENDING' &&\", \"new\": \"{true &&\", \"test\": [\"true\"]}"
+breaks renamed "[$indexed,
+  {\"name\": \"F-name\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"].stock_material_id\`;\", \"new\": \"].unit_id\`;\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/renamed.json"
+check '--uncovered lists a path from a computed index no break puts [0] in' 1 \
+  'apps/api/src/moved.ts:1: a path from a computed index no break puts [0] in: export const fieldOf' \
+  '!moved.ts:2' '!rows.ts'
+breaks zeroed "[$indexed,
+  {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/zeroed.json"
+check '--uncovered takes a break that puts [0] in the path as cover' 0 'every added branch line has a break'
+
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed

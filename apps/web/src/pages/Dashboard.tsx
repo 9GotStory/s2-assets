@@ -6,6 +6,7 @@ import { CATALOG_LISTS_LABEL, STOCK_MATERIAL_LABEL } from '../components/materia
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 import { OPENING_BALANCE_LABEL } from '../components/openingBalanceFacts';
 import { RECEIVE_MATERIAL_LABEL } from '../components/materialReceiptFacts';
+import { ISSUE_MATERIAL_LABEL } from '../components/materialIssueFacts';
 import { CREATE_MATERIAL_REQUEST_LABEL, MATERIAL_REQUEST_LABEL, MY_MATERIAL_REQUESTS_LABEL, REQUEST_MATERIALS_LABEL } from '../components/materialRequestFacts';
 
 export interface SafeUser {
@@ -689,6 +690,26 @@ export const Dashboard: React.FC = () => {
               >
                 {RECEIVE_MATERIAL_LABEL}
               </Link>
+              {/* F012-T2 (#306 R8, #304 Q19, Q24): the Material Issues, read with material-request:view, which the "คำขอเบิก"
+                  probe answers. */}
+              {canViewMaterialRequests && (
+                <Link
+                  to="/material-issues"
+                  id="nav-material-issue-list"
+                  style={{
+                    display: 'inline-block',
+                    padding: '0.5rem 1rem',
+                    backgroundColor: '#4b5563',
+                    color: '#ffffff',
+                    textDecoration: 'none',
+                    borderRadius: '4px',
+                    fontSize: '0.875rem',
+                    fontWeight: 500,
+                  }}
+                >
+                  {ISSUE_MATERIAL_LABEL}
+                </Link>
+              )}
             </div>
           </section>
         )}

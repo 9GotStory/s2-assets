@@ -73,6 +73,13 @@ const READS_STOCK_MOVEMENTS = readsFrom('stock_movements', 'stock-movements.ts a
 const DECISION_TABLES = 'requested_item_decisions|planned_allocations';
 const WRITES_TO_DECISIONS = writesTo(DECISION_TABLES, 'material-request-decision.service.ts');
 const READS_DECISIONS = readsFrom(DECISION_TABLES, 'services/material-request*.ts');
+// F012-T1 (#305 R13): the Material Issues and their Issue Lines belong to the Material Issue module: a Material Issue is
+// written through material-issue.service.ts, and the Stock Movement and Material Request modules read them through its
+// leaves (material-issue-joins.ts, material-issue-issued-quantity.ts). F012-T2 (#306 R7): the Material Request module
+// also reads a Material Request's Material Issues through material-issue-read.service.ts.
+const MATERIAL_ISSUE_TABLES = 'material_issue\\w*';
+const WRITES_TO_MATERIAL_ISSUE_TABLES = writesTo(MATERIAL_ISSUE_TABLES, 'material-issue.service.ts');
+const READS_MATERIAL_ISSUE_TABLES = readsFrom(MATERIAL_ISSUE_TABLES, 'services/material-issue*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
@@ -118,6 +125,8 @@ const API_GUARDS = [
   READS_STOCK_MOVEMENTS,
   WRITES_TO_DECISIONS,
   READS_DECISIONS,
+  WRITES_TO_MATERIAL_ISSUE_TABLES,
+  READS_MATERIAL_ISSUE_TABLES,
   LOCK_READS_ITS_ROW,
   OWN_CURRENT_COMPATIBLE,
 ];
@@ -148,10 +157,12 @@ const REFUSAL_LOOP_NAMES_NO_RULE = {
 // #210 retro: a validation refusal's message held as any string stays green when another rule refuses the request;
 // a loop over a named array of payloads slipped past REFUSAL_LOOP_NAMES_NO_RULE this way. A helper that checks each
 // part of the message off res.json().message is let through.
-const VALIDATION_MESSAGE_ANY = {
+// #309 retro item 2 (decision 7470430272): every refusal code, not VALIDATION_FAILED alone. A 403's message held as any
+// string passed REFUSAL_BODY_HALF in #309 (review S1), and 38 such assertions stood in 13 files.
+const REFUSAL_MESSAGE_ANY = {
   selector:
-    ":function > BlockStatement:not(:has(MemberExpression[property.name='message'])) ObjectExpression:has(> Property[key.name='code'][value.value='VALIDATION_FAILED']):has(> Property[key.name='message'][value.callee.object.name='expect'][value.callee.property.name='any'])",
-  message: "Assert which rule refused the request by its message, not expect.any(String): a validation code holds for every rule (CODING_STANDARDS.md, #210 retro).",
+    ":function > BlockStatement:not(:has(MemberExpression[property.name='message'])) ObjectExpression:has(> Property[key.name='code']):has(> Property[key.name='message'][value.callee.object.name='expect'][value.callee.property.name='any'])",
+  message: "Assert the refusal's message itself, not expect.any(String): the code holds for every rule that answers it (CODING_STANDARDS.md, #210 and #309 retros).",
 };
 
 // #235 retro: an absence check on a number, such as a Receipt Number of one or two digits, over a body that holds a
@@ -160,6 +171,14 @@ const VALIDATION_MESSAGE_ANY = {
 const ABSENCE_OF_A_NUMBER = {
   selector: `CallExpression[callee.property.name='toContain'][callee.object.property.name='not'][callee.object.object.callee.name='expect']:matches([callee.object.object.arguments.0.property.name='body'], [callee.object.object.arguments.0.callee.object.name='JSON']) > :matches(Identifier[name=/[Nn]umber$/], MemberExpression[property.name=/[Nn]umber$/], Literal[raw=/^['"][0-9]+['"]$/])`,
   message: 'Check absence with a value only the broken answer holds, such as a name: a number matches inside a request id or a UUID (CODING_STANDARDS.md, #80, #235 retro).',
+};
+
+// #306 retro item 4 (comment 7434398862): a helper that sets a test up asserts its status with the answer's body as
+// the message, so a refused setup says why. In #306 `issued()` failed with "expected 409 to be 201" alone, and the
+// NOT_ISSUABLE problems took a console.log and two more runs to read.
+const HELPER_STATUS_WITHOUT_BODY = {
+  selector: "CallExpression[callee.name='expect'][arguments.length=1][arguments.0.property.name='statusCode']",
+  message: 'Give the status assert the body as its message, expect(res.statusCode, res.body), so a refused setup says why (#306 retro).',
 };
 
 // #210 retro: J2.1's Brand inserted by SQL had no history, and the maintenance page that lists it crashed.
@@ -420,6 +439,14 @@ export default tseslint.config(
     rules: apiRuleOwning(WRITES_TO_DECISIONS, READS_DECISIONS),
   },
   {
+    files: ['apps/api/src/services/material-issue*.ts'],
+    rules: apiRuleOwning(READS_MATERIAL_ISSUE_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/material-issue.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_MATERIAL_ISSUE_TABLES, READS_MATERIAL_ISSUE_TABLES),
+  },
+  {
     // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the
     // offered and Request Unit reads, and the one source itself.
     files: [
@@ -469,7 +496,7 @@ export default tseslint.config(
         'error',
         AFTER_ALL_TIMEOUT,
         REFUSAL_LOOP_NAMES_NO_RULE,
-        VALIDATION_MESSAGE_ANY,
+        REFUSAL_MESSAGE_ANY,
         ABSENCE_OF_A_NUMBER,
       ],
     },
@@ -484,9 +511,24 @@ export default tseslint.config(
         'error',
         AFTER_ALL_TIMEOUT,
         REFUSAL_LOOP_NAMES_NO_RULE,
-        VALIDATION_MESSAGE_ANY,
+        REFUSAL_MESSAGE_ANY,
         ABSENCE_OF_A_NUMBER,
         ...REFUSAL_BODY_HALF,
+      ],
+    },
+  },
+  {
+    // The helpers that set tests up: the block above, and HELPER_STATUS_WITHOUT_BODY.
+    files: ['apps/api/tests/integration/support/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        AFTER_ALL_TIMEOUT,
+        REFUSAL_LOOP_NAMES_NO_RULE,
+        REFUSAL_MESSAGE_ANY,
+        ABSENCE_OF_A_NUMBER,
+        ...REFUSAL_BODY_HALF,
+        HELPER_STATUS_WITHOUT_BODY,
       ],
     },
   },

@@ -1,14 +1,16 @@
 // F010-T4 (#235): what a Stock Material's รายการเคลื่อนไหว table shows, and its labels (GLOSSARY.md, Material Stock;
 // #231 Q16, Q23, P6).
+import { ISSUE_MATERIAL_LABEL, ISSUE_NUMBER_LABEL } from './materialIssueFacts';
 import { RECEIPT_NUMBER_LABEL, RECEIVE_MATERIAL_LABEL } from './materialReceiptFacts';
 import { OPENING_BALANCE_LABEL, OPENING_BALANCE_NUMBER_LABEL } from './openingBalanceFacts';
 
-export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'REVERSAL';
+export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'REVERSAL';
 
-// The record whose line made the Stock Movement, or whose Stock Movement a Reversal takes back.
+// The record whose line made the Stock Movement, or whose Stock Movement a Reversal takes back. F012-T1 (#305): a
+// Material Issue's id is null, so its row names the Issue Number with no link (#304 Web).
 export interface StockMovementSource {
-  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT';
-  id: string;
+  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE';
+  id: string | null;
   number: string;
 }
 
@@ -49,6 +51,7 @@ export const REVERSAL_LABEL = 'กลับรายการ';
 export const STOCK_MOVEMENT_KIND_LABELS: Record<StockMovementKind, string> = {
   OPENING_BALANCE: OPENING_BALANCE_LABEL,
   MATERIAL_RECEIPT: RECEIVE_MATERIAL_LABEL,
+  MATERIAL_ISSUE: ISSUE_MATERIAL_LABEL,
   REVERSAL: REVERSAL_LABEL,
 };
 
@@ -56,4 +59,6 @@ export const STOCK_MOVEMENT_KIND_LABELS: Record<StockMovementKind, string> = {
 export const STOCK_MOVEMENT_SOURCES: Record<StockMovementSource['kind'], { path: string; numberLabel: string }> = {
   OPENING_BALANCE: { path: '/opening-balances', numberLabel: OPENING_BALANCE_NUMBER_LABEL },
   MATERIAL_RECEIPT: { path: '/material-receipts', numberLabel: RECEIPT_NUMBER_LABEL },
+  // The Material Issue page of `GET /material-issues/:id` (#304 Q5); linked only when the id is given.
+  MATERIAL_ISSUE: { path: '/material-issues', numberLabel: ISSUE_NUMBER_LABEL },
 };

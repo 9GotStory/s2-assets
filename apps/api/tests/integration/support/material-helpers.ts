@@ -14,14 +14,14 @@ export function materialHelpers(context: () => { api: ApiHarness; officer: Actor
   // A Unit added to the list, named `name` or uniquely, and its id.
   const unitNamed = async (name: string = `หน่วย ${crypto.randomUUID().slice(0, 8)}`): Promise<string> => {
     const res = await addUnit(name);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().id;
   };
 
   // The Unit list as a viewer reads it.
   const unitsOf = async (actor: Actor = context().reader) => {
     const res = await context().api.get(actor, '/units');
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
@@ -32,14 +32,14 @@ export function materialHelpers(context: () => { api: ApiHarness; officer: Actor
   // Candidate (F008-T5), as tests name many Stock Materials alike.
   const created = async (overrides: Record<string, unknown> = {}): Promise<string> => {
     const res = await createMaterial({ name: `วัสดุ ${crypto.randomUUID().slice(0, 8)}`, base_unit: { unit_id: await unitNamed() }, explicit_continuation: true, ...overrides });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().stock_material_id;
   };
 
   // The Stock Material page as a viewer reads it.
   const materialOf = async (id: string, actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/stock-materials/${id}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
@@ -77,12 +77,12 @@ export function materialHelpers(context: () => { api: ApiHarness; officer: Actor
   // A Brand or a Material Category added to its list, named `name` or uniquely, and its id.
   const brandNamed = async (name: string = `ยี่ห้อ ${crypto.randomUUID().slice(0, 8)}`): Promise<string> => {
     const res = await addBrand(name);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().id;
   };
   const materialCategoryNamed = async (name: string = `หมวด ${crypto.randomUUID().slice(0, 8)}`): Promise<string> => {
     const res = await addMaterialCategory(name);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().id;
   };
 
@@ -106,7 +106,7 @@ export function materialHelpers(context: () => { api: ApiHarness; officer: Actor
   // How many Stock Materials exist, to show that a refused write saved nothing.
   const materialCount = async (): Promise<number> => {
     const res = await context().api.get(context().reader, '/stock-materials?limit=1');
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json().total_count;
   };
 

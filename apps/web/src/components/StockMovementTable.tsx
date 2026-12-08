@@ -109,9 +109,13 @@ export const StockMovementTable: React.FC<{ stockMaterialId: string }> = ({ stoc
                         <td style={cellStyle}>{thaiDate(row.effective_date)}</td>
                         <td style={cellStyle}>{STOCK_MOVEMENT_KIND_LABELS[row.kind]}</td>
                         <td style={cellStyle}>
-                          <Link to={`${source.path}/${row.source.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
-                            {source.numberLabel} {row.source.number}
-                          </Link>
+                          {row.source.id === null ? (
+                            `${source.numberLabel} ${row.source.number}`
+                          ) : (
+                            <Link to={`${source.path}/${row.source.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+                              {source.numberLabel} {row.source.number}
+                            </Link>
+                          )}
                         </td>
                         <td style={cellStyle}>
                           {row.original_quantity} {row.original_unit.name} × {row.conversion_factor}

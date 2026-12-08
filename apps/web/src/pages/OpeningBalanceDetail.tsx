@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
+import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
+import { InEffectHolderLink } from '../components/InEffectHolderLink';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, INACTIVE_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL } from '../components/materialFacts';
-import { RECEIPT_CORRECTION_LABEL, receiptNumberLine, VOID_LINE_LABEL, VOIDED_LINE_LABEL } from '../components/materialReceiptFacts';
+import { RECEIPT_CORRECTION_LABEL, VOID_LINE_LABEL, VOIDED_LINE_LABEL } from '../components/materialReceiptFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
 import {
   AS_OF_DATE_LABEL,
@@ -219,7 +221,7 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 csrfToken={csrfToken}
                 requestError={() => (reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null)}
                 requestBody={() => ({ expected_version: detail.version, reason })}
-                refusedList={() => null}
+                refusedList={(body) => stockShortfallRefusal(body, 'opening-balance-void-shortfalls')}
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
                 refusedMessage={`ไม่สามารถ${VOID_LINE_LABEL}ได้`}
                 staleMessage={`มีผู้แก้ไข${OPENING_BALANCE_LABEL}นี้ไปแล้ว กรุณาโหลดใหม่`}
@@ -262,18 +264,7 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                         {(body.problems as ConfirmProblem[]).map((problem, index) => (
                           <li key={index}>
                             {problemLine(problem)}
-                            {problem.in_effect_opening_balance && (
-                              <>
-                                {' '}
-                                (<Link to={`/opening-balances/${problem.in_effect_opening_balance.opening_balance_id}`}>{openingBalanceNumberLine(problem.in_effect_opening_balance.opening_balance_number)}</Link>)
-                              </>
-                            )}
-                            {problem.in_effect_material_receipt && (
-                              <>
-                                {' '}
-                                (<Link to={`/material-receipts/${problem.in_effect_material_receipt.material_receipt_id}`}>{receiptNumberLine(problem.in_effect_material_receipt.receipt_number)}</Link>)
-                              </>
-                            )}
+                            <InEffectHolderLink problem={problem} />
                           </li>
                         ))}
                       </ul>

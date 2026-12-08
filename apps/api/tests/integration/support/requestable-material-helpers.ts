@@ -17,14 +17,14 @@ export function requestableMaterialHelpers(context: () => { api: ApiHarness; off
       { name, request_unit_id: requestUnit, whole_number_only: wholeNumberOnly },
       { 'x-retry-token': crypto.randomUUID() }
     );
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().requestable_material_id;
   };
 
   // The Requestable Material page as `actor` reads it (F009-T1).
   const requestableOf = async (id: string, actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/requestable-materials/${id}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 

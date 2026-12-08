@@ -128,7 +128,7 @@ export interface StockMaterialDetail extends StockFigures {
   units: StockMaterialUnit[];
   // Oldest first.
   history: StockMaterialHistoryEntry[];
-  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย, of every Requestable Material, plan it, for the
+  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย or จ่ายบางส่วน (#310 R9), of every Requestable Material, plan it, for the
   // confirmation of making it Inactive (#270 Q18, P10). The list gains no such field (user story 32).
   allowed_requested_item_count: number;
 }
@@ -241,6 +241,23 @@ export async function stockFiguresOfStockMaterials(runner: pg.Pool | pg.PoolClie
     [ids]
   );
   return new Map(res.rows.map(({ id, current_stock, has_stock_movement, low_stock }: any) => [id, { current_stock, has_stock_movement, low_stock }]));
+}
+
+/**
+ * F012-T7 (#311): the name and Current Stock of the Stock Materials `ids`, by name as the list orders them, from the one
+ * SQL source (current-stock.ts), for the negative-stock rule, which reads only a Stock Material whose Stock Movement a
+ * write takes back. An id with no Stock Material is left out.
+ */
+export async function currentStocksInListOrder(client: pg.PoolClient, ids: string[]): Promise<{ id: string; name: string; current_stock: string }[]> {
+  const res = await client.query(
+    `SELECT m.id, m.name, trim_scale(f.current_stock)::text AS current_stock
+     FROM stock_materials m
+     CROSS JOIN LATERAL ${stockFiguresOf('m.id')} f
+     WHERE m.id = ANY($1::uuid[])
+     ORDER BY lower(m.name) ASC, m.id ASC`,
+    [ids]
+  );
+  return res.rows;
 }
 
 // How many Stock Materials name each entry of a list: a Unit as the Base Unit or an Alternate Unit, a Brand or a

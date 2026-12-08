@@ -21,13 +21,13 @@ export function loanHelpers(context: () => { api: ApiHarness; custodian: Actor; 
   const registered = async (name: string = `ของ ${crypto.randomUUID()}`): Promise<string> => {
     const { api, custodian } = context();
     const res = await api.post(custodian, '/assets', { name });
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json().asset.id;
   };
 
   const loanOf = async (loanId: string, actor: Actor = context().reader) => {
     const res = await context().api.get(actor, `/loans/${loanId}`);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode, res.body).toBe(200);
     return res.json();
   };
 
@@ -51,7 +51,7 @@ export function loanHelpers(context: () => { api: ApiHarness; custodian: Actor; 
   // A started Loan of `assetIds`, with its LoanItem ids by Asset.
   const lent = async (assetIds: string[], overrides: Record<string, unknown> = {}) => {
     const res = await start(assetIds, overrides);
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     const { loan_id: loanId, version, items } = res.json();
     return {
       loanId: loanId as string,
@@ -69,7 +69,7 @@ export function loanHelpers(context: () => { api: ApiHarness; custodian: Actor; 
       { expected_version: (await loanOf(loanId)).version, return_date: returnDate, items: itemIds.map((loan_item_id) => ({ loan_item_id, condition })) },
       { 'x-retry-token': crypto.randomUUID() }
     );
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
   };
 
   // Not Returned for `itemIds` on `notReturnedDate`, against the Loan's latest version.
@@ -81,7 +81,7 @@ export function loanHelpers(context: () => { api: ApiHarness; custodian: Actor; 
       { expected_version: (await loanOf(loanId)).version, not_returned_date: notReturnedDate, reason: 'ผู้ยืมแจ้งว่าทำหาย', items: itemIds.map((loan_item_id) => ({ loan_item_id })) },
       { 'x-retry-token': crypto.randomUUID() }
     );
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
   };
 
   // A request for a Loan Correction of `loanId`; a new request unless `token` repeats one.
@@ -109,13 +109,13 @@ export function loanHelpers(context: () => { api: ApiHarness; custodian: Actor; 
 
   const amended = async (loanId: string, target: Record<string, unknown>, changes: Record<string, unknown>, overrides: Record<string, unknown> = {}) => {
     const res = await correct(loanId, await amendment(loanId, target, changes, overrides));
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json();
   };
 
   const voided = async (loanId: string, target: Record<string, unknown>, overrides: Record<string, unknown> = {}) => {
     const res = await correct(loanId, await voiding(loanId, target, overrides));
-    expect(res.statusCode).toBe(201);
+    expect(res.statusCode, res.body).toBe(201);
     return res.json();
   };
 

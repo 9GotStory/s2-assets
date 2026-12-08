@@ -296,7 +296,7 @@ describe('Inactive and reactivate a Requestable Material (Seam A - F009-T7)', ()
       const res = await api.post(officer, '/requestable-materials', { name: `  paper   INACTIVE ${tag} `, request_unit_id: ream }, { 'x-retry-token': crypto.randomUUID() });
 
       expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({ code: 'DUPLICATE_NAME', message: expect.any(String), entry: { id, name: `Paper Inactive ${tag}`, is_active: false, version: 2 } });
+      expect(res.json()).toMatchObject({ code: 'DUPLICATE_NAME', message: 'A Requestable Material with this name already exists', entry: { id, name: `Paper Inactive ${tag}`, is_active: false, version: 2 } });
       expect(await counted()).toBe(before);
     });
   });
@@ -309,7 +309,7 @@ describe('Inactive and reactivate a Requestable Material (Seam A - F009-T7)', ()
       for (const other of [admin, readonly, custodian, staff, maintainer, requester]) {
         for (const res of [await inactivate(active.id, { version: active.version, actor: other }), await reactivate(inactive.id, { version: inactive.version, actor: other })]) {
           expect(res.statusCode).toBe(403);
-          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         }
       }
       expect(await requestableOf(active.id)).toEqual(active);
@@ -325,7 +325,7 @@ describe('Inactive and reactivate a Requestable Material (Seam A - F009-T7)', ()
       for (const other of [custodian, staff, maintainer, requester]) {
         for (const res of [await api.get(other, '/requestable-materials?status=inactive'), await api.get(other, `/requestable-materials/${id}`)]) {
           expect(res.statusCode).toBe(403);
-          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         }
       }
     });

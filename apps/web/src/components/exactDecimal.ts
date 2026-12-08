@@ -35,3 +35,17 @@ export const formatScaledProduct = (value: bigint): string => formatAt(value, 8)
 // Whether `product`, a count of 10^-8 from `scaledProduct`, is above `text`, a decimal string of at most four places as
 // the API writes one, never below zero: a Current Stock never goes below nothing (GLOSSARY.md, Material Receipt).
 export const productAbove = (product: bigint, text: string): boolean => product > scaled(text)! * DECIMAL_SCALE;
+
+// F012-T3 (#307 R13): `text`, a quantity in a Unit of `factor`, counted in another Unit of `toFactor` of the same Stock
+// Material, as a count of ten-thousandths; 'inexact' when it does not come out within four places, which the API refuses
+// and never rounds (ADR 0005); null when `text` is not a decimal string of at most four places. Both factors are
+// decimal strings as the API writes them.
+export type ConvertedScaled = bigint | 'inexact' | null;
+export const convertedScaled = (text: string, factor: string, toFactor: string): ConvertedScaled => {
+  const product = scaledProduct(text, factor);
+  if (product === null) {
+    return null;
+  }
+  const divisor = scaled(toFactor)!;
+  return product % divisor === 0n ? product / divisor : 'inexact';
+};

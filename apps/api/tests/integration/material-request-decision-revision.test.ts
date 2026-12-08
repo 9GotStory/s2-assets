@@ -120,7 +120,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
 
   // SQ3: the one problem of a revise that changes neither the plan nor the reason.
   const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' };
-  const NOT_DECIDED = 'The Requested Item is neither allowed nor denied';
+  const NOT_REVISABLE = 'The Requested Item is neither allowed nor denied';
   const STALE = 'The Material Request changed since it was read';
 
   // An account holding the Requester role and the Supply Officer's too (Q3).
@@ -168,6 +168,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         ...before.requested_items[0],
         state: 'ALLOWED',
         can_revise: true,
+        // F012-T1 (#305 R12): ให้จ่าย 2 with nothing issued.
+        remaining_to_issue: '2',
         decision: {
           number: 2,
           allowed_quantity: '2',
@@ -186,6 +188,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         kind: 'DECISION_REVISED',
         requested_item_ids: [items[0]],
         note: null,
+        issue_number: null,
         recorded_by: otherOfficer.id,
         recorded_by_username: 'officer_revise_two',
         recorded_at: expect.any(String),
@@ -208,6 +211,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         ...allowed.requested_items[0],
         state: 'DENIED',
         can_cancel: false,
+        // F012-T1 (#305 R12): ไม่ให้จ่าย leaves no Remaining-to-Issue.
+        remaining_to_issue: null,
         decision: { ...allowed.requested_items[0].decision, number: 2, allowed_quantity: null, reason: 'ของหมดสัญญา', decided_at: expect.any(String), planned_allocations: [] },
         earlier_decisions: [allowed.requested_items[0].decision],
       });
@@ -237,6 +242,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         cancelled_at: expect.any(String),
         can_cancel: false,
         can_revise: false,
+        // F012-T1 (#305 R12): a Cancelled Requested Item has no Remaining-to-Issue.
+        remaining_to_issue: null,
       });
     });
 
@@ -466,7 +473,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
   });
 
   describe('refused (Q13, Q14, Q21, P5)', () => {
-    it('refuses a Requested Item that is Pending or Cancelled with NOT_DECIDED and the current states, ให้จ่าย before its Cancel included', async () => {
+    it('refuses a Requested Item that is Pending or Cancelled with NOT_REVISABLE and the current states, ให้จ่าย before its Cancel included', async () => {
       const { id, version, items, stockMaterials } = await pendingRequest(3);
       expect((await allow(id, items[1], [[stockMaterials[1], '2']], { version })).statusCode).toBe(200);
       expect((await cancelItem(id, items[1], { version: version + 1 })).statusCode).toBe(200);
@@ -479,8 +486,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         [items[2], 'CANCELLED'],
       ]) {
         for (const res of [await revise(id, itemId, { version: version + 3, reason: 'แก้' }), await reviseAllow(id, itemId, [[stockMaterials[0], '1']], { version: version + 3 })]) {
-          await expectRefused(res, 409, 'NOT_DECIDED', NOT_DECIDED, id, before);
-          expect(res.json()).toEqual(refusalBody('NOT_DECIDED', NOT_DECIDED, { version: version + 3, state: 'PENDING', requested_item_state: itemState }, version + 3));
+          await expectRefused(res, 409, 'NOT_REVISABLE', NOT_REVISABLE, id, before);
+          expect(res.json()).toEqual(refusalBody('NOT_REVISABLE', NOT_REVISABLE, { version: version + 3, state: 'PENDING', requested_item_state: itemState }, version + 3));
         }
       }
     });
@@ -678,7 +685,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       for (const other of [admin, readonly, custodian, staff, maintainer, requester]) {
         const res = await revise(id, items[0], { version: version + 1, reason: 'แก้', actor: other });
         expect(res.statusCode).toBe(403);
-        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({
         method: 'POST',
@@ -705,10 +712,10 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
 
       const denied = await withCapabilityAnswer(api.app, 'material-request:decide', async () => false, write);
       expect(denied.statusCode).toBe(403);
-      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       const failed = await withCapabilityAnswer(api.app, 'material-request:decide', async () => { throw new Error('lookup failed'); }, write);
       expect(failed.statusCode).toBe(500);
-      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+      expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       expect(await requestOf(id, everyone)).toEqual(before);
       expect((await write()).statusCode).toBe(200);
     });

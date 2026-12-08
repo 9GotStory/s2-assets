@@ -176,7 +176,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       deniedId,
       deniedItem,
       { expected_version: 1, outcome: 'DENIED', reason: 'ยังมีแฟ้มเหลือที่หน่วยงาน' },
-      { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: false },
       retry()
     );
     const pending = await requests.create(
@@ -201,7 +201,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
           id,
           itemIds[index],
           { expected_version: index + 1, ...decision },
-          { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+          { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: false },
           retry()
         );
       }
@@ -224,7 +224,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       reviseRequestId,
       paperItemId,
       { expected_version: 3, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: spare.stock_material_id, quantity: '2' }], reason: 'ใช้กระดาษสำรองที่เหลือ' },
-      { mayCancelAs: null, mayDecide: true, mayViewPlan: true },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: false },
       retry()
     );
     paperAllowedId = await decided([{ requestable_material_id: paper, requested_quantity: '1' }], [{ outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: paperStock, quantity: '1' }] }]);
@@ -287,7 +287,8 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(cell(folderStockId)).toHaveText('ยังไม่มีรายการเคลื่อนไหว');
   };
   // F011-T2 adds พิจารณาแล้ว (#270 Q12).
-  const STATE_FILTER_LABELS = ['ทั้งหมด', 'รอพิจารณา', 'พิจารณาแล้ว', 'ไม่ให้จ่าย', 'ยกเลิกแล้ว'];
+  // F012-T1 (#305 R15) adds จ่ายบางส่วน and จ่ายเสร็จแล้ว.
+  const STATE_FILTER_LABELS = ['ทั้งหมด', 'รอพิจารณา', 'พิจารณาแล้ว', 'จ่ายบางส่วน', 'จ่ายเสร็จแล้ว', 'ไม่ให้จ่าย', 'ยกเลิกแล้ว'];
 
   test('Journey F011-T1.1: a Supply Officer reads คงเหลือ in the Stock Material list, finds a Material Request under รอพิจารณา in "คำขอเบิก", opens it and decides its second Requested Item as ไม่ให้จ่าย, giving the reason it asks for, and finds it under ไม่ให้จ่าย once nothing is Pending', async ({ page, context }) => {
     await loginAs(context, officerUserId);
@@ -757,6 +758,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
       await page.locator('[data-testid="requested-item-decide-0"]').click();
       await expect(page.locator('#requested-item-decide-form h3')).toHaveText('พิจารณา แฟ้มเอกสาร');
       await expect(folderRow.locator(AWAITING_ISSUE)).toHaveText(expected);
+      // F012-T4 (#308 review decision 7436471246, S1): nothing issued, so no จ่ายแล้ว under จำนวนที่ขอ.
+      await expect(page.locator('[data-testid="requested-item-decide-notice"]')).toBeVisible();
+      await expect(page.locator('[data-testid="requested-item-decide-issued"]')).toHaveCount(0);
       await page.locator('#requested-item-decide-cancel').click();
       await expect(page.locator('#requested-item-decide-form')).toHaveCount(0);
     };
@@ -781,6 +785,9 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await expect(page.locator('#requested-item-decide-form h3')).toHaveText('แก้ผลการพิจารณา แฟ้มเอกสาร');
     await expect(page.locator('#requested-item-decide-denied')).toBeChecked();
     await expect(page.locator('#requested-item-decide-plan')).toHaveCount(0);
+    // F012-T4 (S1): ไม่ให้จ่าย with nothing issued shows no จ่ายแล้ว.
+    await expect(page.locator('[data-testid="requested-item-decide-notice"]')).toBeVisible();
+    await expect(page.locator('[data-testid="requested-item-decide-issued"]')).toHaveCount(0);
     await expect(reason).toHaveValue('ไม่อยู่ในแผนจัดซื้อปีนี้\nขอให้ใช้แฟ้มเดิม');
     await expect(revise).toHaveCount(0);
     await page.locator('#requested-item-decide-allowed').check();
@@ -943,7 +950,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
 
   test('Journey F011-T6.1: the Supply Officer reads on the "เลิก" form of กระดาษ A4 (คลัง), which is not the last, how many ให้จ่าย Requested Items plan it and no Pending notice, reads the same count on its "หยุดใช้" form, and ends แฟ้มเอกสาร (คลัง), the last one, beside the Pending notice; J1\'s แฟ้มเอกสาร then shows its row เลิกแล้ว with the warning, and its revise form lists that row and offers only ไม่ให้จ่าย; T4.1\'s กระดาษ A4 shows its Inactive Stock Material หยุดใช้ with the warning; the Requester sees none of it', async ({ page, context }) => {
     // F011-T6 (#276 SQ3, #270 Q30): J3's last part.
-    const allowedCount = (count: number) => `มีรายการที่ขอ ${count} รายการที่ให้จ่ายโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน`;
+    const allowedCount = (count: number) => `มีรายการที่ขอ ${count} รายการที่ให้จ่ายหรือจ่ายบางส่วนโดยมีวัสดุนี้ในวัสดุที่จะจ่าย ซึ่งผลการพิจารณาจะไม่เปลี่ยน`;
     const PLAN_WARNING = 'วัสดุที่จะจ่ายบางรายการเลิกแล้วหรือหยุดใช้ — ตรวจสอบแล้วแก้ผลการพิจารณาหากต้องเปลี่ยน';
     const endCount = page.locator('[data-testid="compatible-stock-material-end-allowed-count"]');
     const endPending = page.locator('[data-testid="compatible-stock-material-end-pending-count"]');

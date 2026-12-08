@@ -3,14 +3,17 @@ import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
 import { stockFiguresOf } from './current-stock.ts';
+import { materialIssuesInEffectOf, materialIssuesInEffectOnOrBefore, type InEffectMaterialIssue } from './material-issue-read.service.ts';
 import { materialReceiptsInEffectOf, materialReceiptsInEffectOnOrBefore, type InEffectMaterialReceipt } from './material-receipt-read.service.ts';
 import { balanceLineFactsOf, planBalanceCorrection, type BalanceCorrectionFacts } from './opening-balance-correction.ts';
+import { firstHolder, holderLine, type InEffectHolder } from './opening-balance-holders.ts';
 import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import { openingBalanceState, type OpeningBalanceState } from './opening-balance-state.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { stockOf, type RecordedStockLine } from './stock-line-correction.ts';
 import { asStored, draftQuantityOf, QUANTITY_REFUSALS, uuidOf, uuidOrNull } from './stock-line-input.ts';
+import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lockedStockMaterialsForStock, stockMaterialSummariesOf, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
 import { ValidationError } from './validation-error.ts';
@@ -113,6 +116,9 @@ export interface ConfirmProblem {
   // Or, for one from a Receipt Line: the Material Receipt of the lowest Receipt Number that holds one (#234 start
   // decision 3).
   in_effect_material_receipt?: InEffectMaterialReceipt;
+  // F012-T8 (#312): or, when neither holds one, the Material Issue of the lowest Issue Number whose line it comes from
+  // (#304 Q13, Q14).
+  in_effect_material_issue?: InEffectMaterialIssue;
 }
 
 /** F010-T7 (#238): a correction or a void of an Opening Balance that is still a Draft, at the version it has. */
@@ -479,11 +485,7 @@ export class OpeningBalanceService {
         const holder = inEffect.get(line.stock_material_id);
         if (holder !== undefined) {
           const named = `${field}.stock_material_id names ${names.get(line.stock_material_id)!}, a Stock Material with a Stock Movement in effect`;
-          problems.push(
-            'opening_balance_id' in holder
-              ? { field: `${field}.stock_material_id`, message: `${named}, from Opening Balance ${holder.opening_balance_number}`, in_effect_opening_balance: holder }
-              : { field: `${field}.stock_material_id`, message: `${named}, from Material Receipt ${holder.receipt_number}`, in_effect_material_receipt: holder }
-          );
+          problems.push({ field: `${field}.stock_material_id`, message: `${named}, from ${holderLine(holder)}`, ...holder });
         }
         if (line.unit_id === null) {
           problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id is required` });
@@ -636,7 +638,9 @@ export class OpeningBalanceService {
           movements,
           openingBalances: await openingBalancesInEffectOf(client, sentIds),
           receipts: await materialReceiptsInEffectOf(client, sentIds),
+          issues: await materialIssuesInEffectOf(client, materialIds),
           receiptsOnOrBefore: await materialReceiptsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
+          issuesOnOrBefore: await materialIssuesInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           today: bangkokDate(this.clock()),
         },
         Array.from({ length: added }, () => crypto.randomUUID())
@@ -647,6 +651,9 @@ export class OpeningBalanceService {
       if (plan.history === null) {
         throw new ValidationError('This correction changes nothing');
       }
+      // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
+      // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, SQ2).
+      await refuseNegativeStock(client, stockEffectsOf(plan, movements), units);
 
       const { version } = (
         await client.query('UPDATE opening_balances SET as_of_date = $2, source = $3, note = $4, version = version + 1 WHERE id = $1 RETURNING version', [
@@ -742,6 +749,12 @@ export class OpeningBalanceService {
         client,
         lines.map(({ stock_movement_id: movementId }) => movementId!)
       );
+      // F012-T7 (#311): today's Current Stock of each, read under that lock, must not end below nothing (#231 P11, Q14).
+      await refuseNegativeStock(
+        client,
+        { reversed: voidEffectsOf(lines, movements), recorded: [] },
+        units
+      );
 
       for (const { stock_movement_id: movementId } of lines) {
         await reverseStockMovement(client, movementId!, actorId);
@@ -770,14 +783,12 @@ export class OpeningBalanceService {
 
   /**
    * Of the Stock Materials of `lines`, those with a Stock Movement in effect (Q28), decided by the one SQL source alone,
-   * each with what holds it: the Opening Balance whose line points at it, or else the Material Receipt (story 40; #234
-   * start decision 3). Every Stock Movement in effect comes from one of the two in Feature 010, so one that neither
-   * holds is a defect, thrown rather than read as free (#231); Feature 012's Issue brings a third holder.
+   * each with what holds it: the Opening Balance whose line points at it, or else the Material Receipt of the lowest
+   * Receipt Number (story 40; #234 start decision 3), or else the Material Issue of the lowest Issue Number (F012-T8,
+   * #304 Q13). Every Stock Movement in effect comes from one of the three, so one that none holds is a defect, thrown
+   * rather than read as free (#231).
    */
-  private async inEffectHolders(
-    client: pg.PoolClient,
-    lines: StoredLine[]
-  ): Promise<Map<string, NonNullable<ConfirmProblem['in_effect_opening_balance']> | InEffectMaterialReceipt>> {
+  private async inEffectHolders(client: pg.PoolClient, lines: StoredLine[]): Promise<Map<string, InEffectHolder>> {
     const res = await client.query(
       `SELECT s.id FROM unnest($1::uuid[]) AS s(id) CROSS JOIN LATERAL ${stockFiguresOf('s.id')} f WHERE f.has_stock_movement_in_effect`,
       [lines.map(({ stock_material_id }) => stock_material_id)]
@@ -785,18 +796,14 @@ export class OpeningBalanceService {
     const ids: string[] = res.rows.map(({ id }: { id: string }) => id);
     const openingBalances = await openingBalancesInEffectOf(client, ids);
     const receipts = await materialReceiptsInEffectOf(client, ids);
-    const receiptHolderOf = (id: string): InEffectMaterialReceipt => {
-      const receipt = receipts.get(id);
-      if (receipt === undefined) {
-        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance or Material Receipt line points at`);
+    const issues = await materialIssuesInEffectOf(client, ids);
+    const holderOf = (id: string): InEffectHolder => {
+      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id));
+      if (holder === undefined) {
+        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line or Issue Line points at`);
       }
-      return receipt;
+      return holder;
     };
-    return new Map(
-      ids.map((id) => {
-        const openingBalance = openingBalances.get(id);
-        return [id, openingBalance === undefined ? receiptHolderOf(id) : { opening_balance_id: openingBalance.opening_balance_id, opening_balance_number: openingBalance.opening_balance_number }];
-      })
-    );
+    return new Map(ids.map((id) => [id, holderOf(id)]));
   }
 }

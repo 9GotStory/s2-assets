@@ -2,7 +2,7 @@ import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
 import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
-import { CANCELLABLE_STATES, materialRequestState, requestedItemState, type MaterialRequestState, type RequestedItemState } from './material-request-state.ts';
+import { CANCELLABLE_STATES, materialRequestState, remainderCancelled, requestedItemState, type MaterialRequestState, type RequestedItemState } from './material-request-state.ts';
 import { requestableMaterialsAskedFor } from './requestable-material-asked-for.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
@@ -59,11 +59,13 @@ export type CurrentState = { version: number; state: MaterialRequestState; reque
  * - NOT_CANCELLABLE: a Cancel of a Requested Item that cannot be Cancelled, or of a Material Request none of whose
  *   Requested Items can (F009-T5, #207); it was NOT_PENDING until F011-T1 let a Requested Item be decided;
  * - NOT_PENDING: a decide of a Requested Item that is not Pending, Cancelled ones included (F011-T1, #271; Q14);
- * - NOT_DECIDED: a Decision Revision of a Requested Item that is Pending or Cancelled (F011-T4, #274; Q13).
+ * - NOT_REVISABLE: a Decision Revision of a Requested Item that is Pending or Cancelled (F011-T4, #274; Q13); it was
+ *   NOT_DECIDED until F012-T4 let one with something issued be revised (#304 P6); from F012-T5, also one whose
+ *   remainder was Cancelled (#304 Q17).
  */
 export class StateRefusalError extends Error {
   statusCode = 409;
-  code: 'NOT_CANCELLABLE' | 'NOT_PENDING' | 'NOT_DECIDED';
+  code: 'NOT_CANCELLABLE' | 'NOT_PENDING' | 'NOT_REVISABLE';
   current_values: CurrentState;
   expected_values: { version: number };
 
@@ -164,6 +166,10 @@ export const materialRequestStateOf = async (client: pg.PoolClient, id: string):
 export const requestedItemStateOf = async (client: pg.PoolClient, requestId: string, itemId: string): Promise<RequestedItemState | null> =>
   (await client.query(`SELECT ${requestedItemState('i')} AS state FROM requested_items i WHERE i.id = $1 AND i.material_request_id = $2`, [itemId, requestId])).rows[0]?.state ?? null;
 
+/** F012-T5 (#309 R6): whether the remainder of the Requested Item `itemId`, which exists, was Cancelled (#304 Q17). */
+export const remainderCancelledOf = async (client: pg.PoolClient, itemId: string): Promise<boolean> =>
+  (await client.query(`SELECT ${remainderCancelled('i')} AS cancelled FROM requested_items i WHERE i.id = $1`, [itemId])).rows[0].cancelled;
+
 /** Refuses a write at a version other than the one the Material Request has (Q20, P4), with its current state. */
 export const refuseStale = (current: CurrentState, expectedVersion: number): void => {
   if (current.version !== expectedVersion) {
@@ -173,20 +179,22 @@ export const refuseStale = (current: CurrentState, expectedVersion: number): voi
 
 /**
  * Moves the Material Request `id` to its next version with one history entry of `kind` by `actorId`, naming the
- * Requested Items `ids` with `note`, and answers that version (#202 P4, #270 P4, P9).
+ * Requested Items `ids` with `note`, and answers that version (#202 P4, #270 P4, P9). F012-T1 (#304 P10): a Material
+ * Issue's entry names it as `materialIssueId`.
  */
 export const recordHistory = async (
   client: pg.PoolClient,
   actorId: string,
   id: string,
-  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED',
+  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED',
   ids: string[],
-  note: string | null
+  note: string | null,
+  materialIssueId: string | null = null
 ): Promise<MaterialRequestVersion> => {
   const { version } = (await client.query('UPDATE material_requests SET version = version + 1 WHERE id = $1 RETURNING version', [id])).rows[0];
   await client.query(
-    'INSERT INTO material_request_history (material_request_id, version, kind, requested_item_ids, note, recorded_by) VALUES ($1, $2, $3, $4::uuid[], $5, $6)',
-    [id, version, kind, ids, note, actorId]
+    'INSERT INTO material_request_history (material_request_id, version, kind, requested_item_ids, note, recorded_by, material_issue_id) VALUES ($1, $2, $3, $4::uuid[], $5, $6, $7)',
+    [id, version, kind, ids, note, actorId, materialIssueId]
   );
   return { material_request_id: id, version };
 };
@@ -265,7 +273,8 @@ export class MaterialRequestService {
   }
   /**
    * F009-T5 (#207): Cancels the Requested Item `itemId` of the Material Request `requestId` that `actorId` created, while
-   * it is Pending or, from F011-T2, ให้จ่าย (#270 P11), with an optional note (MRQ-19, Q12, P4).
+   * it is Pending or, from F011-T2, ให้จ่าย (#270 P11), with an optional note (MRQ-19, Q12, P4). F012-T5 (#309 R3): also
+   * while it is จ่ายบางส่วน, which withdraws its remainder and leaves what was issued as it was (#304 Q17, MRQ-20).
    */
   async cancelRequestedItem(actorId: string, requestId: string, itemId: string, input: CancelInput, { retryToken }: { retryToken: string }): Promise<MaterialRequestVersion> {
     const note = normalizeText(input.note, 'note', CANCEL_NOTE_MAX_LENGTH, '');
@@ -289,7 +298,7 @@ export class MaterialRequestService {
   /**
    * F009-T5 (#207): Cancels every Requested Item of the Material Request `requestId` that `actorId` created that can be
    * Cancelled, Pending or ให้จ่าย (F011-T2, #270 P11), in one transaction with one note and one history entry naming them
-   * (MRQ-19, Q12, Q20, P4).
+   * (MRQ-19, Q12, Q20, P4). F012-T5 (#309 R4): and the remainder of each one that is จ่ายบางส่วน (#304 Q17).
    */
   async cancelMaterialRequest(actorId: string, requestId: string, input: CancelInput, { retryToken }: { retryToken: string }): Promise<MaterialRequestVersion> {
     const note = normalizeText(input.note, 'note', CANCEL_NOTE_MAX_LENGTH, '');

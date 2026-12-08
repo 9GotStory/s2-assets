@@ -118,6 +118,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
           kind: 'REQUESTED_ITEM_CANCELLED',
           requested_item_ids: [first.id],
           note: 'ไม่ใช้แล้ว',
+          issue_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_cancel',
           recorded_at: page.requested_items[0].cancelled_at,
@@ -247,6 +248,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
           kind: 'MATERIAL_REQUEST_CANCELLED',
           requested_item_ids: items,
           note: 'ไม่ต้องการแล้ว',
+          issue_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_cancel',
           recorded_at: cancelledAt,
@@ -378,7 +380,7 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
       for (const other of [officer, admin, readonly, custodian, staff, maintainer]) {
         for (const res of [await cancelItem(id, items[0], { version, actor: other }), await cancelRequest(id, { version, actor: other })]) {
           expect(res.statusCode).toBe(403);
-          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+          expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         }
       }
       for (const url of [`/material-requests/${id}/requested-items/${items[0]}/cancel`, `/material-requests/${id}/cancel`]) {
@@ -401,10 +403,10 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
       for (const write of [() => cancelItem(id, items[0], { version, actor: everyone }), () => cancelRequest(id, { version, actor: everyone })]) {
         const denied = await withCapabilityAnswer(api.app, 'material-request:create', async () => false, write);
         expect(denied.statusCode).toBe(403);
-        expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: expect.any(String) });
+        expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         const failed = await withCapabilityAnswer(api.app, 'material-request:create', async () => { throw new Error('lookup failed'); }, write);
         expect(failed.statusCode).toBe(500);
-        expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: expect.any(String) });
+        expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
       }
       expect(await requestOf(id, everyone)).toEqual(before);
       expect((await cancelRequest(id, { version, actor: everyone })).statusCode).toBe(200);

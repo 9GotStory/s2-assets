@@ -28,6 +28,7 @@ import { catalogListRoutes } from './routes/catalog-list.routes.ts';
 import { requestableMaterialRoutes } from './routes/requestable-material.routes.ts';
 import { materialRequestRoutes } from './routes/material-request.routes.ts';
 import { materialRequestDecisionRoutes } from './routes/material-request-decision.routes.ts';
+import { materialIssueRoutes } from './routes/material-issue.routes.ts';
 import { materialReceiptRoutes } from './routes/material-receipt.routes.ts';
 import { stockMovementRoutes } from './routes/stock-movement.routes.ts';
 import { openingBalanceRoutes } from './routes/opening-balance.routes.ts';
@@ -61,6 +62,8 @@ import { RequestableMaterialService } from './services/requestable-material.serv
 import { RequestableMaterialReadService } from './services/requestable-material-read.service.ts';
 import { MaterialRequestService } from './services/material-request.service.ts';
 import { MaterialRequestDecisionService } from './services/material-request-decision.service.ts';
+import { MaterialIssueService } from './services/material-issue.service.ts';
+import { MaterialIssueReadService } from './services/material-issue-read.service.ts';
 import { MaterialReceiptReadService } from './services/material-receipt-read.service.ts';
 import { StockMovementReadService } from './services/stock-movements.ts';
 import { MaterialReceiptService } from './services/material-receipt.service.ts';
@@ -364,6 +367,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       materialRequestDecisionService: new MaterialRequestDecisionService({ db: dbClient }),
       capabilityService,
     });
+    // F012-T1 (#305): the Supply Officer's Material Issues; F012-T2 (#306): their list and page
+    await app.register(materialIssueRoutes, {
+      materialIssueService: new MaterialIssueService({ db: dbClient, clock: options.clock }),
+      materialIssueReadService: new MaterialIssueReadService({ db: dbClient }),
+    });
     // F010-T2 (#233): the Opening Balances
     await app.register(openingBalanceRoutes, {
       openingBalanceService: new OpeningBalanceService({ db: dbClient, clock: options.clock }),
@@ -379,6 +387,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     // F010-T4 (#235): a Stock Material's Stock Movements
     await app.register(stockMovementRoutes, {
       stockMovementReadService: new StockMovementReadService({ db: dbClient }),
+      capabilityService,
     });
 
     // Acquisition routes mounted under /acquisitions

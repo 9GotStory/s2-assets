@@ -24,6 +24,11 @@ Assert that an action or a field is absent in a state where an allowed actor see
 (#75), a Read-only User's missing action was asserted on an Asset already On Loan, where nobody is
 offered it, and a 404 came from a URL no route serves. Neither test could fail.
 
+A thing no actor is offered in any state, such as a button on a page that only reads, has no state
+for its absence assert to fail in: leave the assert out, and the review reads the page's code for it.
+In F012-T2 (#306), `getByRole('button')` counted 0 on the "จ่ายวัสดุ" list and a Material Issue's
+page, where no break could bring a button back.
+
 A test that a value is absent searches for the whole value, such as the full phone number. In
 F004-T6 (#80), `not.toContain('090')` over JSON that holds UUIDs failed whenever a UUID held "090".
 
@@ -37,6 +42,15 @@ is out, the page may hide the thing for a reason of its own. The uncertain-mutat
 Retry's replay POST is out, so in #287 a `toHaveCount(0)` right after the Retry click stayed green
 under a break that brought the alert back once the replay answered. Wait for the replay's response
 and its `finished()`, then two frames, and assert the absence after them.
+
+## A read test gives each field a value of its own
+
+A test that reads several fields gives each a value none of the others holds, so a swapped or dropped
+field goes red. Where the common case makes two fields equal, the test takes the case that sets them
+apart, such as a Unit whose Conversion Factor is not 1. In F012-T2 (#306), every Material Issue the
+journeys opened was handed over in a Request Unit that was its Stock Material's Base Unit, so its page
+showed one number as the quantity, the Request Unit quantity and the Base Quantity, and swapping two
+of those columns stayed green until the Spec review asked for a Unit of 12.
 
 ## A refusal test sends a request only its rule refuses
 
@@ -57,7 +71,9 @@ thrown service error with the same status in its own envelope, so a status alone
 route's own answer goes. In F009-T2 (#204), `refusalOf` without its NotFoundError branch still answered
 404; the tests now assert the route's `{ code: 'NOT_FOUND', message }`. ESLint flags a code or a
 message asserted alone in an integration file (`REFUSAL_BODY_HALF` in `eslint.config.mjs`, #206); the files
-from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches one.
+from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches one. The message asserted is
+its text, or the part a helper checks, never `expect.any(String)`: `REFUSAL_MESSAGE_ANY` flags it beside any code in
+every integration file (#309 retro: a 403's any-string message passed in #309's review S1).
 
 A retry-token mismatch case replays the token with one field of the payload changed, one case per field
 the fingerprint covers, so each case goes red when that field leaves the fingerprint. In F009-T5 (#207),
@@ -173,6 +189,14 @@ the record's cost and kept the cost it replaced nowhere; only the Spec review fo
 An amend form counts a field as changed only when the server would store a different value: text
 trimmed, an amount compared as a number, a UUID in lower case. In F005-T6 (#104), "350" over a stored
 "350.00" was sent as a change and refused as "changes nothing".
+
+## A form sends only what it shows
+
+A form sends a value only from a field it still shows. When a new read takes a field away, such as
+the reload after a stale refusal ending a row's compatibility, what was typed in it is dropped, and the
+summary lists only the rows that keep their field. In F012-T1 (#305, P1), a quantity typed on a planned
+Stock Material whose compatibility ended before the reload was still sent with no field to clear it, so
+every save was refused; only the Spec review found it.
 
 ## Helpers decide, handlers reply
 

@@ -57,11 +57,11 @@ describe('Material Request (Seam A - F009-T4)', () => {
   };
 
   // A refused create: 400 with Feature 002's validation shape, its message holding each of `parts`, and nothing saved.
-  const expectRefused = async (payload: Record<string, unknown>, parts: string[]) => {
+  const expectRefused = async (payload: Record<string, unknown>, parts: [string, ...string[]]) => {
     const before = await requestCount();
     const res = await createRequest(payload);
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.any(String) });
+    expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(parts[0]) });
     for (const part of parts) {
       expect(res.json().message).toContain(part);
     }
@@ -141,6 +141,10 @@ describe('Material Request (Seam A - F009-T4)', () => {
           can_decide: false,
           can_revise: false,
           decision: null,
+          // F012-T1 (#305 R12): nothing issued, and no Remaining-to-Issue while Pending.
+          issued_quantity: '0',
+          remaining_to_issue: null,
+          is_remainder_cancelled: false,
         },
         {
           id: expect.any(String),
@@ -159,10 +163,23 @@ describe('Material Request (Seam A - F009-T4)', () => {
           can_decide: false,
           can_revise: false,
           decision: null,
+          // F012-T1 (#305 R12): nothing issued, and no Remaining-to-Issue while Pending.
+          issued_quantity: '0',
+          remaining_to_issue: null,
+          is_remainder_cancelled: false,
         },
       ]);
       expect(page.history).toEqual([
-        { version: 1, kind: 'CREATED', requested_item_ids: null, note: null, recorded_by: requester.id, recorded_by_username: 'requester_request', recorded_at: page.recorded_at },
+        {
+          version: 1,
+          kind: 'CREATED',
+          requested_item_ids: null,
+          note: null,
+          issue_number: null,
+          recorded_by: requester.id,
+          recorded_by_username: 'requester_request',
+          recorded_at: page.recorded_at,
+        },
       ]);
     });
 

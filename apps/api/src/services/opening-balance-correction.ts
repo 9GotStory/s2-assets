@@ -1,4 +1,6 @@
+import type { DatedMaterialIssue, InEffectMaterialIssue } from './material-issue-read.service.ts';
 import type { DatedMaterialReceipt, InEffectMaterialReceipt } from './material-receipt-read.service.ts';
+import { firstHolder, holderLine } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import type { ConfirmProblem } from './opening-balance.service.ts';
 import {
@@ -47,9 +49,15 @@ export interface BalanceCorrectionReads extends StockLineReads<RecordedStockLine
   // effect of it, if any.
   openingBalances: Map<string, InEffectOpeningBalance>;
   receipts: Map<string, InEffectMaterialReceipt>;
+  // F012-T8 (#312): of each Stock Material a line sends or a kept line names: the Material Issue of the lowest Issue
+  // Number holding one (#304 Q14; start decision SQ1).
+  issues: Map<string, InEffectMaterialIssue>;
   // Of each Stock Material a line sends: the earliest Material Receipt in effect dated on or before the As-of Date as
   // sent. While the As-of Date stays, a line the correction leaves as it was has none: Q21 kept each after it.
   receiptsOnOrBefore: Map<string, DatedMaterialReceipt>;
+  // F012-T8 (#312): and the earliest Material Issue in effect dated on or before it (#304 Q4, Q14). While the As-of Date
+  // stays, there is none: a Material Issue is dated after the As-of Date of the Opening Balance in effect.
+  issuesOnOrBefore: Map<string, DatedMaterialIssue>;
   // Today in Asia/Bangkok.
   today: string;
 }
@@ -111,14 +119,15 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
     if (recorded === undefined || changed.has(recorded.id)) {
       // Q28 (start decision 2): a new or changed line, on a Stock Material with no Stock Movement in effect that this
       // correction does not reverse. This Opening Balance's own one is its line's, reversed by the change.
+      // F012-T8 (#312): material already handed out holds the line where it is too, named last (#304 Q14; R3).
       const openingBalance = reads.openingBalances.get(line.stock_material_id);
-      const receipt = reads.receipts.get(line.stock_material_id);
-      const named = `${field} names ${nameOf(line.stock_material_id)}, a Stock Material with a Stock Movement in effect`;
-      if (openingBalance !== undefined && openingBalance.opening_balance_id !== reads.id) {
-        const { opening_balance_id: openingBalanceId, opening_balance_number: number } = openingBalance;
-        problems.push({ field, message: `${named}, from Opening Balance ${number}`, in_effect_opening_balance: { opening_balance_id: openingBalanceId, opening_balance_number: number } });
-      } else if (receipt !== undefined) {
-        problems.push({ field, message: `${named}, from Material Receipt ${receipt.receipt_number}`, in_effect_material_receipt: receipt });
+      const holder = firstHolder(
+        openingBalance?.opening_balance_id === reads.id ? undefined : openingBalance,
+        reads.receipts.get(line.stock_material_id),
+        reads.issues.get(line.stock_material_id)
+      );
+      if (holder !== undefined) {
+        problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, a Stock Material with a Stock Movement in effect, from ${holderLine(holder)}`, ...holder });
       }
       return;
     }
@@ -131,6 +140,27 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Receipt ${number} of ${receipt.received_date} is in effect: as_of_date must be before it`,
         in_effect_material_receipt: { material_receipt_id: materialReceiptId, receipt_number: number },
       });
+    }
+    // F012-T8 (#312): and before every Material Issue in effect of it (#304 Q4, Q14; start decision R5).
+    const issue = reads.issuesOnOrBefore.get(line.stock_material_id);
+    if (issue !== undefined) {
+      const { material_issue_id: materialIssueId, issue_number: number } = issue;
+      problems.push({
+        field,
+        message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Issue ${number} of ${issue.issue_date} is in effect: as_of_date must be before it`,
+        in_effect_material_issue: { material_issue_id: materialIssueId, issue_number: number },
+      });
+    }
+  });
+
+  // F012-T8 (#312) SQ1: a line moved off a Stock Material leaves material already handed out of it without its opening
+  // figure, so a Material Issue of the Stock Material it leaves refuses the move too.
+  kept.forEach(({ recorded, line }) => {
+    const handedOut = recorded.stock_material_id === line.stock_material_id ? undefined : reads.issues.get(recorded.stock_material_id);
+    if (handedOut !== undefined) {
+      const field = `lines[${facts.lines.indexOf(line)}].stock_material_id`;
+      const message = `${field} moves the line off ${nameOf(recorded.stock_material_id)}, a Stock Material with a Stock Movement in effect, from ${holderLine({ in_effect_material_issue: handedOut })}`;
+      problems.push({ field, message, in_effect_material_issue: handedOut });
     }
   });
 

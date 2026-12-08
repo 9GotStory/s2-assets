@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
+import { InEffectHolderLink } from '../components/InEffectHolderLink';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { CONVERSION_FACTOR_LABEL, conversionLine, INACTIVE_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type StockMaterialDetail, type StockMaterialList } from '../components/materialFacts';
-import { RECALCULATE_LABEL, RECEIPT_CORRECTION_LABEL, receiptNumberLine, VOID_LINE_LABEL, VOIDED_LINE_LABEL } from '../components/materialReceiptFacts';
+import { RECALCULATE_LABEL, RECEIPT_CORRECTION_LABEL, VOID_LINE_LABEL, VOIDED_LINE_LABEL } from '../components/materialReceiptFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
 import {
   ADD_OPENING_BALANCE_LABEL,
@@ -13,7 +15,6 @@ import {
   OPENING_BALANCE_LABEL,
   OPENING_BALANCE_SOURCE_LABEL,
   SAVE_DRAFT_LABEL,
-  openingBalanceNumberLine,
   type ConfirmProblem,
   type OpeningBalanceDetail,
   type OpeningBalanceLine,
@@ -302,6 +303,7 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
             }
             // A correction refused names every failing rule, a line's by its number (#231 Q25); a Draft's save is never
             // refused with problems.
+            // F012-T7 (#311): or the Stock Materials it would leave below nothing (#231 P11).
             refusedList={(body) =>
               Array.isArray(body?.problems) ? (
                 <>
@@ -310,23 +312,14 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
                     {(body!.problems as ConfirmProblem[]).map((problem, index) => (
                       <li key={index}>
                         {problemLine(problem, sentPositions.current)}
-                        {problem.in_effect_opening_balance && (
-                          <>
-                            {' '}
-                            (<Link to={`/opening-balances/${problem.in_effect_opening_balance.opening_balance_id}`}>{openingBalanceNumberLine(problem.in_effect_opening_balance.opening_balance_number)}</Link>)
-                          </>
-                        )}
-                        {problem.in_effect_material_receipt && (
-                          <>
-                            {' '}
-                            (<Link to={`/material-receipts/${problem.in_effect_material_receipt.material_receipt_id}`}>{receiptNumberLine(problem.in_effect_material_receipt.receipt_number)}</Link>)
-                          </>
-                        )}
+                        <InEffectHolderLink problem={problem} />
                       </li>
                     ))}
                   </ul>
                 </>
-              ) : null
+              ) : (
+                stockShortfallRefusal(body, 'opening-balance-correction-shortfalls')
+              )
             }
             forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
             refusedMessage={`ไม่สามารถบันทึก${OPENING_BALANCE_LABEL}ได้`}

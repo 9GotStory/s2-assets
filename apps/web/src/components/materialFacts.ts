@@ -146,7 +146,8 @@ export interface StockMaterialDetail extends StockFigures {
   // F008-T7 (#180, #175 P9): "หยุดใช้" on a Stock Material in use, "เปิดใช้อีกครั้ง" on an Inactive one.
   can_inactivate: boolean;
   can_reactivate: boolean;
-  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย, of every Requestable Material, plan it.
+  // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย or จ่ายบางส่วน (F012-T6, #310 R9), of every Requestable
+  // Material, plan it.
   allowed_requested_item_count: number;
 }
 

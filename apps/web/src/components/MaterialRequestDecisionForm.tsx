@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { formatScaled, formatScaledProduct, productAbove, scaled, scaledProduct } from './exactDecimal';
 import { LoanSaveForm } from './LoanSaveForm';
+import { ISSUED_QUANTITY_LABEL } from './materialIssueFacts';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, LOW_STOCK_LABEL, conversionLine, currentStockLine } from './materialFacts';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL, NO_COMPATIBLE_STOCK_MATERIAL_LABEL, REQUESTABLE_MATERIAL_LABEL } from './requestableMaterialFacts';
@@ -257,6 +258,13 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
           <p data-testid="requested-item-decide-notice" style={noteStyle}>
             {REQUESTED_QUANTITY_LABEL} {context.requested_item.requested_quantity} {unit.name}
           </p>
+          {/* F012-T4 (#308 R6): จ่ายแล้ว on a Requested Item that is จ่ายบางส่วน or จ่ายเสร็จแล้ว, the floor below which the
+              server refuses a revise with its problem (#304 MRQ-34, Q9); read from the page at the version saved against. */}
+          {(requestedItem.state === 'PARTLY_ISSUED' || requestedItem.state === 'ISSUE_COMPLETE') && (
+            <p data-testid="requested-item-decide-issued" style={noteStyle}>
+              {ISSUED_QUANTITY_LABEL} {requestedItem.issued_quantity} {unit.name}
+            </p>
+          )}
           {/* F011-T6 (#276 SQ2): the current Decision's rows whose Compatible Stock Material was ended, read-only and
               never sent, whichever outcome is chosen (Q18, MRQ-26, P10). */}
           {ended.length > 0 && (

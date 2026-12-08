@@ -413,7 +413,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
   // F011-T4 (#274): a revise takes the decide's locks and reads after them (rows O1–O22 of the #274 start reading,
   // decision SQ4); a Cancel and a decide read what a revise leaves.
-  const NOT_DECIDED = 'The Requested Item is neither allowed nor denied';
+  const NOT_REVISABLE = 'The Requested Item is neither allowed nor denied';
   const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' };
 
   // A Requested Item asking for 2 of a Requestable Material offered with one Compatible Stock Material, decided
@@ -493,7 +493,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
   });
 
   describe('a revise queued behind another write: the Requested Item is decided (O5–O7)', () => {
-    it('O5: waits for a Cancel of the same Requested Item ให้จ่าย and then is refused as not decided', async () => {
+    it('O5: waits for a Cancel of the same Requested Item ให้จ่าย and then is refused as not revisable', async () => {
       const { id, version, itemId } = await decidedItem({ allowed: true });
 
       const [first, second] = await inTurn(
@@ -503,10 +503,10 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
       );
 
       expect(first.statusCode).toBe(200);
-      expect(second.json()).toEqual(refusalBody('NOT_DECIDED', NOT_DECIDED, { version: version + 1, state: 'CANCELLED', requested_item_state: 'CANCELLED' }, version + 1));
+      expect(second.json()).toEqual(refusalBody('NOT_REVISABLE', NOT_REVISABLE, { version: version + 1, state: 'CANCELLED', requested_item_state: 'CANCELLED' }, version + 1));
     });
 
-    it('O6: waits for a Cancel of the Material Request taking its ให้จ่าย Requested Item and then is refused as not decided', async () => {
+    it('O6: waits for a Cancel of the Material Request taking its ให้จ่าย Requested Item and then is refused as not revisable', async () => {
       const { id, version, itemId } = await decidedItem({ allowed: true });
 
       const [first, second] = await inTurn(
@@ -516,7 +516,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
       );
 
       expect(first.statusCode).toBe(200);
-      expect(second.json()).toEqual(refusalBody('NOT_DECIDED', NOT_DECIDED, { version: version + 1, state: 'CANCELLED', requested_item_state: 'CANCELLED' }, version + 1));
+      expect(second.json()).toEqual(refusalBody('NOT_REVISABLE', NOT_REVISABLE, { version: version + 1, state: 'CANCELLED', requested_item_state: 'CANCELLED' }, version + 1));
     });
 
     it('O7: waits for the first decide of a Pending Requested Item and then revises it as Decision 2', async () => {

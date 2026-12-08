@@ -4,7 +4,11 @@
 #
 #   scripts/dev/merge-pr.sh <pull request number> <headRefOid>
 #
-# First it refuses a task branch checked out in another worktree: step 3 could not delete it once the merge
+# First it refuses to start while a scripts/ci job holds the CI job lock (common.sh): step 3 checks out the
+# integration branch in this worktree, under the job's feet. In #320 it moved an all.sh mid-e2e, and in #312 the check
+# was a pgrep by hand that matched itself (#312 retro item 3, decision 7506835146). The lock does not say which tree its
+# job reads, so any job stops it; the message names the holder.
+# Then it refuses a task branch checked out in another worktree: step 3 could not delete it once the merge
 # had happened, so the run would fail after a merge nothing undoes (#272 retro 3).
 # 0. scripts/ci/require-ci-gate.sh, the check the Claude Code hook runs before a `gh pr merge` typed as a
 #    command: the hook does not see the merge this script runs, so the script asks it first.
@@ -34,6 +38,16 @@ if (($# != 2)) || [[ ! $1 =~ ^[0-9]+$ ]] || [[ ! $2 =~ ^[0-9a-f]{40}$ ]]; then
 fi
 pr=$1
 head_oid=$2
+
+# The lock file common.sh holds while a job runs, found the way it finds it.
+lock_dir=${XDG_RUNTIME_DIR:-/tmp}
+[[ -w $lock_dir ]] || lock_dir=/tmp
+lock_file=$lock_dir/s2-assets-ci.lock
+if ! flock --nonblock "$lock_file" true; then
+  note "FAIL: a scripts/ci job holds the CI job lock ($(head -n 1 "$lock_file" 2>/dev/null || true)), and step 3 would" \
+    "check out the integration branch under it: run this again once that job ends"
+  exit 1
+fi
 
 read -r base branch < <(gh pr view "$pr" --repo "$REPO" --json baseRefName,headRefName -q '[.baseRefName, .headRefName] | join(" ")')
 
