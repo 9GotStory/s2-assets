@@ -225,3 +225,52 @@ export class MaterialIssueReadService {
     return detail;
   }
 }
+
+// F012-T8 (#312): a Material Issue holding a Stock Material's Stock Movement in effect, the third holder an Opening
+// Balance confirm or correction names (#255 Q28; #304 Q13, Q14). Every Issue Line's Stock Movement is in effect: no
+// Material Issue is voided or corrected until Feature 013 (Q10), and `stock_movements_sign_check` refuses a Reversal of
+// one, so the reads below take every Issue Line (decision 7503946411). Feature 013, which brings that Reversal, adds
+// "in effect" to them (current-stock.ts, stockMovementInEffect); until then a reversed one would refuse more, not less.
+export interface InEffectMaterialIssue {
+  material_issue_id: string;
+  issue_number: string;
+}
+
+/**
+ * F012-T8 (#312): of the Stock Materials `ids`, those with a Stock Movement in effect from an Issue Line, each with the
+ * Material Issue of the lowest Issue Number whose line it comes from (#304 Q13, Q14; start decision 7503732674 R1). A
+ * write reads it under the Stock Material lock, which a Material Issue takes too (Q22).
+ */
+export async function materialIssuesInEffectOf(runner: pg.Pool | pg.PoolClient, ids: string[]): Promise<Map<string, InEffectMaterialIssue>> {
+  const res = await runner.query(
+    `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, mi.id AS material_issue_id, mi.issue_number::text AS issue_number
+     FROM material_issue_lines l
+     JOIN material_issues mi ON mi.id = l.material_issue_id
+     WHERE l.stock_material_id = ANY($1::uuid[])
+     ORDER BY l.stock_material_id, mi.issue_number`,
+    [ids]
+  );
+  return new Map(res.rows.map(({ stock_material_id: id, ...issue }: any) => [id, issue]));
+}
+
+// F012-T8 (#312): a Material Issue holding a Stock Material's Stock Movement in effect, with its Issue Date.
+export interface DatedMaterialIssue extends InEffectMaterialIssue {
+  issue_date: string;
+}
+
+/**
+ * F012-T8 (#312): of the Stock Materials `ids`, those with a Stock Movement in effect from an Issue Line of a Material
+ * Issue dated on or before `date`, each with the earliest such Material Issue, the lowest Issue Number first on one date.
+ * An Opening Balance correction refuses an As-of Date that one would not come after (#304 Q4, Q14; start decision R5).
+ */
+export async function materialIssuesInEffectOnOrBefore(runner: pg.Pool | pg.PoolClient, ids: string[], date: string): Promise<Map<string, DatedMaterialIssue>> {
+  const res = await runner.query(
+    `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, mi.id AS material_issue_id, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date
+     FROM material_issue_lines l
+     JOIN material_issues mi ON mi.id = l.material_issue_id
+     WHERE l.stock_material_id = ANY($1::uuid[]) AND mi.issue_date <= $2::date
+     ORDER BY l.stock_material_id, mi.issue_date, mi.issue_number`,
+    [ids, date]
+  );
+  return new Map(res.rows.map(({ stock_material_id: id, ...issue }: any) => [id, issue]));
+}

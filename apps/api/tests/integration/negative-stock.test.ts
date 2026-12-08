@@ -486,13 +486,21 @@ describe('Negative stock (Seam A - F012-T7)', () => {
       expect((await materials.materialOf(stockMaterial)).current_stock).toBe('1');
     });
 
-    it('refuses an Opening Balance line lowered below what was handed over (SQ2)', async () => {
+    // F012-T8 (#312): a lowered line no longer reaches this rule. The Material Issue holds the line where it is, and
+    // NOT_CORRECTABLE comes first (SQ1, SQ2; #312 start decision 7503732674 R3, R6).
+    it('answers a line lowered below what was handed over with NOT_CORRECTABLE, naming the Material Issue (SQ2, #312)', async () => {
       const { stockMaterial, openingBalance, correction } = await openedAndIssued('4');
       correction.lines[0].quantity = '3.5';
 
       const res = await openingBalances.correct(openingBalance.id, correction);
 
-      expect(res.json()).toEqual(insufficient([{ id: stockMaterial, name: await nameOf(stockMaterial), currentStock: '6', taken: '6.5', shortfall: '0.5' }]));
+      expect(res.statusCode).toBe(409);
+      const named = `lines[0].stock_material_id names ${await nameOf(stockMaterial)}, a Stock Material with a Stock Movement in effect, from Material Issue `.replace(/[[\]().]/g, '\\$&');
+      expect(res.json()).toMatchObject({
+        code: 'NOT_CORRECTABLE',
+        message: expect.stringMatching(new RegExp(`^The Opening Balance cannot be corrected: ${named}\\d+$`)),
+        problems: [{ field: 'lines[0].stock_material_id', message: expect.stringMatching(new RegExp(`^${named}\\d+$`)) }],
+      });
     });
 
     it('answers NOT_CORRECTABLE first when the correction also breaks its own rule (SQ1)', async () => {
