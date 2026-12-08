@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { ListEntryAddField, ListEntrySelect } from '../components/ListEntryFields';
+import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import {
   ADD_SOURCE_PARTY_LABEL,
@@ -340,6 +341,7 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
             })}
             // A Receipt Correction refused names every failing rule, a line's by its number (#231 Q25); a Draft's save
             // is never refused with problems.
+            // F012-T7 (#311): or the Stock Materials it would leave below nothing (#231 P11).
             refusedList={(body) =>
               Array.isArray(body?.problems) ? (
                 <>
@@ -358,7 +360,9 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
                     ))}
                   </ul>
                 </>
-              ) : null
+              ) : (
+                stockShortfallRefusal(body, 'material-receipt-correction-shortfalls')
+              )
             }
             forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${MATERIAL_RECEIPT_LABEL}`}
             refusedMessage={`ไม่สามารถบันทึก${MATERIAL_RECEIPT_LABEL}ได้`}

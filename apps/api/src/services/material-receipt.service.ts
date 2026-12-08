@@ -5,6 +5,7 @@ import { normalizeQuantity } from './base-quantity.ts';
 import { catalogListHolds, lockedCatalogListEntry } from './catalog-list.service.ts';
 import { CATALOG_LISTS } from './catalog-list-entries.ts';
 import { parseDecimal } from './exact-decimal.ts';
+import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lineFactsOf, planCorrection, type CorrectionFacts, type ListEntryRead, type RecordedLine } from './material-receipt-correction.ts';
 import { stockOf } from './stock-line-correction.ts';
 import { materialReceiptState, type MaterialReceiptState } from './material-receipt-state.ts';
@@ -707,6 +708,9 @@ export class MaterialReceiptService {
       if (plan.history === null) {
         throw new ValidationError('This Receipt Correction changes nothing');
       }
+      // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
+      // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, R4).
+      await refuseNegativeStock(client, stockEffectsOf(plan, movements), units);
 
       const updated = await client.query(
         `UPDATE material_receipts SET received_date = $2, source_party_id = $3, source_type_id = $4, receipt_reference = $5, note = $6, version = version + 1
@@ -812,6 +816,12 @@ export class MaterialReceiptService {
       const movements = await stockMovementsInEffectOf(
         client,
         lines.map(({ stock_movement_id: movementId }) => movementId!)
+      );
+      // F012-T7 (#311): today's Current Stock of each, read under that lock, must not end below nothing (#231 P11).
+      await refuseNegativeStock(
+        client,
+        { reversed: voidEffectsOf(lines, movements), recorded: [] },
+        units
       );
 
       for (const { stock_movement_id: movementId } of lines) {

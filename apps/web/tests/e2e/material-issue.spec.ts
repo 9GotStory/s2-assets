@@ -17,6 +17,7 @@ import { MaterialRequestDecisionService } from '../../../api/src/services/materi
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
+import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { holdRead } from './support/held-read.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
@@ -38,6 +39,9 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // T2.4 walks the list's and the page's own states. F012-T3 (#307 R16, start decision 7471938187): J1 ends: its first
 // Material Issue also hands over the unplanned กระดาษ A4 (แผ่น) in แผ่น, marked "จ่ายต่างจากแผน" for the office (SQ1);
 // Journey F012-T3.1 walks the Unit choice and the unplanned rows of the issue form (SQ2).
+// F012-T7 (#311, start decision 7486850975 SQ4): Journey J3 gains its step (T7.1): after a Material Issue, a Supply
+// Officer voids the Material Receipt whose stock was handed out and is refused with คงเหลือ and the shortfall; Journey
+// F012-T7.2 sees the same refusal on the Receipt Correction form, an Opening Balance's void and its correction form.
 test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -1322,5 +1326,132 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-1"] td`)).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (แท่ง) จ่ายต่างจากแผน', '12 แท่ง']);
     await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-0"] td`)).toHaveText(['ปากกาน้ำเงิน', 'ปากกาน้ำเงิน (กล่อง)', '1 โหล']);
     await expect(page.locator(`[data-testid="material-request-issue-line-off-plan-${issueNumber}-0"]`)).toHaveCount(0);
+  });
+
+  // The fixture of T7.1 and T7.2, built once by whichever runs first, so each journey can run alone: เทปใส (คลัง)
+  // received 10 ม้วน on a Material Receipt, and เทปกาว (คลัง), opened at 10 ม้วน beside 1 ม้วน of เทปผ้า (คลัง), each
+  // with 4 ม้วน handed over.
+  let tapes: Promise<{ clear: string; receiptId: string; balanceId: string }> | undefined;
+  const tapeFixture = () => (tapes ??= buildTapes());
+  const buildTapes = async () => {
+    // Through the services, one Material Request handing over both.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const roll = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'ม้วน' }, retry());
+    const stockMaterials = new StockMaterialService({ db: pool });
+    const tapeStock = async (name: string) => (await stockMaterials.create(officerUserId, { name, base_unit: { unit_id: roll.id } }, retry())).stock_material_id;
+    const clear = await tapeStock('เทปใส (คลัง)');
+    const glue = await tapeStock('เทปกาว (คลัง)');
+    const cloth = await tapeStock('เทปผ้า (คลัง)');
+    const receipts = new MaterialReceiptService({ db: pool });
+    const { material_receipt_id: receiptId } = await receipts.create(officerUserId, { received_date: '2026-11-01', lines: [{ stock_material_id: clear, unit_id: roll.id, quantity: '10' }] }, retry());
+    await receipts.confirm(officerUserId, receiptId, { expected_version: 1 }, retry());
+    const openingBalances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: balanceId } = await openingBalances.create(
+      officerUserId,
+      {
+        as_of_date: '2026-09-30',
+        source: 'สมุดคุมวัสดุ',
+        lines: [
+          { stock_material_id: glue, unit_id: roll.id, quantity: '10' },
+          { stock_material_id: cloth, unit_id: roll.id, quantity: '1' },
+        ],
+      },
+      retry()
+    );
+    await openingBalances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
+    const requestables = new RequestableMaterialService({ db: pool });
+    const tapeRequestable = async (name: string, stockMaterial: string) => {
+      const { requestable_material_id: id } = await requestables.create(officerUserId, { name, request_unit_id: roll.id }, retry());
+      await requestables.addCompatibleStockMaterial(officerUserId, id, { stock_material_id: stockMaterial, expected_version: 1 }, retry());
+      return id;
+    };
+    const clearTape = await tapeRequestable('เทปใส', clear);
+    const glueTape = await tapeRequestable('เทปกาว', glue);
+    const { material_request_id: tapeRequestId } = await new MaterialRequestService({ db: pool }).create(
+      requesterUserId,
+      {
+        requested_items: [
+          { requestable_material_id: clearTape, requested_quantity: '4' },
+          { requestable_material_id: glueTape, requested_quantity: '4' },
+        ],
+      },
+      retry()
+    );
+    const tapeItems = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1 ORDER BY position', [tapeRequestId])).rows.map(({ id }) => id as string);
+    for (const [index, stockMaterial] of [clear, glue].entries()) {
+      await new MaterialRequestDecisionService({ db: pool }).decide(
+        officerUserId,
+        tapeRequestId,
+        tapeItems[index],
+        { expected_version: index + 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: stockMaterial, quantity: '4' }] },
+        { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+        retry()
+      );
+    }
+    await new MaterialIssueService({ db: pool }).record(
+      officerUserId,
+      tapeRequestId,
+      {
+        expected_version: 3,
+        issue_date: bangkokToday(),
+        lines: [
+          { requested_item_id: tapeItems[0], stock_material_id: clear, quantity: '4' },
+          { requested_item_id: tapeItems[1], stock_material_id: glue, quantity: '4' },
+        ],
+      },
+      retry()
+    );
+    return { clear, receiptId, balanceId };
+  };
+
+  test('Journey F012-T7.1 (J3): after a Material Issue, the Supply Officer voids the Material Receipt whose stock was handed out and is refused with each Stock Material\'s คงเหลือ and the shortfall; the Material Receipt stays รับแล้ว', async ({
+    page,
+    context,
+  }) => {
+    const { clear, receiptId: tapeReceiptId } = await tapeFixture();
+
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-receipts/${tapeReceiptId}`);
+    await page.locator('#material-receipt-void-action').click();
+    await page.locator('#material-receipt-void-reason').fill('ไม่ได้รับจริง');
+    await page.locator('#material-receipt-void-submit').click();
+    await expect(page.locator('[data-testid="material-receipt-void-shortfalls"] li')).toHaveText(['เทปใส (คลัง): คงเหลือ 6 ม้วน (ขาดอีก 4 ม้วน)']);
+
+    // Nothing was written: read again, it is still รับแล้ว and offers its void.
+    await page.reload();
+    await expect(page.locator('#material-receipt-void-action')).toBeVisible();
+    await page.goto(`${targetBaseUrl}/stock-materials/${clear}`);
+    await expect(page.locator('#stock-movement-table tbody tr')).toHaveCount(2);
+  });
+
+  test('Journey F012-T7.2: the Receipt Correction form, the Opening Balance\'s void and its correction form refuse what would take more than คงเหลือ, naming the Stock Material with คงเหลือ and the shortfall', async ({ page, context }) => {
+    const { receiptId: tapeReceiptId, balanceId: tapeBalanceId } = await tapeFixture();
+    await switchActor(page, context, officerUserId);
+
+    // Any other refusal shows as before, with no list: a correction that changes nothing.
+    await page.goto(`${targetBaseUrl}/material-receipts/${tapeReceiptId}/correct`);
+    await page.locator('#material-receipt-correction-reason').fill('นับเทปใสผิด');
+    await page.locator('#material-receipt-correction-submit').click();
+    await expect(page.locator('[data-testid="material-receipt-correction-form-error"]')).toContainText('This Receipt Correction changes nothing');
+    await expect(page.locator('[data-testid="material-receipt-correction-shortfalls"]')).toHaveCount(0);
+
+    // A Receipt Correction lowering เทปใส (คลัง) to 3 ม้วน, below the 4 handed over.
+    await page.locator('#material-receipt-line-0-quantity').fill('3');
+    await page.locator('#material-receipt-correction-submit').click();
+    await expect(page.locator('[data-testid="material-receipt-correction-shortfalls"] li')).toHaveText(['เทปใส (คลัง): คงเหลือ 6 ม้วน (ขาดอีก 1 ม้วน)']);
+
+    // The void of the whole Opening Balance: เทปกาว (คลัง) is short, เทปผ้า (คลัง), with nothing handed over, is not.
+    await page.goto(`${targetBaseUrl}/opening-balances/${tapeBalanceId}`);
+    await page.locator('#opening-balance-void-action').click();
+    await page.locator('#opening-balance-void-reason').fill('นับซ้ำ');
+    await page.locator('#opening-balance-void-submit').click();
+    await expect(page.locator('[data-testid="opening-balance-void-shortfalls"] li')).toHaveText(['เทปกาว (คลัง): คงเหลือ 6 ม้วน (ขาดอีก 4 ม้วน)']);
+
+    // A correction voiding the line of เทปกาว (คลัง) alone (Q14).
+    await page.goto(`${targetBaseUrl}/opening-balances/${tapeBalanceId}/correct`);
+    await page.locator('#opening-balance-line-0-void').click();
+    await page.locator('#opening-balance-correction-reason').fill('เทปกาวนับผิดใบ');
+    await page.locator('#opening-balance-correction-submit').click();
+    await expect(page.locator('[data-testid="opening-balance-correction-shortfalls"] li')).toHaveText(['เทปกาว (คลัง): คงเหลือ 6 ม้วน (ขาดอีก 4 ม้วน)']);
   });
 });

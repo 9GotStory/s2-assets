@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { CONVERSION_FACTOR_LABEL, conversionLine, INACTIVE_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type StockMaterialDetail, type StockMaterialList } from '../components/materialFacts';
@@ -302,6 +303,7 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
             }
             // A correction refused names every failing rule, a line's by its number (#231 Q25); a Draft's save is never
             // refused with problems.
+            // F012-T7 (#311): or the Stock Materials it would leave below nothing (#231 P11).
             refusedList={(body) =>
               Array.isArray(body?.problems) ? (
                 <>
@@ -326,7 +328,9 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
                     ))}
                   </ul>
                 </>
-              ) : null
+              ) : (
+                stockShortfallRefusal(body, 'opening-balance-correction-shortfalls')
+              )
             }
             forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
             refusedMessage={`ไม่สามารถบันทึก${OPENING_BALANCE_LABEL}ได้`}

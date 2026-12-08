@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
+import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
@@ -248,7 +249,7 @@ const MaterialReceiptDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 csrfToken={csrfToken}
                 requestError={() => (reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null)}
                 requestBody={() => ({ expected_version: detail.version, reason })}
-                refusedList={() => null}
+                refusedList={(body) => stockShortfallRefusal(body, 'material-receipt-void-shortfalls')}
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${MATERIAL_RECEIPT_LABEL}`}
                 refusedMessage={`ไม่สามารถ${VOID_LINE_LABEL}ได้`}
                 staleMessage={`มีผู้แก้ไข${MATERIAL_RECEIPT_LABEL}นี้ไปแล้ว กรุณาโหลดใหม่`}
