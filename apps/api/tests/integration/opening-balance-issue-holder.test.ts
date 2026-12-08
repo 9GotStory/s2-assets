@@ -165,13 +165,14 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
       );
     });
 
-    it('refuses a line moved off a Stock Material with a Material Issue in effect, naming it (SQ1)', async () => {
+    it('refuses a line moved off a Stock Material with a Material Issue in effect, naming it on that line (SQ1)', async () => {
       const paper = await stockMaterial();
+      const other = await stockMaterial();
       const free = await stockMaterial();
-      const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(other.id, ream, '1'), openingBalances.line(paper.id, ream, '10')]);
       const issue = await handedOver(paper.id);
 
-      await expectRefused(openingBalance.id, (payload) => (payload.lines[0].stock_material_id = free.id), [movedOffIssue('lines[0].stock_material_id', paper, issue)]);
+      await expectRefused(openingBalance.id, (payload) => (payload.lines[1].stock_material_id = free.id), [movedOffIssue('lines[1].stock_material_id', paper, issue)]);
     });
 
     it('accepts a correction that leaves such a line as it was: another field, its note, and a recalculate finding the factor recorded', async () => {
