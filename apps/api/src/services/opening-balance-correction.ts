@@ -129,13 +129,6 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
       if (holder !== undefined) {
         problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, a Stock Material with a Stock Movement in effect, from ${holderLine(holder)}`, ...holder });
       }
-      // SQ1: a line moved off a Stock Material leaves material already handed out of it without its opening figure.
-      const movedOff = recorded !== undefined && recorded.stock_material_id !== line.stock_material_id ? recorded.stock_material_id : undefined;
-      const handedOut = movedOff === undefined ? undefined : reads.issues.get(movedOff);
-      if (movedOff !== undefined && handedOut !== undefined) {
-        const message = `${field} moves the line off ${nameOf(movedOff)}, a Stock Material with a Stock Movement in effect, from ${holderLine({ in_effect_material_issue: handedOut })}`;
-        problems.push({ field, message, in_effect_material_issue: handedOut });
-      }
       return;
     }
     // Q21: a line moved only by the As-of Date stays before every Material Receipt in effect of its Stock Material.
@@ -157,6 +150,17 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Issue ${number} of ${issue.issue_date} is in effect: as_of_date must be before it`,
         in_effect_material_issue: { material_issue_id: materialIssueId, issue_number: number },
       });
+    }
+  });
+
+  // F012-T8 (#312) SQ1: a line moved off a Stock Material leaves material already handed out of it without its opening
+  // figure, so a Material Issue of the Stock Material it leaves refuses the move too.
+  kept.forEach(({ recorded, line }) => {
+    const handedOut = recorded.stock_material_id === line.stock_material_id ? undefined : reads.issues.get(recorded.stock_material_id);
+    if (handedOut !== undefined) {
+      const field = `lines[${facts.lines.indexOf(line)}].stock_material_id`;
+      const message = `${field} moves the line off ${nameOf(recorded.stock_material_id)}, a Stock Material with a Stock Movement in effect, from ${holderLine({ in_effect_material_issue: handedOut })}`;
+      problems.push({ field, message, in_effect_material_issue: handedOut });
     }
   });
 
