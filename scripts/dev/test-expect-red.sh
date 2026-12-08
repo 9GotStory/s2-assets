@@ -412,5 +412,30 @@ breaks always "[$covered,
 run --uncovered "$base" "$tmp/always.json"
 check '--uncovered takes a break that renders each conditional render always as cover' 0 'every added branch line has a break'
 
+# --uncovered lists a line under apps/*/src that builds a path from a computed index until a break puts [0] there: in
+# #312 a field built from facts.lines.indexOf(line) stayed green under C-left-field, the test having moved line 0 (#312
+# retro, decision 7506835146). A break of the line that leaves its index is no cover; a comment and an e2e support
+# helper are left out.
+cat >apps/api/src/moved.ts <<'TS'
+export const fieldOf = (lines: string[], line: string) => `lines[${lines.indexOf(line)}].stock_material_id`;
+// a field is `lines[${index}]`
+TS
+printf '%s\n' 'export const at = (i: number) => `rows[${i}]`;' >apps/web/tests/e2e/support/rows.ts
+git add apps/api/src/moved.ts apps/web/tests/e2e/support/rows.ts
+git commit -q -m 'a path from a computed index'
+indexed="$covered,
+  {\"name\": \"R-always\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{(state === 'PARTLY_ISSUED' || state === 'ISSUE_COMPLETE') && (\", \"new\": \"{true && (\", \"test\": [\"true\"]},
+  {\"name\": \"P-always\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{state === 'PENDING' &&\", \"new\": \"{true &&\", \"test\": [\"true\"]}"
+breaks renamed "[$indexed,
+  {\"name\": \"F-name\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"].stock_material_id\`;\", \"new\": \"].unit_id\`;\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/renamed.json"
+check '--uncovered lists a path from a computed index no break puts [0] in' 1 \
+  'apps/api/src/moved.ts:1: a path from a computed index no break puts [0] in: export const fieldOf' \
+  '!moved.ts:2' '!rows.ts'
+breaks zeroed "[$indexed,
+  {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/zeroed.json"
+check '--uncovered takes a break that puts [0] in the path as cover' 0 'every added branch line has a break'
+
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed

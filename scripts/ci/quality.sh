@@ -5,7 +5,7 @@
 #
 # The steps: build the tooling image and assert its Node and pnpm; install the frozen lockfile; lint and
 # scripts/check-aria-labels.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
-# scripts/dev/test-verify-merge.sh, scripts/dev/test-await-ci.sh, scripts/dev/test-pre-run-files.sh,
+# scripts/dev/test-verify-merge.sh, scripts/dev/test-merge-pr.sh, scripts/dev/test-await-ci.sh, scripts/dev/test-pre-run-files.sh,
 # scripts/ci/test-other-containers.sh and
 # scripts/ci/test-record-pass.sh; the API and Web production builds; the API and migration images.
 #   --quick          stop after the typecheck and the API unit tests, for the implementation loop and
@@ -92,6 +92,8 @@ note "expect-red.sh --batch, in a throwaway repository"
 scripts/dev/test-expect-red.sh
 note "verify-merge.sh, in a throwaway repository with a stand-in gh"
 scripts/dev/test-verify-merge.sh
+note "merge-pr.sh's CI job lock check, with a stand-in gh"
+scripts/dev/test-merge-pr.sh
 note "await-ci.sh, with a stand-in gh and sleep"
 scripts/dev/test-await-ci.sh
 note "pre-run-files.sh, on a throwaway tests/integration"
