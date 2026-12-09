@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
+import { joinMaterialRequest } from './material-request-joins.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F013-T1 (#333 R9): the reads of the Material Returns (รับคืนวัสดุ): the Material Returns of a Material Request as its
@@ -82,6 +83,18 @@ export const materialReturnsOfMaterialRequest = async (
      ORDER BY r.return_number`,
     [requestId]
   );
+  const lines = await returnLinesWhere(runner, 'r.material_request_id = $1', requestId);
+  const returns: MaterialReturnDetail[] = headers.rows.map((row: any) => ({
+    ...row,
+    recorded_at: new Date(row.recorded_at).toISOString(),
+    lines: lines.filter(({ material_return_id: id }) => id === row.id).map(({ material_return_id: _id, ...line }) => line),
+  }));
+  return mayViewReturns ? returns : returns.map(requesterPartOf);
+};
+
+// The Return Lines of the Material Returns `r` the SQL condition `condition` picks with `param` as $1, each with its
+// Material Return's id, in their order.
+const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: string, param: string): Promise<(MaterialReturnLine & { material_return_id: string })[]> => {
   const lines = await runner.query(
     `SELECT l.material_return_id, l.id, l.position, l.material_issue_line_id, il.material_issue_id, il.issue_number::text AS issue_number, il.requested_item_id,
             l.stock_material_id, sm.name AS stock_material_name, l.is_usable, trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name,
@@ -92,31 +105,170 @@ export const materialReturnsOfMaterialRequest = async (
      ${joinStockMaterial('sm', 'l.stock_material_id')}
      ${joinUnitEntry('u', 'l.unit_id')}
      ${joinUnitEntry('bu', 'l.base_unit_id')}
-     WHERE r.material_request_id = $1
+     WHERE ${condition}
      ORDER BY l.position`,
-    [requestId]
+    [param]
   );
-  const returns: MaterialReturnDetail[] = headers.rows.map((row: any) => ({
-    ...row,
-    recorded_at: new Date(row.recorded_at).toISOString(),
-    lines: lines.rows
-      .filter(({ material_return_id: id }: any) => id === row.id)
-      .map((line: any) => ({
-        id: line.id,
-        position: line.position,
-        material_issue_line_id: line.material_issue_line_id,
-        material_issue_id: line.material_issue_id,
-        issue_number: line.issue_number,
-        requested_item_id: line.requested_item_id,
-        stock_material_id: line.stock_material_id,
-        stock_material_name: line.stock_material_name,
-        is_usable: line.is_usable,
-        quantity: line.quantity,
-        unit: { unit_id: line.unit_id, name: line.unit_name },
-        request_unit_quantity: line.request_unit_quantity,
-        base_quantity: line.base_quantity,
-        base_unit: { unit_id: line.base_unit_id, name: line.base_unit_name },
-      })),
+  return lines.rows.map((line: any) => ({
+    material_return_id: line.material_return_id,
+    id: line.id,
+    position: line.position,
+    material_issue_line_id: line.material_issue_line_id,
+    material_issue_id: line.material_issue_id,
+    issue_number: line.issue_number,
+    requested_item_id: line.requested_item_id,
+    stock_material_id: line.stock_material_id,
+    stock_material_name: line.stock_material_name,
+    is_usable: line.is_usable,
+    quantity: line.quantity,
+    unit: { unit_id: line.unit_id, name: line.unit_name },
+    request_unit_quantity: line.request_unit_quantity,
+    base_quantity: line.base_quantity,
+    base_unit: { unit_id: line.base_unit_id, name: line.base_unit_name },
   }));
-  return mayViewReturns ? returns : returns.map(requesterPartOf);
 };
+
+// F013-T2 (#334 R1): one row of the "รับคืนวัสดุ" list.
+export interface MaterialReturnRow {
+  id: string;
+  return_number: string;
+  return_date: string;
+  material_request_id: string;
+  request_number: string;
+  requested_by: string;
+  requested_by_username: string;
+  returned_by_name: string | null;
+  line_count: number;
+  recorded_by: string;
+  recorded_by_username: string;
+}
+
+// F013-T2 (#334 R2): an entry of a Material Return's history, oldest first. T1 writes RECORDED alone; T4's void brings
+// VOIDED with its reason (#336).
+export interface MaterialReturnHistoryEntry {
+  version: number;
+  kind: 'RECORDED';
+  recorded_by: string;
+  recorded_by_username: string;
+  recorded_at: string;
+}
+
+// F013-T2 (#334 R2): a Material Return's page: what its Material Request's page shows of it, with that Material Request,
+// its Requester and its history.
+export interface MaterialReturnPage extends MaterialReturnDetail {
+  material_request_id: string;
+  request_number: string;
+  requested_by: string;
+  requested_by_username: string;
+  history: MaterialReturnHistoryEntry[];
+}
+
+export interface MaterialReturnList {
+  items: MaterialReturnRow[];
+  limit: number;
+  offset: number;
+  total_count: number;
+  has_more: boolean;
+}
+
+// What the "รับคืนวัสดุ" list and a Material Return's page both show of a Material Return `r`: its Return Number, Material
+// Return Date, Material Request and Requester, ผู้นำมาคืน and who recorded it. Only Material Returns of a Material Request
+// until T3 records one without (#335).
+const HEADER_COLUMNS = `r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.material_request_id, mr.request_number::text AS request_number,
+            mr.requested_by, mr.requested_by_username, r.returned_by_name, r.recorded_by, rb.username AS recorded_by_username`;
+const HEADER_TABLES = `material_returns r
+     ${joinMaterialRequest('mr', 'r.material_request_id')}
+     JOIN users rb ON rb.id = r.recorded_by`;
+
+/** F013-T2 (#334): the "รับคืนวัสดุ" list and a Material Return's page, for a holder of material-request:view (#332 Q17). */
+export class MaterialReturnReadService {
+  private readonly db: pg.Pool | any;
+
+  constructor(options: { db: pg.Pool | any }) {
+    this.db = options.db;
+  }
+
+  /**
+   * A page of every Material Return, newest first, with how many there are. Newest is the largest Return Number, the
+   * order they were recorded, whatever their Material Return Dates (#334 R1, as #306 SQ2); the sequence makes it unique
+   * (material_returns_return_number_key), so the order needs no tiebreak.
+   */
+  async list({ limit, offset }: { limit: number; offset: number }): Promise<MaterialReturnList> {
+    // The count joins the page, so a page past the end still says how many there are.
+    const res = await this.db.query(
+      `WITH counted AS (SELECT count(*)::int AS total_count FROM material_returns),
+            paged AS (
+              SELECT ${HEADER_COLUMNS}, r.return_number AS return_order,
+                     (SELECT count(*)::int FROM material_return_lines cl WHERE cl.material_return_id = r.id) AS line_count
+              FROM ${HEADER_TABLES}
+              ORDER BY r.return_number DESC
+              LIMIT $1 OFFSET $2
+            )
+       SELECT p.*, c.total_count
+       FROM counted c
+       LEFT JOIN paged p ON true
+       ORDER BY p.return_order DESC`,
+      [limit, offset]
+    );
+    // counted gives one row however many there are.
+    const totalCount: number = res.rows[0].total_count;
+    const items: MaterialReturnRow[] = res.rows
+      .filter((row: any) => row.id !== null)
+      .map((row: any) => ({
+        id: row.id,
+        return_number: row.return_number,
+        return_date: row.return_date,
+        material_request_id: row.material_request_id,
+        request_number: row.request_number,
+        requested_by: row.requested_by,
+        requested_by_username: row.requested_by_username,
+        returned_by_name: row.returned_by_name,
+        line_count: row.line_count,
+        recorded_by: row.recorded_by,
+        recorded_by_username: row.recorded_by_username,
+      }));
+    return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
+  }
+
+  /**
+   * The Material Return `id` with its lines and history, or undefined when there is none. Nothing changes a Material
+   * Return before T4 brings its void (#336), so its reads need no shared snapshot until then.
+   */
+  async read(id: string): Promise<MaterialReturnPage | undefined> {
+    const header = await this.db.query(
+      `SELECT ${HEADER_COLUMNS}, r.note, r.recorded_at
+       FROM ${HEADER_TABLES}
+       WHERE r.id = $1`,
+      [id]
+    );
+    const row = header.rows[0];
+    if (!row) {
+      return undefined;
+    }
+    const lines = await returnLinesWhere(this.db, 'r.id = $1', id);
+    const history = await this.db.query(
+      `SELECT h.version, h.kind, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
+       FROM material_return_history h
+       JOIN users u ON u.id = h.recorded_by
+       WHERE h.material_return_id = $1
+       ORDER BY h.version`,
+      [id]
+    );
+    return {
+      id: row.id,
+      return_number: row.return_number,
+      return_date: row.return_date,
+      material_request_id: row.material_request_id,
+      request_number: row.request_number,
+      requested_by: row.requested_by,
+      requested_by_username: row.requested_by_username,
+      returned_by_name: row.returned_by_name,
+      note: row.note,
+      recorded_by: row.recorded_by,
+      recorded_by_username: row.recorded_by_username,
+      recorded_at: new Date(row.recorded_at).toISOString(),
+      lines: lines.map(({ material_return_id: _id, ...line }) => line),
+      history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
+    };
+  }
+}

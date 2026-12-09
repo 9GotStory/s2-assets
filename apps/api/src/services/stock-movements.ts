@@ -186,8 +186,8 @@ async function stockMovementsOfLines(
 
 // F010-T4 (#235): the record a Stock Movement's source line belongs to, by the line it names, so a Reversal (T6, T7)
 // shows the record whose Stock Movement it reverses. F012-T2 (#306 R5): a Material Issue's id only for a holder of
-// material-request:view, who may open its page; null for anyone else (#304 Q24). F013-T1 (#333 R11): a Material Return's
-// id is null for everyone until T2 gives it a page (#332 Q30).
+// material-request:view, who may open its page; null for anyone else (#304 Q24). F013-T2 (#334 R4): a Material Return's
+// id too, read with the same capability (#332 Q17).
 export interface StockMovementSource {
   kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN';
   id: string | null;
@@ -221,7 +221,7 @@ export interface StockLedger {
 
 // The record of the source line a ledger row names: an Opening Balance, a Material Receipt, a Material Issue or a
 // Material Return, whose id only a reader who may open its page is given.
-const sourceOf = (row: any, mayOpenMaterialIssues: boolean): StockMovementSource => {
+const sourceOf = (row: any, mayViewMaterialRequests: boolean): StockMovementSource => {
   if (row.opening_balance_id !== null) {
     return { kind: 'OPENING_BALANCE', id: row.opening_balance_id, number: row.opening_balance_number };
   }
@@ -229,9 +229,9 @@ const sourceOf = (row: any, mayOpenMaterialIssues: boolean): StockMovementSource
     return { kind: 'MATERIAL_RECEIPT', id: row.material_receipt_id, number: row.receipt_number };
   }
   if (row.material_return_id !== null) {
-    return { kind: 'MATERIAL_RETURN', id: null, number: row.return_number };
+    return { kind: 'MATERIAL_RETURN', id: mayViewMaterialRequests ? row.material_return_id : null, number: row.return_number };
   }
-  return { kind: 'MATERIAL_ISSUE', id: mayOpenMaterialIssues ? row.material_issue_id : null, number: row.issue_number };
+  return { kind: 'MATERIAL_ISSUE', id: mayViewMaterialRequests ? row.material_issue_id : null, number: row.issue_number };
 };
 
 /** F010-T4 (#235): a Stock Material's Stock Movements (รายการเคลื่อนไหว), Inactive or not. */
@@ -245,10 +245,11 @@ export class StockMovementReadService {
   /**
    * The Stock Movements of the Stock Material `stockMaterialId`, oldest first in the business timeline, a page at a
    * time, each with the balance after it (#235 start decision 3), or null when there is no such Stock Material. A
-   * Fiscal Year filter keeps each balance the whole ledger's (start decision 4). A Material Issue's id is given only when
-   * `mayOpenMaterialIssues`, for a holder of material-request:view (F012-T2, #306 R5).
+   * Fiscal Year filter keeps each balance the whole ledger's (start decision 4). A Material Issue's and a Material
+   * Return's id are given only when `mayViewMaterialRequests`, for a holder of material-request:view (F012-T2, #306 R5;
+   * F013-T2, #334 R4).
    */
-  async ledgerOf(stockMaterialId: string, filters: StockLedgerFilters, { mayOpenMaterialIssues }: { mayOpenMaterialIssues: boolean }): Promise<StockLedger | null> {
+  async ledgerOf(stockMaterialId: string, filters: StockLedgerFilters, { mayViewMaterialRequests }: { mayViewMaterialRequests: boolean }): Promise<StockLedger | null> {
     const params: unknown[] = [stockMaterialId];
     const conditions: string[] = [];
     if (filters.fiscalYear !== undefined) {
@@ -290,7 +291,7 @@ export class StockMovementReadService {
       .filter((row: any) => row.id !== null)
       .map((row: any) => ({
         ...stockMovementOf(row),
-        source: sourceOf(row, mayOpenMaterialIssues),
+        source: sourceOf(row, mayViewMaterialRequests),
         balance: row.balance,
       }));
     return {

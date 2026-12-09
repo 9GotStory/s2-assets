@@ -1,15 +1,21 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
+import { invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid } from '../services/capability.service.ts';
+import type { MaterialReturnReadService } from '../services/material-return-read.service.ts';
 import { MaterialReturnNotReturnableError, type MaterialReturnService } from '../services/material-return.service.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
 export interface MaterialReturnRoutesOptions {
   materialReturnService: MaterialReturnService;
+  materialReturnReadService: MaterialReturnReadService;
 }
+
+// F013-T2 (#334 R1): a page of the "รับคืนวัสดุ" list, which takes no filter.
+const MaterialReturnListQuerySchema = z.object(pageQueryFields).strict();
 
 // P8: a Material Return holds at most 200 Return Lines.
 const MAX_RETURN_LINES = 200;
@@ -52,7 +58,7 @@ const refusalOf = (err: unknown) => {
  * records it (#332 Q17, Q19, P7).
  */
 export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOptions> = async (fastify, options) => {
-  const { materialReturnService } = options;
+  const { materialReturnService, materialReturnReadService } = options;
 
   /**
    * POST /material-requests/:id/material-returns
@@ -102,5 +108,39 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
       }
       throw err;
     }
+  });
+
+  /**
+   * GET /material-returns
+   * F013-T2 (#334 R1): "รับคืนวัสดุ", every Material Return, newest first, a page at a time, with no filter (#332 Q19, P7).
+   * Protected: requires 'material-request:view' capability (Supply Officer, Administrator)
+   */
+  fastify.get('/material-returns', { preHandler: [requireCapability('material-request:view')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = MaterialReturnListQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.status(400).send(invalidQueryBody(parsed.error));
+    }
+    const { limit = 25, offset = 0 } = parsed.data;
+    return reply.status(200).send(await materialReturnReadService.list({ limit, offset }));
+  });
+
+  /**
+   * GET /material-returns/:id
+   * F013-T2 (#334 R2): a Material Return's page: its Return Number, Material Return Date, Material Request, Requester,
+   * ผู้นำมาคืน, note, who recorded it and when, each Return Line and its history (#332 Q19, P7).
+   * Protected: requires 'material-request:view' capability (Supply Officer, Administrator)
+   */
+  fastify.get('/material-returns/:id', { preHandler: [requireCapability('material-request:view')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Return ID must be a valid UUID string'));
+    }
+    const materialReturn = await materialReturnReadService.read(id.trim().toLowerCase());
+    if (!materialReturn) {
+      return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Return not found'));
+    }
+    return reply.status(200).send(materialReturn);
   });
 };

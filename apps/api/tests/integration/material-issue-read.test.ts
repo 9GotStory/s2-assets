@@ -139,6 +139,13 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
   });
 
   describe('The Material Issues of a Material Request (Q19, Q21, P7; #306 R3, SQ1)', () => {
+    // A Material Issue's page as the Material Request's page gives it: all but `can_return`, which is the Material Issue
+    // page's own (F013-T2, #334 R5).
+    const issuePageOf = async (issueId: string) => {
+      const { can_return: _canReturn, ...page } = (await api.get(officer, `/material-issues/${issueId}`)).json();
+      return page;
+    };
+
     // The Requester's part of a Material Issue as the office reads it: what Q21 lists, and nothing else.
     const requesterPartOf = (issue: any) => ({
       issue_number: issue.issue_number,
@@ -166,7 +173,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
         { extra: { recipient_name: 'ผู้รับแทนฝ่ายธุรการ', note: 'หมายเหตุภายในของงานพัสดุ' } }
       );
       const second = await issued(id, [[itemId, store, '0.5']]);
-      const pages = [(await api.get(officer, `/material-issues/${first.material_issue_id}`)).json(), (await api.get(officer, `/material-issues/${second.material_issue_id}`)).json()];
+      const pages = [await issuePageOf(first.material_issue_id), await issuePageOf(second.material_issue_id)];
 
       const office = await requestOf(id, officer);
       const own = await requestOf(id);
@@ -198,7 +205,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
       const store = await inSheetsFor(requestable, `กระดาษ (คลัง) ${crypto.randomUUID().slice(0, 8)}`, '5000');
       const { id, itemId } = await allowedFor(requestable, '2', [[store, '2']], both);
       const { material_issue_id: issueId } = await issued(id, [[itemId, store, '1']], { extra: { note: 'หมายเหตุ' } });
-      const page = (await api.get(officer, `/material-issues/${issueId}`)).json();
+      const page = await issuePageOf(issueId);
 
       expect((await requestOf(id, both)).material_issues).toEqual([page]);
       const denied = await withCapabilityAnswer(api.app, 'material-request:view', async () => false, () => requestOf(id, both));
@@ -215,7 +222,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
       const [itemId, otherItemId] = (await requestOf(id)).requested_items.map(({ id: requested }: { id: string }) => requested);
       expect((await allow(id, itemId, [[store, '2']])).statusCode).toBe(200);
       const { material_issue_id: issueId } = await issued(id, [[itemId, store, '1']]);
-      const page = (await api.get(officer, `/material-issues/${issueId}`)).json();
+      const page = await issuePageOf(issueId);
 
       const decided = await decide(id, otherItemId, { outcome: 'DENIED', reason: 'ไม่มีในคลัง' });
 
@@ -309,6 +316,8 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
             is_off_plan: false,
           },
         ],
+        // F013-T2 (#334 R5): the Supply Officer is offered "รับคืนวัสดุ" on it.
+        can_return: true,
       });
       expect(Date.parse(res.json().recorded_at)).toBeGreaterThanOrEqual(recordedAfter - 1000);
       expect(new Date(res.json().recorded_at).toISOString()).toBe(res.json().recorded_at);

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
-import { isValidUuid } from '../services/capability.service.ts';
+import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialIssueReadService } from '../services/material-issue-read.service.ts';
 import { MaterialIssueNotIssuableError, type MaterialIssueService } from '../services/material-issue.service.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
@@ -12,6 +12,7 @@ import { ValidationError } from '../services/validation-error.ts';
 export interface MaterialIssueRoutesOptions {
   materialIssueService: MaterialIssueService;
   materialIssueReadService: MaterialIssueReadService;
+  capabilityService: CapabilityService;
 }
 
 // P11: a Material Issue holds at most 200 Issue Lines.
@@ -58,7 +59,7 @@ const refusalOf = (err: unknown) => {
  * (#304 Q3, Q5, P7, P9).
  */
 export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions> = async (fastify, options) => {
-  const { materialIssueService, materialIssueReadService } = options;
+  const { materialIssueService, materialIssueReadService, capabilityService } = options;
 
   /**
    * POST /material-requests/:id/material-issues
@@ -128,7 +129,8 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
   /**
    * GET /material-issues/:id
    * F012-T2 (#306 R2): a Material Issue's page: its Issue Number, Issue Date, Material Request, Requester, ผู้รับวัสดุ, note,
-   * who recorded it and when, and each Issue Line (#304 Q19, Q24, P7).
+   * who recorded it and when, and each Issue Line (#304 Q19, Q24, P7). F013-T2 (#334 R5): with `can_return`, whether the
+   * caller holds material-issue:record and so is offered "รับคืนวัสดุ" (#332 Q19); a failed lookup fails closed.
    * Protected: requires 'material-request:view' capability (Supply Officer, Administrator)
    */
   fastify.get('/material-issues/:id', { preHandler: [requireCapability('material-request:view')] }, async (request, reply) => {
@@ -141,6 +143,7 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
     if (!materialIssue) {
       return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Issue not found'));
     }
-    return reply.status(200).send(materialIssue);
+    const canReturn = await capabilityService.hasCapability(request.user!.id, 'material-issue:record');
+    return reply.status(200).send({ ...materialIssue, can_return: canReturn });
   });
 };
