@@ -1,14 +1,14 @@
 import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
-import { joinMaterialRequest } from './material-request-joins.ts';
+import { joinMaterialRequest, joinRequestedItem } from './material-request-joins.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F013-T1 (#333 R9): the reads of the Material Returns (รับคืนวัสดุ): the Material Returns of a Material Request as its
 // page shows them (#332 stories 23, 25). Every name is as it is now. T2 adds the list and a Material Return's page.
 
 // A Return Line as the office reads it: the Issue Line it names with its Material Issue and Requested Item, its Stock
-// Material, Usable or not, the quantity and Unit it came back in, what it counts in the Request Unit, and its Base
+// Material, Usable or not, the quantity and Unit it came back in, what it counts in its Request Unit, and its Base
 // Quantity in the Base Unit. Quantities are decimal strings without trailing zeros.
 export interface MaterialReturnLine {
   id: string;
@@ -22,6 +22,7 @@ export interface MaterialReturnLine {
   is_usable: boolean;
   quantity: string;
   unit: { unit_id: string; name: string };
+  request_unit: { unit_id: string; name: string };
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
@@ -98,10 +99,13 @@ const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: stri
   const lines = await runner.query(
     `SELECT l.material_return_id, l.id, l.position, l.material_issue_line_id, il.material_issue_id, il.issue_number::text AS issue_number, il.requested_item_id,
             l.stock_material_id, sm.name AS stock_material_name, l.is_usable, trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name,
-            trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name
+            ru.id AS request_unit_id, ru.name AS request_unit_name, trim_scale(l.request_unit_quantity)::text AS request_unit_quantity,
+            trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name
      FROM material_return_lines l
      JOIN material_returns r ON r.id = l.material_return_id
      ${joinIssueLine('il', 'l.material_issue_line_id')}
+     ${joinRequestedItem('ri', 'il.requested_item_id')}
+     ${joinUnitEntry('ru', 'ri.request_unit_id')}
      ${joinStockMaterial('sm', 'l.stock_material_id')}
      ${joinUnitEntry('u', 'l.unit_id')}
      ${joinUnitEntry('bu', 'l.base_unit_id')}
@@ -122,6 +126,7 @@ const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: stri
     is_usable: line.is_usable,
     quantity: line.quantity,
     unit: { unit_id: line.unit_id, name: line.unit_name },
+    request_unit: { unit_id: line.request_unit_id, name: line.request_unit_name },
     request_unit_quantity: line.request_unit_quantity,
     base_quantity: line.base_quantity,
     base_unit: { unit_id: line.base_unit_id, name: line.base_unit_name },

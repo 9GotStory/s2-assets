@@ -272,8 +272,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-note-fact')).toHaveText('-');
     await expect(page.locator('#material-return-recorded')).toContainText('โดย officer_return');
     await expect(page.locator('#material-return-lines tbody tr')).toHaveCount(2);
-    await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '1 รีม', '1 รีม']);
-    await expect(page.locator('[data-testid="material-return-line-1"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อไม่ได้', '0.5 รีม', '0.5 รีม']);
+    await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '1 รีม', '1 รีม', '1 รีม']);
+    await expect(page.locator('[data-testid="material-return-line-1"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อไม่ได้', '0.5 รีม', '0.5 รีม', '0.5 รีม']);
     await expect(page.locator('#material-return-history li')).toHaveText([/^รับคืนวัสดุ โดย officer_return เมื่อ .+$/]);
     await expect(page.locator('main').getByRole('button')).toHaveCount(0);
     // A line's Issue Number opens its Material Issue.
@@ -563,7 +563,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('main').getByRole('button')).toHaveText(['ก่อนหน้า', 'ถัดไป']);
     await page.locator(`[data-testid="material-return-row-${firstReturnId}"] td`).first().getByRole('link', { name: '1' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 1' })).toBeVisible();
-    await expect(page.locator('[data-testid="material-return-line-1"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อไม่ได้', '0.5 รีม', '0.5 รีม']);
+    await expect(page.locator('[data-testid="material-return-line-1"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อไม่ได้', '0.5 รีม', '0.5 รีม', '0.5 รีม']);
     await expect(page.locator('main').getByRole('button')).toHaveCount(0);
 
     // Its Material Issue and its Material Request offer the Administrator no "รับคืนวัสดุ" (#334 R5, R10); the Material
@@ -723,7 +723,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(heading).toBeVisible();
     await expect(pageLoading).toHaveCount(0);
     await expect(page.locator('#material-return-note-fact')).toHaveText('คืนจากฝ่ายธุรการ');
-    await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText([/^เลขที่จ่าย \d+$/, 'ปากกา (คลัง)', 'ใช้ต่อได้', '1 ด้าม', '1 ด้าม']);
+    await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText([/^เลขที่จ่าย \d+$/, 'ปากกา (คลัง)', 'ใช้ต่อได้', '1 ด้าม', '1 ด้าม', '1 ด้าม']);
 
     // A read again that fails hides what the page showed, and is offered again. React Query reads again on the window's
     // visibilitychange, which a page coming back to view sends.

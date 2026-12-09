@@ -6,6 +6,7 @@ import { BASE_UNIT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFac
 import { MATERIAL_ISSUE_LABEL, issueNumberLine } from '../components/materialIssueFacts';
 import { readJson } from '../components/materialQueries';
 import { MATERIAL_REQUEST_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
+import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
 import {
   MATERIAL_RETURN_HISTORY_KIND_LABELS,
   RETURN_DATE_LABEL,
@@ -116,6 +117,7 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                     <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
                     <th style={headStyle}>{`${USABLE_LABEL}/${UNUSABLE_LABEL}`}</th>
                     <th style={headStyle}>จำนวนที่รับคืน</th>
+                    <th style={headStyle}>จำนวน ({REQUEST_UNIT_LABEL})</th>
                     <th style={headStyle}>จำนวน ({BASE_UNIT_LABEL})</th>
                   </tr>
                 </thead>
@@ -131,6 +133,9 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                       <td style={cellStyle}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
                       <td style={cellStyle}>
                         {line.quantity} {line.unit.name}
+                      </td>
+                      <td style={cellStyle}>
+                        {line.request_unit_quantity} {line.request_unit.name}
                       </td>
                       <td style={cellStyle}>
                         {line.base_quantity} {line.base_unit.name}

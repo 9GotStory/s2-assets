@@ -80,6 +80,7 @@ export interface MaterialReturnLine {
   is_usable: boolean;
   quantity: string;
   unit: { unit_id: string; name: string };
+  request_unit: { unit_id: string; name: string };
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
