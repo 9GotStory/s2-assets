@@ -255,6 +255,8 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
         ],
         { returnDate: daysBefore(today(), 2), extra: { returned_by_name: 'สมชาย ฝ่ายธุรการ', note: 'คืนพร้อมกล่อง' } }
       );
+      // A later Material Return of the same Material Request, whose line is not this one's.
+      const { material_return_id: laterId } = await givenBack(id, [[lineOf(first.material_issue_id), false, '0.5', ream]]);
 
       const res = await api.get(officer, `/material-returns/${returnId}`);
 
@@ -316,7 +318,10 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
       expect((await api.get(admin, `/material-returns/${returnId}`)).json()).toEqual(page);
       // The Material Request's page gives the same Material Return, its lines as on its page.
       const { lines: pageLines, material_request_id: _r, request_number: _n, requested_by: _b, requested_by_username: _u, history: _h, ...header } = page;
-      expect((await requestOf(id, officer)).material_returns).toEqual([{ ...header, lines: pageLines }]);
+      const { material_returns: returns } = await requestOf(id, officer);
+      expect(returns.map(({ id: found }: { id: string }) => found)).toEqual([returnId, laterId]);
+      expect(returns[0]).toEqual({ ...header, lines: pageLines });
+      expect((await api.get(officer, `/material-returns/${laterId}`)).json().lines).toEqual(returns[1].lines);
     });
 
     it('answers the list and the page only to the holders of material-request:view, refusing the five other roles, the Requester on their own Material Return, anyone without a session, and a Supply Officer whose material-request:view is denied, and fails closed when the lookup fails', async () => {

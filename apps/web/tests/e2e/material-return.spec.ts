@@ -558,6 +558,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#nav-material-return-list').click();
     await expect(page).toHaveURL(/\/material-returns$/);
     await expect(page.locator('#material-return-list-table tbody tr td:first-child')).toHaveText(['2', '1']);
+    // เลขที่รับคืน 2 names no ผู้นำมาคืน.
+    await expect(page.locator(`[data-testid="material-return-row-${await returnIdOf('2')}"] td`).nth(4)).toHaveText('-');
     await expect(page.locator('main').getByRole('button')).toHaveText(['ก่อนหน้า', 'ถัดไป']);
     await page.locator(`[data-testid="material-return-row-${firstReturnId}"] td`).first().getByRole('link', { name: '1' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 1' })).toBeVisible();
