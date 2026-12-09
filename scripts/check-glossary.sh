@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fails when a line added to the application source uses a term that GLOSSARY.md avoids, such as a
 # name like "ReferenceContext" or a label like "โอนย้าย", or when the web app exports a new *_LABEL
-# whose text GLOSSARY.md does not hold. Only lines added between <base> and <head> are checked, and a
+# whose text GLOSSARY.md does not hold, or when a JSX text of the web app is a glossary term's Thai name, which says
+# that term's concept (#333 retro). Only lines added between <base> and <head> are checked, and a
 # name or path that already exists at <base> stays usable.
 #
 #   scripts/check-glossary.sh <base> [<head>]      (head defaults to HEAD; CI passes HEAD^1)
@@ -98,13 +99,38 @@ while IFS= read -r line; do
   prev=$line
 done < <(git diff --no-color --unified=1 "$base...$head" -- ':(glob)apps/web/src/**')
 
+# A JSX text of the web app that is a glossary term's Thai name says that term's concept: in #333 the column of Usable
+# and Unusable was headed "สภาพ", the Thai name of a Loan's Condition, and only the Standards review found it (#333
+# retro, decision 7552541275). Each such text added is named with its term.
+literals=$(git diff --no-color --unified=0 "$base...$head" -- ':(glob)apps/web/src/**/*.tsx' | python3 -I -c '
+import re, sys
+names = {}
+for term, thai in re.findall(r"\*\*([^*]+)\*\* \(([^)]+)\)", sys.argv[1]):
+    if re.search("[฀-๿]", thai):
+        names.setdefault(thai.strip(), term)
+file = None
+for line in sys.stdin:
+    if line.startswith("+++ b/"):
+        file = line[6:].rstrip("\n")
+    elif line.startswith("+"):
+        for text in re.findall(r">([^<>{}]+)<", line[1:]):
+            if text.strip() in names:
+                print(f"check-glossary: {file}: \"{text.strip()}\" is the Thai name of {names[text.strip()]} in GLOSSARY.md, in: {line[1:161].strip()}")
+' "$glossary")
+if [[ -n $literals ]]; then
+  echo "$literals"
+fi
+
 if ((found)); then
   echo "check-glossary: use the GLOSSARY.md term instead; a name that exists at $base stays usable." >&2
+fi
+if [[ -n $literals ]]; then
+  echo "check-glossary: a glossary term's Thai name in a JSX text says that term: write it through the term's *_LABEL, or use the words of the concept the text means." >&2
 fi
 if ((unlisted)); then
   echo "check-glossary: add the term to GLOSSARY.md; a label that names no new concept takes \`// glossary: no entry — <why>\` on the line before, naming the term it is made of as \"<term> (<Term>)\", or saying \"a form field\"." >&2
 fi
-if ((found || unlisted)); then
+if ((found || unlisted)) || [[ -n $literals ]]; then
   exit 1
 fi
-echo "check-glossary: no avoided term, and no label missing from GLOSSARY.md, added since $base"
+echo "check-glossary: no avoided term, no label missing from GLOSSARY.md, and no glossary term's Thai name as a JSX text, added since $base"
