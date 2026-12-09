@@ -250,11 +250,12 @@ export class MaterialReturnService {
       if (header.return_date > today) {
         problems.push({ field: 'return_date', message: `return_date must not be after today (${today}, Asia/Bangkok)` });
       }
-      // No earlier than the Issue Date of each Material Issue it names, once per Material Issue (Q6, MSL-07).
+      // No earlier than the Issue Date of each Material Issue it names, once per Material Issue (Q6, MSL-07): keyed by
+      // its id, in the order its lines first name it.
       const datedIssues = new Map<string, IssueLineForReturn>();
       for (const { material_issue_line_id: id } of lines) {
         const issueLine = issueLines.get(id);
-        if (issueLine !== undefined && !datedIssues.has(issueLine.material_issue_id)) {
+        if (issueLine !== undefined) {
           datedIssues.set(issueLine.material_issue_id, issueLine);
         }
       }

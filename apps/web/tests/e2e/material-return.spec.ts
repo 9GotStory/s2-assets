@@ -280,7 +280,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-entry')).toHaveCount(0);
   });
 
-  test('Journey F013-T1.3: the return form stops an empty entry and an empty วันที่รับคืน, says when a row is no decimal or does not come out in รีม, takes a row in ห่อ, shows a refused date above the lines, and returns to the page it came from; the page shows the note to the office alone, a Stock Material gone Inactive as หยุดใช้, and a Material Request with nothing handed out offers nothing to take back', async ({
+  test('Journey F013-T1.3: the return form stops an empty entry and an empty วันที่รับคืน, says when a row is no decimal or does not come out in รีม, takes a row in ห่อ and, refused it once ห่อ goes Inactive, reads the form again on แก้ไข, shows a refused date above the lines, and returns to the page it came from; the page shows the note to the office alone, a Stock Material gone Inactive as หยุดใช้, and a Material Request with nothing handed out offers nothing to take back', async ({
     page,
     context,
   }) => {
@@ -338,15 +338,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-return-note').fill('กระดาษเปียกบางส่วน');
     await page.locator('#material-return-review').click();
     await expect(page.locator('#material-return-summary-note')).toHaveText('กระดาษเปียกบางส่วน');
-    await page.locator('#material-return-submit').click();
-    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}$`));
-    await expect(page.locator('[data-testid="requested-item-returned-0"]')).toHaveText('คืนแล้ว 2.5 รีม');
-    await expect(page.locator('[data-testid="material-request-return-2"]')).toContainText('หมายเหตุ: กระดาษเปียกบางส่วน');
-    await expect(page.locator('[data-testid="material-request-return-facts-2"]')).toContainText('ผู้นำมาคืน -');
-    await expect(page.locator('[data-testid="material-request-return-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '2 ห่อ']);
 
-    // ห่อ goes Inactive: the row handed over in it takes the Base Unit, and ห่อ is not offered. A Stock Material gone
-    // Inactive is still taken back, marked หยุดใช้ (Q12).
+    // ห่อ goes Inactive while the summary is open, which moves no version of the Material Request: the save is refused
+    // on its line, and แก้ไข reads the form again, so that ห่อ is no longer offered and the rows take รีม.
     const stockMaterials = new StockMaterialService({ db: pool });
     const versionOf = async () => (await pool.query('SELECT version FROM stock_materials WHERE id = $1', [storeId])).rows[0].version;
     await stockMaterials.replaceUnits(
@@ -359,6 +353,22 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
       },
       { retryToken: crypto.randomUUID() }
     );
+    await page.locator('#material-return-submit').click();
+    await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveText('lines[0].unit_id names a Unit that is not active on its Stock Material');
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('#return-unit-0-usable option')).toHaveText(['รีม']);
+    await expect(page.locator('#return-unit-0-usable option:checked')).toHaveText('รีม');
+    await page.locator('#return-quantity-0-usable').fill('1');
+    await page.locator('#material-return-review').click();
+    await page.locator('#material-return-submit').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}$`));
+    await expect(page.locator('[data-testid="requested-item-returned-0"]')).toHaveText('คืนแล้ว 2.5 รีม');
+    await expect(page.locator('[data-testid="material-request-return-2"]')).toContainText('หมายเหตุ: กระดาษเปียกบางส่วน');
+    await expect(page.locator('[data-testid="material-request-return-facts-2"]')).toContainText('ผู้นำมาคืน -');
+    await expect(page.locator('[data-testid="material-request-return-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '1 รีม']);
+
+    // The row handed over in ห่อ takes the Base Unit too. A Stock Material gone Inactive is still taken back, marked
+    // หยุดใช้ (Q12).
     await stockMaterials.inactivate(officerUserId, storeId, { expected_version: await versionOf() }, { retryToken: crypto.randomUUID() });
     await page.locator('#material-request-return-action').click();
     await expect(page.locator('[data-testid="return-issue-line-0"] h2')).toHaveText('เลขที่จ่าย 1: กระดาษ A4 (คลัง) (หยุดใช้)');
@@ -382,7 +392,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // The Requester reads what came back, without the note.
     await switchActor(page, context, requesterUserId);
     await page.goto(`${targetBaseUrl}/material-requests/${requestId}`);
-    await expect(page.locator('[data-testid="material-request-return-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '2 ห่อ']);
+    await expect(page.locator('[data-testid="material-request-return-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '1 รีม']);
     await expect(page.locator('main')).not.toContainText('กระดาษเปียกบางส่วน');
     await expect(page.locator('#material-request-returns')).not.toContainText('หมายเหตุ');
   });
