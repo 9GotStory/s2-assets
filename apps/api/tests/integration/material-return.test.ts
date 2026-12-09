@@ -395,14 +395,18 @@ describe('Material Return (Seam A - F013-T1)', () => {
       );
       await expectNotReturnable(
         await giveBack(id, [
-          [lineId, true, '0.5', ream],
           [lineId, false, '0.5', ream],
           [lineId, true, '0.5', ream],
+          [lineId, true, '0.25', ream],
+          [lineId, false, '0.25', ream],
         ]),
         id,
         [stockMaterial],
         before,
-        [{ field: 'lines[2].is_usable', message: 'lines[2].is_usable names the Issue Line of lines[0] as Usable again' }]
+        [
+          { field: 'lines[2].is_usable', message: 'lines[2].is_usable names the Issue Line of lines[1] as Usable again' },
+          { field: 'lines[3].is_usable', message: 'lines[3].is_usable names the Issue Line of lines[0] as Unusable again' },
+        ]
       );
       await expectNotReturnable(await giveBack(id, []), id, [stockMaterial], before, [{ field: 'lines', message: 'lines must hold at least one line' }]);
 
@@ -618,7 +622,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
       await invalid(await post({ lines: [{ ...line, stock_material_id: stockMaterial }] }), /^Invalid request payload: lines\.0/);
       await invalid(await post({ lines: Array.from({ length: 201 }, () => line) }), /^Invalid request payload: lines/);
       await invalid(await post({ expected_version: undefined }), /^Invalid request payload: expected_version/);
-      await invalid(await post({ lines: [{ ...line, material_issue_line_id: 'บรรทัด' }] }), 'lines[0].material_issue_line_id must be a valid UUID');
+      await invalid(await post({ lines: [line, { ...line, material_issue_line_id: 'บรรทัด' }] }), 'lines[1].material_issue_line_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, unit_id: 'รีม' }] }), 'lines[1].unit_id must be a valid UUID');
       await invalid(await post({ return_date: '2026-02-30' }), 'return_date must be a date (YYYY-MM-DD)');
       await invalid(await post({ return_date: `${today()}T00:00:00Z` }), 'return_date must be a date (YYYY-MM-DD)');

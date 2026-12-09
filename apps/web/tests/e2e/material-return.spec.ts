@@ -16,6 +16,8 @@ import { MaterialRequestService } from '../../../api/src/services/material-reque
 import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
+import { signOutAfterRead } from './support/sign-out.ts';
+import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
 
 const { Pool } = pg;
@@ -29,7 +31,8 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // "รับคืนวัสดุ", is refused a Material Return beyond what may still come back on its lines, records one with a ใช้ต่อได้
 // and a ใช้ต่อไม่ได้ line, sees คืนแล้ว beside an unchanged จ่ายแล้ว and คงเหลือ rise by the ใช้ต่อได้ part only, with
 // "รับคืนวัสดุ" among the movements; the Requester sees คืนแล้ว and what came back, and no "รับคืนวัสดุ". It ends with an
-// Unusable line not yet replaced, for T5 (#332 breakdown).
+// Unusable line not yet replaced, for T5 (#332 breakdown). Journey F013-T1.3 walks the form's and the page's own states,
+// and F013-T1.4 its read, its token, a lost grant and a lost session.
 test.describe.serial('Material Return journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -44,6 +47,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
   let requestId: string;
   let requestNumber: string;
   let storeId: string;
+  // A Material Request of กระดาษ A4 still Pending, with nothing handed out.
+  let pendingId: string;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -88,7 +93,13 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const ream = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'รีม' }, retry());
     const requestables = new RequestableMaterialService({ db: pool });
     const stockMaterials = new StockMaterialService({ db: pool });
-    ({ stock_material_id: storeId } = await stockMaterials.create(officerUserId, { name: 'กระดาษ A4 (คลัง)', base_unit: { unit_id: ream.id, whole_number_only: false } }, retry()));
+    // ห่อ is half a รีม, so that a row in it may not come out in รีม within four places.
+    const pack = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'ห่อ' }, retry());
+    ({ stock_material_id: storeId } = await stockMaterials.create(
+      officerUserId,
+      { name: 'กระดาษ A4 (คลัง)', base_unit: { unit_id: ream.id, whole_number_only: false }, alternate_units: [{ unit_id: pack.id, conversion_factor: '0.5', whole_number_only: false }] },
+      retry()
+    ));
     // Counted in fractions of a รีม, so that half of one may come back.
     const { requestable_material_id: paper } = await requestables.create(officerUserId, { name: 'กระดาษ A4', request_unit_id: ream.id, whole_number_only: false }, retry());
     await requestables.addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: storeId, expected_version: 1 }, retry());
@@ -104,6 +115,11 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     ({ material_request_id: requestId, request_number: requestNumber } = await new MaterialRequestService({ db: pool }).create(
       requesterUserId,
       { requested_items: [{ requestable_material_id: paper, requested_quantity: '4' }] },
+      retry()
+    ));
+    ({ material_request_id: pendingId } = await new MaterialRequestService({ db: pool }).create(
+      requesterUserId,
+      { requested_items: [{ requestable_material_id: paper, requested_quantity: '1' }] },
       retry()
     ));
     const itemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [requestId])).rows[0].id;
@@ -138,7 +154,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     if (container) await container.stop();
   });
 
-  const { loginAs } = actorSwitch(() => sessionService, () => targetBaseUrl);
+  const { loginAs, switchActor } = actorSwitch(() => sessionService, () => targetBaseUrl);
   // The Thai calendar day now, which the form fills in as วันที่รับคืน (#332 Q6).
   const bangkokToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
 
@@ -160,6 +176,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.getByRole('heading', { level: 1, name: `คำขอเบิก เลขที่คำขอ ${requestNumber}` })).toBeVisible();
     await expect(page.locator('[data-testid="requested-item-returned-0"]')).toHaveText('คืนแล้ว 0 รีม');
     await expect(page.locator('#material-request-return-action')).toHaveCount(0);
+    await expect(page.locator('#material-request-returns')).toHaveCount(0);
 
     // The Supply Officer issues 3 of the 4 รีม.
     await page.locator('#material-request-issue-action').click();
@@ -220,6 +237,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const returned = page.locator('#material-request-history li', { hasText: 'เลขที่รับคืน 1' });
     await expect(returned).toContainText('รับคืนวัสดุ');
     await expect(returned).toContainText('รายการที่ขอ: กระดาษ A4');
+    // Only a Material Return's entry names a Return Number, and this one has no note.
+    await expect(page.locator('#material-request-history li', { hasText: 'เลขที่รับคืน' })).toHaveCount(1);
+    await expect(page.locator('[data-testid="material-request-return-1"]')).not.toContainText('หมายเหตุ');
 
     // คงเหลือ rose by the ใช้ต่อได้ part alone, and the movement names the Return Number with no link until T2 (#332 Q30).
     await page.goto(`${targetBaseUrl}/stock-materials/${storeId}`);
@@ -248,5 +268,137 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.goto(`${targetBaseUrl}/material-requests/${requestId}/return`);
     await expect(page.locator('#material-return-error')).toHaveText('คุณไม่มีสิทธิ์รับคืนวัสดุ (403 Forbidden)');
     await expect(page.locator('#material-return-entry')).toHaveCount(0);
+  });
+
+  test('Journey F013-T1.3: the return form stops an empty entry and an empty วันที่รับคืน, says when a row is no decimal or does not come out in รีม, takes a row in ห่อ, shows a refused date above the lines, and returns to the page it came from; the page shows the note to the office alone, a Stock Material gone Inactive as หยุดใช้, and a Material Request with nothing handed out offers nothing to take back', async ({
+    page,
+    context,
+  }) => {
+    await loginAs(context, officerUserId);
+    // Opened from "คำขอเบิกของฉัน", not from the list of all, it leads back without ?from=all.
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}`);
+    await page.locator('#material-request-return-action').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}/return$`));
+    await expect(page.locator('[data-testid="return-issue-line-facts-0"]')).toContainText('คืนได้อีก 1.5 รีม');
+
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณากรอกจำนวนที่รับคืนอย่างน้อยหนึ่งรายการ');
+    await page.locator('#return-quantity-0-usable').fill('สอง');
+    await expect(page.locator('[data-testid="return-issue-line-total-0"]')).toHaveText('จำนวนที่กรอกไม่ใช่ตัวเลขทศนิยมไม่เกิน 4 ตำแหน่ง');
+    await page.locator('#return-unit-0-usable').selectOption({ label: 'ห่อ' });
+    await page.locator('#return-quantity-0-usable').fill('0.0001');
+    await expect(page.locator('[data-testid="return-issue-line-total-0"]')).toHaveText('มีแถวที่ไม่ลงตัวเป็นรีมในทศนิยม 4 ตำแหน่ง');
+    await page.locator('#return-quantity-0-usable').fill('2');
+    await expect(page.locator('[data-testid="return-issue-line-total-0"]')).toHaveText('รวมรับคืนครั้งนี้ 1 จากที่คืนได้ 1.5 รีม');
+    await expect(page.locator('#return-unit-0-unusable option:checked')).toHaveText('รีม');
+    await page.locator('#material-return-date').fill('');
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณากรอกวันที่รับคืน');
+
+    // A date after today is the server's to refuse: shown above the lines, not on one.
+    const tomorrow = new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    await page.locator('#material-return-date').fill(tomorrow);
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-summary-returned-by')).toHaveText('-');
+    await expect(page.locator('#material-return-summary-note')).toHaveText('-');
+    await expect(page.locator('[data-testid="return-summary-line-0"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '2 ห่อ']);
+    await page.locator('#material-return-submit').click();
+    await expect(page.locator('[data-testid="material-return-problems"]')).toHaveText(`return_date must not be after today (${bangkokToday()}, Asia/Bangkok)`);
+    await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveText(`return_date must not be after today (${bangkokToday()}, Asia/Bangkok)`);
+    await expect(page.locator('[data-testid="return-row-problems-0-usable"]')).toHaveCount(0);
+
+    await page.locator('#material-return-date').fill(bangkokToday());
+    await page.locator('#material-return-note').fill('กระดาษเปียกบางส่วน');
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-summary-note')).toHaveText('กระดาษเปียกบางส่วน');
+    await page.locator('#material-return-submit').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}$`));
+    await expect(page.locator('[data-testid="requested-item-returned-0"]')).toHaveText('คืนแล้ว 2.5 รีม');
+    await expect(page.locator('[data-testid="material-request-return-2"]')).toContainText('หมายเหตุ: กระดาษเปียกบางส่วน');
+    await expect(page.locator('[data-testid="material-request-return-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '2 ห่อ']);
+
+    // A Stock Material gone Inactive is still taken back, marked หยุดใช้ (Q12).
+    const { version } = (await pool.query('SELECT version FROM stock_materials WHERE id = $1', [storeId])).rows[0];
+    await new StockMaterialService({ db: pool }).inactivate(officerUserId, storeId, { expected_version: version }, { retryToken: crypto.randomUUID() });
+    await page.locator('#material-request-return-action').click();
+    await expect(page.locator('[data-testid="return-issue-line-0"] h2')).toHaveText('เลขที่จ่าย 1: กระดาษ A4 (คลัง) (หยุดใช้)');
+
+    // Nothing handed out: no คืนแล้ว while Pending, no Material Returns, and the form offers nothing.
+    await page.goto(`${targetBaseUrl}/material-requests/${pendingId}`);
+    await expect(page.locator('[data-testid="requested-item-state-0"]')).toHaveText('รอพิจารณา');
+    await expect(page.locator('[data-testid="requested-item-returned-0"]')).toHaveCount(0);
+    await expect(page.locator('#material-request-returns, #material-request-return-action')).toHaveCount(0);
+    await page.goto(`${targetBaseUrl}/material-requests/${pendingId}/return`);
+    await expect(page.locator('#material-return-none')).toHaveText('ยังไม่มีวัสดุที่จ่ายไปให้รับคืน');
+    await expect(page.locator('#material-return-entry')).toHaveCount(0);
+    // No such Material Request.
+    await page.goto(`${targetBaseUrl}/material-requests/${crypto.randomUUID()}/return`);
+    await expect(page.locator('#material-return-error')).toHaveText('ไม่พบคำขอเบิกที่ระบุ (404 Not Found)');
+    await page.goto(`${targetBaseUrl}/material-requests/abc/return`);
+    await expect(page.locator('#material-return-error')).toHaveText('ไม่พบคำขอเบิกที่ระบุ');
+
+    // The Requester reads what came back, without the note.
+    await switchActor(page, context, requesterUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}`);
+    await expect(page.locator('[data-testid="material-request-return-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '2 ห่อ']);
+    await expect(page.locator('main')).not.toContainText('กระดาษเปียกบางส่วน');
+  });
+
+  test('Journey F013-T1.4: the return form says it is loading, says when its read fails, shows its summary once the session\'s token is read, fails closed when the grant goes, and asks for a sign-in when the session goes', async ({
+    page,
+    context,
+  }) => {
+    await loginAs(context, officerUserId);
+    const isContext = (url: URL) => url.pathname.endsWith(`/material-requests/${requestId}/return-context`);
+
+    // Its read is slow, then fails.
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(isContext, async (route) => {
+      await answered;
+      await route.fulfill({ status: 500, body: '{}' });
+    });
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}/return`);
+    await expect(page.getByRole('status')).toHaveText('กำลังโหลดข้อมูลคำขอเบิก...');
+    answer();
+    await expect(page.locator('#material-return-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลคำขอเบิก');
+    await expect(page.getByRole('status')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+    await page.unroute(isContext);
+
+    // The summary waits for the session's token: a save sent without it would be refused as if the grant were gone (#135).
+    await delaySessionCheck(page);
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}/return`);
+    await page.locator('#return-quantity-0-usable').fill('0.1');
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await expect(page.locator('#material-return-form')).toBeVisible();
+
+    // The grant goes while the summary is open: the save is refused, and the form, read again, fails closed.
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}/return`);
+    await page.locator('#return-quantity-0-usable').fill('0.1');
+    await page.locator('#material-return-review').click();
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#material-return-submit').click();
+      await expect(page.locator('#material-return-error')).toHaveText('คุณไม่มีสิทธิ์รับคืนวัสดุ (403 Forbidden)');
+      await expect(page.locator('#material-return-form')).toHaveCount(0);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
+    // The session goes while the summary is open: the save is refused, and the form, read again, asks for a sign-in.
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}/return`);
+    await page.locator('#return-quantity-0-usable').fill('0.1');
+    await page.locator('#material-return-review').click();
+    await signOutAfterRead(page.locator('#material-return-submit'));
+    await page.locator('#material-return-submit').click();
+    await expect(page).toHaveURL(/\/login$/);
   });
 });
