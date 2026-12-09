@@ -144,6 +144,8 @@ describe('Material Request (Seam A - F009-T4)', () => {
           // F012-T1 (#305 R12): nothing issued, and no Remaining-to-Issue while Pending.
           issued_quantity: '0',
           remaining_to_issue: null,
+          // F013-T1 (#333 R9): nothing came back.
+          returned_quantity: '0',
           is_remainder_cancelled: false,
         },
         {
@@ -166,6 +168,8 @@ describe('Material Request (Seam A - F009-T4)', () => {
           // F012-T1 (#305 R12): nothing issued, and no Remaining-to-Issue while Pending.
           issued_quantity: '0',
           remaining_to_issue: null,
+          // F013-T1 (#333 R9): nothing came back.
+          returned_quantity: '0',
           is_remainder_cancelled: false,
         },
       ]);
@@ -176,6 +180,8 @@ describe('Material Request (Seam A - F009-T4)', () => {
           requested_item_ids: null,
           note: null,
           issue_number: null,
+          // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
+          return_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_request',
           recorded_at: page.recorded_at,

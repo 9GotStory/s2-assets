@@ -130,6 +130,8 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
           requested_item_ids: [items[1]],
           note: null,
           issue_number: null,
+          // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
+          return_number: null,
           recorded_by: officer.id,
           recorded_by_username: 'officer_decide',
           recorded_at: second.decision.decided_at,

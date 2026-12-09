@@ -10,6 +10,15 @@ import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFac
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import { thaiDate } from '../components/assignmentFacts';
 import {
+  RETURN_DATE_LABEL,
+  RETURN_MATERIAL_LABEL,
+  RETURNED_BY_NAME_LABEL,
+  RETURNED_QUANTITY_LABEL,
+  returnNumberLine,
+  UNUSABLE_LABEL,
+  USABLE_LABEL,
+} from '../components/materialReturnFacts';
+import {
   ISSUE_DATE_LABEL,
   ISSUE_MATERIAL_LABEL,
   ISSUED_QUANTITY_LABEL,
@@ -211,6 +220,54 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
   </section>
 );
 
+// F013-T1 (#333 R12): the Material Returns of the Material Request, oldest first, each with its Return Number, which has no
+// page until T2 (#332 Q30), its Material Return Date and ผู้นำมาคืน, and what each line brought back, Usable or not: the
+// same for every reader, the note only for a reader given it (#332 Q5, story 25).
+const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
+  <section aria-labelledby="material-request-returns-heading" id="material-request-returns">
+    <h2 id="material-request-returns-heading" style={sectionHeadingStyle}>
+      {RETURN_MATERIAL_LABEL}
+    </h2>
+    {detail.material_returns.map((materialReturn) => (
+      <div
+        key={materialReturn.return_number}
+        data-testid={`material-request-return-${materialReturn.return_number}`}
+        style={{ borderLeft: '3px solid #86efac', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.75rem' }}
+      >
+        <div style={{ fontWeight: 600, color: '#111827' }}>{returnNumberLine(materialReturn.return_number)}</div>
+        <div data-testid={`material-request-return-facts-${materialReturn.return_number}`} style={factStyle}>
+          {`${RETURN_DATE_LABEL} ${thaiDate(materialReturn.return_date)} · ${RETURNED_BY_NAME_LABEL} ${materialReturn.returned_by_name ?? '-'}`}
+        </div>
+        {'note' in materialReturn && materialReturn.note !== null && (
+          <div style={{ ...factStyle, whiteSpace: 'pre-line' }}>หมายเหตุ: {materialReturn.note}</div>
+        )}
+        <table style={{ borderCollapse: 'collapse', marginTop: '0.25rem' }}>
+          <thead>
+            <tr>
+              <th style={headStyle}>{REQUESTED_ITEM_LABEL}</th>
+              <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
+              <th style={headStyle}>สภาพ</th>
+              <th style={headStyle}>จำนวนที่รับคืน</th>
+            </tr>
+          </thead>
+          <tbody>
+            {materialReturn.lines.map((line, index) => (
+              <tr key={index} data-testid={`material-request-return-line-${materialReturn.return_number}-${index}`}>
+                <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
+                <td style={cellStyle}>{line.stock_material_name}</td>
+                <td style={cellStyle}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
+                <td style={cellStyle}>
+                  {line.quantity} {line.unit.name}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ))}
+  </section>
+);
+
 // A history entry: its kind, the Requested Items a Cancel named under their names now, the Issue Number of a Material
 // Issue (F012-T1, #304 P9), linked to its page for a reader who may open it (F012-T2, #306 R10), its note, and who
 // recorded it when (#202 P4).
@@ -240,6 +297,8 @@ const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: Reque
         <IssueNumber issue={detail.material_issues.find((issue) => issue.issue_number === entry.issue_number)!} />
       </div>
     )}
+    {/* F013-T1 (#333 R9): a Material Return's Return Number, with no link until T2. */}
+    {entry.return_number !== null && <div style={{ fontSize: '0.875rem', color: '#374151' }}>{returnNumberLine(entry.return_number)}</div>}
     {entry.note !== null && <div style={{ fontSize: '0.875rem', color: '#374151', whiteSpace: 'pre-line' }}>หมายเหตุ: {entry.note}</div>}
     <div style={{ fontSize: '0.8125rem', color: '#6b7280' }}>
       บันทึกเมื่อ <time dateTime={entry.recorded_at}>{THAI_DATE_TIME.format(new Date(entry.recorded_at))}</time> โดย {entry.recorded_by_username}
@@ -395,6 +454,12 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                             {`${ISSUED_QUANTITY_LABEL} ${item.issued_quantity} ${item.request_unit.name}\n${REMAINING_TO_ISSUE_LABEL} ${item.remaining_to_issue} ${item.request_unit.name}`}
                           </div>
                         )}
+                        {/* F013-T1 (#333 R12): คืนแล้ว beside จ่ายแล้ว, apart from it (MRQ-38). */}
+                        {item.remaining_to_issue !== null && (
+                          <div data-testid={`requested-item-returned-${item.position}`} style={factStyle}>
+                            {`${RETURNED_QUANTITY_LABEL} ${item.returned_quantity} ${item.request_unit.name}`}
+                          </div>
+                        )}
                         {item.decision !== null && (
                           <DecisionFacts item={item} decision={item.decision} testId={`requested-item-decision-${item.position}`} planTestId={`requested-item-plan-${item.position}`} />
                         )}
@@ -487,6 +552,16 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 {ISSUE_MATERIAL_LABEL}
               </Link>
             )}
+            {/* F013-T1 (#333 R12): the return form has its own page too. */}
+            {detail.can_return && (
+              <Link
+                to={`/material-requests/${encodeURIComponent(detail.id)}/return${back.to === '/material-requests' ? '?from=all' : ''}`}
+                id="material-request-return-action"
+                style={{ ...decideStyle, display: 'inline-block', textDecoration: 'none', marginTop: '0.75rem', marginRight: '0.5rem' }}
+              >
+                {RETURN_MATERIAL_LABEL}
+              </Link>
+            )}
             {offersAction && detail.can_cancel && (
               <button type="button" id="material-request-cancel-action" onClick={() => setAction({ kind: 'cancel-request' })} style={{ ...actionStyle, marginTop: '0.75rem' }}>
                 {CANCEL_MATERIAL_REQUEST_LABEL}
@@ -515,6 +590,7 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
             )}
 
             {detail.material_issues.length > 0 && <MaterialIssues detail={detail} />}
+            {detail.material_returns.length > 0 && <MaterialReturns detail={detail} />}
 
             <h2 style={sectionHeadingStyle}>ประวัติ</h2>
             <ol id="material-request-history" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
