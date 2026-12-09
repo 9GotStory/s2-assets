@@ -1,0 +1,436 @@
+import pg from 'pg';
+import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
+import { normalizeQuantity } from './base-quantity.ts';
+import { formatDecimal, parseDecimal, SCALE } from './exact-decimal.ts';
+import { issueLinesForReturn, type IssueLineForReturn } from './material-issue-read.service.ts';
+import { materialRequestForIssue } from './material-request-issuable.ts';
+import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
+import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
+import { commitOnce, rollbackQuietly } from './retryable-write.ts';
+import { NotFoundError } from './service-errors.ts';
+import { recordStockMovement } from './stock-movements.ts';
+import { lockedStockMaterialsForStock, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
+import { fingerprintQuantity, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
+import { ValidationError } from './validation-error.ts';
+
+// F013-T1 (#333, #332): the Material Return (รับคืนวัสดุ) of a Material Request: material handed out on its Issue Lines
+// that came back, each Return Line Usable (ใช้ต่อได้), which puts its Base Quantity back into Current Stock, or Unusable
+// (ใช้ต่อไม่ได้), which moves no stock (MRT-01–MRT-05, Q2–Q6, Q21, Q25). It is recorded once, with no Draft, and fixed
+// by voiding only (T4). It changes no Issued Quantity, Remaining-to-Issue or state (MRQ-38, MRQ-39).
+
+// P8: the lengths of ผู้นำมาคืน and the note.
+export const RETURNED_BY_NAME_MAX_LENGTH = 200;
+export const RETURN_NOTE_MAX_LENGTH = 2000;
+
+// One line as the write takes it: an Issue Line, Usable or not, the quantity that came back, a decimal string (#175 P1),
+// and the Unit it came back in.
+export interface ReturnLineInput {
+  material_issue_line_id: string;
+  is_usable: boolean;
+  quantity: string;
+  unit_id: string;
+}
+
+export interface RecordReturnInput {
+  expected_version: number;
+  return_date: string;
+  returned_by_name?: string | null;
+  note?: string | null;
+  lines: ReturnLineInput[];
+}
+
+// What a recorded Material Return answers (R3).
+export interface RecordedMaterialReturn {
+  material_return_id: string;
+  return_number: string;
+}
+
+// One rule a Material Return breaks against what it reads under its locks: the field it names and why; a line beyond
+// its Issue Line's returnable carries that line and its returnable in the Base Unit (#333 SQ2, P6).
+export interface ReturnProblem {
+  field: string;
+  message: string;
+  material_issue_line_id?: string;
+  returnable?: string;
+  base_unit?: { unit_id: string; name: string };
+}
+
+// A Material Return that breaks rules read under its locks, every problem at once, in the shape of NOT_ISSUABLE
+// (#333 SQ2); nothing is written.
+export class MaterialReturnNotReturnableError extends Error {
+  statusCode = 409;
+  code = 'NOT_RETURNABLE';
+  problems: ReturnProblem[];
+
+  constructor(problems: ReturnProblem[]) {
+    super(`The Material Return cannot be saved: ${problems.map(({ message }) => message).join('; ')}`);
+    this.name = 'MaterialReturnNotReturnableError';
+    this.problems = problems;
+  }
+}
+
+// An active Unit of a Stock Material as the return form offers it.
+export interface ReturnContextUnit {
+  unit_id: string;
+  name: string;
+  conversion_factor: string;
+  whole_number_only: boolean;
+  is_base: boolean;
+}
+
+// An Issue Line in effect as the return form lists it (R8).
+export interface ReturnContextIssueLine {
+  id: string;
+  material_issue_id: string;
+  issue_number: string;
+  issue_date: string;
+  requested_item_id: string;
+  requestable_material_name: string;
+  request_unit: { unit_id: string; name: string };
+  stock_material: { id: string; name: string; is_active: boolean };
+  quantity: string;
+  unit: { unit_id: string; name: string };
+  base_quantity: string;
+  base_unit: { unit_id: string; name: string };
+  request_unit_quantity: string;
+  // In the Base Unit.
+  returnable: string;
+  // The Base Unit first, then by name.
+  units: ReturnContextUnit[];
+}
+
+// What the return form reads (R8): the Material Request's version and today, which bounds the Material Return Date.
+export interface ReturnContext {
+  material_request_id: string;
+  request_number: string;
+  version: number;
+  today: string;
+  issue_lines: ReturnContextIssueLine[];
+}
+
+// A line once its own rules pass: what it stores, and the Stock Movement a Usable one adds.
+interface ReturnableLine {
+  position: number;
+  issueLine: IssueLineForReturn;
+  is_usable: boolean;
+  quantity: string;
+  unit_id: string;
+  base_unit_id: string;
+  conversion_factor: string;
+  base_quantity: string;
+  base_scaled: bigint;
+  request_unit_quantity: string;
+}
+
+// A Return Line in the RECORDED entry of its Material Return, with the names read under the locks (R7).
+interface ReturnLineFacts {
+  line_id: string;
+  position: number;
+  material_issue_line_id: string;
+  issue_number: string;
+  is_usable: boolean;
+  stock_material: { id: string; name: string };
+  quantity: string;
+  unit: { id: string; name: string };
+  base_unit: { id: string; name: string };
+  conversion_factor: string;
+  base_quantity: string;
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+}
+
+const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
+
+// The header once read: the Material Return Date a calendar date, ผู้นำมาคืน one line and the note free text, each
+// optional and stored as absent when blank (Q21, P8); a wrong one answers 400 (#333 SQ2).
+const headerOf = (input: RecordReturnInput) => {
+  if (!isCalendarDate(input.return_date)) {
+    throw new ValidationError('return_date must be a date (YYYY-MM-DD)');
+  }
+  return {
+    return_date: input.return_date,
+    returned_by_name: normalizeLine(input.returned_by_name, 'returned_by_name', RETURNED_BY_NAME_MAX_LENGTH),
+    note: normalizeText(input.note, 'note', RETURN_NOTE_MAX_LENGTH, ''),
+  };
+};
+
+const activeUnitsOf = (units: StockMaterialUnit[]): ReturnContextUnit[] =>
+  units
+    .filter(({ is_active: active }) => active)
+    // An active Unit always has its Conversion Factor (0026).
+    .map(({ unit_id, name, conversion_factor, whole_number_only, is_base }) => ({ unit_id, name, conversion_factor: conversion_factor!, whole_number_only, is_base }));
+
+const usableWord = (isUsable: boolean): string => (isUsable ? 'Usable' : 'Unusable');
+
+export class MaterialReturnService {
+  private readonly db: pg.Pool | any;
+  private readonly clock: () => Date;
+
+  constructor(options: { db: pg.Pool | any; clock?: () => Date }) {
+    this.db = options.db;
+    this.clock = options.clock ?? (() => new Date());
+  }
+
+  /** The return form of the Material Request `requestId` (R8), its reads in one snapshot. */
+  async context(requestId: string): Promise<ReturnContext> {
+    const client: pg.PoolClient = await this.db.connect();
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const request = await materialRequestForIssue(client, requestId);
+      if (request === null) {
+        throw new NotFoundError('Material Request not found');
+      }
+      const lines = await issueLinesForReturn(client, requestId);
+      const names = await requestableMaterialNamesOf(client, [...new Set(lines.map(({ requestable_material_id }) => requestable_material_id))]);
+      const units = new Map<string, ReturnContextUnit[]>();
+      for (const id of new Set(lines.map(({ stock_material }) => stock_material.id))) {
+        units.set(id, activeUnitsOf(await stockMaterialUnitsOf(client, id)));
+      }
+      await client.query('COMMIT');
+      return {
+        material_request_id: requestId,
+        request_number: request.request_number,
+        version: request.version,
+        today: bangkokDate(this.clock()),
+        issue_lines: lines.map((line) => ({
+          id: line.id,
+          material_issue_id: line.material_issue_id,
+          issue_number: line.issue_number,
+          issue_date: line.issue_date,
+          requested_item_id: line.requested_item_id,
+          requestable_material_name: names.get(line.requestable_material_id)!,
+          request_unit: line.request_unit,
+          stock_material: line.stock_material,
+          quantity: line.quantity,
+          unit: line.unit,
+          base_quantity: line.base_quantity,
+          base_unit: line.base_unit,
+          request_unit_quantity: line.request_unit_quantity,
+          returnable: line.returnable,
+          units: units.get(line.stock_material.id)!,
+        })),
+      };
+    } catch (err) {
+      await rollbackQuietly(client);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Records a Material Return of the Material Request `requestId` by `actorId` (R3), and answers its id and Return
+   * Number. It locks the Material Request row and checks its version, then the Stock Materials of the Issue Lines it
+   * names FOR UPDATE in id order, then reads their Units, the Issue Lines and what came back of them in statements after
+   * those locks (R7, P5). Every problem is refused at once with nothing written (#333 SQ2).
+   */
+  async record(actorId: string, requestId: string, input: RecordReturnInput, { retryToken }: { retryToken: string }): Promise<RecordedMaterialReturn> {
+    const header = headerOf(input);
+    const lines = input.lines.map((line, position) => ({
+      position,
+      material_issue_line_id: uuidOf(line.material_issue_line_id, `lines[${position}].material_issue_line_id`),
+      is_usable: line.is_usable,
+      quantity: line.quantity,
+      unit_id: uuidOf(line.unit_id, `lines[${position}].unit_id`),
+    }));
+    const payload = {
+      material_request_id: requestId,
+      expected_version: input.expected_version,
+      ...header,
+      lines: lines.map(({ material_issue_line_id, is_usable, quantity, unit_id }) => ({ material_issue_line_id, is_usable, quantity: fingerprintQuantity(quantity), unit_id })),
+    };
+    return commitOnce(this.db, { actorId, operation: 'material-return:record', retryToken, payload, explicitContinuation: false }, async (client) => {
+      const lockedRequest = await lockedMaterialRequest(client, requestId);
+      if (!lockedRequest) {
+        throw new NotFoundError('Material Request not found');
+      }
+      refuseStale({ version: lockedRequest.version, state: await materialRequestStateOf(client, requestId) }, input.expected_version);
+      // The Stock Materials of the Issue Lines it names, locked before anything they decide is read (P5).
+      const named = new Set(lines.map(({ material_issue_line_id: id }) => id));
+      const stockMaterialIds = [
+        ...new Set(
+          (await issueLinesForReturn(client, requestId)).filter(({ id }) => named.has(id)).map(({ stock_material }) => stock_material.id)
+        ),
+      ].sort();
+      const lockedStockMaterials = await lockedStockMaterialsForStock(client, stockMaterialIds);
+      const units = new Map<string, StockMaterialUnit[]>();
+      for (const id of lockedStockMaterials.keys()) {
+        units.set(id, await stockMaterialUnitsOf(client, id, { locked: true }));
+      }
+      const issueLines = new Map((await issueLinesForReturn(client, requestId)).map((line) => [line.id, line]));
+      const today = bangkokDate(this.clock());
+
+      const problems: ReturnProblem[] = [];
+      if (lines.length === 0) {
+        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+      }
+      if (header.return_date > today) {
+        problems.push({ field: 'return_date', message: `return_date must not be after today (${today}, Asia/Bangkok)` });
+      }
+      // No earlier than the Issue Date of each Material Issue it names, once per Material Issue (Q6, MSL-07): keyed by
+      // its id, in the order its lines first name it.
+      const datedIssues = new Map<string, IssueLineForReturn>();
+      for (const { material_issue_line_id: id } of lines) {
+        const issueLine = issueLines.get(id);
+        if (issueLine !== undefined) {
+          datedIssues.set(issueLine.material_issue_id, issueLine);
+        }
+      }
+      for (const { issue_number: issueNumber, issue_date: issueDate } of datedIssues.values()) {
+        if (header.return_date < issueDate) {
+          problems.push({ field: 'return_date', message: `return_date must not be before the Issue Date (${issueDate}) of Material Issue ${issueNumber}` });
+        }
+      }
+      const seen = new Map<string, number>();
+      const returnable: ReturnableLine[] = [];
+      for (const line of lines) {
+        const at = `lines[${line.position}]`;
+        const refuse = (field: string, message: string) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}` });
+        // An Issue Line in effect of this Material Request (MRT-02, #333 SQ4).
+        const issueLine = issueLines.get(line.material_issue_line_id);
+        if (issueLine === undefined) {
+          refuse('material_issue_line_id', 'is not an Issue Line in effect of this Material Request');
+          continue;
+        }
+        const pair = `${line.material_issue_line_id} ${line.is_usable}`;
+        if (seen.has(pair)) {
+          refuse('is_usable', `names the Issue Line of lines[${seen.get(pair)}] as ${usableWord(line.is_usable)} again`);
+          continue;
+        }
+        seen.set(pair, line.position);
+        // The Unit it came back in, an active Unit of the Issue Line's Stock Material, then every rule of the converter
+        // in it (MC-06, MC-08; #333 SQ3), then its Base Quantity exactly in the Request Unit by the Issue Line's factor
+        // (Q25, #333 SQ1).
+        const materialUnits = units.get(issueLine.stock_material.id)!;
+        const unit = materialUnits.find(({ unit_id }) => unit_id === line.unit_id);
+        if (unit === undefined) {
+          refuse('unit_id', 'names a Unit its Stock Material does not have');
+          continue;
+        }
+        if (!unit.is_active) {
+          refuse('unit_id', 'names a Unit that is not active on its Stock Material');
+          continue;
+        }
+        const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
+        if (!normalized.ok) {
+          refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
+          continue;
+        }
+        const baseScaled = scaledOf(normalized.base_quantity);
+        const requestFactor = scaledOf(issueLine.request_unit_conversion_factor);
+        if ((baseScaled * SCALE) % requestFactor !== 0n) {
+          refuse('quantity', `does not come out in the Request Unit (${issueLine.request_unit.name}) within four decimal places`);
+          continue;
+        }
+        returnable.push({
+          position: line.position,
+          issueLine,
+          is_usable: line.is_usable,
+          quantity: normalized.original_quantity,
+          unit_id: line.unit_id,
+          base_unit_id: normalized.conversion_snapshot.base_unit_id,
+          conversion_factor: normalized.conversion_snapshot.conversion_factor,
+          base_quantity: normalized.base_quantity,
+          base_scaled: baseScaled,
+          request_unit_quantity: formatDecimal((baseScaled * SCALE) / requestFactor),
+        });
+      }
+      problems.push(...beyondReturnable(returnable));
+      if (problems.length > 0) {
+        throw new MaterialReturnNotReturnableError(problems);
+      }
+
+      const recorded = await client.query(
+        `INSERT INTO material_returns (material_request_id, return_date, returned_by_name, note, recorded_by) VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, return_number::text`,
+        [requestId, header.return_date, header.returned_by_name, header.note, actorId]
+      );
+      const { id: returnId, return_number: returnNumber } = recorded.rows[0];
+      const factLines: ReturnLineFacts[] = [];
+      for (const line of returnable) {
+        const stockMaterialId = line.issueLine.stock_material.id;
+        const inserted = await client.query(
+          `INSERT INTO material_return_lines (material_return_id, material_request_id, position, material_issue_line_id, stock_material_id, is_usable, quantity, unit_id,
+                                              base_unit_id, conversion_factor, base_quantity, request_unit_quantity, request_unit_conversion_factor)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           RETURNING id`,
+          [
+            returnId,
+            requestId,
+            line.position,
+            line.issueLine.id,
+            stockMaterialId,
+            line.is_usable,
+            line.quantity,
+            line.unit_id,
+            line.base_unit_id,
+            line.conversion_factor,
+            line.base_quantity,
+            line.request_unit_quantity,
+            line.issueLine.request_unit_conversion_factor,
+          ]
+        );
+        const lineId: string = inserted.rows[0].id;
+        // Only a Usable line puts stock back, on the Material Return Date (MRT-04, MRT-05, Q4).
+        if (line.is_usable) {
+          const movementId = await recordStockMovement(client, {
+            stock_material_id: stockMaterialId,
+            kind: 'MATERIAL_RETURN',
+            material_return_line_id: lineId,
+            effective_date: header.return_date,
+            original_quantity: line.quantity,
+            original_unit_id: line.unit_id,
+            conversion_snapshot: { unit_id: line.unit_id, base_unit_id: line.base_unit_id, conversion_factor: line.conversion_factor },
+            base_quantity: line.base_quantity,
+            recorded_by: actorId,
+          });
+          await client.query('UPDATE material_return_lines SET stock_movement_id = $2 WHERE id = $1', [lineId, movementId]);
+        }
+        const unitNameOf = (unitId: string) => units.get(stockMaterialId)!.find(({ unit_id }) => unit_id === unitId)!.name;
+        factLines.push({
+          line_id: lineId,
+          position: line.position,
+          material_issue_line_id: line.issueLine.id,
+          issue_number: line.issueLine.issue_number,
+          is_usable: line.is_usable,
+          stock_material: { id: stockMaterialId, name: lockedStockMaterials.get(stockMaterialId)! },
+          quantity: line.quantity,
+          unit: { id: line.unit_id, name: unitNameOf(line.unit_id) },
+          base_unit: { id: line.base_unit_id, name: unitNameOf(line.base_unit_id) },
+          conversion_factor: line.conversion_factor,
+          base_quantity: line.base_quantity,
+          request_unit_quantity: line.request_unit_quantity,
+          request_unit_conversion_factor: line.issueLine.request_unit_conversion_factor,
+        });
+      }
+      // Its history from version 1, with the names read under the Stock Material and Unit locks (#175 P6, R7).
+      const facts = { return_number: returnNumber, material_request_id: requestId, ...header, lines: factLines };
+      await client.query(`INSERT INTO material_return_history (material_return_id, version, kind, facts, recorded_by) VALUES ($1, 1, 'RECORDED', $2, $3)`, [
+        returnId,
+        JSON.stringify(facts),
+        actorId,
+      ]);
+      // The Requested Items it brought material back for, in the order they first appear in its lines (R3, P9).
+      await recordHistory(client, actorId, requestId, 'MATERIAL_RETURNED', [...new Set(returnable.map(({ issueLine }) => issueLine.requested_item_id))], null, null, returnId);
+      return { material_return_id: returnId, return_number: returnNumber };
+    });
+  }
+}
+
+// Per Issue Line, its lines together, Usable and Unusable, above its returnable in the Base Unit: a problem on each of
+// them, carrying the Issue Line and its returnable (MRT-02, Q4). Exactly equal is accepted.
+const beyondReturnable = (lines: ReturnableLine[]): ReturnProblem[] => {
+  const totals = new Map<string, bigint>();
+  for (const { issueLine, base_scaled: baseScaled } of lines) {
+    totals.set(issueLine.id, (totals.get(issueLine.id) ?? 0n) + baseScaled);
+  }
+  return lines
+    .filter(({ issueLine }) => totals.get(issueLine.id)! > scaledOf(issueLine.returnable))
+    .map(({ position, issueLine }) => ({
+      field: `lines[${position}].quantity`,
+      message: `lines[${position}].quantity takes its Issue Line of Material Issue ${issueLine.issue_number} beyond its returnable of ${issueLine.returnable} ${issueLine.base_unit.name}`,
+      material_issue_line_id: issueLine.id,
+      returnable: issueLine.returnable,
+      base_unit: issueLine.base_unit,
+    }));
+};

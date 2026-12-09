@@ -138,6 +138,8 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         kind: 'MATERIAL_ISSUED',
         requested_item_ids: [itemId],
         issue_number: issueNumber,
+        // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
+        return_number: null,
         note: null,
         recorded_by: officer.id,
         recorded_by_username: 'officer_issue',

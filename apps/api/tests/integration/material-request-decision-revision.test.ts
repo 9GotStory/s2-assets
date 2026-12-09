@@ -189,6 +189,8 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         requested_item_ids: [items[0]],
         note: null,
         issue_number: null,
+        // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
+        return_number: null,
         recorded_by: otherOfficer.id,
         recorded_by_username: 'officer_revise_two',
         recorded_at: expect.any(String),

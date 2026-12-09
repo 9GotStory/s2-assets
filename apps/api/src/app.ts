@@ -29,6 +29,7 @@ import { requestableMaterialRoutes } from './routes/requestable-material.routes.
 import { materialRequestRoutes } from './routes/material-request.routes.ts';
 import { materialRequestDecisionRoutes } from './routes/material-request-decision.routes.ts';
 import { materialIssueRoutes } from './routes/material-issue.routes.ts';
+import { materialReturnRoutes } from './routes/material-return.routes.ts';
 import { materialReceiptRoutes } from './routes/material-receipt.routes.ts';
 import { stockMovementRoutes } from './routes/stock-movement.routes.ts';
 import { openingBalanceRoutes } from './routes/opening-balance.routes.ts';
@@ -64,6 +65,7 @@ import { MaterialRequestService } from './services/material-request.service.ts';
 import { MaterialRequestDecisionService } from './services/material-request-decision.service.ts';
 import { MaterialIssueService } from './services/material-issue.service.ts';
 import { MaterialIssueReadService } from './services/material-issue-read.service.ts';
+import { MaterialReturnService } from './services/material-return.service.ts';
 import { MaterialReceiptReadService } from './services/material-receipt-read.service.ts';
 import { StockMovementReadService } from './services/stock-movements.ts';
 import { MaterialReceiptService } from './services/material-receipt.service.ts';
@@ -371,6 +373,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     await app.register(materialIssueRoutes, {
       materialIssueService: new MaterialIssueService({ db: dbClient, clock: options.clock }),
       materialIssueReadService: new MaterialIssueReadService({ db: dbClient }),
+    });
+    // F013-T1 (#333): the Supply Officer's Material Returns against a Material Request
+    await app.register(materialReturnRoutes, {
+      materialReturnService: new MaterialReturnService({ db: dbClient, clock: options.clock }),
     });
     // F010-T2 (#233): the Opening Balances
     await app.register(openingBalanceRoutes, {

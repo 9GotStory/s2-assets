@@ -119,6 +119,8 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
           requested_item_ids: [first.id],
           note: 'ไม่ใช้แล้ว',
           issue_number: null,
+          // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
+          return_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_cancel',
           recorded_at: page.requested_items[0].cancelled_at,
@@ -249,6 +251,8 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
           requested_item_ids: items,
           note: 'ไม่ต้องการแล้ว',
           issue_number: null,
+          // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
+          return_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_cancel',
           recorded_at: cancelledAt,

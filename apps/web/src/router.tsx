@@ -33,6 +33,7 @@ import { MaterialReceiptDetail } from './pages/MaterialReceiptDetail';
 import { MaterialRequestCreate } from './pages/MaterialRequestCreate';
 import { MaterialRequestDetail } from './pages/MaterialRequestDetail';
 import { MaterialIssueCreate } from './pages/MaterialIssueCreate';
+import { MaterialReturnCreate } from './pages/MaterialReturnCreate';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
 
@@ -431,6 +432,11 @@ export const routes: RouteObject[] = [
   {
     path: '/material-requests/:id/issue',
     element: <MaterialIssueCreate />,
+  },
+  // F013-T1 (#333 R12): the return form of a Material Request, "รับคืนวัสดุ"
+  {
+    path: '/material-requests/:id/return',
+    element: <MaterialReturnCreate />,
   },
   // F010-T2 (#233): "ยอดตั้งต้น", its Draft form and each Opening Balance's page
   {

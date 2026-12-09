@@ -1,6 +1,8 @@
 import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
+import { issueLineInEffect } from './material-issue-joins.ts';
 import { joinMaterialRequest, joinRequestedItem } from './material-request-joins.ts';
+import { returnedBaseQuantity } from './material-return-returned.ts';
 import { plannedIn } from './material-request-plan.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
@@ -273,4 +275,72 @@ export async function materialIssuesInEffectOnOrBefore(runner: pg.Pool | pg.Pool
     [ids, date]
   );
   return new Map(res.rows.map(({ stock_material_id: id, ...issue }: any) => [id, issue]));
+}
+
+// F013-T1 (#333 R8): an Issue Line in effect as a Material Return reads it: its Material Issue with Issue Number and
+// Issue Date, its Requested Item under its Requestable Material and Request Unit, its Stock Material now, what it
+// handed over, the factor it counts the Request Unit by (#333 SQ1) and its returnable in the Base Unit (MRT-02).
+// Quantities are decimal strings without trailing zeros.
+export interface IssueLineForReturn {
+  id: string;
+  position: number;
+  material_issue_id: string;
+  issue_number: string;
+  issue_date: string;
+  requested_item_id: string;
+  requestable_material_id: string;
+  request_unit: { unit_id: string; name: string };
+  stock_material: { id: string; name: string; is_active: boolean };
+  quantity: string;
+  unit: { unit_id: string; name: string };
+  base_quantity: string;
+  base_unit: { unit_id: string; name: string };
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+  returnable: string;
+}
+
+/**
+ * F013-T1 (#333 R4, R8, SQ4): the Issue Lines in effect of the Material Request `requestId`, by Issue Number and
+ * position, each with its returnable: its Base Quantity less what the Return Lines in effect naming it brought back
+ * (`returnedBaseQuantity`, #332 P4). A write reads them in a statement after its locks.
+ */
+export async function issueLinesForReturn(runner: pg.Pool | pg.PoolClient, requestId: string): Promise<IssueLineForReturn[]> {
+  const res = await runner.query(
+    `SELECT l.id, l.position, mi.id AS material_issue_id, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date,
+            l.requested_item_id, ri.requestable_material_id, ru.id AS request_unit_id, ru.name AS request_unit_name,
+            l.stock_material_id, sm.name AS stock_material_name, sm.is_active AS stock_material_is_active,
+            trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name,
+            trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name,
+            trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.request_unit_conversion_factor)::text AS request_unit_conversion_factor,
+            trim_scale(l.base_quantity - ${returnedBaseQuantity('l.id')})::text AS returnable
+     FROM material_issue_lines l
+     JOIN material_issues mi ON mi.id = l.material_issue_id
+     ${joinRequestedItem('ri', 'l.requested_item_id')}
+     ${joinUnitEntry('ru', 'ri.request_unit_id')}
+     ${joinStockMaterial('sm', 'l.stock_material_id')}
+     ${joinUnitEntry('u', 'l.unit_id')}
+     ${joinUnitEntry('bu', 'l.base_unit_id')}
+     WHERE mi.material_request_id = $1 AND ${issueLineInEffect('l', 'mi')}
+     ORDER BY mi.issue_number, l.position`,
+    [requestId]
+  );
+  return res.rows.map((row: any) => ({
+    id: row.id,
+    position: row.position,
+    material_issue_id: row.material_issue_id,
+    issue_number: row.issue_number,
+    issue_date: row.issue_date,
+    requested_item_id: row.requested_item_id,
+    requestable_material_id: row.requestable_material_id,
+    request_unit: { unit_id: row.request_unit_id, name: row.request_unit_name },
+    stock_material: { id: row.stock_material_id, name: row.stock_material_name, is_active: row.stock_material_is_active },
+    quantity: row.quantity,
+    unit: { unit_id: row.unit_id, name: row.unit_name },
+    base_quantity: row.base_quantity,
+    base_unit: { unit_id: row.base_unit_id, name: row.base_unit_name },
+    request_unit_quantity: row.request_unit_quantity,
+    request_unit_conversion_factor: row.request_unit_conversion_factor,
+    returnable: row.returnable,
+  }));
 }

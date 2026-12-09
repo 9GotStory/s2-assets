@@ -47,6 +47,15 @@ export const draftQuantityOf = (value: string, field: string): string => {
  */
 export const asStored = (value: string): string => formatDecimal((parseDecimal(value) as { scaled: bigint }).scaled);
 
+/**
+ * A quantity as a retry fingerprint keeps it: as stored when it is a decimal, so "1.50" and "1.5" save alike; as given
+ * otherwise, which the write refuses (#305 fingerprint plan). F013-T1 (#333): the Material Return's fingerprint too.
+ */
+export const fingerprintQuantity = (quantity: string): string => {
+  const parsed = parseDecimal(quantity);
+  return parsed.ok ? formatDecimal(parsed.scaled) : quantity;
+};
+
 /** A UUID, in lower case. */
 export const uuidOf = (value: string, field: string): string => {
   if (!isValidUuid(value)) {
