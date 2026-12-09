@@ -2,8 +2,7 @@ import pg from 'pg';
 import type { CapabilityService } from './capability.service.ts';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { issuedQuantity } from './material-issue-issued-quantity.ts';
-import { hasIssueLineInEffect, issueLineIdsOfRequestedItem } from './material-issue-joins.ts';
-import { joinMaterialIssue } from './material-issue-joins.ts';
+import { hasIssueLineInEffect, issueLineIdsOfRequestedItem, joinMaterialIssue } from './material-issue-joins.ts';
 import { materialIssuesOfMaterialRequest, type MaterialIssueDetail, type RequesterMaterialIssue } from './material-issue-read.service.ts';
 import {
   CANCELLABLE_STATES,

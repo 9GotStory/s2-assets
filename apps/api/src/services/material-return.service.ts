@@ -122,6 +122,23 @@ interface ReturnableLine {
   request_unit_quantity: string;
 }
 
+// A Return Line in the RECORDED entry of its Material Return, with the names read under the locks (R7).
+interface ReturnLineFacts {
+  line_id: string;
+  position: number;
+  material_issue_line_id: string;
+  issue_number: string;
+  is_usable: boolean;
+  stock_material: { id: string; name: string };
+  quantity: string;
+  unit: { id: string; name: string };
+  base_unit: { id: string; name: string };
+  conversion_factor: string;
+  base_quantity: string;
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+}
+
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
 // The header once read: the Material Return Date a calendar date, ผู้นำมาคืน one line and the note free text, each
@@ -329,7 +346,7 @@ export class MaterialReturnService {
         [requestId, header.return_date, header.returned_by_name, header.note, actorId]
       );
       const { id: returnId, return_number: returnNumber } = recorded.rows[0];
-      const factLines = [];
+      const factLines: ReturnLineFacts[] = [];
       for (const line of returnable) {
         const stockMaterialId = line.issueLine.stock_material.id;
         const inserted = await client.query(

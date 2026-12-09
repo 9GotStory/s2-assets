@@ -761,7 +761,10 @@ describe('Material Return (Seam A - F013-T1)', () => {
       ]);
       expect(JSON.stringify(own)).not.toMatch(/current_stock|base_quantity|stock_material_id|material_issue_line_id|หมึกหมด/);
       expect((await requestOf(id, officer)).material_returns[0]).toMatchObject({ note: 'หมึกหมด', lines: [expect.objectContaining({ base_quantity: '1' }), expect.anything()] });
-      expect((await requestOf(id, admin)).can_return).toBe(false);
+      // The office's part goes by material-request:view, which the Administrator holds without material-issue:record.
+      const adminView = await requestOf(id, admin);
+      expect(adminView.can_return).toBe(false);
+      expect(adminView.material_returns[0]).toMatchObject({ note: 'หมึกหมด', recorded_by_username: expect.any(String) });
       expect((await requestOf(id, officer)).can_return).toBe(true);
       const denied = await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => requestOf(id, officer));
       expect(denied.can_return).toBe(false);

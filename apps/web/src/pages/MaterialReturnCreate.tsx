@@ -273,7 +273,7 @@ const MaterialReturnCreateContent: React.FC<{ id: string }> = ({ id }) => {
                       <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '0.5rem' }}>
                         <thead>
                           <tr>
-                            <th style={headStyle}>สภาพ</th>
+                            <th style={headStyle}>{`${USABLE_LABEL}/${UNUSABLE_LABEL}`}</th>
                             <th style={headStyle}>จำนวนที่รับคืน</th>
                           </tr>
                         </thead>
@@ -418,7 +418,7 @@ const MaterialReturnCreateContent: React.FC<{ id: string }> = ({ id }) => {
                         <tr>
                           <th style={headStyle}>การจ่าย</th>
                           <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
-                          <th style={headStyle}>สภาพ</th>
+                          <th style={headStyle}>{`${USABLE_LABEL}/${UNUSABLE_LABEL}`}</th>
                           <th style={headStyle}>จำนวนที่รับคืน</th>
                         </tr>
                       </thead>

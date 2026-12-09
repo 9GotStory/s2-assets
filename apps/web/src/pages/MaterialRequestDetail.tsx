@@ -246,7 +246,7 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
             <tr>
               <th style={headStyle}>{REQUESTED_ITEM_LABEL}</th>
               <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
-              <th style={headStyle}>สภาพ</th>
+              <th style={headStyle}>{`${USABLE_LABEL}/${UNUSABLE_LABEL}`}</th>
               <th style={headStyle}>จำนวนที่รับคืน</th>
             </tr>
           </thead>

@@ -365,7 +365,7 @@ describe('Material Return Migration Integration (Seam C - F013-T1)', () => {
         request_unit_conversion_factor: '500',
       });
       await expect(movement(client, { kind: 'REPLACEMENT', replacement_line_id: replacementLine.id, base_quantity: '100' })).rejects.toThrow(/stock_movements_sign_check/);
-      await movement(client, { kind: 'REPLACEMENT', replacement_line_id: replacementLine.id, base_quantity: '-100' });
+      const replaced = await movement(client, { kind: 'REPLACEMENT', replacement_line_id: replacementLine.id, base_quantity: '-100' });
 
       const adjustment = await insert(client, 'stock_adjustments', { adjustment_date: '2026-12-04', reason: 'นับได้ขาด', recorded_by: ids.user });
       ids.adjustment = adjustment.id;
@@ -386,7 +386,13 @@ describe('Material Return Migration Integration (Seam C - F013-T1)', () => {
       await expect(adjustmentLine('INCREASE', '10', 1)).rejects.toThrow(/stock_adjustment_lines_stock_material_once/);
       await expect(movement(client, { kind: 'STOCK_ADJUSTMENT', stock_adjustment_line_id: decrease.id, base_quantity: '0' })).rejects.toThrow(/stock_movements_sign_check/);
       await expect(movement(client, { kind: 'STOCK_ADJUSTMENT', replacement_line_id: replacementLine.id, base_quantity: '-10' })).rejects.toThrow(/stock_movements_kind_source_line/);
-      await movement(client, { kind: 'STOCK_ADJUSTMENT', stock_adjustment_line_id: decrease.id, base_quantity: '-10' });
+      const adjusted = await movement(client, { kind: 'STOCK_ADJUSTMENT', stock_adjustment_line_id: decrease.id, base_quantity: '-10' });
+
+      // The reversal helper copies a REPLACEMENT's Replacement Line and a STOCK_ADJUSTMENT's Adjustment Line (#333).
+      const reversalOf = async (id: string) =>
+        (await client.query('SELECT * FROM stock_movements WHERE id = $1', [await reverseStockMovement(client as unknown as pg.PoolClient, id, ids.user)])).rows[0];
+      expect(await reversalOf(replaced.id)).toMatchObject({ kind: 'REVERSAL', replacement_line_id: replacementLine.id, stock_adjustment_line_id: null, base_quantity: '100.0000' });
+      expect(await reversalOf(adjusted.id)).toMatchObject({ kind: 'REVERSAL', stock_adjustment_line_id: decrease.id, replacement_line_id: null, base_quantity: '10.0000' });
     });
   });
 
@@ -440,6 +446,8 @@ describe('Material Return Migration Integration (Seam C - F013-T1)', () => {
     // exists only with its Material Return, so the Material Return's refusal covers it.
     await refusesWhile('everything');
     await withClient(async (client) => {
+      // Their Reversals first: a Reversal holds its movement by a RESTRICT reference.
+      await withoutTrigger(client, 'stock_movements', 'stock_movements_append_only', `DELETE FROM stock_movements WHERE kind = 'REVERSAL' AND (replacement_line_id IS NOT NULL OR stock_adjustment_line_id IS NOT NULL)`);
       await withoutTrigger(client, 'stock_movements', 'stock_movements_append_only', 'DELETE FROM stock_movements WHERE kind IN ($1, $2) OR id = $3', ['REPLACEMENT', 'STOCK_ADJUSTMENT', ids.issueReversal]);
       await client.query('DELETE FROM stock_adjustment_lines');
       await client.query('DELETE FROM stock_adjustments');
