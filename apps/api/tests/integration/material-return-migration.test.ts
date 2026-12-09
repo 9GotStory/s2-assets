@@ -5,6 +5,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { runMigrator } from '../../../../packages/db/src/migrator.ts';
+import { reverseStockMovement } from '../../src/services/stock-movements.ts';
 
 const { Client } = pg;
 const __filename = fileURLToPath(import.meta.url);
@@ -320,13 +321,19 @@ describe('Material Return Migration Integration (Seam C - F013-T1)', () => {
       await expect(reverse({ base_quantity: '-500' })).rejects.toThrow(/A Reversal takes back a Stock Movement that is not a Reversal, with the opposite sign and the same source line/);
       await expect(reverse({ material_issue_line_id: null, material_return_line_id: ids.returnLine, base_quantity: '500' })).rejects.toThrow(/A Reversal takes back/);
       await expect(reverse({ stock_material_id: ids.toner, base_quantity: '500' })).rejects.toThrow(/A Reversal takes back/);
-      const reversal = await reverse({ base_quantity: '500', original_quantity: '1', original_unit_id: ids.ream, conversion_factor: '500', effective_date: '2026-12-01' });
-      expect(reversal).toMatchObject({ kind: 'REVERSAL', material_issue_line_id: ids.line, base_quantity: '500.0000' });
+      // The reversal helper copies the source line: of a MATERIAL_ISSUE, its Issue Line (#333).
+      const reversalOf = async (id: string) =>
+        (await client.query('SELECT * FROM stock_movements WHERE id = $1', [await reverseStockMovement(client as unknown as pg.PoolClient, id, ids.user)])).rows[0];
+      const reversal = await reversalOf(ids.issueMovement);
+      expect(reversal).toMatchObject({ kind: 'REVERSAL', material_issue_line_id: ids.line, material_return_line_id: null, base_quantity: '500.0000' });
       await expect(movement(client, { kind: 'REVERSAL', reverses_stock_movement_id: reversal.id, material_issue_line_id: ids.line, base_quantity: '-500' })).rejects.toThrow(/A Reversal takes back/);
       // A Reversal of a MATERIAL_RETURN takes stock out.
       await expect(movement(client, { kind: 'REVERSAL', reverses_stock_movement_id: ids.returnMovement, material_return_line_id: ids.returnLine, base_quantity: '100' })).rejects.toThrow(/A Reversal takes back/);
       ids.issueReversal = reversal.id;
-      ids.returnReversal = (await movement(client, { kind: 'REVERSAL', reverses_stock_movement_id: ids.returnMovement, material_return_line_id: ids.returnLine, base_quantity: '-100' })).id;
+      // Of a MATERIAL_RETURN, its Return Line.
+      const returnReversal = await reversalOf(ids.returnMovement);
+      expect(returnReversal).toMatchObject({ kind: 'REVERSAL', material_return_line_id: ids.returnLine, material_issue_line_id: null, base_quantity: '-100.0000' });
+      ids.returnReversal = returnReversal.id;
     });
   });
 
