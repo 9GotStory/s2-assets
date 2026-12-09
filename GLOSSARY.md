@@ -661,6 +661,8 @@ Material handed out that came back to the office, recorded by the Supply Officer
 Return Number. It belongs to one Material Request whose Issue Lines it names, or, for material
 handed out before the system kept Material Issues, to none, with its source (ที่มา) stated. It is
 an event of its own: it never changes a Material Issue, the Issued Quantity or the Remaining-to-Issue.
+It has no Draft: it is saved from a summary of every line with ยืนยันการรับคืน. It may name who
+brought the material back (ผู้นำมาคืน) when that was not the Requester.
 A Material Return recorded wrongly is voided (ยกเลิกรายการ) and recorded again. It is not a Loan
 Return.
 _Avoid_: คืนคลัง

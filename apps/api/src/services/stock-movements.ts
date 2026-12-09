@@ -4,6 +4,7 @@ import { joinUnitEntry } from './catalog-list-entries.ts';
 import { fiscalYearsOf, inFiscalYear, stockLedgerOf } from './current-stock.ts';
 import { joinMaterialIssueOfLine } from './material-issue-joins.ts';
 import { joinMaterialReceiptOfLine } from './material-receipt-line-joins.ts';
+import { joinMaterialReturnOfLine } from './material-return-joins.ts';
 import { joinOpeningBalanceOfLine } from './opening-balance-line-joins.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
@@ -185,9 +186,10 @@ async function stockMovementsOfLines(
 
 // F010-T4 (#235): the record a Stock Movement's source line belongs to, by the line it names, so a Reversal (T6, T7)
 // shows the record whose Stock Movement it reverses. F012-T2 (#306 R5): a Material Issue's id only for a holder of
-// material-request:view, who may open its page; null for anyone else (#304 Q24).
+// material-request:view, who may open its page; null for anyone else (#304 Q24). F013-T1 (#333 R11): a Material Return's
+// id is null for everyone until T2 gives it a page (#332 Q30).
 export interface StockMovementSource {
-  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE';
+  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN';
   id: string | null;
   // Its running number, a bigint as digits.
   number: string;
@@ -217,14 +219,17 @@ export interface StockLedger {
   fiscal_years: number[];
 }
 
-// The record of the source line a ledger row names: an Opening Balance, a Material Receipt or a Material Issue, whose id
-// only a reader who may open its page is given.
+// The record of the source line a ledger row names: an Opening Balance, a Material Receipt, a Material Issue or a
+// Material Return, whose id only a reader who may open its page is given.
 const sourceOf = (row: any, mayOpenMaterialIssues: boolean): StockMovementSource => {
   if (row.opening_balance_id !== null) {
     return { kind: 'OPENING_BALANCE', id: row.opening_balance_id, number: row.opening_balance_number };
   }
   if (row.material_receipt_id !== null) {
     return { kind: 'MATERIAL_RECEIPT', id: row.material_receipt_id, number: row.receipt_number };
+  }
+  if (row.material_return_id !== null) {
+    return { kind: 'MATERIAL_RETURN', id: null, number: row.return_number };
   }
   return { kind: 'MATERIAL_ISSUE', id: mayOpenMaterialIssues ? row.material_issue_id : null, number: row.issue_number };
 };
@@ -263,7 +268,8 @@ export class StockMovementReadService {
             paged AS (SELECT * FROM filtered ORDER BY position LIMIT $${values.length - 1} OFFSET $${values.length})
        SELECT c.total_count, y.fiscal_years, ${stockMovementColumns('p')}, trim_scale(p.balance)::text AS balance,
               ob.id AS opening_balance_id, ob.opening_balance_number::text AS opening_balance_number,
-              mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number, mi.id AS material_issue_id, mi.issue_number::text AS issue_number
+              mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number, mi.id AS material_issue_id, mi.issue_number::text AS issue_number,
+              mrt.id AS material_return_id, mrt.return_number::text AS return_number
        FROM asked
        CROSS JOIN counted c
        CROSS JOIN years y
@@ -272,6 +278,7 @@ export class StockMovementReadService {
        ${joinOpeningBalanceOfLine('ob', 'p.opening_balance_line_id')}
        ${joinMaterialReceiptOfLine('mr', 'p.material_receipt_line_id')}
        ${joinMaterialIssueOfLine('mi', 'p.material_issue_line_id')}
+       ${joinMaterialReturnOfLine('mrt', 'p.material_return_line_id')}
        ORDER BY p.position`,
       values
     );

@@ -180,21 +180,23 @@ export const refuseStale = (current: CurrentState, expectedVersion: number): voi
 /**
  * Moves the Material Request `id` to its next version with one history entry of `kind` by `actorId`, naming the
  * Requested Items `ids` with `note`, and answers that version (#202 P4, #270 P4, P9). F012-T1 (#304 P10): a Material
- * Issue's entry names it as `materialIssueId`.
+ * Issue's entry names it as `materialIssueId`. F013-T1 (#333 R3, #332 P9): a Material Return's as `materialReturnId`.
  */
 export const recordHistory = async (
   client: pg.PoolClient,
   actorId: string,
   id: string,
-  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED',
+  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED' | 'MATERIAL_RETURNED',
   ids: string[],
   note: string | null,
-  materialIssueId: string | null = null
+  materialIssueId: string | null = null,
+  materialReturnId: string | null = null
 ): Promise<MaterialRequestVersion> => {
   const { version } = (await client.query('UPDATE material_requests SET version = version + 1 WHERE id = $1 RETURNING version', [id])).rows[0];
   await client.query(
-    'INSERT INTO material_request_history (material_request_id, version, kind, requested_item_ids, note, recorded_by, material_issue_id) VALUES ($1, $2, $3, $4::uuid[], $5, $6, $7)',
-    [id, version, kind, ids, note, actorId, materialIssueId]
+    `INSERT INTO material_request_history (material_request_id, version, kind, requested_item_ids, note, recorded_by, material_issue_id, material_return_id)
+     VALUES ($1, $2, $3, $4::uuid[], $5, $6, $7, $8)`,
+    [id, version, kind, ids, note, actorId, materialIssueId, materialReturnId]
   );
   return { material_request_id: id, version };
 };

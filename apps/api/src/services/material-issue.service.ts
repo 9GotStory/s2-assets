@@ -11,7 +11,7 @@ import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError } from './service-errors.ts';
 import { recordStockMovement } from './stock-movements.ts';
 import { lockedStockMaterialsForStock, stockFiguresOfStockMaterials, stockMaterialSummariesOf, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
-import { QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
+import { fingerprintQuantity, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
 
 // F012-T1 (#305): the Material Issue (การจ่ายวัสดุ), the hand-over of Stock Materials against the Allowed Quantity of a
@@ -171,13 +171,6 @@ interface IssueFacts {
 
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
-// A quantity as the retry fingerprint keeps it: as stored when it is a decimal, so "1.50" and "1.5" save alike; as given
-// otherwise, which the write refuses (#305 fingerprint plan).
-const storedOf = (quantity: string): string => {
-  const parsed = parseDecimal(quantity);
-  return parsed.ok ? formatDecimal(parsed.scaled) : quantity;
-};
-
 // The header once read: the Issue Date a calendar date, ผู้รับวัสดุ one line and the note free text, each optional and
 // stored as absent when blank (P11); a wrong one answers 400 (#305 SQ1).
 const headerOf = (input: RecordIssueInput) => {
@@ -313,7 +306,7 @@ export class MaterialIssueService {
       expected_version: input.expected_version,
       ...header,
       // The Unit as given, null when absent: the write alone knows the Request Unit (#307 R15).
-      lines: lines.map(({ requested_item_id, stock_material_id, quantity, unit_id }) => ({ requested_item_id, stock_material_id, quantity: storedOf(quantity), unit_id })),
+      lines: lines.map(({ requested_item_id, stock_material_id, quantity, unit_id }) => ({ requested_item_id, stock_material_id, quantity: fingerprintQuantity(quantity), unit_id })),
     };
     return commitOnce(this.db, { actorId, operation: 'material-issue:record', retryToken, payload, explicitContinuation: false }, async (client) => {
       const lockedRequest = await lockedMaterialRequest(client, requestId);

@@ -2,14 +2,16 @@
 // #231 Q16, Q23, P6).
 import { ISSUE_MATERIAL_LABEL, ISSUE_NUMBER_LABEL } from './materialIssueFacts';
 import { RECEIPT_NUMBER_LABEL, RECEIVE_MATERIAL_LABEL } from './materialReceiptFacts';
+import { RETURN_MATERIAL_LABEL, RETURN_NUMBER_LABEL } from './materialReturnFacts';
 import { OPENING_BALANCE_LABEL, OPENING_BALANCE_NUMBER_LABEL } from './openingBalanceFacts';
 
-export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'REVERSAL';
+export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN' | 'REVERSAL';
 
 // The record whose line made the Stock Movement, or whose Stock Movement a Reversal takes back. F012-T1 (#305): a
-// Material Issue's id is null, so its row names the Issue Number with no link (#304 Web).
+// Material Issue's id is null, so its row names the Issue Number with no link (#304 Web). F013-T1 (#333 R11): a
+// Material Return's id is null until T2 gives it a page.
 export interface StockMovementSource {
-  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE';
+  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN';
   id: string | null;
   number: string;
 }
@@ -52,6 +54,7 @@ export const STOCK_MOVEMENT_KIND_LABELS: Record<StockMovementKind, string> = {
   OPENING_BALANCE: OPENING_BALANCE_LABEL,
   MATERIAL_RECEIPT: RECEIVE_MATERIAL_LABEL,
   MATERIAL_ISSUE: ISSUE_MATERIAL_LABEL,
+  MATERIAL_RETURN: RETURN_MATERIAL_LABEL,
   REVERSAL: REVERSAL_LABEL,
 };
 
@@ -61,4 +64,6 @@ export const STOCK_MOVEMENT_SOURCES: Record<StockMovementSource['kind'], { path:
   MATERIAL_RECEIPT: { path: '/material-receipts', numberLabel: RECEIPT_NUMBER_LABEL },
   // The Material Issue page of `GET /material-issues/:id` (#304 Q5); linked only when the id is given.
   MATERIAL_ISSUE: { path: '/material-issues', numberLabel: ISSUE_NUMBER_LABEL },
+  // Its page comes in T2; until then its id is always null (#333 R11).
+  MATERIAL_RETURN: { path: '/material-returns', numberLabel: RETURN_NUMBER_LABEL },
 };
