@@ -5,7 +5,7 @@ import { thaiDate } from '../components/assignmentFacts';
 import { BASE_UNIT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
 import { readJson } from '../components/materialQueries';
 import { OffPlanTag } from '../components/OffPlanTag';
-import { ISSUE_DATE_LABEL, MATERIAL_ISSUE_LABEL, RECIPIENT_NAME_LABEL, issueNumberLine, type MaterialIssueDetail as IssueDetail } from '../components/materialIssueFacts';
+import { ISSUE_DATE_LABEL, MATERIAL_ISSUE_LABEL, RECIPIENT_NAME_LABEL, issueNumberLine, type MaterialIssuePage } from '../components/materialIssueFacts';
 import { MATERIAL_REQUEST_LABEL, REQUESTED_ITEM_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { RETURN_MATERIAL_LABEL } from '../components/materialReturnFacts';
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
@@ -25,7 +25,7 @@ const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0
 const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
   // F013-T2 (#334 R5): with whether the reader is offered "รับคืนวัสดุ".
-  const issue = useQuery<IssueDetail & { can_return: boolean }, Error & { status?: number }>({
+  const issue = useQuery<MaterialIssuePage, Error & { status?: number }>({
     queryKey: ['material-issue', id],
     queryFn: ({ signal }) => readJson(`/material-issues/${encodeURIComponent(id)}`, signal),
   });

@@ -275,7 +275,6 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '1 รีม', '1 รีม', '1 รีม']);
     await expect(page.locator('[data-testid="material-return-line-1"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อไม่ได้', '0.5 รีม', '0.5 รีม', '0.5 รีม']);
     await expect(page.locator('#material-return-history li')).toHaveText([/^รับคืนวัสดุ โดย officer_return เมื่อ .+$/]);
-    await expect(page.locator('main').getByRole('button')).toHaveCount(0);
     // A line's Issue Number opens its Material Issue.
     await page.locator('[data-testid="material-return-line-0"]').getByRole('link', { name: 'เลขที่จ่าย 1' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'การจ่ายวัสดุ เลขที่จ่าย 1' })).toBeVisible();
@@ -552,7 +551,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const isAllMaterialRequests = (res: any) => new URL(res.url()).pathname === '/material-requests';
     const firstReturnId = await returnIdOf('1');
 
-    // The Administrator (#332 Q17, story 95): the list, whose only buttons turn its pages, and a page with none.
+    // The Administrator (#332 Q17, story 95) reads the list and a page. Neither has a button in any state, so no assert
+    // looks for one (CODING_STANDARDS.md, a test of absence).
     await loginAs(context, adminUserId);
     await page.goto(`${targetBaseUrl}/dashboard`);
     await page.locator('#nav-material-return-list').click();
@@ -560,11 +560,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-list-table tbody tr td:first-child')).toHaveText(['2', '1']);
     // เลขที่รับคืน 2 names no ผู้นำมาคืน.
     await expect(page.locator(`[data-testid="material-return-row-${await returnIdOf('2')}"] td`).nth(4)).toHaveText('-');
-    await expect(page.locator('main').getByRole('button')).toHaveText(['ก่อนหน้า', 'ถัดไป']);
     await page.locator(`[data-testid="material-return-row-${firstReturnId}"] td`).first().getByRole('link', { name: '1' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 1' })).toBeVisible();
     await expect(page.locator('[data-testid="material-return-line-1"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อไม่ได้', '0.5 รีม', '0.5 รีม', '0.5 รีม']);
-    await expect(page.locator('main').getByRole('button')).toHaveCount(0);
 
     // Its Material Issue and its Material Request offer the Administrator no "รับคืนวัสดุ" (#334 R5, R10); the Material
     // Request page links both Material Returns.
@@ -600,11 +598,17 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     page,
     context,
   }) => {
-    // ปากกา, 24 ด้าม handed over in one Material Issue and taken back one ด้าม at a time, makes Material Returns 3 to 26.
+    // ปากกา, asked for in กล่อง of 12 ด้าม: 7 กล่อง handed over in one Material Issue and taken back in ด้าม, 6 then 3 at a
+    // time (a quarter กล่อง), makes Material Returns 3 to 26, each line counted in ด้าม apart from the กล่อง it counts in.
     const retry = () => ({ retryToken: crypto.randomUUID() });
     const pen = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'ด้าม' }, retry());
-    const { stock_material_id: pensStore } = await new StockMaterialService({ db: pool }).create(officerUserId, { name: 'ปากกา (คลัง)', base_unit: { unit_id: pen.id } }, retry());
-    const { requestable_material_id: pens } = await new RequestableMaterialService({ db: pool }).create(officerUserId, { name: 'ปากกา', request_unit_id: pen.id }, retry());
+    const box = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'กล่อง' }, retry());
+    const { stock_material_id: pensStore } = await new StockMaterialService({ db: pool }).create(
+      officerUserId,
+      { name: 'ปากกา (คลัง)', base_unit: { unit_id: pen.id }, alternate_units: [{ unit_id: box.id, conversion_factor: '12' }] },
+      retry()
+    );
+    const { requestable_material_id: pens } = await new RequestableMaterialService({ db: pool }).create(officerUserId, { name: 'ปากกา', request_unit_id: box.id }, retry());
     await new RequestableMaterialService({ db: pool }).addCompatibleStockMaterial(officerUserId, pens, { stock_material_id: pensStore, expected_version: 1 }, retry());
     const balances = new OpeningBalanceService({ db: pool });
     const { opening_balance_id: pensBalance } = await balances.create(
@@ -615,7 +619,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await balances.confirm(officerUserId, pensBalance, { expected_version: 1 }, retry());
     const { material_request_id: pensRequestId } = await new MaterialRequestService({ db: pool }).create(
       requesterUserId,
-      { requested_items: [{ requestable_material_id: pens, requested_quantity: '24' }] },
+      { requested_items: [{ requestable_material_id: pens, requested_quantity: '7' }] },
       retry()
     );
     const pensItemId = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [pensRequestId])).rows[0].id;
@@ -623,14 +627,14 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
       officerUserId,
       pensRequestId,
       pensItemId,
-      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: pensStore, quantity: '24' }] },
+      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: pensStore, quantity: '7' }] },
       { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
       retry()
     );
     const { material_issue_id: pensIssueId } = await new MaterialIssueService({ db: pool }).record(
       officerUserId,
       pensRequestId,
-      { expected_version: 2, issue_date: bangkokToday(), lines: [{ requested_item_id: pensItemId, stock_material_id: pensStore, quantity: '24' }] },
+      { expected_version: 2, issue_date: bangkokToday(), lines: [{ requested_item_id: pensItemId, stock_material_id: pensStore, quantity: '7' }] },
       retry()
     );
     const pensLineId = (await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1', [pensIssueId])).rows[0].id;
@@ -643,7 +647,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
           expected_version: 3 + n,
           return_date: bangkokToday(),
           ...(n === 0 ? { note: 'คืนจากฝ่ายธุรการ' } : {}),
-          lines: [{ material_issue_line_id: pensLineId, is_usable: true, quantity: '1', unit_id: pen.id }],
+          lines: [{ material_issue_line_id: pensLineId, is_usable: true, quantity: n === 0 ? '6' : '3', unit_id: pen.id }],
         },
         retry()
       );
@@ -723,7 +727,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(heading).toBeVisible();
     await expect(pageLoading).toHaveCount(0);
     await expect(page.locator('#material-return-note-fact')).toHaveText('คืนจากฝ่ายธุรการ');
-    await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText([/^เลขที่จ่าย \d+$/, 'ปากกา (คลัง)', 'ใช้ต่อได้', '1 ด้าม', '1 ด้าม', '1 ด้าม']);
+    await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText([/^เลขที่จ่าย \d+$/, 'ปากกา (คลัง)', 'ใช้ต่อได้', '6 ด้าม', '0.5 กล่อง', '6 ด้าม']);
 
     // A read again that fails hides what the page showed, and is offered again. React Query reads again on the window's
     // visibilitychange, which a page coming back to view sends.

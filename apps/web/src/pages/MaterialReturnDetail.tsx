@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { BASE_UNIT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
-import { MATERIAL_ISSUE_LABEL, issueNumberLine } from '../components/materialIssueFacts';
+import { ISSUE_NUMBER_LABEL, issueNumberLine } from '../components/materialIssueFacts';
 import { readJson } from '../components/materialQueries';
 import { MATERIAL_REQUEST_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
@@ -113,7 +113,7 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
               <table id="material-return-lines" style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr>
-                    <th style={headStyle}>{MATERIAL_ISSUE_LABEL}</th>
+                    <th style={headStyle}>{ISSUE_NUMBER_LABEL}</th>
                     <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
                     <th style={headStyle}>{`${USABLE_LABEL}/${UNUSABLE_LABEL}`}</th>
                     <th style={headStyle}>จำนวนที่รับคืน</th>
