@@ -7,6 +7,7 @@ import { readJson } from '../components/materialQueries';
 import { OffPlanTag } from '../components/OffPlanTag';
 import { ISSUE_DATE_LABEL, MATERIAL_ISSUE_LABEL, RECIPIENT_NAME_LABEL, issueNumberLine, type MaterialIssueDetail as IssueDetail } from '../components/materialIssueFacts';
 import { MATERIAL_REQUEST_LABEL, REQUESTED_ITEM_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
+import { RETURN_MATERIAL_LABEL } from '../components/materialReturnFacts';
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
 
 const THAI_DATE_TIME = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
@@ -23,7 +24,8 @@ const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0
 
 const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
-  const issue = useQuery<IssueDetail, Error & { status?: number }>({
+  // F013-T2 (#334 R5): with whether the reader is offered "รับคืนวัสดุ".
+  const issue = useQuery<IssueDetail & { can_return: boolean }, Error & { status?: number }>({
     queryKey: ['material-issue', id],
     queryFn: ({ signal }) => readJson(`/material-issues/${encodeURIComponent(id)}`, signal),
   });
@@ -133,6 +135,29 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 </tbody>
               </table>
             </div>
+
+            {/* F013-T2 (#334 R10): the return form of its Material Request, for a holder of material-issue:record; it
+                leads back to that Material Request page, which leads back to "คำขอเบิก". */}
+            {detail.can_return && (
+              <Link
+                to={`/material-requests/${encodeURIComponent(detail.material_request_id)}/return?from=all`}
+                id="material-issue-return-action"
+                style={{
+                  display: 'inline-block',
+                  marginTop: '1rem',
+                  padding: '0.375rem 0.75rem',
+                  backgroundColor: '#ffffff',
+                  color: '#1e40af',
+                  border: '1px solid #93c5fd',
+                  textDecoration: 'none',
+                  borderRadius: '6px',
+                  fontSize: '0.8125rem',
+                  fontWeight: 500,
+                }}
+              >
+                {RETURN_MATERIAL_LABEL}
+              </Link>
+            )}
           </>
         )}
       </div>
@@ -143,7 +168,8 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
 /**
  * F012-T2 (#306 R9): a Material Issue's page, "การจ่ายวัสดุ เลขที่จ่าย N", for a holder of material-request:view: its Issue
  * Date, its Material Request with a link, the Requester, ผู้รับวัสดุ, the note, who recorded it and when, and each Issue
- * Line. A Material Issue is written once, so the page offers nothing to change or void (#304 Q10, Q19, Q24).
+ * Line. A Material Issue is written once, so the page offers nothing to change or void (#304 Q10, Q19, Q24). F013-T2
+ * (#334 R10): "รับคืนวัสดุ" for a holder of material-issue:record.
  */
 export const MaterialIssueDetail: React.FC = () => {
   const { id = '' } = useParams<{ id: string }>();

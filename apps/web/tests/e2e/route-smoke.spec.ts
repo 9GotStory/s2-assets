@@ -19,6 +19,7 @@ import { RequestableMaterialService } from '../../../api/src/services/requestabl
 import { MaterialRequestService } from '../../../api/src/services/material-request.service.ts';
 import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
+import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
@@ -47,6 +48,8 @@ interface Fixtures {
   requestNumber: string;
   materialIssueId: string;
   issueNumber: string;
+  materialReturnId: string;
+  returnNumber: string;
   openingBalanceId: string;
   confirmedBalanceId: string;
   materialReceiptId: string;
@@ -100,6 +103,9 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   // F012-T2 (#306): the Material Issues and a Material Issue's page, for material-request:view.
   '/material-issues': { url: () => '/material-issues', heading: () => 'การจ่ายวัสดุ' },
   '/material-issues/:id': { url: (f) => `/material-issues/${f.materialIssueId}`, heading: (f) => `การจ่ายวัสดุ เลขที่จ่าย ${f.issueNumber}` },
+  // F013-T2 (#334): the Material Returns and a Material Return's page, for material-request:view.
+  '/material-returns': { url: () => '/material-returns', heading: () => 'รับคืนวัสดุ' },
+  '/material-returns/:id': { url: (f) => `/material-returns/${f.materialReturnId}`, heading: (f) => `รับคืนวัสดุ เลขที่รับคืน ${f.returnNumber}` },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
   '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
@@ -279,6 +285,18 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       },
       { retryToken: crypto.randomUUID() }
     );
+    // F013-T2 (#334): a Material Return of that Material Issue's line, Usable, on the same day.
+    const issuedLineId = (await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1', [materialIssueId])).rows[0].id;
+    const { material_return_id: materialReturnId, return_number: returnNumber } = await new MaterialReturnService({ db: pool }).record(
+      officerUserId,
+      issuedRequestId,
+      {
+        expected_version: 3,
+        return_date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()),
+        lines: [{ material_issue_line_id: issuedLineId, is_usable: true, quantity: '1', unit_id: (await pool.query('SELECT unit_id FROM material_issue_lines WHERE id = $1', [issuedLineId])).rows[0].unit_id }],
+      },
+      { retryToken: crypto.randomUUID() }
+    );
     fixtures = {
       assetId: asset.id,
       assetName,
@@ -294,6 +312,8 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       requestNumber,
       materialIssueId,
       issueNumber,
+      materialReturnId,
+      returnNumber,
       openingBalanceId,
       confirmedBalanceId,
       materialReceiptId,

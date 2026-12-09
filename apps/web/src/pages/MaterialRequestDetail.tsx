@@ -220,9 +220,20 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
   </section>
 );
 
-// F013-T1 (#333 R12): the Material Returns of the Material Request, oldest first, each with its Return Number, which has no
-// page until T2 (#332 Q30), its Material Return Date and ผู้นำมาคืน, and what each line brought back, Usable or not: the
-// same for every reader, the note only for a reader given it (#332 Q5, story 25).
+// F013-T2 (#334 R11): the Return Number of a Material Return, a link to its page when the reader is given its id, which
+// only a holder of material-request:view is (#332 Q17); plain text for the Requester.
+const ReturnNumber: React.FC<{ materialReturn: RequestDetail['material_returns'][number] }> = ({ materialReturn }) =>
+  'id' in materialReturn ? (
+    <Link to={`/material-returns/${materialReturn.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+      {returnNumberLine(materialReturn.return_number)}
+    </Link>
+  ) : (
+    <>{returnNumberLine(materialReturn.return_number)}</>
+  );
+
+// F013-T1 (#333 R12): the Material Returns of the Material Request, oldest first, each with its Return Number (F013-T2: a
+// link for a reader given it), its Material Return Date and ผู้นำมาคืน, and what each line brought back, Usable or not:
+// the same for every reader, the note only for a reader given it (#332 Q5, story 25).
 const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
   <section aria-labelledby="material-request-returns-heading" id="material-request-returns">
     <h2 id="material-request-returns-heading" style={sectionHeadingStyle}>
@@ -234,7 +245,9 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
         data-testid={`material-request-return-${materialReturn.return_number}`}
         style={{ borderLeft: '3px solid #86efac', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.75rem' }}
       >
-        <div style={{ fontWeight: 600, color: '#111827' }}>{returnNumberLine(materialReturn.return_number)}</div>
+        <div style={{ fontWeight: 600, color: '#111827' }}>
+          <ReturnNumber materialReturn={materialReturn} />
+        </div>
         <div data-testid={`material-request-return-facts-${materialReturn.return_number}`} style={factStyle}>
           {`${RETURN_DATE_LABEL} ${thaiDate(materialReturn.return_date)} · ${RETURNED_BY_NAME_LABEL} ${materialReturn.returned_by_name ?? '-'}`}
         </div>
@@ -297,8 +310,13 @@ const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: Reque
         <IssueNumber issue={detail.material_issues.find((issue) => issue.issue_number === entry.issue_number)!} />
       </div>
     )}
-    {/* F013-T1 (#333 R9): a Material Return's Return Number, with no link until T2. */}
-    {entry.return_number !== null && <div style={{ fontSize: '0.875rem', color: '#374151' }}>{returnNumberLine(entry.return_number)}</div>}
+    {/* F013-T1 (#333 R9): a Material Return's Return Number; F013-T2 (#334 R11): linked as in its section, read in the same
+        snapshot. */}
+    {entry.return_number !== null && (
+      <div style={{ fontSize: '0.875rem', color: '#374151' }}>
+        <ReturnNumber materialReturn={detail.material_returns.find((materialReturn) => materialReturn.return_number === entry.return_number)!} />
+      </div>
+    )}
     {entry.note !== null && <div style={{ fontSize: '0.875rem', color: '#374151', whiteSpace: 'pre-line' }}>หมายเหตุ: {entry.note}</div>}
     <div style={{ fontSize: '0.8125rem', color: '#6b7280' }}>
       บันทึกเมื่อ <time dateTime={entry.recorded_at}>{THAI_DATE_TIME.format(new Date(entry.recorded_at))}</time> โดย {entry.recorded_by_username}

@@ -34,6 +34,8 @@ import { MaterialRequestCreate } from './pages/MaterialRequestCreate';
 import { MaterialRequestDetail } from './pages/MaterialRequestDetail';
 import { MaterialIssueCreate } from './pages/MaterialIssueCreate';
 import { MaterialReturnCreate } from './pages/MaterialReturnCreate';
+import { MaterialReturnDetail } from './pages/MaterialReturnDetail';
+import { MaterialReturnList } from './pages/MaterialReturnList';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
 
@@ -490,6 +492,15 @@ export const routes: RouteObject[] = [
   {
     path: '/material-issues/:id',
     element: <MaterialIssueDetail />,
+  },
+  // F013-T2 (#334): "รับคืนวัสดุ", the Material Returns, and each Material Return's page
+  {
+    path: '/material-returns',
+    element: <MaterialReturnList />,
+  },
+  {
+    path: '/material-returns/:id',
+    element: <MaterialReturnDetail />,
   },
 ];
 

@@ -1,6 +1,6 @@
 // F013-T1 (#333): what the API answers to the return form of a Material Request and about a Material Request's Material
-// Returns, and the labels of Material Returns from GLOSSARY.md (Material Returns and Adjustments; #333 R13). A leaf: it
-// imports nothing.
+// Returns, and the labels of Material Returns from GLOSSARY.md (Material Returns and Adjustments; #333 R13). F013-T2
+// (#334): the "รับคืนวัสดุ" list and a Material Return's page. A leaf: it imports nothing.
 
 export const RETURN_MATERIAL_LABEL = 'รับคืนวัสดุ';
 export const RETURN_NUMBER_LABEL = 'เลขที่รับคืน';
@@ -105,3 +105,49 @@ export interface RequesterMaterialReturn {
   returned_by_name: string | null;
   lines: { requested_item_id: string; stock_material_name: string; is_usable: boolean; quantity: string; unit: { unit_id: string; name: string } }[];
 }
+
+// F013-T2 (#334 R1): one row of the "รับคืนวัสดุ" list, newest first.
+export interface MaterialReturnRow {
+  id: string;
+  return_number: string;
+  return_date: string;
+  material_request_id: string;
+  request_number: string;
+  requested_by: string;
+  requested_by_username: string;
+  returned_by_name: string | null;
+  line_count: number;
+  recorded_by: string;
+  recorded_by_username: string;
+}
+
+// GET /material-returns.
+export interface MaterialReturnList {
+  items: MaterialReturnRow[];
+  limit: number;
+  offset: number;
+  total_count: number;
+  has_more: boolean;
+}
+
+// F013-T2 (#334 R2): an entry of a Material Return's history, oldest first; T1 writes RECORDED alone.
+export interface MaterialReturnHistoryEntry {
+  version: number;
+  kind: 'RECORDED';
+  recorded_by: string;
+  recorded_by_username: string;
+  recorded_at: string;
+}
+
+// GET /material-returns/:id (#334 R2).
+export interface MaterialReturnPage extends MaterialReturnDetail {
+  material_request_id: string;
+  request_number: string;
+  requested_by: string;
+  requested_by_username: string;
+  history: MaterialReturnHistoryEntry[];
+}
+
+export const MATERIAL_RETURN_HISTORY_KIND_LABELS: Record<MaterialReturnHistoryEntry['kind'], string> = {
+  RECORDED: RETURN_MATERIAL_LABEL,
+};

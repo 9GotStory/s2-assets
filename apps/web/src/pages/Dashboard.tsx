@@ -7,6 +7,7 @@ import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFac
 import { OPENING_BALANCE_LABEL } from '../components/openingBalanceFacts';
 import { RECEIVE_MATERIAL_LABEL } from '../components/materialReceiptFacts';
 import { ISSUE_MATERIAL_LABEL } from '../components/materialIssueFacts';
+import { RETURN_MATERIAL_LABEL } from '../components/materialReturnFacts';
 import { CREATE_MATERIAL_REQUEST_LABEL, MATERIAL_REQUEST_LABEL, MY_MATERIAL_REQUESTS_LABEL, REQUEST_MATERIALS_LABEL } from '../components/materialRequestFacts';
 
 export interface SafeUser {
@@ -708,6 +709,25 @@ export const Dashboard: React.FC = () => {
                   }}
                 >
                   {ISSUE_MATERIAL_LABEL}
+                </Link>
+              )}
+              {/* F013-T2 (#334 R6, #332 Q17, Q19): the Material Returns beside it, read with the same capability. */}
+              {canViewMaterialRequests && (
+                <Link
+                  to="/material-returns"
+                  id="nav-material-return-list"
+                  style={{
+                    display: 'inline-block',
+                    padding: '0.5rem 1rem',
+                    backgroundColor: '#4b5563',
+                    color: '#ffffff',
+                    textDecoration: 'none',
+                    borderRadius: '4px',
+                    fontSize: '0.875rem',
+                    fontWeight: 500,
+                  }}
+                >
+                  {RETURN_MATERIAL_LABEL}
                 </Link>
               )}
             </div>
