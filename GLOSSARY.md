@@ -543,8 +543,8 @@ fix stock later.
 
 **As-of Date** (ยอด ณ วันที่):
 The Thai calendar day, never later than today, up to whose end an Opening Balance already counts
-everything that happened. A Material Receipt or a Material Issue of that Stock Material is dated
-after it.
+everything that happened. A Material Receipt, Material Issue, Material Return or Stock Adjustment of
+that Stock Material is dated after it.
 
 **Stock Movement** (รายการเคลื่อนไหว):
 One change to a Stock Material's stock, made by a business record such as a Received Material
@@ -553,8 +553,9 @@ Quantity, Original Unit, Conversion Snapshot and Base Quantity, its Effective Da
 At. Nobody writes or changes one directly, and none is ever removed.
 
 **Reversal** (กลับรายการ):
-A Stock Movement that takes back an earlier one in full, on that one's Effective Date. A Receipt
-Correction makes it; the earlier Stock Movement stays.
+A Stock Movement that takes back an earlier one in full, on that one's Effective Date. A correction
+or a void (ยกเลิกรายการ) of the record behind the earlier one makes it; the earlier Stock Movement
+stays.
 
 **Receipt Correction** (แก้ไขรายการที่บันทึกผิด):
 A traceable fix, with a reason, to a Received Material Receipt that was wrong as recorded: changing
@@ -580,6 +581,13 @@ with no Stock Movement yet, is never Low Stock.
 The stock right after a Stock Movement, worked out from every Stock Movement of its Stock Material up
 to it in Effective Date order, those of one day in the order they were recorded. Hiding the rows of
 other Fiscal Years never restarts it.
+
+**Negative Running Balance** (คงเหลือติดลบย้อนหลัง):
+A Running Balance below nothing at an earlier date while today's Current Stock is not, usually
+because a record dated in the past was entered later. Stock never really goes below nothing, so it
+means some record's date or quantity is wrong or a record is missing. It is shown for someone to
+check and goes away once a correction fixes whichever record was wrong; the system never guesses
+which one.
 
 **Fiscal Year** (ปีงบประมาณ):
 The period from 1 October to 30 September that a Stock Movement's Effective Date, or a Material
@@ -636,6 +644,70 @@ handed over, or the rest was Cancelled. A Material Request is Issue Complete whe
 Requested Item, none is Pending and none has a Remaining-to-Issue. The state is never called
 จ่ายแล้ว, which is the Issued Quantity's label.
 _Avoid_: จ่ายครบแล้ว
+
+**Issue Correction** (แก้ไขรายการที่บันทึกผิด):
+A traceable fix, with a reason, to a Material Issue that was wrong as recorded: changing an Issue
+Line or the Issue Date, adding an Issue Line left out, or voiding (ยกเลิกรายการ) an Issue Line or the
+whole Material Issue that never happened, which stays shown as ยกเลิกแล้ว. A fix that changes stock
+adds a Reversal and, where something was handed over, a new Stock Movement; a fix to who took the
+material or the note moves no stock. It never takes an Issue Line below what Material Returns name
+of it. What a fix takes off the Issued Quantity is Remaining-to-Issue again, unless the rest of the
+Requested Item was Cancelled. It is not a Material Return.
+
+## Material Returns and Adjustments
+
+**Material Return** (รับคืนวัสดุ):
+Material handed out that came back to the office, recorded by the Supply Officer and known by its
+Return Number. It belongs to one Material Request whose Issue Lines it names, or, for material
+handed out before the system kept Material Issues, to none, with its source (ที่มา) stated. It is
+an event of its own: it never changes a Material Issue, the Issued Quantity or the Remaining-to-Issue.
+A Material Return recorded wrongly is voided (ยกเลิกรายการ) and recorded again. It is not a Loan
+Return.
+_Avoid_: คืนคลัง
+
+**Return Line**:
+One Stock Material that came back in a Material Return, Usable or Unusable, in a Unit of that Stock
+Material, kept with its Conversion Snapshot and Base Quantity. One that names an Issue Line is of the
+same Stock Material, and all the Return Lines naming an Issue Line never come to more than it handed
+over. An Issue Line may be named twice in a Material Return, once Usable and once Unusable.
+
+**Usable** (ใช้ต่อได้) and **Unusable** (ใช้ต่อไม่ได้):
+Whether what came back on a Return Line can be handed out again. Only a Usable Return Line adds to
+Current Stock; an Unusable one moves no stock, since the material already left it when it was
+issued. It is not a Loan's Condition.
+
+**Return Number** (เลขที่รับคืน):
+The running number that names a Material Return.
+
+**Material Return Date** (วันที่รับคืน):
+The Thai calendar day the material came back: never later than today and never before the Issue
+Date of a Material Issue it names. It is the Effective Date of the Material Return's Stock
+Movements. It is not a Loan's Return Date.
+
+**Returned Quantity** (คืนแล้ว):
+How much of a Requested Item has come back so far, in the Request Unit, counted by the Conversion
+Factors of the Issue Lines it came back from. It is shown apart from the Issued Quantity and changes
+neither it nor the Remaining-to-Issue.
+
+**Replacement** (จ่ายทดแทน):
+A record of material handed out in place of what came back Unusable on Return Lines, as the Supply
+Officer decides with a reason, known by its running number (เลขที่จ่ายทดแทน) and dated no earlier
+than the Material Return Date. Each of its lines is the same Stock Material or another Compatible
+Stock Material of the Requested Item, never more than came back Unusable and was not yet replaced.
+It takes stock out but is counted apart (ทดแทนแล้ว), never in the Issued Quantity, and leaves the
+Allowed Quantity as it was. Material that came back Usable is never replaced. A wrong Replacement is
+voided (ยกเลิกรายการ).
+
+**Stock Adjustment** (ปรับยอดวัสดุ):
+A record, with a reason, that the stock of Stock Materials is more or less than the Stock Movements
+say, for a fact that no other record explains, such as material found spoiled, expired or lost, or
+a difference with no known cause. It is known by its Adjustment Number and dated by the day the fact
+was found. A mistake in a known record is fixed by that record's correction, not by a Stock
+Adjustment, and a wrong Stock Adjustment is voided (ยกเลิกรายการ).
+_Avoid_: ปรับสต็อก, แก้ยอดคงเหลือ, stock edit
+
+**Adjustment Number** (เลขที่ปรับยอด):
+The running number that names a Stock Adjustment.
 
 ## Roles
 
