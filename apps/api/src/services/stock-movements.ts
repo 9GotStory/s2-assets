@@ -12,8 +12,9 @@ import { joinStockMaterial } from './stock-material-joins.ts';
 // What they add up to is read through current-stock.ts.
 
 // The kinds 0032_opening_balances_stock_movements, 0034_material_receipts and 0037_material_issues allow; T6 and T7
-// write the Reversals through `reverseStockMovement`.
-export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'REVERSAL';
+// write the Reversals through `reverseStockMovement`. F013-T1 (#333, #332 P2): 0038 adds รับคืนวัสดุ, จ่ายทดแทน and
+// ปรับยอดวัสดุ.
+export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN' | 'REPLACEMENT' | 'STOCK_ADJUSTMENT' | 'REVERSAL';
 
 // A Stock Movement made by an Opening Balance line (T2), a Receipt Line (T3) or, from F012-T1 (#304 P3), an Issue Line
 // with a negative Base Quantity, each kind naming its own source line, as Feature 008's quantity normalization gave it
@@ -23,6 +24,7 @@ export type NewStockMovement = NewStockMovementFacts &
     | { kind: 'OPENING_BALANCE'; opening_balance_line_id: string }
     | { kind: 'MATERIAL_RECEIPT'; material_receipt_line_id: string }
     | { kind: 'MATERIAL_ISSUE'; material_issue_line_id: string }
+    | { kind: 'MATERIAL_RETURN'; material_return_line_id: string }
   );
 
 interface NewStockMovementFacts {
@@ -39,9 +41,9 @@ interface NewStockMovementFacts {
 /** Adds the Stock Movement `movement` through `client` inside its write's transaction, and answers its id. */
 export async function recordStockMovement(client: pg.PoolClient, movement: NewStockMovement): Promise<string> {
   const res = await client.query(
-    `INSERT INTO stock_movements (stock_material_id, kind, opening_balance_line_id, material_receipt_line_id, material_issue_line_id, effective_date,
-                                  original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    `INSERT INTO stock_movements (stock_material_id, kind, opening_balance_line_id, material_receipt_line_id, material_issue_line_id, material_return_line_id,
+                                  effective_date, original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      RETURNING id`,
     [
       movement.stock_material_id,
@@ -49,6 +51,7 @@ export async function recordStockMovement(client: pg.PoolClient, movement: NewSt
       movement.kind === 'OPENING_BALANCE' ? movement.opening_balance_line_id : null,
       movement.kind === 'MATERIAL_RECEIPT' ? movement.material_receipt_line_id : null,
       movement.kind === 'MATERIAL_ISSUE' ? movement.material_issue_line_id : null,
+      movement.kind === 'MATERIAL_RETURN' ? movement.material_return_line_id : null,
       movement.effective_date,
       movement.original_quantity,
       movement.original_unit_id,
@@ -65,13 +68,18 @@ export async function recordStockMovement(client: pg.PoolClient, movement: NewSt
  * F010-T6 (#237): adds, through `client` inside its write's transaction, the Reversal (กลับรายการ) of the Stock Movement
  * `stockMovementId`, recorded by `recordedBy`, and answers its id. It takes the movement back in full on its Effective
  * Date, with its source line, Original Quantity and Conversion Snapshot (ADR 0003; #231 P2, P9). The unique reference
- * refuses a second Reversal of one Stock Movement, and the reversal check refuses a Reversal of a Reversal.
+ * refuses a second Reversal of one Stock Movement, and the reversal check refuses a Reversal of a Reversal. F013-T1 (#333,
+ * #332 P2): it copies each of the six source lines, so that 0038's trigger, which holds a Reversal to its movement's
+ * source line and opposite sign, lets the Reversal of a MATERIAL_ISSUE (T6, T7), a MATERIAL_RETURN (T4), a REPLACEMENT
+ * (T5) and a STOCK_ADJUSTMENT (T8) through.
  */
 export async function reverseStockMovement(client: pg.PoolClient, stockMovementId: string, recordedBy: string): Promise<string> {
   const res = await client.query(
-    `INSERT INTO stock_movements (stock_material_id, kind, opening_balance_line_id, material_receipt_line_id, reverses_stock_movement_id, effective_date,
+    `INSERT INTO stock_movements (stock_material_id, kind, opening_balance_line_id, material_receipt_line_id, material_issue_line_id, material_return_line_id,
+                                  replacement_line_id, stock_adjustment_line_id, reverses_stock_movement_id, effective_date,
                                   original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
-     SELECT stock_material_id, 'REVERSAL', opening_balance_line_id, material_receipt_line_id, id, effective_date,
+     SELECT stock_material_id, 'REVERSAL', opening_balance_line_id, material_receipt_line_id, material_issue_line_id, material_return_line_id,
+            replacement_line_id, stock_adjustment_line_id, id, effective_date,
             original_quantity, original_unit_id, base_unit_id, conversion_factor, -base_quantity, $2
      FROM stock_movements WHERE id = $1
      RETURNING id`,

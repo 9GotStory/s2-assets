@@ -80,6 +80,17 @@ const READS_DECISIONS = readsFrom(DECISION_TABLES, 'services/material-request*.t
 const MATERIAL_ISSUE_TABLES = 'material_issue\\w*';
 const WRITES_TO_MATERIAL_ISSUE_TABLES = writesTo(MATERIAL_ISSUE_TABLES, 'material-issue.service.ts');
 const READS_MATERIAL_ISSUE_TABLES = readsFrom(MATERIAL_ISSUE_TABLES, 'services/material-issue*.ts');
+// F013-T1 (#333 R1): 0038's Material Returns, Replacements and Stock Adjustments, each with its lines and history, belong
+// to their own modules: a record is written through its service, and the others read it through its leaves.
+const MATERIAL_RETURN_TABLES = 'material_return\\w*';
+const WRITES_TO_MATERIAL_RETURN_TABLES = writesTo(MATERIAL_RETURN_TABLES, 'material-return.service.ts');
+const READS_MATERIAL_RETURN_TABLES = readsFrom(MATERIAL_RETURN_TABLES, 'services/material-return*.ts');
+const REPLACEMENT_TABLES = 'replacement\\w*';
+const WRITES_TO_REPLACEMENT_TABLES = writesTo(REPLACEMENT_TABLES, 'replacement.service.ts');
+const READS_REPLACEMENT_TABLES = readsFrom(REPLACEMENT_TABLES, 'services/replacement*.ts');
+const STOCK_ADJUSTMENT_TABLES = 'stock_adjustment\\w*';
+const WRITES_TO_STOCK_ADJUSTMENT_TABLES = writesTo(STOCK_ADJUSTMENT_TABLES, 'stock-adjustment.service.ts');
+const READS_STOCK_ADJUSTMENT_TABLES = readsFrom(STOCK_ADJUSTMENT_TABLES, 'services/stock-adjustment*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
@@ -127,6 +138,12 @@ const API_GUARDS = [
   READS_DECISIONS,
   WRITES_TO_MATERIAL_ISSUE_TABLES,
   READS_MATERIAL_ISSUE_TABLES,
+  WRITES_TO_MATERIAL_RETURN_TABLES,
+  READS_MATERIAL_RETURN_TABLES,
+  WRITES_TO_REPLACEMENT_TABLES,
+  READS_REPLACEMENT_TABLES,
+  WRITES_TO_STOCK_ADJUSTMENT_TABLES,
+  READS_STOCK_ADJUSTMENT_TABLES,
   LOCK_READS_ITS_ROW,
   OWN_CURRENT_COMPATIBLE,
 ];
@@ -445,6 +462,14 @@ export default tseslint.config(
   {
     files: ['apps/api/src/services/material-issue.service.ts'],
     rules: apiRuleOwning(WRITES_TO_MATERIAL_ISSUE_TABLES, READS_MATERIAL_ISSUE_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/material-return*.ts'],
+    rules: apiRuleOwning(READS_MATERIAL_RETURN_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/material-return.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_MATERIAL_RETURN_TABLES, READS_MATERIAL_RETURN_TABLES),
   },
   {
     // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the

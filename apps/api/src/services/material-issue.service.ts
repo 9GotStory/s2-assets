@@ -145,6 +145,30 @@ interface IssuableLine {
   scaled: bigint;
 }
 
+// F013-T1 (#333 R2): what a Material Issue's history entry records of it and of each line, names as they were then
+// (#175 P6); 0038 gives a Material Issue recorded before it the same shape.
+interface IssueLineFacts {
+  line_id: string;
+  position: number;
+  requested_item_id: string;
+  stock_material: { id: string; name: string };
+  quantity: string;
+  unit: { id: string; name: string };
+  base_unit: { id: string; name: string };
+  conversion_factor: string;
+  base_quantity: string;
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+}
+
+interface IssueFacts {
+  issue_number: string;
+  issue_date: string;
+  recipient_name: string | null;
+  note: string | null;
+  lines: IssueLineFacts[];
+}
+
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
 // A quantity as the retry fingerprint keeps it: as stored when it is a decimal, so "1.50" and "1.5" save alike; as given
@@ -431,6 +455,7 @@ export class MaterialIssueService {
         [requestId, header.issue_date, header.recipient_name, header.note, actorId]
       );
       const { id: issueId, issue_number: issueNumber } = issue.rows[0];
+      const factLines: IssueLineFacts[] = [];
       for (const line of issuable) {
         const insertedLine = await client.query(
           `INSERT INTO material_issue_lines (material_issue_id, material_request_id, position, requested_item_id, stock_material_id, decision_id, quantity, unit_id,
@@ -453,10 +478,11 @@ export class MaterialIssueService {
             line.request_unit_conversion_factor,
           ]
         );
-        await recordStockMovement(client, {
+        const lineId: string = insertedLine.rows[0].id;
+        const movementId = await recordStockMovement(client, {
           stock_material_id: line.stock_material_id,
           kind: 'MATERIAL_ISSUE',
-          material_issue_line_id: insertedLine.rows[0].id,
+          material_issue_line_id: lineId,
           effective_date: header.issue_date,
           original_quantity: line.quantity,
           original_unit_id: line.unit_id,
@@ -464,7 +490,31 @@ export class MaterialIssueService {
           base_quantity: `-${line.base_quantity}`,
           recorded_by: actorId,
         });
+        // F013-T1 (#333 R2): its Stock Movement in effect, as a Receipt Line keeps one.
+        await client.query('UPDATE material_issue_lines SET stock_movement_id = $2 WHERE id = $1', [lineId, movementId]);
+        const unitNameOf = (unitId: string) => units.get(line.stock_material_id)!.find(({ unit_id }) => unit_id === unitId)!.name;
+        factLines.push({
+          line_id: lineId,
+          position: line.position,
+          requested_item_id: line.item.id,
+          stock_material: { id: line.stock_material_id, name: lockedStockMaterials.get(line.stock_material_id)! },
+          quantity: line.quantity,
+          unit: { id: line.unit_id, name: unitNameOf(line.unit_id) },
+          base_unit: { id: line.base_unit_id, name: unitNameOf(line.base_unit_id) },
+          conversion_factor: line.conversion_factor,
+          base_quantity: line.base_quantity,
+          request_unit_quantity: line.request_unit_quantity,
+          request_unit_conversion_factor: line.request_unit_conversion_factor,
+        });
       }
+      // F013-T1 (#333 R2, #332 P1): its history from version 1, with the names read under the Stock Material and Unit
+      // locks (#175 P6), in the shape 0038 gives a Material Issue recorded before it.
+      const facts: IssueFacts = { issue_number: issueNumber, ...header, lines: factLines };
+      await client.query(`INSERT INTO material_issue_history (material_issue_id, version, kind, facts, recorded_by) VALUES ($1, 1, 'RECORDED', $2, $3)`, [
+        issueId,
+        JSON.stringify(facts),
+        actorId,
+      ]);
       // The Requested Items it handed out for, in the order they first appear in its lines (R7).
       await recordHistory(client, actorId, requestId, 'MATERIAL_ISSUED', [...new Set(issuable.map(({ item }) => item.id))], null, issueId);
       return { material_issue_id: issueId, issue_number: issueNumber };
