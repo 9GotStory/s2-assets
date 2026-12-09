@@ -93,6 +93,8 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/material-requests/:id': { url: (f) => `/material-requests/${f.materialRequestId}`, heading: (f) => `คำขอเบิก เลขที่คำขอ ${f.requestNumber}` },
   // F012-T1 (#305): the issue form; the Supply Officer role holds material-issue:record.
   '/material-requests/:id/issue': { url: (f) => `/material-requests/${f.materialRequestId}/issue`, heading: (f) => `จ่ายวัสดุ เลขที่คำขอ ${f.requestNumber}` },
+  // F013-T1 (#333 R12): the return form, which shows its heading with nothing issued too.
+  '/material-requests/:id/return': { url: (f) => `/material-requests/${f.materialRequestId}/return`, heading: (f) => `รับคืนวัสดุ เลขที่คำขอ ${f.requestNumber}` },
   // F009-T6 (#208): every person's Material Requests, for material-request:view.
   '/material-requests': { url: () => '/material-requests', heading: () => 'คำขอเบิก' },
   // F012-T2 (#306): the Material Issues and a Material Issue's page, for material-request:view.
