@@ -11,7 +11,9 @@
 #   - "says": the round a break is aimed at, and the table's Error: column (#287 retro);
 #   - a RED whose first Error: line is a 500 the break's "says" does not name (#275 retro);
 #   - the Runs column: how many of the runs Playwright's or Vitest's summary counts failed, and an empty cell when the
-#     test printed no summary (#293 retro).
+#     test printed no summary (#293 retro);
+#   - a web break green under its -g run over its whole spec, RED BEYOND -g; a break --changed-since keeps for a
+#     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -37,6 +39,11 @@ stand_in() {
   chmod +x "$1"
 }
 stand_in "$repo/scripts/ci/integration.sh" 'exit 1'
+# A spec whose Journey W2 fails: a run that names -g or --grep=, or all-green, passes, and one that names always-red
+# fails at Journey W1 (#333 retro).
+stand_in "$repo/scripts/ci/e2e.sh" 'case " $* " in *" always-red "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n"; exit 1;; esac
+case " $* " in *" -g "*|*" --grep="*|*" all-green "*) exit 0;; esac
+printf "  ✘  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1'
 stand_in "$tmp/failing-hooks/post-checkout" 'echo "post-checkout refused" >&2; exit 1'
 # The two slow stand-ins write $tmp/ready once a stop can come: the checkout has begun, or the test has set its trap.
 stand_in "$tmp/slow-hooks/post-checkout" ": >'$tmp/ready'; sleep 2"
@@ -248,6 +255,31 @@ check '--changed-since keeps a break for its file, an edit, its test file, a tes
 check_left_behind '--changed-since'
 run --batch "$tmp/select.json" --changed-since "$base" --only '^S-(file|edits|test)$' --part 2/3
 check '--changed-since with --only and --part' 0 'running 1 of the 7 breaks: S-edits to S-edits'
+# A batch records each break it ran, and --changed-since keeps one whose definition changed since, its files unchanged:
+# in #333 seven corrected "says" were skipped (#333 retro, decision 7552541275).
+breaks redefined "[$(break_of D-same a.txt $unchanged_test), $(break_of D-again a.txt $unchanged_test)]"
+run --batch "$tmp/redefined.json"
+check 'a batch records the breaks it ran' 0 '| D-same | RED |' '| D-again | RED |'
+sed -i 's/"name": "D-again", "file": "a.txt", "old": "the old line of a.txt", "new": "BROKEN"/"name": "D-again", "file": "a.txt", "old": "the old line of a.txt", "new": "BROKEN AGAIN"/' "$tmp/redefined.json"
+run --batch "$tmp/redefined.json" --changed-since HEAD
+check '--changed-since keeps a break redefined since its last batch' 0 'kept 1 of the 2 breaks and skipped 1' \
+  'redefined since their last batch: D-again' 'skipped: D-same' '| D-again | RED |' '!| D-same |'
+# A web break green under its -g runs its whole spec once more, and is RED BEYOND -g when a journey its -g left out
+# fails: in #333 a break covered by T1.3 ran -g F013-T1\.1 alone (#333 retro, decision 7552541275).
+web_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", *t], "red": ["Journey W1:"]}))' "$@"
+}
+breaks beyond "[$(web_of B-beyond tests/e2e/w.spec.ts -g 'Journey W1'), $(web_of B-grep-option tests/e2e/w.spec.ts '--grep=Journey W1'),
+  $(web_of B-green-wide tests/e2e/w.spec.ts -g 'Journey W1' all-green), $(web_of B-green-plain all-green),
+  $(web_of B-red tests/e2e/w.spec.ts -g 'Journey W1' always-red), $(break_of B-not-web README.md true -g x)]"
+run --batch "$tmp/beyond.json"
+check 'a web break green under its -g runs its whole spec' 1 \
+  '| B-red | RED |' '!B-red: green under its -g' '| B-not-web | STAYED GREEN |' '!B-not-web: green under its -g' \
+  '| B-beyond | RED BEYOND -g |' 'red in 2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step' \
+  '| B-grep-option | RED BEYOND -g |' \
+  '| B-green-wide | STAYED GREEN |' '| B-green-plain | STAYED GREEN |' \
+  'B-beyond: green under its -g, running its whole spec' '!B-green-plain: green under its -g'
+check_left_behind 'RED BEYOND -g'
 
 echo 'an uncommitted change' >>a.txt
 run --batch "$tmp/quick.json" --worktree
@@ -436,6 +468,34 @@ breaks zeroed "[$indexed,
   {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}]"
 run --uncovered "$base" "$tmp/zeroed.json"
 check '--uncovered takes a break that puts [0] in the path as cover' 0 'every added branch line has a break'
+
+# --uncovered lists a line under apps/api/src that names a capability until a break covers it, one that swaps the
+# capability: in #333 { mayViewReturns: viewer.mayViewPlan } had no break, the Supply Officer holding both
+# capabilities, and only the Standards review found it (#333 retro, decision 7552541275). A branch line is listed once,
+# as a branch; a comment and a line of the web app are left out.
+cat >apps/api/src/gate.ts <<'TS'
+export const routes = (fastify: any) => fastify.get('/x', { preHandler: [requireCapability('a:read')] }, handler);
+export const partOf = (viewer: { mayViewPlan: boolean }) => ({ mayViewReturns: viewer.mayViewPlan });
+// a route's gate is requireCapability(<capability>)
+export const shown = (viewer: { mayIssue: boolean }, issued: boolean) => viewer.mayIssue && issued;
+TS
+printf '%s\n' 'export const open = (viewer: { mayIssue: boolean }) => viewer.mayIssue;' >apps/web/src/gate.ts
+git add apps/api/src/gate.ts apps/web/src/gate.ts
+git commit -q -m 'capabilities'
+zeroed="$indexed,
+  {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}"
+breaks ungated "[$zeroed]"
+run --uncovered "$base" "$tmp/ungated.json"
+check '--uncovered lists a capability no break swaps' 1 \
+  "apps/api/src/gate.ts:1: a capability no break swaps: export const routes" \
+  'apps/api/src/gate.ts:2: a capability no break swaps: export const partOf' \
+  'apps/api/src/gate.ts:4: export const shown' '!gate.ts:4: a capability' '!gate.ts:3' '!apps/web/src/gate.ts'
+breaks gated "[$zeroed,
+  {\"name\": \"G-route\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"requireCapability('a:read')\", \"new\": \"requireCapability('b:read')\", \"test\": [\"true\"]},
+  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayIssue }\", \"test\": [\"true\"]},
+  {\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/gated.json"
+check '--uncovered takes a break that swaps the capability as cover' 0 'every added branch line has a break'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
