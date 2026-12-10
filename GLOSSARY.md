@@ -663,6 +663,8 @@ handed out before the system kept Material Issues, to none, with its source (ท
 an event of its own: it never changes a Material Issue, the Issued Quantity or the Remaining-to-Issue.
 It has no Draft: it is saved from a summary of every line with ยืนยันการรับคืน. It may name who
 brought the material back (ผู้นำมาคืน) when that was not the Requester.
+One without a Material Request is recorded from the "รับคืนวัสดุ" list with รับคืนวัสดุที่ไม่มีคำขอ and
+shows ไม่มีคำขอ in place of the Material Request.
 A Material Return recorded wrongly is voided (ยกเลิกรายการ) and recorded again. It is not a Loan
 Return.
 _Avoid_: คืนคลัง
@@ -683,7 +685,8 @@ The running number that names a Material Return.
 
 **Material Return Date** (วันที่รับคืน):
 The Thai calendar day the material came back: never later than today and never before the Issue
-Date of a Material Issue it names. It is the Effective Date of the Material Return's Stock
+Date of a Material Issue it names, and, for one without a Material Request, after the As-of Date of
+the Opening Balance in effect of each Stock Material it names. It is the Effective Date of the Material Return's Stock
 Movements. It is not a Loan's Return Date.
 
 **Returned Quantity** (คืนแล้ว):

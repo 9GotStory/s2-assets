@@ -4,8 +4,8 @@
 // Material Return module: it imports nothing.
 
 // SQL holding when the Return Line joined as `line`, of the Material Return joined as `materialReturn`, is in effect: it
-// and its Material Return not voided (P3).
-const inEffect = (line: string, materialReturn: string): string => `NOT ${line}.is_voided AND NOT ${materialReturn}.is_voided`;
+// and its Material Return not voided (P3). The Opening Balance holder reads use it too (#335 R9).
+export const inEffect = (line: string, materialReturn: string): string => `NOT ${line}.is_voided AND NOT ${materialReturn}.is_voided`;
 
 /**
  * SQL giving the Base Quantity that came back of the Issue Line whose id is the SQL expression `issueLineId`: the Base

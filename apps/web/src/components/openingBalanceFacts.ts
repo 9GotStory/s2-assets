@@ -114,6 +114,9 @@ export interface ConfirmProblem {
   in_effect_material_receipt?: { material_receipt_id: string; receipt_number: string };
   // F012-T8 (#312): or, when neither holds it, the Material Issue of the lowest Issue Number (#304 Q13, Q14).
   in_effect_material_issue?: { material_issue_id: string; issue_number: string };
+  // F013-T3 (#335 R8, R15): or, when none of those holds it, the Material Return without a Material Request of the lowest
+  // Return Number naming it.
+  in_effect_material_return?: { material_return_id: string; return_number: string };
 }
 
 export const OPENING_BALANCE_LABEL = 'ยอดตั้งต้น';

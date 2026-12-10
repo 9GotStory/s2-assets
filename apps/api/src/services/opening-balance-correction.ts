@@ -1,6 +1,7 @@
 import type { DatedMaterialIssue, InEffectMaterialIssue } from './material-issue-read.service.ts';
 import type { DatedMaterialReceipt, InEffectMaterialReceipt } from './material-receipt-read.service.ts';
-import { firstHolder, holderLine } from './opening-balance-holders.ts';
+import type { DatedMaterialReturn, InEffectMaterialReturn } from './material-return-read.service.ts';
+import { firstHolder, heldBy, holderLine } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import type { ConfirmProblem } from './opening-balance.service.ts';
 import {
@@ -52,12 +53,19 @@ export interface BalanceCorrectionReads extends StockLineReads<RecordedStockLine
   // F012-T8 (#312): of each Stock Material a line sends or a kept line names: the Material Issue of the lowest Issue
   // Number holding one (#304 Q14; start decision SQ1).
   issues: Map<string, InEffectMaterialIssue>;
+  // F013-T3 (#335 R8): of each Stock Material a line sends: the Material Return without a Material Request of the lowest
+  // Return Number naming it in a Return Line in effect.
+  returns: Map<string, InEffectMaterialReturn>;
   // Of each Stock Material a line sends: the earliest Material Receipt in effect dated on or before the As-of Date as
   // sent. While the As-of Date stays, a line the correction leaves as it was has none: Q21 kept each after it.
   receiptsOnOrBefore: Map<string, DatedMaterialReceipt>;
   // F012-T8 (#312): and the earliest Material Issue in effect dated on or before it (#304 Q4, Q14). While the As-of Date
   // stays, there is none: a Material Issue is dated after the As-of Date of the Opening Balance in effect.
   issuesOnOrBefore: Map<string, DatedMaterialIssue>;
+  // F013-T3 (#335 R8): and the earliest such Material Return dated on or before it (#332 Q6). While the As-of Date stays,
+  // there is none: one is dated after the As-of Date of the Opening Balance in effect. A Material Return holds no "moved
+  // off" rule: what came back stays counted whatever the Opening Balance says.
+  returnsOnOrBefore: Map<string, DatedMaterialReturn>;
   // Today in Asia/Bangkok.
   today: string;
 }
@@ -124,10 +132,11 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
       const holder = firstHolder(
         openingBalance?.opening_balance_id === reads.id ? undefined : openingBalance,
         reads.receipts.get(line.stock_material_id),
-        reads.issues.get(line.stock_material_id)
+        reads.issues.get(line.stock_material_id),
+        reads.returns.get(line.stock_material_id)
       );
       if (holder !== undefined) {
-        problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, a Stock Material with a Stock Movement in effect, from ${holderLine(holder)}`, ...holder });
+        problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, ${heldBy(holder)}`, ...holder });
       }
       return;
     }
@@ -149,6 +158,16 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         field,
         message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Issue ${number} of ${issue.issue_date} is in effect: as_of_date must be before it`,
         in_effect_material_issue: { material_issue_id: materialIssueId, issue_number: number },
+      });
+    }
+    // F013-T3 (#335 R8): and before every Material Return without a Material Request in effect naming it (#332 Q6, Q29).
+    const materialReturn = reads.returnsOnOrBefore.get(line.stock_material_id);
+    if (materialReturn !== undefined) {
+      const { material_return_id: materialReturnId, return_number: number } = materialReturn;
+      problems.push({
+        field,
+        message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Return ${number} of ${materialReturn.return_date} is in effect: as_of_date must be before it`,
+        in_effect_material_return: { material_return_id: materialReturnId, return_number: number },
       });
     }
   });

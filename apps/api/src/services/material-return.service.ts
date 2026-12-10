@@ -5,6 +5,7 @@ import { formatDecimal, parseDecimal, SCALE } from './exact-decimal.ts';
 import { issueLinesForReturn, type IssueLineForReturn } from './material-issue-read.service.ts';
 import { materialRequestForIssue } from './material-request-issuable.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
+import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError } from './service-errors.ts';
@@ -39,6 +40,27 @@ export interface RecordReturnInput {
   lines: ReturnLineInput[];
 }
 
+// F013-T3 (#335 R1): a line of a Material Return without a Material Request: a Stock Material, Usable or not, the
+// quantity that came back, a decimal string, and the Unit it came back in.
+export interface ReturnLineWithoutRequestInput {
+  stock_material_id: string;
+  is_usable: boolean;
+  quantity: string;
+  unit_id: string;
+}
+
+// F013-T3 (#335 R1): a Material Return without a Material Request, with its ที่มา (Q3).
+export interface RecordReturnWithoutRequestInput {
+  source_note?: string | null;
+  return_date: string;
+  returned_by_name?: string | null;
+  note?: string | null;
+  lines: ReturnLineWithoutRequestInput[];
+}
+
+// P8: the length of ที่มา.
+export const SOURCE_NOTE_MAX_LENGTH = 200;
+
 // What a recorded Material Return answers (R3).
 export interface RecordedMaterialReturn {
   material_return_id: string;
@@ -53,6 +75,9 @@ export interface ReturnProblem {
   material_issue_line_id?: string;
   returnable?: string;
   base_unit?: { unit_id: string; name: string };
+  // F013-T3 (#335 R2): the Opening Balance in effect whose As-of Date a Material Return without a Material Request falls
+  // on or before.
+  in_effect_opening_balance?: InEffectOpeningBalance;
 }
 
 // A Material Return that breaks rules read under its locks, every problem at once, in the shape of NOT_ISSUABLE
@@ -143,7 +168,7 @@ const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled
 
 // The header once read: the Material Return Date a calendar date, ผู้นำมาคืน one line and the note free text, each
 // optional and stored as absent when blank (Q21, P8); a wrong one answers 400 (#333 SQ2).
-const headerOf = (input: RecordReturnInput) => {
+const headerOf = (input: Pick<RecordReturnInput, 'return_date' | 'returned_by_name' | 'note'>) => {
   if (!isCalendarDate(input.return_date)) {
     throw new ValidationError('return_date must be a date (YYYY-MM-DD)');
   }
@@ -161,6 +186,29 @@ const activeUnitsOf = (units: StockMaterialUnit[]): ReturnContextUnit[] =>
     .map(({ unit_id, name, conversion_factor, whole_number_only, is_base }) => ({ unit_id, name, conversion_factor: conversion_factor!, whole_number_only, is_base }));
 
 const usableWord = (isUsable: boolean): string => (isUsable ? 'Usable' : 'Unusable');
+
+/**
+ * A Return Line's quantity in the Unit it came back in, an active Unit of its Stock Material (`materialUnits`), by every
+ * rule of the converter (MC-06, MC-08; #333 SQ3), or null once `refuse` has the first rule it breaks. Both kinds of
+ * Material Return take their lines through it (#335 R2).
+ */
+const quantityIn = (materialUnits: StockMaterialUnit[], line: { unit_id: string; quantity: string }, refuse: (field: string, message: string) => void) => {
+  const unit = materialUnits.find(({ unit_id }) => unit_id === line.unit_id);
+  if (unit === undefined) {
+    refuse('unit_id', 'names a Unit its Stock Material does not have');
+    return null;
+  }
+  if (!unit.is_active) {
+    refuse('unit_id', 'names a Unit that is not active on its Stock Material');
+    return null;
+  }
+  const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
+  if (!normalized.ok) {
+    refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
+    return null;
+  }
+  return normalized;
+};
 
 export class MaterialReturnService {
   private readonly db: pg.Pool | any;
@@ -298,22 +346,10 @@ export class MaterialReturnService {
           continue;
         }
         seen.set(pair, line.position);
-        // The Unit it came back in, an active Unit of the Issue Line's Stock Material, then every rule of the converter
-        // in it (MC-06, MC-08; #333 SQ3), then its Base Quantity exactly in the Request Unit by the Issue Line's factor
-        // (Q25, #333 SQ1).
-        const materialUnits = units.get(issueLine.stock_material.id)!;
-        const unit = materialUnits.find(({ unit_id }) => unit_id === line.unit_id);
-        if (unit === undefined) {
-          refuse('unit_id', 'names a Unit its Stock Material does not have');
-          continue;
-        }
-        if (!unit.is_active) {
-          refuse('unit_id', 'names a Unit that is not active on its Stock Material');
-          continue;
-        }
-        const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
-        if (!normalized.ok) {
-          refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
+        // The Unit it came back in and every rule of the converter in it (#333 SQ3), then its Base Quantity exactly in
+        // the Request Unit by the Issue Line's factor (Q25, #333 SQ1).
+        const normalized = quantityIn(units.get(issueLine.stock_material.id)!, line, refuse);
+        if (normalized === null) {
           continue;
         }
         const baseScaled = scaledOf(normalized.base_quantity);
@@ -412,6 +448,152 @@ export class MaterialReturnService {
       ]);
       // The Requested Items it brought material back for, in the order they first appear in its lines (R3, P9).
       await recordHistory(client, actorId, requestId, 'MATERIAL_RETURNED', [...new Set(returnable.map(({ issueLine }) => issueLine.requested_item_id))], null, null, returnId);
+      return { material_return_id: returnId, return_number: returnNumber };
+    });
+  }
+
+  /**
+   * F013-T3 (#335): records a Material Return without a Material Request by `actorId`, for material handed out before
+   * the system kept Material Issues, with its ที่มา and no cap (MRT-02, Q3), and answers its id and Return Number (R1).
+   * It locks the Stock Materials its lines name FOR UPDATE in id order, then reads their Units and the Opening Balances
+   * in effect in statements after that lock (R6, P5). Every problem is refused at once with nothing written (R2).
+   */
+  async recordWithoutRequest(actorId: string, input: RecordReturnWithoutRequestInput, { retryToken }: { retryToken: string }): Promise<RecordedMaterialReturn> {
+    const header = headerOf(input);
+    const sourceNote = normalizeLine(input.source_note, 'source_note', SOURCE_NOTE_MAX_LENGTH);
+    const lines = input.lines.map((line, position) => ({
+      position,
+      stock_material_id: uuidOf(line.stock_material_id, `lines[${position}].stock_material_id`),
+      is_usable: line.is_usable,
+      quantity: line.quantity,
+      unit_id: uuidOf(line.unit_id, `lines[${position}].unit_id`),
+    }));
+    // The same operation as a Material Return of a Material Request: a token reused across the two is a mismatch (R7).
+    const payload = {
+      material_request_id: null,
+      source_note: sourceNote,
+      ...header,
+      lines: lines.map(({ stock_material_id, is_usable, quantity, unit_id }) => ({ stock_material_id, is_usable, quantity: fingerprintQuantity(quantity), unit_id })),
+    };
+    return commitOnce(this.db, { actorId, operation: 'material-return:record', retryToken, payload, explicitContinuation: false }, async (client) => {
+      // The Stock Materials it names, locked before anything they decide is read (P5).
+      const lockedStockMaterials = await lockedStockMaterialsForStock(client, [...new Set(lines.map(({ stock_material_id: id }) => id))].sort());
+      const units = new Map<string, StockMaterialUnit[]>();
+      for (const id of lockedStockMaterials.keys()) {
+        units.set(id, await stockMaterialUnitsOf(client, id, { locked: true }));
+      }
+      const openingBalances = await openingBalancesInEffectOf(client, [...lockedStockMaterials.keys()]);
+      const today = bangkokDate(this.clock());
+
+      const problems: ReturnProblem[] = [];
+      if (sourceNote === null) {
+        problems.push({ field: 'source_note', message: 'source_note is required' });
+      }
+      if (lines.length === 0) {
+        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+      }
+      if (header.return_date > today) {
+        problems.push({ field: 'return_date', message: `return_date must not be after today (${today}, Asia/Bangkok)` });
+      }
+      // After the As-of Date of the Opening Balance in effect of each Stock Material it names, once per Stock Material, in
+      // the order its lines first name it (Q6, R3).
+      for (const id of new Set(lines.map(({ stock_material_id: named }) => named))) {
+        const openingBalance = openingBalances.get(id);
+        if (openingBalance !== undefined && header.return_date <= openingBalance.as_of_date) {
+          problems.push({
+            field: 'return_date',
+            message: `return_date must be after the As-of Date (${openingBalance.as_of_date}) of Opening Balance ${openingBalance.opening_balance_number} of ${lockedStockMaterials.get(id)!}`,
+            in_effect_opening_balance: openingBalance,
+          });
+        }
+      }
+      const seen = new Map<string, number>();
+      const taken: (Omit<ReturnableLine, 'issueLine' | 'request_unit_quantity'> & { stock_material_id: string })[] = [];
+      for (const line of lines) {
+        const at = `lines[${line.position}]`;
+        const refuse = (field: string, message: string) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}` });
+        // Any Stock Material, Inactive ones included (MC-14, Q12).
+        if (!lockedStockMaterials.has(line.stock_material_id)) {
+          refuse('stock_material_id', 'is not a Stock Material');
+          continue;
+        }
+        const pair = `${line.stock_material_id} ${line.is_usable}`;
+        if (seen.has(pair)) {
+          refuse('is_usable', `names the Stock Material of lines[${seen.get(pair)}] as ${usableWord(line.is_usable)} again`);
+          continue;
+        }
+        seen.set(pair, line.position);
+        const normalized = quantityIn(units.get(line.stock_material_id)!, line, refuse);
+        if (normalized === null) {
+          continue;
+        }
+        taken.push({
+          position: line.position,
+          stock_material_id: line.stock_material_id,
+          is_usable: line.is_usable,
+          quantity: normalized.original_quantity,
+          unit_id: line.unit_id,
+          base_unit_id: normalized.conversion_snapshot.base_unit_id,
+          conversion_factor: normalized.conversion_snapshot.conversion_factor,
+          base_quantity: normalized.base_quantity,
+          base_scaled: scaledOf(normalized.base_quantity),
+        });
+      }
+      if (problems.length > 0) {
+        throw new MaterialReturnNotReturnableError(problems);
+      }
+
+      const recorded = await client.query(
+        `INSERT INTO material_returns (source_note, return_date, returned_by_name, note, recorded_by) VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, return_number::text`,
+        [sourceNote, header.return_date, header.returned_by_name, header.note, actorId]
+      );
+      const { id: returnId, return_number: returnNumber } = recorded.rows[0];
+      const factLines: Record<string, unknown>[] = [];
+      for (const line of taken) {
+        const inserted = await client.query(
+          `INSERT INTO material_return_lines (material_return_id, position, stock_material_id, is_usable, quantity, unit_id, base_unit_id, conversion_factor, base_quantity)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING id`,
+          [returnId, line.position, line.stock_material_id, line.is_usable, line.quantity, line.unit_id, line.base_unit_id, line.conversion_factor, line.base_quantity]
+        );
+        const lineId: string = inserted.rows[0].id;
+        // Only a Usable line puts stock back, on the Material Return Date (MRT-04, MRT-05, Q4).
+        if (line.is_usable) {
+          const movementId = await recordStockMovement(client, {
+            stock_material_id: line.stock_material_id,
+            kind: 'MATERIAL_RETURN',
+            material_return_line_id: lineId,
+            effective_date: header.return_date,
+            original_quantity: line.quantity,
+            original_unit_id: line.unit_id,
+            conversion_snapshot: { unit_id: line.unit_id, base_unit_id: line.base_unit_id, conversion_factor: line.conversion_factor },
+            base_quantity: line.base_quantity,
+            recorded_by: actorId,
+          });
+          await client.query('UPDATE material_return_lines SET stock_movement_id = $2 WHERE id = $1', [lineId, movementId]);
+        }
+        const unitNameOf = (unitId: string) => units.get(line.stock_material_id)!.find(({ unit_id }) => unit_id === unitId)!.name;
+        factLines.push({
+          line_id: lineId,
+          position: line.position,
+          is_usable: line.is_usable,
+          stock_material: { id: line.stock_material_id, name: lockedStockMaterials.get(line.stock_material_id)! },
+          quantity: line.quantity,
+          unit: { id: line.unit_id, name: unitNameOf(line.unit_id) },
+          base_unit: { id: line.base_unit_id, name: unitNameOf(line.base_unit_id) },
+          conversion_factor: line.conversion_factor,
+          base_quantity: line.base_quantity,
+        });
+      }
+      // Its history from version 1, with the names read under the Stock Material and Unit locks (#175 P6, R5). No
+      // Material Request is named or changed (R5).
+      const facts = { return_number: returnNumber, material_request_id: null, source_note: sourceNote, ...header, lines: factLines };
+      await client.query(`INSERT INTO material_return_history (material_return_id, version, kind, facts, recorded_by) VALUES ($1, 1, 'RECORDED', $2, $3)`, [
+        returnId,
+        JSON.stringify(facts),
+        actorId,
+      ]);
       return { material_return_id: returnId, return_number: returnNumber };
     });
   }

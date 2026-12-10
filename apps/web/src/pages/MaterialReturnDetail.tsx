@@ -9,7 +9,9 @@ import { MATERIAL_REQUEST_LABEL, REQUESTER_LABEL, requestNumberLine } from '../c
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
 import {
   MATERIAL_RETURN_HISTORY_KIND_LABELS,
+  NO_MATERIAL_REQUEST_LABEL,
   RETURN_DATE_LABEL,
+  RETURN_SOURCE_LABEL,
   RETURN_MATERIAL_LABEL,
   RETURNED_BY_NAME_LABEL,
   UNUSABLE_LABEL,
@@ -85,16 +87,31 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 {thaiDate(detail.return_date)}
               </dd>
               <dt style={termStyle}>{MATERIAL_REQUEST_LABEL}</dt>
-              <dd style={{ margin: 0 }}>
-                {/* The Material Request page leads back to "คำขอเบิก" (#208 start decision 2). */}
-                <Link id="material-return-request-link" to={`/material-requests/${detail.material_request_id}?from=all`} style={linkStyle}>
-                  {requestNumberLine(detail.request_number)}
-                </Link>
-              </dd>
-              <dt style={termStyle}>{REQUESTER_LABEL}</dt>
-              <dd id="material-return-requester" style={{ margin: 0 }}>
-                {detail.requested_by_username}
-              </dd>
+              {detail.material_request_id === null ? (
+                // F013-T3 (#335 R13): one without a Material Request shows its ที่มา in place of its Requester.
+                <>
+                  <dd id="material-return-no-request" style={{ margin: 0 }}>
+                    {NO_MATERIAL_REQUEST_LABEL}
+                  </dd>
+                  <dt style={termStyle}>{RETURN_SOURCE_LABEL}</dt>
+                  <dd id="material-return-source-fact" style={{ margin: 0 }}>
+                    {detail.source_note}
+                  </dd>
+                </>
+              ) : (
+                <>
+                  <dd style={{ margin: 0 }}>
+                    {/* The Material Request page leads back to "คำขอเบิก" (#208 start decision 2). */}
+                    <Link id="material-return-request-link" to={`/material-requests/${detail.material_request_id}?from=all`} style={linkStyle}>
+                      {requestNumberLine(detail.request_number!)}
+                    </Link>
+                  </dd>
+                  <dt style={termStyle}>{REQUESTER_LABEL}</dt>
+                  <dd id="material-return-requester" style={{ margin: 0 }}>
+                    {detail.requested_by_username}
+                  </dd>
+                </>
+              )}
               <dt style={termStyle}>{RETURNED_BY_NAME_LABEL}</dt>
               <dd id="material-return-returned-by-fact" style={{ margin: 0 }}>
                 {detail.returned_by_name ?? '-'}
@@ -125,18 +142,21 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                   {detail.lines.map((line) => (
                     <tr key={line.id} data-testid={`material-return-line-${line.position}`} style={{ borderBottom: '1px solid #e5e7eb' }}>
                       <td style={cellStyle}>
-                        <Link to={`/material-issues/${line.material_issue_id}`} style={linkStyle}>
-                          {issueNumberLine(line.issue_number)}
-                        </Link>
+                        {/* F013-T3 (#335 R13): a line without a Material Request names no Material Issue. */}
+                        {line.material_issue_id === null ? (
+                          '-'
+                        ) : (
+                          <Link to={`/material-issues/${line.material_issue_id}`} style={linkStyle}>
+                            {issueNumberLine(line.issue_number!)}
+                          </Link>
+                        )}
                       </td>
                       <td style={cellStyle}>{line.stock_material_name}</td>
                       <td style={cellStyle}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
                       <td style={cellStyle}>
                         {line.quantity} {line.unit.name}
                       </td>
-                      <td style={cellStyle}>
-                        {line.request_unit_quantity} {line.request_unit.name}
-                      </td>
+                      <td style={cellStyle}>{line.request_unit === null ? '-' : `${line.request_unit_quantity} ${line.request_unit.name}`}</td>
                       <td style={cellStyle}>
                         {line.base_quantity} {line.base_unit.name}
                       </td>

@@ -218,6 +218,10 @@ export async function up(db: Kysely<any>): Promise<void> {
     )
     .addCheckConstraint('material_return_lines_in_effect_check', sql`stock_movement_id IS NULL OR (is_usable AND NOT is_voided)`)
     .execute();
+  // F013-T3 (#335 SQ4): a Stock Material once Usable and once Unusable per Material Return without a Material Request,
+  // whose lines name no Issue Line for the pair-once constraint above to hold them.
+  await sql`CREATE UNIQUE INDEX material_return_lines_stock_material_pair_once ON material_return_lines (material_return_id, stock_material_id, is_usable)
+            WHERE material_issue_line_id IS NULL`.execute(db);
   // An Issue Line's Return Lines: its returnable (P4).
   await db.schema.createIndex('idx_material_return_lines_issue_line').on('material_return_lines').column('material_issue_line_id').execute();
   await createHistory(db, 'material_return_history', 'material_return_id', 'material_returns', ['VOIDED']);

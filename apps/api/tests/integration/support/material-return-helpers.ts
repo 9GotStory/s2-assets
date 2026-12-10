@@ -52,5 +52,31 @@ export function materialReturnHelpers(context: () => { api: ApiHarness; officer:
     return res.json();
   };
 
-  return { giveBack, givenBack, returnContextOf };
+  // F013-T3 (#335 R1): records a Material Return without a Material Request with `source` as its ที่มา and `lines`, each
+  // a Stock Material, Usable or not, the quantity and the Unit it came back in.
+  const takeBack = async (source: string | null, lines: LooseReturnLine[], { returnDate, extra = {}, token = crypto.randomUUID(), actor = context().officer }: ReturnOptions = {}) =>
+    context().api.post(
+      actor,
+      '/material-returns',
+      {
+        source_note: source,
+        return_date: returnDate ?? context().returnDate,
+        lines: lines.map(([stock_material_id, is_usable, quantity, unit_id]) => ({ stock_material_id, is_usable, quantity, unit_id })),
+        ...extra,
+      },
+      { 'x-retry-token': token }
+    );
+
+  // A Material Return without a Material Request recorded as `takeBack` records it: its id and Return Number.
+  const takenBack = async (source: string, lines: LooseReturnLine[], options: ReturnOptions = {}): Promise<{ material_return_id: string; return_number: string }> => {
+    const res = await takeBack(source, lines, options);
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json();
+  };
+
+  return { giveBack, givenBack, returnContextOf, takeBack, takenBack };
 }
+
+// F013-T3 (#335): one line of a Material Return without a Material Request as a test names it: the Stock Material, Usable
+// or not, the quantity and the Unit it came back in.
+export type LooseReturnLine = [stockMaterialId: string, isUsable: boolean, quantity: string, unitId: string];

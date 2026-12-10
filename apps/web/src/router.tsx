@@ -36,6 +36,7 @@ import { MaterialIssueCreate } from './pages/MaterialIssueCreate';
 import { MaterialReturnCreate } from './pages/MaterialReturnCreate';
 import { MaterialReturnDetail } from './pages/MaterialReturnDetail';
 import { MaterialReturnList } from './pages/MaterialReturnList';
+import { MaterialReturnWithoutRequest } from './pages/MaterialReturnWithoutRequest';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
 
@@ -497,6 +498,11 @@ export const routes: RouteObject[] = [
   {
     path: '/material-returns',
     element: <MaterialReturnList />,
+  },
+  // F013-T3 (#335 R14): "รับคืนวัสดุที่ไม่มีคำขอ", before `:id` takes "new"
+  {
+    path: '/material-returns/new',
+    element: <MaterialReturnWithoutRequest />,
   },
   {
     path: '/material-returns/:id',

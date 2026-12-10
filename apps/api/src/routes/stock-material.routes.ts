@@ -142,8 +142,9 @@ const StockMaterialListQuerySchema = z
       .optional(),
     // F008-T6 (#182): the Stock Materials with a Minimum Stock set, or still without one (#175 MC-20).
     minimum_stock: z.enum(['set', 'not_set']).optional(),
-    // F008-T7 (#180): ใช้งานอยู่ by default, หยุดใช้, or ทั้งหมด (#175 MC-14, Q13).
-    status: z.enum(['active', 'inactive', 'all']).optional(),
+    // F008-T7 (#180): ใช้งานอยู่ by default, หยุดใช้, or ทั้งหมด (#175 MC-14, Q13). F013-T3 (#335 SQ2): or the ones a
+    // selector that starts new work offers, the Active ones and each Inactive one with Current Stock above nothing (MC-14).
+    status: z.enum(['active', 'inactive', 'all', 'active_or_in_stock']).optional(),
     // F010-T2 (#233): only the Low Stock ones (ต่ำกว่าขั้นต่ำ, #231 Q14).
     low_stock: z.literal('true').optional(),
     ...pageQueryFields,

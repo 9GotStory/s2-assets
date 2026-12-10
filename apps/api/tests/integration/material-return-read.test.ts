@@ -107,6 +107,8 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
         request_number: request.requestNumber,
         requested_by: by.id,
         requested_by_username: byName,
+        // F013-T3 (#335 R10): a Material Return of a Material Request has no ที่มา.
+        source_note: null,
         recorded_by: officer.id,
         recorded_by_username: 'officer_return_read',
       });
@@ -124,6 +126,7 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
         offset: 0,
         total_count: before + 3,
         has_more: true,
+        can_record: true,
       });
       expect(next.statusCode).toBe(200);
       expect(next.json()).toMatchObject({ limit: 2, offset: 2, total_count: before + 3, has_more: before + 3 > 4 });
@@ -139,7 +142,7 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
       expect(whole.json().items.slice(0, 3).map(({ id }: { id: string }) => id)).toEqual([a2.material_return_id, b1.material_return_id, a1.material_return_id]);
       // A page past the end still says how many there are.
       const past = await api.get(officer, `/material-returns?offset=${before + 3}`);
-      expect(past.json()).toEqual({ items: [], limit: 25, offset: before + 3, total_count: before + 3, has_more: false });
+      expect(past.json()).toEqual({ items: [], limit: 25, offset: before + 3, total_count: before + 3, has_more: false, can_record: true });
     });
 
     it('takes no filter and refuses a page it cannot read', async () => {
@@ -269,6 +272,8 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
         request_number: requestNumber,
         requested_by: requester.id,
         requested_by_username: 'requester_return_read',
+        // F013-T3 (#335 R10): a Material Return of a Material Request has no ที่มา.
+        source_note: null,
         returned_by_name: 'สมชาย ฝ่ายธุรการ',
         note: 'คืนพร้อมกล่อง',
         recorded_by: officer.id,
@@ -319,7 +324,7 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
       // The Administrator reads the same page.
       expect((await api.get(admin, `/material-returns/${returnId}`)).json()).toEqual(page);
       // The Material Request's page gives the same Material Return, its lines as on its page.
-      const { lines: pageLines, material_request_id: _r, request_number: _n, requested_by: _b, requested_by_username: _u, history: _h, ...header } = page;
+      const { lines: pageLines, material_request_id: _r, request_number: _n, requested_by: _b, requested_by_username: _u, source_note: _s, history: _h, ...header } = page;
       const { material_returns: returns } = await requestOf(id, officer);
       expect(returns.map(({ id: found }: { id: string }) => found)).toEqual([returnId, laterId]);
       expect(returns[0]).toEqual({ ...header, lines: pageLines });

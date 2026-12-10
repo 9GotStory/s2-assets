@@ -105,6 +105,8 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/material-issues/:id': { url: (f) => `/material-issues/${f.materialIssueId}`, heading: (f) => `การจ่ายวัสดุ เลขที่จ่าย ${f.issueNumber}` },
   // F013-T2 (#334): the Material Returns and a Material Return's page, for material-request:view.
   '/material-returns': { url: () => '/material-returns', heading: () => 'รับคืนวัสดุ' },
+  // F013-T3 (#335 R14): the form of a Material Return without a Material Request, before `:id` takes "new".
+  '/material-returns/new': { url: () => '/material-returns/new', heading: () => 'รับคืนวัสดุที่ไม่มีคำขอ' },
   '/material-returns/:id': { url: (f) => `/material-returns/${f.materialReturnId}`, heading: (f) => `รับคืนวัสดุ เลขที่รับคืน ${f.returnNumber}` },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
