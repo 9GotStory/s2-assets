@@ -206,14 +206,16 @@ describe('Opening Balance holders with a Material Return without a Material Requ
       await expectCorrected(balance.id, (payload) => (payload.lines[0].note = 'ชั้นสอง'));
     });
 
-    it('keeps the As-of Date before the Material Return Date of each such Return Line, Unusable too, after the Material Receipt\'s and the Material Issue\'s problems; the day before is accepted', async () => {
+    it('keeps the As-of Date before the Material Return Date of each such Return Line, Unusable too, naming the earliest, after the Material Receipt\'s and the Material Issue\'s problems; the day before is accepted', async () => {
       const paper = await stockMaterial();
       const toner = await stockMaterial();
       const balance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10'), openingBalances.line(toner.id, ream, '10')]);
       const receipt = await receipts.received([receipts.line(paper.id, ream, '1')]);
       const issue = await handedOver(paper.id);
       const paperReturn = await takenBackOn(paper.id, '2026-11-10', false);
-      const tonerReturn = await takenBackOn(toner.id, '2026-10-15', false);
+      await takenBackOn(toner.id, '2026-10-15', false);
+      // A later Return Number on an earlier date: the earliest is named.
+      const tonerReturn = await takenBackOn(toner.id, '2026-10-12');
 
       await expectRefused(balance.id, (payload) => (payload.as_of_date = today()), [
         {
@@ -227,10 +229,10 @@ describe('Opening Balance holders with a Material Return without a Material Requ
           in_effect_material_issue: { material_issue_id: issue.id, issue_number: issue.number },
         },
         returnOnAsOf('lines[0].stock_material_id', paper, paperReturn, '2026-11-10'),
-        returnOnAsOf('lines[1].stock_material_id', toner, tonerReturn, '2026-10-15'),
+        returnOnAsOf('lines[1].stock_material_id', toner, tonerReturn, '2026-10-12'),
       ]);
-      await expectRefused(balance.id, (payload) => (payload.as_of_date = '2026-10-15'), [returnOnAsOf('lines[1].stock_material_id', toner, tonerReturn, '2026-10-15')]);
-      await expectCorrected(balance.id, (payload) => (payload.as_of_date = '2026-10-14'));
+      await expectRefused(balance.id, (payload) => (payload.as_of_date = '2026-10-12'), [returnOnAsOf('lines[1].stock_material_id', toner, tonerReturn, '2026-10-12')]);
+      await expectCorrected(balance.id, (payload) => (payload.as_of_date = '2026-10-11'));
     });
 
     it('names no Material Return of a Material Request: an As-of Date moved onto its date names only its Material Issue', async () => {

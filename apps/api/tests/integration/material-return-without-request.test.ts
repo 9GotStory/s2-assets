@@ -250,8 +250,8 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
       await expectNotReturnable(await takeBack('คืน', [[material.id, true, '1', ream], [material.id, false, '1', ream], [material.id, true, '2', pack]]), [material.id], before, [
         { field: 'lines[2].is_usable', message: 'lines[2].is_usable names the Stock Material of lines[0] as Usable again' },
       ]);
-      await expectNotReturnable(await takeBack('คืน', [[material.id, false, '1', ream], [material.id, false, '1', pack]]), [material.id], before, [
-        { field: 'lines[1].is_usable', message: 'lines[1].is_usable names the Stock Material of lines[0] as Unusable again' },
+      await expectNotReturnable(await takeBack('คืน', [[material.id, true, '1', ream], [material.id, false, '1', ream], [material.id, false, '1', pack]]), [material.id], before, [
+        { field: 'lines[2].is_usable', message: 'lines[2].is_usable names the Stock Material of lines[1] as Unusable again' },
       ]);
     });
 
@@ -333,8 +333,8 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
         expect(res.json(), label).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(message) });
       }
       for (const [label, payload, message] of [
-        ['a Stock Material that is no UUID', { ...body, lines: [{ ...body.lines[0], stock_material_id: 'กระดาษ' }] }, 'lines[0].stock_material_id must be a valid UUID'],
-        ['a Unit that is no UUID', { ...body, lines: [{ ...body.lines[0], unit_id: 'รีม' }] }, 'lines[0].unit_id must be a valid UUID'],
+        ['a second line\'s Stock Material that is no UUID', { ...body, lines: [body.lines[0], { ...body.lines[0], stock_material_id: 'กระดาษ' }] }, 'lines[1].stock_material_id must be a valid UUID'],
+        ['a second line\'s Unit that is no UUID', { ...body, lines: [body.lines[0], { ...body.lines[0], unit_id: 'รีม' }] }, 'lines[1].unit_id must be a valid UUID'],
         ['a date that is no date', { ...body, return_date: '10/12/2569' }, 'return_date must be a date (YYYY-MM-DD)'],
         ['ผู้นำมาคืน of 201 characters', { ...body, returned_by_name: 'ส'.repeat(201) }, 'returned_by_name must be at most 200 characters'],
       ] as const) {
@@ -382,6 +382,11 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
       ]);
       expect(await materialReturnOf(linked.json().material_return_id, admin)).toMatchObject({ material_request_id: requestId, source_note: null });
       expect(await materialReturnOf(loose.material_return_id, admin)).toMatchObject({ source_note: 'คืนจากงานกีฬาสี', material_request_id: null, requested_by_username: null });
+      // Its lines, with no Issue Line, Requested Item or Request Unit (R10).
+      expect((await materialReturnOf(loose.material_return_id, admin)).lines).toEqual([
+        expect.objectContaining({ position: 0, material_issue_line_id: null, material_issue_id: null, issue_number: null, requested_item_id: null, is_usable: true, request_unit: null, request_unit_quantity: null }),
+        expect.objectContaining({ position: 1, material_issue_line_id: null, material_issue_id: null, issue_number: null, requested_item_id: null, is_usable: false, request_unit: null, request_unit_quantity: null }),
+      ]);
     });
 
     it('tells the list\'s reader whether they may record one: the holder of material-issue:record alone, not the Administrator nor a Supply Officer whose material-issue:record is denied, and fails closed when the lookup fails', async () => {

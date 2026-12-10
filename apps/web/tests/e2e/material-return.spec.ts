@@ -852,6 +852,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator(`[data-testid="material-return-choose-${a3}"]`).click();
     await expect(page.locator('#return-line-usable-1')).toHaveValue('usable');
     await page.locator('#return-line-usable-1').selectOption('unusable');
+    await expect(page.locator('#return-line-usable-1')).toHaveValue('unusable');
     await page.locator('#return-line-quantity-0').fill('2');
     await page.locator('#return-line-quantity-1').fill('1');
     await page.locator('#material-return-source').fill('คืนจากงานกีฬาสี 2569');
@@ -945,21 +946,23 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveCount(0);
     await expect(page.locator('#material-return-entry-error')).toHaveCount(0);
 
-    // กระดาษ A4 (คลัง) on the As-of Date of its Opening Balance: refused above the lines, the line itself in order.
+    // กระดาษ A4 (คลัง) on the As-of Date of its Opening Balance, at 0: refused above the lines and on its own line alone.
     const asOf = (await pool.query(`SELECT opening_balance_number::text AS n FROM opening_balances b JOIN opening_balance_lines l ON l.opening_balance_id = b.id WHERE l.stock_material_id = $1`, [storeId])).rows[0].n;
     const onAsOf = `return_date must be after the As-of Date (2026-09-30) of Opening Balance ${asOf} of กระดาษ A4 (คลัง)`;
     await page.locator('#return-line-quantity-0').fill('3');
     await page.locator('#material-return-stock-material-search').fill('กระดาษ A4');
     await page.locator('#material-return-stock-material-search-submit').click();
     await page.locator(`[data-testid="material-return-choose-${storeId}"]`).click();
-    await page.locator('#return-line-quantity-1').fill('1');
+    await page.locator('#return-line-quantity-1').fill('0');
     await page.locator('#material-return-date').fill('2026-09-30');
     await page.locator('#material-return-review').click();
     await page.getByRole('button', { name: 'ยืนยันการรับคืน' }).click();
     await expect(page.locator('[data-testid="material-return-problems"]')).toHaveText(onAsOf);
-    await expect(page.locator('[data-testid="return-summary-problems-1"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="return-summary-problems-1"]')).toHaveText('lines[1].quantity must be greater than 0');
+    await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'แก้ไข' }).click();
     await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveText(onAsOf);
+    await expect(page.locator('[data-testid="return-line-problems-1"]')).toHaveText('lines[1].quantity must be greater than 0');
     await expect(page.locator('[data-testid="return-line-problems-0"]')).toHaveCount(0);
     await page.locator('#return-line-remove-1').click();
     await page.locator('#material-return-date').fill(bangkokToday());
@@ -986,7 +989,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     expect(page.url()).toBe(`${targetBaseUrl}/material-returns/${returnId}`);
     expect((await pool.query('SELECT confirmed_at FROM opening_balances WHERE id = $1', [balanceId])).rows[0].confirmed_at).toBeNull();
   });
-  test('Journey F013-T3.3: the form says it is loading, says when its read fails, refuses the Read-only User, says when a search fails and when a Stock Material\'s Units cannot be read, shows its summary once the session\'s token is read, and asks for a sign-in when the session goes', async ({
+  test('Journey F013-T3.3: the form says it is loading, says when its read fails, refuses the Read-only User, says when a search fails and when a Stock Material\'s Units cannot be read, shows its summary once the session\'s token is read, fails closed when the grant goes, and asks for a sign-in when the session goes', async ({
     page,
     context,
   }) => {
@@ -1006,9 +1009,11 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     });
     await page.goto(`${targetBaseUrl}/material-returns/new`);
     await expect(page.getByRole('status')).toHaveText('กำลังโหลด...');
+    await expect(page.locator('#material-return-forbidden')).toHaveCount(0);
     answer();
     await expect(page.locator('#material-return-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลรับคืนวัสดุ');
     await expect(page.getByRole('status')).toHaveCount(0);
+    await expect(page.locator('#material-return-forbidden')).toHaveCount(0);
     await expect(page.locator('#material-return-entry')).toHaveCount(0);
     await page.unroute(isGrant);
 
@@ -1048,7 +1053,23 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await endSessionDelay(page);
     await expect(page.locator('#material-return-form')).toBeVisible();
 
+    // The grant goes while the summary is open: the save is refused, and the form, read again, fails closed.
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#material-return-submit').click();
+      await expect(page.locator('#material-return-error')).toHaveText('คุณไม่มีสิทธิ์รับคืนวัสดุที่ไม่มีคำขอ (403 Forbidden)');
+      await expect(page.locator('#material-return-form')).toHaveCount(0);
+      await expect(page.locator('#material-return-entry')).toHaveCount(0);
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
     // The session goes while the summary is open: the save is refused, and the form, read again, asks for a sign-in.
+    await page.goto(`${targetBaseUrl}/material-returns/new`);
+    await page.locator('#material-return-source').fill('คืนจากห้องประชุม');
+    await page.locator(`[data-testid="material-return-choose-${colored}"]`).click();
+    await page.locator('#return-line-quantity-0').fill('1');
+    await page.locator('#material-return-review').click();
     await signOutAfterRead(page.locator('#material-return-submit'));
     await page.locator('#material-return-submit').click();
     await expect(page).toHaveURL(/\/login$/);

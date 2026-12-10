@@ -90,7 +90,8 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
       navigate('/login', { replace: true });
     }
   }, [isSignedOut, navigate]);
-  const mayRecord = grant.data?.can_record === true;
+  // A failed read again keeps its last data: the grant holds only while the last read succeeded (fails closed).
+  const mayRecord = grant.isSuccess && grant.data.can_record;
   const session = useCsrfToken(mayRecord);
   const csrfToken = session.data ?? null;
 
