@@ -1,6 +1,7 @@
 // F013-T1 (#333): what the API answers to the return form of a Material Request and about a Material Request's Material
 // Returns, and the labels of Material Returns from GLOSSARY.md (Material Returns and Adjustments; #333 R13). F013-T2
-// (#334): the "รับคืนวัสดุ" list and a Material Return's page. A leaf: it imports nothing.
+// (#334): the "รับคืนวัสดุ" list and a Material Return's page. F013-T3 (#335): a Material Return without a Material
+// Request, its form and the Stock Materials it names. A leaf: it imports nothing.
 
 export const RETURN_MATERIAL_LABEL = 'รับคืนวัสดุ';
 export const RETURN_NUMBER_LABEL = 'เลขที่รับคืน';
@@ -14,6 +15,12 @@ export const CONFIRM_RETURN_LABEL = 'ยืนยันการรับคื�
 // #332 P8: ผู้นำมาคืน is at most 200 characters and the note at most 2000.
 export const RETURNED_BY_NAME_MAX_LENGTH = 200;
 export const RETURN_NOTE_MAX_LENGTH = 2000;
+// F013-T3 (#335 R16): a Material Return without a Material Request, shown in place of its Material Request, the form
+// that records it, and its ที่มา, at most 200 characters (P8).
+export const NO_MATERIAL_REQUEST_LABEL = 'ไม่มีคำขอ';
+export const RETURN_WITHOUT_REQUEST_LABEL = 'รับคืนวัสดุที่ไม่มีคำขอ';
+export const RETURN_SOURCE_LABEL = 'ที่มา';
+export const RETURN_SOURCE_MAX_LENGTH = 200;
 
 // A Return Number as shown: a plain number.
 export const returnNumberLine = (returnNumber: string): string => `${RETURN_NUMBER_LABEL} ${returnNumber}`;
@@ -107,15 +114,17 @@ export interface RequesterMaterialReturn {
   lines: { requested_item_id: string; stock_material_name: string; is_usable: boolean; quantity: string; unit: { unit_id: string; name: string } }[];
 }
 
-// F013-T2 (#334 R1): one row of the "รับคืนวัสดุ" list, newest first.
+// F013-T2 (#334 R1): one row of the "รับคืนวัสดุ" list, newest first. F013-T3 (#335 R10): one without a Material Request
+// has its ที่มา and no Material Request or Requester; one with a Material Request has no ที่มา.
 export interface MaterialReturnRow {
   id: string;
   return_number: string;
   return_date: string;
-  material_request_id: string;
-  request_number: string;
-  requested_by: string;
-  requested_by_username: string;
+  material_request_id: string | null;
+  request_number: string | null;
+  requested_by: string | null;
+  requested_by_username: string | null;
+  source_note: string | null;
   returned_by_name: string | null;
   line_count: number;
   recorded_by: string;
@@ -129,6 +138,8 @@ export interface MaterialReturnList {
   offset: number;
   total_count: number;
   has_more: boolean;
+  // F013-T3 (#335 R10): whether the reader may record a Material Return without a Material Request.
+  can_record: boolean;
 }
 
 // F013-T2 (#334 R2): an entry of a Material Return's history, oldest first; T1 writes RECORDED alone.
@@ -140,13 +151,46 @@ export interface MaterialReturnHistoryEntry {
   recorded_at: string;
 }
 
-// GET /material-returns/:id (#334 R2).
-export interface MaterialReturnPage extends MaterialReturnDetail {
-  material_request_id: string;
-  request_number: string;
-  requested_by: string;
-  requested_by_username: string;
+// F013-T3 (#335 R10): a Return Line as a Material Return's page shows it: one of a Material Return without a Material
+// Request has no Issue Line, Material Issue, Requested Item or Request Unit.
+export type MaterialReturnPageLine = Omit<
+  MaterialReturnLine,
+  'material_issue_line_id' | 'material_issue_id' | 'issue_number' | 'requested_item_id' | 'request_unit' | 'request_unit_quantity'
+> & {
+  material_issue_line_id: string | null;
+  material_issue_id: string | null;
+  issue_number: string | null;
+  requested_item_id: string | null;
+  request_unit: { unit_id: string; name: string } | null;
+  request_unit_quantity: string | null;
+};
+
+// GET /material-returns/:id (#334 R2). F013-T3 (#335 R10): one without a Material Request has its ที่มา and no
+// Material Request or Requester.
+export interface MaterialReturnPage extends Omit<MaterialReturnDetail, 'lines'> {
+  material_request_id: string | null;
+  request_number: string | null;
+  requested_by: string | null;
+  requested_by_username: string | null;
+  source_note: string | null;
+  lines: MaterialReturnPageLine[];
   history: MaterialReturnHistoryEntry[];
+}
+
+// F013-T3 (#335 R14): a line of a Material Return without a Material Request as POST /material-returns takes it.
+export interface ReturnWithoutRequestLine {
+  stock_material_id: string;
+  is_usable: boolean;
+  quantity: string;
+  unit_id: string;
+}
+
+// F013-T3 (#335 R2): one rule such a Material Return broke; a Material Return Date on or before the As-of Date names
+// the Opening Balance in effect.
+export interface ReturnWithoutRequestProblem {
+  field: string;
+  message: string;
+  in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string; as_of_date: string };
 }
 
 export const MATERIAL_RETURN_HISTORY_KIND_LABELS: Record<MaterialReturnHistoryEntry['kind'], string> = {
