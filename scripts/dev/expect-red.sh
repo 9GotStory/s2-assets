@@ -157,14 +157,67 @@ cd "$(dirname "$0")/../.."
 
 note() { echo "${0##*/}: $*" >&2; }
 
+# journey_problems <breaks.json>: prints one line for each web break whose "red" names no journey title of the specs
+# its test names (every spec under apps/web/tests/e2e when it names none), or whose -g selects none of the journeys
+# its "red" names. -g is matched as Playwright matches it, against the spec's path, its describe titles and the
+# journey's title. In #334 -g 'Journey F013-T1\.1:' named "Journey F013-T1.1 (J1):": 24 breaks ran no test and 23 ran
+# T1.3 without T1.1, so a batch of 56 minutes ran again (#334 retro, decision 7574287049).
+journey_problems() {
+  python3 -I - "$1" <<'EOF'
+import glob, json, os, re, sys
+TITLE = re.compile(r'''^\s*test(?:\.(?:only|skip|fixme))?\((['"`])((?:\\.|(?!\1).)*)\1''')
+DESCRIBE = re.compile(r'''\btest\.describe(?:\.\w+)*\((['"`])((?:\\.|(?!\1).)*)\1''')
+unescape = lambda text: re.sub(r'\\(.)', r'\1', text)
+for b in json.load(open(sys.argv[1], encoding='utf-8')):
+    test = [str(part) for part in b.get('test') or []]
+    if not b.get('red') or not re.search(r'\be2e\.sh\b', ' '.join(test)):
+        continue
+    args = test[next(i for i, part in enumerate(test) if re.search(r'\be2e\.sh\b', part)) + 1:]
+    grep, specs = None, []
+    for i, arg in enumerate(args):
+        if arg in ('-g', '--grep') and i + 1 < len(args):
+            grep = args[i + 1]
+        elif arg.startswith('--grep='):
+            grep = arg[len('--grep='):]
+        elif arg.endswith('.spec.ts') and (i == 0 or args[i - 1] not in ('-g', '--grep')):
+            specs.append(arg)
+    paths = [os.path.join('apps/web', spec) for spec in specs] or sorted(glob.glob('apps/web/tests/e2e/**/*.spec.ts', recursive=True))
+    missing = [path for path in paths if not os.path.isfile(path)]
+    if missing:
+        print(f"{b['name']}: {', '.join(missing)} is no spec file")
+        continue
+    journeys = []
+    for path in paths:
+        lines = open(path, encoding='utf-8').read().split('\n')
+        describes = ' '.join(unescape(found.group(2)) for found in map(DESCRIBE.search, lines) if found)
+        for line in lines:
+            found = TITLE.match(line)
+            if found:
+                title = unescape(found.group(2))
+                journeys.append((title, f"{os.path.relpath(path, 'apps/web')} {describes} {title}"))
+    try:
+        pattern = re.compile(grep) if grep is not None else None
+    except re.error as error:
+        print(f"{b['name']}: -g {grep!r} is no regular expression ({error})")
+        continue
+    for red in b['red']:
+        named = [(title, full) for title, full in journeys if red in title]
+        if not named:
+            print(f"{b['name']}: \"red\" names \"{red}\", which no journey title in {', '.join(specs) or 'tests/e2e'} holds")
+        elif pattern and not any(pattern.search(full) for _, full in named):
+            print(f"{b['name']}: -g {grep!r} selects no journey \"red\" names (\"{red}\"), such as \"{named[0][0][:60]}\"")
+EOF
+}
+
 if [[ ${1-} == --uncovered ]]; then
   if (($# != 3)) || [[ ! -f $3 ]] || ! git rev-parse --verify --quiet "$2^{commit}" >/dev/null; then
     note 'usage: expect-red.sh --uncovered <base> <breaks.json>'
     exit 2
   fi
-  exec python3 -I - "$2" "$3" <<'EOF'
+  journeys=$(journey_problems "$3")
+  exec python3 -I - "$2" "$3" "$journeys" <<'EOF'
 import json, re, subprocess, sys
-base, batch = sys.argv[1:]
+base, batch, journeys = sys.argv[1:]
 SCOPE = ['apps/*/src/*', 'packages/*/src/*', 'apps/*/tests/e2e/support/*']
 diff = subprocess.run(['git', 'diff', '--unified=0', '--no-color', base, '--', *SCOPE], capture_output=True, text=True, check=True).stdout
 breaks = json.load(open(batch, encoding='utf-8'))
@@ -296,6 +349,8 @@ for b in breaks:
     # The same test as --batch's: a web break names its journey (#238 retro).
     if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red'):
         misplaced.append(f"{b['name']}: a web break names its journey in \"red\", as \"Journey F010-T7.2:\"")
+# A web break's "red" names a journey title, and its -g selects that journey (#334 retro).
+misplaced.extend(line for line in journeys.split('\n') if line)
 if uncovered or misplaced:
     print('\n'.join(uncovered + misplaced))
     sys.exit(1)
@@ -310,6 +365,12 @@ fi
 if [[ ${1-} == --batch ]]; then
   if (($# < 2)) || [[ ! -f $2 ]]; then
     note 'usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>] [--changed-since <sha>] [--worktree]'
+    exit 2
+  fi
+  # Before any break runs, as --uncovered checks it: a web break's "red" names a journey title its -g selects (#334 retro).
+  journeys=$(journey_problems "$2")
+  if [[ -n $journeys ]]; then
+    note "name a journey title in \"red\" and select it with -g: $journeys"
     exit 2
   fi
   scripts/dev/memory-note.sh expect-red.sh

@@ -52,6 +52,14 @@ journeys opened was handed over in a Request Unit that was its Stock Material's 
 showed one number as the quantity, the Request Unit quantity and the Base Quantity, and swapping two
 of those columns stayed green until the Spec review asked for a Unit of 12.
 
+## A journey reads the headings of a table the reading lists
+
+A table whose columns the start reading or the specification lists, in order, has a journey step that asserts its
+`thead` cells in that order, in the glossary's words, so a column dropped, moved or headed in other words goes red.
+In F013-T2 (#334) R8 listed a Material Return page's line columns; the build dropped จำนวน (หน่วยที่ขอ) and headed
+the เลขที่จ่าย column "การจ่ายวัสดุ", and no journey read a heading: the reading map found the first, the Spec
+review the second.
+
 ## A refusal test sends a request only its rule refuses
 
 Each refused request breaks the rule under test and nothing else, so the test goes red when that

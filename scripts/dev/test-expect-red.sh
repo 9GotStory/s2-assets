@@ -84,6 +84,10 @@ done
 # An order test from before the change, which --uncovered leaves out (#271 retro).
 printf '%s\n' "it('C9: an order test from before', async () => {" '  await whileHolding(decide, cancel);' '});' \
   >apps/api/tests/integration/old-order.test.ts
+# The journeys a web break's "red" and -g name (#334 retro).
+mkdir -p apps/web/tests/e2e
+printf '%s\n' "test.describe.serial('W journeys', () => {" "  test('Journey W1: the step', async () => {});" \
+  "  test('Journey W2: the later step\\'s title', async () => {});" '});' >apps/web/tests/e2e/w.spec.ts
 git add -A
 git commit -q -m base
 base=$(git rev-parse HEAD)
@@ -280,6 +284,31 @@ check 'a web break green under its -g runs its whole spec' 1 \
   '| B-green-wide | STAYED GREEN |' '| B-green-plain | STAYED GREEN |' \
   'B-beyond: green under its -g, running its whole spec' '!B-green-plain: green under its -g'
 check_left_behind 'RED BEYOND -g'
+# A web break's "red" names a journey title and its -g selects it, checked before any break runs: in #334 -g
+# 'Journey F013-T1\.1:' named "Journey F013-T1.1 (J1):", and 47 breaks ran no test or the wrong journeys (#334 retro).
+journey_of() {
+  python3 -I -c 'import json, sys; n, r, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", *t], "red": [r]}))' "$@"
+}
+breaks journeys "[$(journey_of J-ok 'Journey W1:' tests/e2e/w.spec.ts -g 'Journey W1:'),
+  $(journey_of J-describe 'Journey W2:' tests/e2e/w.spec.ts -g 'W journeys'),
+  $(journey_of J-quoted "step's title" tests/e2e/w.spec.ts -g "later step's"),
+  $(journey_of J-every-spec 'Journey W1:'),
+  $(journey_of J-grep-misses 'Journey W1:' tests/e2e/w.spec.ts -g 'Journey W1\.'),
+  $(journey_of J-grep-option-misses 'Journey W2:' tests/e2e/w.spec.ts '--grep=Journey W1'),
+  $(journey_of J-no-title 'Journey W9:' tests/e2e/w.spec.ts -g 'Journey W9'),
+  $(journey_of J-no-spec 'Journey W1:' tests/e2e/none.spec.ts -g 'Journey W1'),
+  $(journey_of J-bad-grep 'Journey W1:' tests/e2e/w.spec.ts -g '(')]"
+run --batch "$tmp/journeys.json"
+check 'a web break whose -g or "red" names no journey title, before any break runs' 2 \
+  'name a journey title in "red" and select it with -g' \
+  "J-grep-misses: -g 'Journey W1\\\\.' selects no journey \"red\" names (\"Journey W1:\"), such as \"Journey W1: the step\"" \
+  "J-grep-option-misses: -g 'Journey W1' selects no journey \"red\" names (\"Journey W2:\")" \
+  'J-no-title: "red" names "Journey W9:", which no journey title in tests/e2e/w.spec.ts holds' \
+  'J-no-spec: apps/web/tests/e2e/none.spec.ts is no spec file' 'J-bad-grep: -g' \
+  '!J-ok' '!J-describe' '!J-quoted' '!J-every-spec' '!| Break |'
+run --uncovered "$base" "$tmp/journeys.json"
+check '--uncovered lists a web break whose -g or "red" names no journey title' 1 'J-grep-misses: -g' \
+  'J-grep-option-misses: -g' 'J-no-title: "red" names' 'J-no-spec:' 'J-bad-grep:' '!J-ok' '!J-describe' '!J-quoted' '!J-every-spec'
 
 echo 'an uncommitted change' >>a.txt
 run --batch "$tmp/quick.json" --worktree

@@ -233,6 +233,12 @@ const E2E_GUARDS = [
     message: 'Assert what the loaded page shows before what it does not: right after goto, nothing is there yet (#76).',
   },
   {
+    // #334 retro item 2: a page that offers no button in any state has no state for a count of 0 to fail in, as F012-T2
+    // (#306) had already found; #334 wrote it again on a Material Return's page.
+    selector: "CallExpression[callee.property.name='toHaveCount'][arguments.0.value=0] > MemberExpression.callee > CallExpression.object[callee.name='expect'] > CallExpression.arguments[callee.property.name='getByRole'][arguments.length=1][arguments.0.value='button']",
+    message: "Assert a named action absent where an allowed actor sees it; a page with no button in any state takes no assert, and the review reads its code (CODING_STANDARDS.md, a test of absence needs a state where the thing would be there; #334 retro).",
+  },
+  {
     // #208 retro: a spec's own copy of the helpers lost switchActor, and its journey met the cookie race again.
     selector: "VariableDeclarator > Identifier.id[name=/^(loginAs|switchActor)$/], FunctionDeclaration > Identifier.id[name=/^(loginAs|switchActor)$/]",
     message: 'Take loginAs and switchActor from actorSwitch in tests/e2e/support/actors.ts, the one actor switch of every journey (#208 retro).',
