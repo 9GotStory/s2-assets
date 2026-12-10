@@ -136,6 +136,25 @@ describe('Material Return without a Material Request, order (Seam A - F013-T3)',
     expect((await materials.materialOf(paper.id)).current_stock).toBe('5');
   });
 
+  it('L11: waits for an Opening Balance correction voiding the line of its Stock Material and then takes it back on a date that line refused (#335 decision 7581810263)', async () => {
+    const paper = await stockMaterial();
+    const other = await stockMaterial();
+    const asOfDate = daysBefore(today(), 2);
+    const balance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10'), openingBalances.line(other.id, ream, '10')], { as_of_date: asOfDate });
+    expect((await takingBack(paper.id, asOfDate)()).statusCode).toBe(409);
+    const correction = await correctionOf(balance.id, (payload) => {
+      const voided = payload.lines.find(({ stock_material_id: id }: { stock_material_id: string }) => id === paper.id);
+      payload.lines = payload.lines.filter((line: unknown) => line !== voided);
+      payload.voided_line_ids = [voided.line_id];
+    });
+
+    const [corrected, res] = await returnAfter(paper.id, () => openingBalances.correct(balance.id, correction), takingBack(paper.id, asOfDate));
+
+    expect(corrected.statusCode, JSON.stringify(corrected.json())).toBe(200);
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(201);
+    expect((await materials.materialOf(paper.id)).current_stock).toBe('5');
+  });
+
   it('L5: waits for a Units write making its Unit Inactive and then refuses the line in it', async () => {
     const pack = await materials.unitNamed();
     const paper = await stockMaterial(pack);

@@ -837,6 +837,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="return-line-1"] td').first()).toHaveText('กระดาษการ์ด (คลัง) (หยุดใช้)');
     await page.locator('#return-line-remove-1').click();
     await expect(page.locator('#material-return-lines-entry tbody tr')).toHaveCount(1);
+    await expect(page.locator('#material-return-lines-entry thead th')).toHaveText(['วัสดุ', 'ใช้ต่อได้/ใช้ต่อไม่ได้', 'จำนวนที่รับคืน', '']);
     // A search that finds nothing says so; a blank one lists the opening choices again.
     await page.locator('#material-return-stock-material-search').fill('ไม่มีวัสดุชื่อนี้');
     await page.locator('#material-return-stock-material-search-submit').click();
@@ -862,6 +863,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-summary-source')).toHaveText('คืนจากงานกีฬาสี 2569');
     await expect(page.locator('#material-return-summary-returned-by')).toHaveText('สมหญิง ฝ่ายกิจกรรม');
     await expect(page.locator('#material-return-summary-note')).toHaveText('-');
+    await expect(page.locator('#material-return-summary thead th')).toHaveText(['วัสดุ', 'ใช้ต่อได้/ใช้ต่อไม่ได้', 'จำนวนที่รับคืน']);
     await expect(page.locator('[data-testid="return-summary-line-0"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ใช้ต่อได้', '2 รีม']);
     await expect(page.locator('[data-testid="return-summary-line-1"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ใช้ต่อไม่ได้', '1 รีม']);
     // Nothing is sent before "ยืนยันการรับคืน" (#332 story 9).
@@ -901,6 +903,11 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่รับคืน' })).toHaveCount(1);
     await movement.getByRole('link', { name: 'เลขที่รับคืน 27' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 27' })).toBeVisible();
+
+    // J3 ends on a Stock Material with stock, where T8's Stock Adjustment ลด starts (SQ3).
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/stock-materials/${a3}$`));
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('7 รีม');
   });
 
   test('Journey F013-T3.2: the form stops a blank ที่มา, no line, a blank quantity and a blank วันที่รับคืน, shows a refusal\'s problem on its line, and an Opening Balance confirmation of a Stock Material it took back is refused with a link to its Return Number, which opens the Material Return page', async ({

@@ -320,7 +320,8 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
       const material = await stockMaterial();
       const before = await snapshotOf([material.id]);
       const body = { source_note: 'คืน', return_date: today(), lines: [{ stock_material_id: material.id, is_usable: true, quantity: '1', unit_id: ream }] };
-      const tooMany = Array.from({ length: 201 }, () => body.lines[0]);
+      // One over the cap, every line valid and distinct.
+      const tooMany = Array.from({ length: 201 }, () => ({ ...body.lines[0], stock_material_id: crypto.randomUUID() }));
 
       for (const [label, payload, message] of [
         ['no ที่มา key', { return_date: body.return_date, lines: body.lines }, 'source_note'],

@@ -2,6 +2,7 @@ import pg from 'pg';
 import { joinCatalogListEntry, joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
 import { leftJoinMaterialRequest, leftJoinRequestedItem } from './material-request-joins.ts';
+import { inEffect } from './material-return-returned.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F013-T1 (#333 R9): the reads of the Material Returns (รับคืนวัสดุ): the Material Returns of a Material Request as its
@@ -218,7 +219,7 @@ export interface InEffectMaterialReturn {
 // (#336) marks the line and its Material Return voided.
 const RETURN_LINES_WITHOUT_REQUEST = `material_return_lines l
      JOIN material_returns r ON r.id = l.material_return_id
-     WHERE l.stock_material_id = ANY($1::uuid[]) AND l.material_issue_line_id IS NULL AND NOT l.is_voided AND NOT r.is_voided`;
+     WHERE l.stock_material_id = ANY($1::uuid[]) AND l.material_issue_line_id IS NULL AND ${inEffect('l', 'r')}`;
 
 /**
  * F013-T3 (#335 R8): of the Stock Materials `ids`, those a Return Line in effect of a Material Return without a Material
