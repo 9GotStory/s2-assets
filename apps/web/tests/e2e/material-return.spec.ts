@@ -41,7 +41,7 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // the list's and the page's own states. F013-T3 (#335, start decision SQ3): Journey J3 starts in F013-T3.1, a Material
 // Return without a Material Request from the list to its page, the list row and คงเหลือ; it ends on a Stock Material with
 // stock, for T8. F013-T3.2 is the form's own refusals and an Opening Balance confirmation the Material Return holds;
-// F013-T2.1 gains the Administrator's view of both.
+// F013-T2.1 gains the Administrator's view of both. F013-T3.3 walks the form's own states (decision 7577898372).
 test.describe.serial('Material Return journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -569,6 +569,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator(`[data-testid="material-return-row-${firstReturnId}"] td`).first().getByRole('link', { name: '1' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 1' })).toBeVisible();
     await expect(page.locator('[data-testid="material-return-line-1"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อไม่ได้', '0.5 รีม', '0.5 รีม', '0.5 รีม']);
+    // F013-T3 (#335 R13): a Material Return of a Material Request shows no ที่มา, which T3.1's page shows.
+    await expect(page.locator('#material-return-source-fact')).toHaveCount(0);
 
     // Its Material Issue and its Material Request offer the Administrator no "รับคืนวัสดุ" (#334 R5, R10); the Material
     // Request page links both Material Returns.
@@ -812,9 +814,15 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
 
     // Before any search: the Active Stock Materials and กระดาษ A3 (คลัง), Inactive with stock; not กระดาษการ์ด (คลัง) (SQ2).
     const choices = page.locator('#material-return-stock-material-choices li');
-    await expect(choices.filter({ hasText: 'กระดาษ A3 (คลัง) (หยุดใช้)' })).toHaveCount(1);
-    await expect(choices.filter({ hasText: 'กระดาษ A4 (คลัง)' })).toHaveCount(1);
-    await expect(choices.filter({ hasText: 'กระดาษการ์ด (คลัง)' })).toHaveCount(0);
+    const opening = async () => {
+      await expect(choices.filter({ hasText: 'กระดาษ A3 (คลัง) (หยุดใช้)' })).toHaveCount(1);
+      await expect(choices.filter({ hasText: 'กระดาษ A4 (คลัง)' })).toHaveCount(1);
+      await expect(choices.filter({ hasText: 'กระดาษการ์ด (คลัง)' })).toHaveCount(0);
+    };
+    await opening();
+    // The grant read, the form is offered: no refusal, and no line yet.
+    await expect(page.locator('#material-return-forbidden')).toHaveCount(0);
+    await expect(page.locator('#material-return-lines-entry')).toHaveCount(0);
     await page.locator(`[data-testid="material-return-choose-${a3}"]`).click();
     await expect(page.locator('[data-testid="return-line-0"] td').first()).toHaveText('กระดาษ A3 (คลัง) (หยุดใช้)');
     await expect(page.locator('#return-line-usable-0')).toHaveValue('usable');
@@ -829,13 +837,21 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="return-line-1"] td').first()).toHaveText('กระดาษการ์ด (คลัง) (หยุดใช้)');
     await page.locator('#return-line-remove-1').click();
     await expect(page.locator('#material-return-lines-entry tbody tr')).toHaveCount(1);
-
-    // กระดาษ A3 (คลัง) again comes as ใช้ต่อไม่ได้, beside its ใช้ต่อได้ line.
-    await page.locator('#material-return-stock-material-search').fill('A3');
+    // A search that finds nothing says so; a blank one lists the opening choices again.
+    await page.locator('#material-return-stock-material-search').fill('ไม่มีวัสดุชื่อนี้');
     await page.locator('#material-return-stock-material-search-submit').click();
+    await expect(choices).toHaveText(['ไม่พบวัสดุ']);
+    await page.locator('#material-return-stock-material-search').fill('');
+    await page.locator('#material-return-stock-material-search-submit').click();
+    await opening();
+
+    // กระดาษ A3 (คลัง) again, found with Enter, made ใช้ต่อไม่ได้ beside its ใช้ต่อได้ line.
+    await page.locator('#material-return-stock-material-search').fill('A3');
+    await page.locator('#material-return-stock-material-search').press('Enter');
     await expect(choices).toHaveText([/กระดาษ A3 \(คลัง\)/]);
     await page.locator(`[data-testid="material-return-choose-${a3}"]`).click();
-    await expect(page.locator('#return-line-usable-1')).toHaveValue('unusable');
+    await expect(page.locator('#return-line-usable-1')).toHaveValue('usable');
+    await page.locator('#return-line-usable-1').selectOption('unusable');
     await page.locator('#return-line-quantity-0').fill('2');
     await page.locator('#return-line-quantity-1').fill('1');
     await page.locator('#material-return-source').fill('คืนจากงานกีฬาสี 2569');
@@ -844,6 +860,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-return-review').click();
     await expect(page.locator('#material-return-summary-source')).toHaveText('คืนจากงานกีฬาสี 2569');
     await expect(page.locator('#material-return-summary-returned-by')).toHaveText('สมหญิง ฝ่ายกิจกรรม');
+    await expect(page.locator('#material-return-summary-note')).toHaveText('-');
     await expect(page.locator('[data-testid="return-summary-line-0"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ใช้ต่อได้', '2 รีม']);
     await expect(page.locator('[data-testid="return-summary-line-1"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ใช้ต่อไม่ได้', '1 รีม']);
     // Nothing is sent before "ยืนยันการรับคืน" (#332 story 9).
@@ -885,7 +902,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 27' })).toBeVisible();
   });
 
-  test('Journey F013-T3.2: the form stops a blank ที่มา and no line, shows a refusal\'s problem on its line, and an Opening Balance confirmation of a Stock Material it took back is refused with a link to its Return Number, which opens the Material Return page', async ({
+  test('Journey F013-T3.2: the form stops a blank ที่มา, no line, a blank quantity and a blank วันที่รับคืน, shows a refusal\'s problem on its line, and an Opening Balance confirmation of a Stock Material it took back is refused with a link to its Return Number, which opens the Material Return page', async ({
     page,
     context,
   }) => {
@@ -905,16 +922,47 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-return-review').click();
     await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณาเพิ่มวัสดุที่รับคืนอย่างน้อยหนึ่งรายการ');
 
-    // A half รีม of a Stock Material counted whole: the server refuses it on its line.
+    // A line with no quantity, then no วันที่รับคืน, are stopped too (#335 R14).
     await page.locator(`[data-testid="material-return-choose-${colored}"]`).click();
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณากรอกจำนวนที่รับคืนทุกรายการ');
     await page.locator('#return-line-quantity-0').fill('0.5');
+    await page.locator('#material-return-date').fill('');
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณากรอกวันที่รับคืน');
+    await page.locator('#material-return-date').fill(bangkokToday());
+    await page.locator('#material-return-note').fill('นับจากห้องประชุมชั้น 2');
+    // A half รีม of a Stock Material counted whole: the server refuses it on its line alone.
     await page.locator('#material-return-review').click();
     await expect(page.locator('#material-return-entry')).toHaveCount(0);
+    await expect(page.locator('#material-return-summary-returned-by')).toHaveText('-');
+    await expect(page.locator('#material-return-summary-note')).toHaveText('นับจากห้องประชุมชั้น 2');
     await page.getByRole('button', { name: 'ยืนยันการรับคืน' }).click();
     await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveText('lines[0].quantity must be a whole number in its Unit');
+    await expect(page.locator('[data-testid="material-return-problems"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'แก้ไข' }).click();
     await expect(page.locator('[data-testid="return-line-problems-0"]')).toHaveText('lines[0].quantity must be a whole number in its Unit');
+    await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveCount(0);
+    await expect(page.locator('#material-return-entry-error')).toHaveCount(0);
+
+    // กระดาษ A4 (คลัง) on the As-of Date of its Opening Balance: refused above the lines, the line itself in order.
+    const asOf = (await pool.query(`SELECT opening_balance_number::text AS n FROM opening_balances b JOIN opening_balance_lines l ON l.opening_balance_id = b.id WHERE l.stock_material_id = $1`, [storeId])).rows[0].n;
+    const onAsOf = `return_date must be after the As-of Date (2026-09-30) of Opening Balance ${asOf} of กระดาษ A4 (คลัง)`;
     await page.locator('#return-line-quantity-0').fill('3');
+    await page.locator('#material-return-stock-material-search').fill('กระดาษ A4');
+    await page.locator('#material-return-stock-material-search-submit').click();
+    await page.locator(`[data-testid="material-return-choose-${storeId}"]`).click();
+    await page.locator('#return-line-quantity-1').fill('1');
+    await page.locator('#material-return-date').fill('2026-09-30');
+    await page.locator('#material-return-review').click();
+    await page.getByRole('button', { name: 'ยืนยันการรับคืน' }).click();
+    await expect(page.locator('[data-testid="material-return-problems"]')).toHaveText(onAsOf);
+    await expect(page.locator('[data-testid="return-summary-problems-1"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveText(onAsOf);
+    await expect(page.locator('[data-testid="return-line-problems-0"]')).toHaveCount(0);
+    await page.locator('#return-line-remove-1').click();
+    await page.locator('#material-return-date').fill(bangkokToday());
     await page.locator('#material-return-review').click();
     await page.getByRole('button', { name: 'ยืนยันการรับคืน' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 28' })).toBeVisible();
@@ -937,5 +985,79 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 28' })).toBeVisible();
     expect(page.url()).toBe(`${targetBaseUrl}/material-returns/${returnId}`);
     expect((await pool.query('SELECT confirmed_at FROM opening_balances WHERE id = $1', [balanceId])).rows[0].confirmed_at).toBeNull();
+  });
+  test('Journey F013-T3.3: the form says it is loading, says when its read fails, refuses the Read-only User, says when a search fails and when a Stock Material\'s Units cannot be read, shows its summary once the session\'s token is read, and asks for a sign-in when the session goes', async ({
+    page,
+    context,
+  }) => {
+    const colored = (await pool.query(`SELECT id FROM stock_materials WHERE name = 'กระดาษสี (คลัง)'`)).rows[0].id as string;
+    const choices = page.locator('#material-return-stock-material-choices li');
+    await switchActor(page, context, officerUserId);
+
+    // Its read of the grant is slow, then fails (#335 decision 7577898372).
+    const isGrant = (url: URL) => url.pathname === '/material-returns' && url.searchParams.get('limit') === '1';
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(isGrant, async (route) => {
+      await answered;
+      await route.fulfill({ status: 500, body: '{}' });
+    });
+    await page.goto(`${targetBaseUrl}/material-returns/new`);
+    await expect(page.getByRole('status')).toHaveText('กำลังโหลด...');
+    answer();
+    await expect(page.locator('#material-return-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลรับคืนวัสดุ');
+    await expect(page.getByRole('status')).toHaveCount(0);
+    await expect(page.locator('#material-return-entry')).toHaveCount(0);
+    await page.unroute(isGrant);
+
+    // A search fails; then the Units of a chosen Stock Material cannot be read, and no line is added.
+    await page.goto(`${targetBaseUrl}/material-returns/new`);
+    await expect(choices.filter({ hasText: 'กระดาษสี (คลัง)' })).toHaveCount(1);
+    await expect(page.locator('#material-return-search-error')).toHaveCount(0);
+    const isSearch = (url: URL) => url.pathname === '/stock-materials';
+    await page.route(isSearch, (route) => route.fulfill({ status: 500, body: '{}' }));
+    await page.locator('#material-return-stock-material-search').fill('กระดาษ');
+    await page.locator('#material-return-stock-material-search-submit').click();
+    await expect(page.locator('#material-return-search-error')).toHaveText('ไม่สามารถค้นหาวัสดุได้');
+    await expect(choices).toHaveCount(0);
+    await page.unroute(isSearch);
+    await page.locator('#material-return-stock-material-search').fill('กระดาษสี');
+    await page.locator('#material-return-stock-material-search-submit').click();
+    await expect(choices).toHaveText([/กระดาษสี \(คลัง\)/]);
+    const isUnits = (url: URL) => url.pathname === `/stock-materials/${colored}`;
+    await page.route(isUnits, (route) => route.fulfill({ status: 500, body: '{}' }));
+    await page.locator(`[data-testid="material-return-choose-${colored}"]`).click();
+    await expect(page.locator('[data-testid="material-return-add-error"]')).toHaveText('ไม่สามารถโหลดหน่วยนับของวัสดุได้ กรุณาลองใหม่');
+    await expect(page.locator('#material-return-lines-entry')).toHaveCount(0);
+    await page.unroute(isUnits);
+    await page.locator(`[data-testid="material-return-choose-${colored}"]`).click();
+    await expect(page.locator('[data-testid="return-line-0"]')).toBeVisible();
+    await expect(page.locator('[data-testid="material-return-add-error"]')).toHaveCount(0);
+
+    // The summary waits for the session's token: a save sent without it would be refused as if the grant were gone (#135).
+    await delaySessionCheck(page);
+    await page.goto(`${targetBaseUrl}/material-returns/new`);
+    await page.locator('#material-return-source').fill('คืนจากห้องประชุม');
+    await page.locator(`[data-testid="material-return-choose-${colored}"]`).click();
+    await page.locator('#return-line-quantity-0').fill('1');
+    await page.locator('#material-return-review').click();
+    await expect(page.locator('#material-return-entry')).toHaveCount(0);
+    await expect(page.locator('#material-return-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await expect(page.locator('#material-return-form')).toBeVisible();
+
+    // The session goes while the summary is open: the save is refused, and the form, read again, asks for a sign-in.
+    await signOutAfterRead(page.locator('#material-return-submit'));
+    await page.locator('#material-return-submit').click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await pool.query(`SELECT count(*)::int AS n FROM material_return_lines WHERE stock_material_id = $1`, [colored])).rows[0].n).toBe(1);
+
+    // The Read-only User holds no material-request:view: the form's read is refused.
+    await switchActor(page, context, readonlyUserId);
+    await page.goto(`${targetBaseUrl}/material-returns/new`);
+    await expect(page.locator('#material-return-error')).toHaveText('คุณไม่มีสิทธิ์รับคืนวัสดุที่ไม่มีคำขอ (403 Forbidden)');
+    await expect(page.locator('#material-return-entry')).toHaveCount(0);
   });
 });

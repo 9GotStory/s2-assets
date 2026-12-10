@@ -22,8 +22,6 @@ import {
 } from '../components/materialReturnFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
 
-// P8: a Material Return holds at most 200 Return Lines.
-const MAX_LINES = 200;
 const CHOICES_PAGE_SIZE = 25;
 
 const LOAD_ERRORS: Record<number, string> = {
@@ -112,7 +110,7 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
     enabled: mayRecord,
   });
 
-  // A Stock Material added as a new line, in its Base Unit; Unusable when a Usable line of it is there already.
+  // A Stock Material added as a new line, ใช้ต่อได้, in its Base Unit, which is always active (#175).
   const addLine = async (materialId: string) => {
     setAddError(null);
     try {
@@ -125,9 +123,9 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
           key: crypto.randomUUID(),
           stock_material: { id: material.id, name: material.name, is_active: material.is_active },
           units,
-          is_usable: !current.some((line) => line.stock_material.id === materialId && line.is_usable),
+          is_usable: true,
           quantity: '',
-          unit_id: units[0]?.unit_id ?? '',
+          unit_id: units[0].unit_id,
         },
       ]);
     } catch {
@@ -145,6 +143,10 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
     }
     if (lines.length === 0) {
       setEntryError(`กรุณาเพิ่ม${STOCK_MATERIAL_LABEL}ที่รับคืนอย่างน้อยหนึ่งรายการ`);
+      return;
+    }
+    if (lines.some((line) => line.quantity.trim() === '')) {
+      setEntryError('กรุณากรอกจำนวนที่รับคืนทุกรายการ');
       return;
     }
     if (returnDate === '') {
@@ -184,7 +186,8 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
       if (line === undefined) {
         others.push(problem.message);
       } else {
-        byLine[line.key] = [...(byLine[line.key] ?? []), problem.message];
+        // A line has one problem at most: the first it meets (#335 R2).
+        byLine[line.key] = [problem.message];
       }
     }
     setLineProblems(byLine);
@@ -351,8 +354,8 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
               </table>
             )}
 
-            {lines.length < MAX_LINES && (
-              <div style={{ marginBottom: '1rem', padding: '0.75rem', backgroundColor: '#f9fafb', borderRadius: '6px' }}>
+            {/* At most 200 lines (P8): the server refuses more with 400. */}
+            <div style={{ marginBottom: '1rem', padding: '0.75rem', backgroundColor: '#f9fafb', borderRadius: '6px' }}>
                 <label htmlFor="material-return-stock-material-search" style={fieldLabelStyle}>
                   เพิ่ม{STOCK_MATERIAL_LABEL}
                 </label>
@@ -387,7 +390,7 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
                   </div>
                 )}
                 {choices.isError && (
-                  <div role="alert" style={{ marginTop: '0.5rem', color: '#991b1b', fontSize: '0.875rem' }}>
+                  <div role="alert" id="material-return-search-error" style={{ marginTop: '0.5rem', color: '#991b1b', fontSize: '0.875rem' }}>
                     ไม่สามารถค้นหา{STOCK_MATERIAL_LABEL}ได้
                   </div>
                 )}
@@ -405,7 +408,6 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
                   </ul>
                 )}
               </div>
-            )}
 
             <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
               <button type="submit" id="material-return-review" style={primaryStyle}>
@@ -432,11 +434,6 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
             refusedMessage={`ไม่สามารถบันทึกการ${RETURN_MATERIAL_LABEL}นี้ได้`}
             submitLabel={CONFIRM_RETURN_LABEL}
             dismissLabel="แก้ไข"
-            onRefresh={async () => {
-              const ok = (await grant.refetch()).isSuccess;
-              setStep('entry');
-              return ok;
-            }}
             // Saved, it lands on the new Material Return's page (#335 R14).
             onSaved={async (body) => {
               navigate(`/material-returns/${body.material_return_id}`);
