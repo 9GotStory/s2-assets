@@ -134,6 +134,12 @@ export interface MaterialIssueDetail {
   lines: MaterialIssueLine[];
 }
 
+// GET /material-issues/:id: the page, and whether the caller may record a Material Return of it, holding
+// material-issue:record (#334 R5).
+export interface MaterialIssuePage extends MaterialIssueDetail {
+  can_return: boolean;
+}
+
 // What the Requester reads of a Material Issue on their own Material Request: no id, so no link (#304 Q21; #306 R3).
 export interface RequesterMaterialIssue {
   issue_number: string;

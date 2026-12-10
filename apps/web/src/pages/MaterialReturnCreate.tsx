@@ -387,8 +387,9 @@ const MaterialReturnCreateContent: React.FC<{ id: string }> = ({ id }) => {
                   setStep('entry');
                   return ok;
                 }}
-                onSaved={async () => {
-                  navigate(requestPage);
+                // F013-T2 (#334 R9): saved, it lands on the new Material Return's page.
+                onSaved={async (body) => {
+                  navigate(`/material-returns/${body.material_return_id}`);
                 }}
                 // Back to the entry with a new read, so each line shows what may still come back now (#333 R12).
                 onCancel={() => {
@@ -454,7 +455,7 @@ const MaterialReturnCreateContent: React.FC<{ id: string }> = ({ id }) => {
  * Stock Material, the Unit handed over first chosen; a blank row is no line. A running total per Issue Line is shown
  * against what may still come back. วันที่รับคืน starts as today; ผู้นำมาคืน and หมายเหตุ are optional. A summary of
  * every line comes before "ยืนยันการรับคืน", a refusal shows on its lines with the returnable reloaded, and a saved
- * Material Return returns to the Material Request page (#332 stories 2–17, Q6, Q19, Q21, Q30).
+ * Material Return opens its own page (F013-T2, #334 R9; #332 stories 2–17, Q6, Q19, Q21).
  */
 export const MaterialReturnCreate: React.FC = () => {
   const { id = '' } = useParams();

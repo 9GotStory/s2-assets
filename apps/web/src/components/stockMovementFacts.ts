@@ -8,8 +8,8 @@ import { OPENING_BALANCE_LABEL, OPENING_BALANCE_NUMBER_LABEL } from './openingBa
 export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN' | 'REVERSAL';
 
 // The record whose line made the Stock Movement, or whose Stock Movement a Reversal takes back. F012-T1 (#305): a
-// Material Issue's id is null, so its row names the Issue Number with no link (#304 Web). F013-T1 (#333 R11): a
-// Material Return's id is null until T2 gives it a page.
+// Material Issue's id is null, so its row names the Issue Number with no link (#304 Web). F013-T2 (#334 R4): a Material
+// Return's id likewise, given only to a holder of material-request:view.
 export interface StockMovementSource {
   kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN';
   id: string | null;
@@ -64,6 +64,6 @@ export const STOCK_MOVEMENT_SOURCES: Record<StockMovementSource['kind'], { path:
   MATERIAL_RECEIPT: { path: '/material-receipts', numberLabel: RECEIPT_NUMBER_LABEL },
   // The Material Issue page of `GET /material-issues/:id` (#304 Q5); linked only when the id is given.
   MATERIAL_ISSUE: { path: '/material-issues', numberLabel: ISSUE_NUMBER_LABEL },
-  // Its page comes in T2; until then its id is always null (#333 R11).
+  // The Material Return page of `GET /material-returns/:id` (#334 R8); linked only when the id is given.
   MATERIAL_RETURN: { path: '/material-returns', numberLabel: RETURN_NUMBER_LABEL },
 };
