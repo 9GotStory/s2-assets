@@ -6,7 +6,8 @@ import { stockFiguresOf } from './current-stock.ts';
 import { materialIssuesInEffectOf, materialIssuesInEffectOnOrBefore, type InEffectMaterialIssue } from './material-issue-read.service.ts';
 import { materialReceiptsInEffectOf, materialReceiptsInEffectOnOrBefore, type InEffectMaterialReceipt } from './material-receipt-read.service.ts';
 import { balanceLineFactsOf, planBalanceCorrection, type BalanceCorrectionFacts } from './opening-balance-correction.ts';
-import { firstHolder, holderLine, type InEffectHolder } from './opening-balance-holders.ts';
+import { materialReturnsInEffectOf, materialReturnsInEffectOnOrBefore, type InEffectMaterialReturn } from './material-return-read.service.ts';
+import { firstHolder, heldBy, type InEffectHolder } from './opening-balance-holders.ts';
 import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import { openingBalanceState, type OpeningBalanceState } from './opening-balance-state.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -119,6 +120,9 @@ export interface ConfirmProblem {
   // F012-T8 (#312): or, when neither holds one, the Material Issue of the lowest Issue Number whose line it comes from
   // (#304 Q13, Q14).
   in_effect_material_issue?: InEffectMaterialIssue;
+  // F013-T3 (#335 R8, SQ1): or, when none of those holds one, the Material Return without a Material Request of the
+  // lowest Return Number that names it in a Return Line in effect, Usable or not (#332 Q29).
+  in_effect_material_return?: InEffectMaterialReturn;
 }
 
 /** F010-T7 (#238): a correction or a void of an Opening Balance that is still a Draft, at the version it has. */
@@ -484,8 +488,8 @@ export class OpeningBalanceService {
         const field = `lines[${line.position}]`;
         const holder = inEffect.get(line.stock_material_id);
         if (holder !== undefined) {
-          const named = `${field}.stock_material_id names ${names.get(line.stock_material_id)!}, a Stock Material with a Stock Movement in effect`;
-          problems.push({ field: `${field}.stock_material_id`, message: `${named}, from ${holderLine(holder)}`, ...holder });
+          const named = `${field}.stock_material_id names ${names.get(line.stock_material_id)!}`;
+          problems.push({ field: `${field}.stock_material_id`, message: `${named}, ${heldBy(holder)}`, ...holder });
         }
         if (line.unit_id === null) {
           problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id is required` });
@@ -639,8 +643,10 @@ export class OpeningBalanceService {
           openingBalances: await openingBalancesInEffectOf(client, sentIds),
           receipts: await materialReceiptsInEffectOf(client, sentIds),
           issues: await materialIssuesInEffectOf(client, materialIds),
+          returns: await materialReturnsInEffectOf(client, sentIds),
           receiptsOnOrBefore: await materialReceiptsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           issuesOnOrBefore: await materialIssuesInEffectOnOrBefore(client, sentIds, facts.as_of_date),
+          returnsOnOrBefore: await materialReturnsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           today: bangkokDate(this.clock()),
         },
         Array.from({ length: added }, () => crypto.randomUUID())
@@ -786,7 +792,9 @@ export class OpeningBalanceService {
    * each with what holds it: the Opening Balance whose line points at it, or else the Material Receipt of the lowest
    * Receipt Number (story 40; #234 start decision 3), or else the Material Issue of the lowest Issue Number (F012-T8,
    * #304 Q13). Every Stock Movement in effect comes from one of the three, so one that none holds is a defect, thrown
-   * rather than read as free (#231).
+   * rather than read as free (#231). F013-T3 (#335 R8, SQ1): or else the Material Return without a Material Request of
+   * the lowest Return Number, which holds a Stock Material its Return Line in effect names, an Unusable one with no
+   * Stock Movement too.
    */
   private async inEffectHolders(client: pg.PoolClient, lines: StoredLine[]): Promise<Map<string, InEffectHolder>> {
     const res = await client.query(
@@ -797,13 +805,17 @@ export class OpeningBalanceService {
     const openingBalances = await openingBalancesInEffectOf(client, ids);
     const receipts = await materialReceiptsInEffectOf(client, ids);
     const issues = await materialIssuesInEffectOf(client, ids);
+    const returns = await materialReturnsInEffectOf(
+      client,
+      lines.map(({ stock_material_id: materialId }) => materialId)
+    );
     const holderOf = (id: string): InEffectHolder => {
-      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id));
+      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id), returns.get(id));
       if (holder === undefined) {
-        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line or Issue Line points at`);
+        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line, Issue Line or Return Line points at`);
       }
       return holder;
     };
-    return new Map(ids.map((id) => [id, holderOf(id)]));
+    return new Map([...new Set([...ids, ...returns.keys()])].map((id) => [id, holderOf(id)]));
   }
 }

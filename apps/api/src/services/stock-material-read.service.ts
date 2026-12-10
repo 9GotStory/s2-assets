@@ -42,7 +42,8 @@ export interface StockMaterialListFilters {
   // F008-T6 (#182): whether the Stock Material has a Minimum Stock (#175 MC-20).
   minimum_stock?: 'set' | 'not_set';
   // F008-T7 (#180): the Stock Materials in use (ใช้งานอยู่), the Inactive ones (หยุดใช้), or all (#175 MC-14, Q13).
-  status: 'active' | 'inactive' | 'all';
+  // F013-T3 (#335 SQ2): or the Active ones and each Inactive one with Current Stock above nothing (MC-14).
+  status: 'active' | 'inactive' | 'all' | 'active_or_in_stock';
   // F010-T2 (#233): only the Low Stock ones (ต่ำกว่าขั้นต่ำ, #231 Q14).
   low_stock?: boolean;
   limit: number;
@@ -420,7 +421,9 @@ export class StockMaterialReadService {
     if (filters.minimum_stock !== undefined) {
       conditions.push(`m.minimum_stock IS ${filters.minimum_stock === 'set' ? 'NOT NULL' : 'NULL'}`);
     }
-    if (filters.status !== 'all') {
+    if (filters.status === 'active_or_in_stock') {
+      conditions.push('(m.is_active OR f.current_stock > 0)');
+    } else if (filters.status !== 'all') {
       conditions.push(filters.status === 'active' ? 'm.is_active' : 'NOT m.is_active');
     }
     if (filters.low_stock) {

@@ -1,7 +1,7 @@
 import pg from 'pg';
-import { joinUnitEntry } from './catalog-list-entries.ts';
+import { joinCatalogListEntry, joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
-import { joinMaterialRequest, joinRequestedItem } from './material-request-joins.ts';
+import { leftJoinMaterialRequest, leftJoinRequestedItem } from './material-request-joins.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F013-T1 (#333 R9): the reads of the Material Returns (รับคืนวัสดุ): the Material Returns of a Material Request as its
@@ -9,7 +9,9 @@ import { joinStockMaterial } from './stock-material-joins.ts';
 
 // A Return Line as the office reads it: the Issue Line it names with its Material Issue and Requested Item, its Stock
 // Material, Usable or not, the quantity and Unit it came back in, what it counts in its Request Unit, and its Base
-// Quantity in the Base Unit. Quantities are decimal strings without trailing zeros.
+// Quantity in the Base Unit. Quantities are decimal strings without trailing zeros. F013-T3 (#335 R10): a Return Line of
+// a Material Return without a Material Request names no Issue Line: its Issue Line, Material Issue, Requested Item and
+// Request Unit fields are null on its page; on a Material Request's page every line has them.
 export interface MaterialReturnLine {
   id: string;
   position: number;
@@ -27,6 +29,20 @@ export interface MaterialReturnLine {
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
 }
+
+// F013-T3 (#335 R10): a Return Line as a Material Return's page reads it: one of a Material Return without a Material
+// Request has no Issue Line, Material Issue, Requested Item or Request Unit.
+export type MaterialReturnPageLine = Omit<
+  MaterialReturnLine,
+  'material_issue_line_id' | 'material_issue_id' | 'issue_number' | 'requested_item_id' | 'request_unit' | 'request_unit_quantity'
+> & {
+  material_issue_line_id: string | null;
+  material_issue_id: string | null;
+  issue_number: string | null;
+  requested_item_id: string | null;
+  request_unit: { unit_id: string; name: string } | null;
+  request_unit_quantity: string | null;
+};
 
 // A Material Return as the office reads it on its Material Request's page.
 export interface MaterialReturnDetail {
@@ -84,7 +100,8 @@ export const materialReturnsOfMaterialRequest = async (
      ORDER BY r.return_number`,
     [requestId]
   );
-  const lines = await returnLinesWhere(runner, 'r.material_request_id = $1', requestId);
+  // Every line of a Material Return of a Material Request names an Issue Line (material_return_lines_issue_line_check).
+  const lines = (await returnLinesWhere(runner, 'r.material_request_id = $1', requestId)) as (MaterialReturnLine & { material_return_id: string })[];
   const returns: MaterialReturnDetail[] = headers.rows.map((row: any) => ({
     ...row,
     recorded_at: new Date(row.recorded_at).toISOString(),
@@ -95,7 +112,7 @@ export const materialReturnsOfMaterialRequest = async (
 
 // The Return Lines of the Material Returns `r` the SQL condition `condition` picks with `param` as $1, each with its
 // Material Return's id, in their order.
-const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: string, param: string): Promise<(MaterialReturnLine & { material_return_id: string })[]> => {
+const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: string, param: string): Promise<(MaterialReturnPageLine & { material_return_id: string })[]> => {
   const lines = await runner.query(
     `SELECT l.material_return_id, l.id, l.position, l.material_issue_line_id, il.material_issue_id, il.issue_number::text AS issue_number, il.requested_item_id,
             l.stock_material_id, sm.name AS stock_material_name, l.is_usable, trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name,
@@ -104,8 +121,8 @@ const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: stri
      FROM material_return_lines l
      JOIN material_returns r ON r.id = l.material_return_id
      ${joinIssueLine('il', 'l.material_issue_line_id')}
-     ${joinRequestedItem('ri', 'il.requested_item_id')}
-     ${joinUnitEntry('ru', 'ri.request_unit_id')}
+     ${leftJoinRequestedItem('ri', 'il.requested_item_id')}
+     ${joinCatalogListEntry('unit', 'ru', 'ri.request_unit_id')}
      ${joinStockMaterial('sm', 'l.stock_material_id')}
      ${joinUnitEntry('u', 'l.unit_id')}
      ${joinUnitEntry('bu', 'l.base_unit_id')}
@@ -126,22 +143,24 @@ const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: stri
     is_usable: line.is_usable,
     quantity: line.quantity,
     unit: { unit_id: line.unit_id, name: line.unit_name },
-    request_unit: { unit_id: line.request_unit_id, name: line.request_unit_name },
+    request_unit: line.request_unit_id === null ? null : { unit_id: line.request_unit_id, name: line.request_unit_name },
     request_unit_quantity: line.request_unit_quantity,
     base_quantity: line.base_quantity,
     base_unit: { unit_id: line.base_unit_id, name: line.base_unit_name },
   }));
 };
 
-// F013-T2 (#334 R1): one row of the "รับคืนวัสดุ" list.
+// F013-T2 (#334 R1): one row of the "รับคืนวัสดุ" list. F013-T3 (#335 R10): one without a Material Request has its
+// ที่มา and no Material Request or Requester; one with a Material Request has no ที่มา.
 export interface MaterialReturnRow {
   id: string;
   return_number: string;
   return_date: string;
-  material_request_id: string;
-  request_number: string;
-  requested_by: string;
-  requested_by_username: string;
+  material_request_id: string | null;
+  request_number: string | null;
+  requested_by: string | null;
+  requested_by_username: string | null;
+  source_note: string | null;
   returned_by_name: string | null;
   line_count: number;
   recorded_by: string;
@@ -159,12 +178,14 @@ export interface MaterialReturnHistoryEntry {
 }
 
 // F013-T2 (#334 R2): a Material Return's page: what its Material Request's page shows of it, with that Material Request,
-// its Requester and its history.
-export interface MaterialReturnPage extends MaterialReturnDetail {
-  material_request_id: string;
-  request_number: string;
-  requested_by: string;
-  requested_by_username: string;
+// its Requester and its history. F013-T3 (#335 R10): or, without a Material Request, its ที่มา.
+export interface MaterialReturnPage extends Omit<MaterialReturnDetail, 'lines'> {
+  material_request_id: string | null;
+  request_number: string | null;
+  requested_by: string | null;
+  requested_by_username: string | null;
+  source_note: string | null;
+  lines: MaterialReturnPageLine[];
   history: MaterialReturnHistoryEntry[];
 }
 
@@ -177,13 +198,62 @@ export interface MaterialReturnList {
 }
 
 // What the "รับคืนวัสดุ" list and a Material Return's page both show of a Material Return `r`: its Return Number, Material
-// Return Date, Material Request and Requester, ผู้นำมาคืน and who recorded it. Only Material Returns of a Material Request
-// until T3 records one without (#335).
+// Return Date, Material Request and Requester, or its ที่มา when it has no Material Request (F013-T3, #335 R10),
+// ผู้นำมาคืน and who recorded it.
 const HEADER_COLUMNS = `r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.material_request_id, mr.request_number::text AS request_number,
-            mr.requested_by, mr.requested_by_username, r.returned_by_name, r.recorded_by, rb.username AS recorded_by_username`;
+            mr.requested_by, mr.requested_by_username, r.source_note, r.returned_by_name, r.recorded_by, rb.username AS recorded_by_username`;
 const HEADER_TABLES = `material_returns r
-     ${joinMaterialRequest('mr', 'r.material_request_id')}
+     ${leftJoinMaterialRequest('mr', 'r.material_request_id')}
      JOIN users rb ON rb.id = r.recorded_by`;
+
+// F013-T3 (#335 R8, SQ1): a Material Return without a Material Request naming a Stock Material in a Return Line in
+// effect, Usable or Unusable: the fourth holder an Opening Balance confirmation or correction names (#332 Q29). A
+// Material Return of a Material Request holds none: its Material Issue came after the Opening Balance already.
+export interface InEffectMaterialReturn {
+  material_return_id: string;
+  return_number: string;
+}
+
+// A Return Line in effect of a Material Return without a Material Request, the SQL of the two reads below. T4's void
+// (#336) marks the line and its Material Return voided.
+const RETURN_LINES_WITHOUT_REQUEST = `material_return_lines l
+     JOIN material_returns r ON r.id = l.material_return_id
+     WHERE l.stock_material_id = ANY($1::uuid[]) AND l.material_issue_line_id IS NULL AND NOT l.is_voided AND NOT r.is_voided`;
+
+/**
+ * F013-T3 (#335 R8): of the Stock Materials `ids`, those a Return Line in effect of a Material Return without a Material
+ * Request names, each with that Material Return of the lowest Return Number. A write reads it under the Stock Material
+ * lock, which such a Material Return takes too (P5).
+ */
+export async function materialReturnsInEffectOf(runner: pg.Pool | pg.PoolClient, ids: string[]): Promise<Map<string, InEffectMaterialReturn>> {
+  const res = await runner.query(
+    `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, r.id AS material_return_id, r.return_number::text AS return_number
+     FROM ${RETURN_LINES_WITHOUT_REQUEST}
+     ORDER BY l.stock_material_id, r.return_number`,
+    [ids]
+  );
+  return new Map(res.rows.map(({ stock_material_id: id, ...materialReturn }: any) => [id, materialReturn]));
+}
+
+// F013-T3 (#335 R8): such a Material Return with its Material Return Date.
+export interface DatedMaterialReturn extends InEffectMaterialReturn {
+  return_date: string;
+}
+
+/**
+ * F013-T3 (#335 R8): of the Stock Materials `ids`, those a Return Line in effect of a Material Return without a Material
+ * Request dated on or before `date` names, each with the earliest such Material Return, the lowest Return Number first on
+ * one date. An Opening Balance correction refuses an As-of Date that one would not come after (#332 Q6, Q29).
+ */
+export async function materialReturnsInEffectOnOrBefore(runner: pg.Pool | pg.PoolClient, ids: string[], date: string): Promise<Map<string, DatedMaterialReturn>> {
+  const res = await runner.query(
+    `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, r.id AS material_return_id, r.return_number::text AS return_number, r.return_date::text AS return_date
+     FROM ${RETURN_LINES_WITHOUT_REQUEST} AND r.return_date <= $2::date
+     ORDER BY l.stock_material_id, r.return_date, r.return_number`,
+    [ids, date]
+  );
+  return new Map(res.rows.map(({ stock_material_id: id, ...materialReturn }: any) => [id, materialReturn]));
+}
 
 /** F013-T2 (#334): the "รับคืนวัสดุ" list and a Material Return's page, for a holder of material-request:view (#332 Q17). */
 export class MaterialReturnReadService {
@@ -227,6 +297,7 @@ export class MaterialReturnReadService {
         request_number: row.request_number,
         requested_by: row.requested_by,
         requested_by_username: row.requested_by_username,
+        source_note: row.source_note,
         returned_by_name: row.returned_by_name,
         line_count: row.line_count,
         recorded_by: row.recorded_by,
@@ -267,6 +338,7 @@ export class MaterialReturnReadService {
       request_number: row.request_number,
       requested_by: row.requested_by,
       requested_by_username: row.requested_by_username,
+      source_note: row.source_note,
       returned_by_name: row.returned_by_name,
       note: row.note,
       recorded_by: row.recorded_by,

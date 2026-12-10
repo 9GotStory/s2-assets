@@ -293,7 +293,17 @@ describe('Material Return Migration Integration (Seam C - F013-T1)', () => {
         request_unit_conversion_factor: null,
       });
       expect(legacy).toMatchObject({ is_voided: false, stock_movement_id: null });
-      await client.query(`DELETE FROM material_return_lines WHERE id = $1`, [legacy.id]);
+      // F013-T3 (#335 SQ4): a Stock Material once Usable and once Unusable per Material Return without a Material
+      // Request; another Stock Material, or another Material Return, takes the same pair.
+      const withoutIssueLine = { material_return_id: ids.legacyReturn, material_request_id: null, material_issue_line_id: null, request_unit_quantity: null, request_unit_conversion_factor: null };
+      const unusable = await returnLine(client, { ...withoutIssueLine, position: 1, is_usable: false });
+      const toner = await returnLine(client, { ...withoutIssueLine, position: 2, stock_material_id: ids.toner });
+      await expect(returnLine(client, { ...withoutIssueLine, position: 3 })).rejects.toThrow(/material_return_lines_stock_material_pair_once/);
+      await expect(returnLine(client, { ...withoutIssueLine, position: 3, is_usable: false })).rejects.toThrow(/material_return_lines_stock_material_pair_once/);
+      const otherLegacy = await materialReturn(client, { material_request_id: null, source_note: 'ทะเบียนเดิม' });
+      const elsewhere = await returnLine(client, { ...withoutIssueLine, material_return_id: otherLegacy.id });
+      await client.query(`DELETE FROM material_return_lines WHERE id = ANY($1::uuid[])`, [[legacy.id, unusable.id, toner.id, elsewhere.id]]);
+      await client.query(`DELETE FROM material_returns WHERE id = $1`, [otherLegacy.id]);
       await client.query(`DELETE FROM material_returns WHERE id = $1`, [otherReturn.id]);
     });
   });

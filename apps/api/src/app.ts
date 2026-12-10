@@ -376,10 +376,12 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       materialIssueReadService: new MaterialIssueReadService({ db: dbClient }),
       capabilityService,
     });
-    // F013-T1 (#333): the Supply Officer's Material Returns against a Material Request; F013-T2 (#334): their list and page
+    // F013-T1 (#333): the Supply Officer's Material Returns against a Material Request; F013-T2 (#334): their list and page;
+    // F013-T3 (#335): a Material Return without a Material Request
     await app.register(materialReturnRoutes, {
       materialReturnService: new MaterialReturnService({ db: dbClient, clock: options.clock }),
       materialReturnReadService: new MaterialReturnReadService({ db: dbClient }),
+      capabilityService,
     });
     // F010-T2 (#233): the Opening Balances
     await app.register(openingBalanceRoutes, {

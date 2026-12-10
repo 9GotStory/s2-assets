@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
-import { isValidUuid } from '../services/capability.service.ts';
+import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialReturnReadService } from '../services/material-return-read.service.ts';
 import { MaterialReturnNotReturnableError, type MaterialReturnService } from '../services/material-return.service.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
@@ -12,6 +12,7 @@ import { ValidationError } from '../services/validation-error.ts';
 export interface MaterialReturnRoutesOptions {
   materialReturnService: MaterialReturnService;
   materialReturnReadService: MaterialReturnReadService;
+  capabilityService: CapabilityService;
 }
 
 // F013-T2 (#334 R1): a page of the "รับคืนวัสดุ" list, which takes no filter.
@@ -32,6 +33,23 @@ const RecordReturnSchema = z
     note: z.string().nullable().optional(),
     lines: z
       .array(z.object({ material_issue_line_id: z.string(), is_usable: z.boolean(), quantity: z.string(), unit_id: z.string() }).strict())
+      .max(MAX_RETURN_LINES),
+    retry_token: z.string().optional(),
+  })
+  .strict();
+
+// F013-T3 (#335 R1, R2): a Material Return without a Material Request, with its ที่มา, Material Return Date, ผู้นำมาคืน,
+// note and lines, each a Stock Material, Usable or not, a quantity as a decimal string and the Unit it came back in. No
+// version: it reads no record first. Only the request's shape answers 400; every rule on what it holds, a blank ที่มา
+// included, answers NOT_RETURNABLE.
+const RecordReturnWithoutRequestSchema = z
+  .object({
+    source_note: z.string().nullable(),
+    return_date: z.string(),
+    returned_by_name: z.string().nullable().optional(),
+    note: z.string().nullable().optional(),
+    lines: z
+      .array(z.object({ stock_material_id: z.string(), is_usable: z.boolean(), quantity: z.string(), unit_id: z.string() }).strict())
       .max(MAX_RETURN_LINES),
     retry_token: z.string().optional(),
   })
@@ -58,7 +76,7 @@ const refusalOf = (err: unknown) => {
  * records it (#332 Q17, Q19, P7).
  */
 export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOptions> = async (fastify, options) => {
-  const { materialReturnService, materialReturnReadService } = options;
+  const { materialReturnService, materialReturnReadService, capabilityService } = options;
 
   /**
    * POST /material-requests/:id/material-returns
@@ -79,6 +97,29 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
     try {
       const recorded = await materialReturnService.record(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken });
       return reply.status(201).send(recorded);
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
+  });
+
+  /**
+   * POST /material-returns
+   * F013-T3 (#335 R1): records a Material Return without a Material Request, for material handed out before the system
+   * kept Material Issues, and answers 201 with its id and Return Number (#332 Q3, P7).
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.post('/material-returns', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    const parsed = parseWrite(RecordReturnWithoutRequestSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    try {
+      return reply.status(201).send(await materialReturnService.recordWithoutRequest(request.user!.id, input, { retryToken: parsed.retryToken }));
     } catch (err) {
       const refusal = refusalOf(err);
       if (!refusal) {
@@ -113,6 +154,8 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
   /**
    * GET /material-returns
    * F013-T2 (#334 R1): "รับคืนวัสดุ", every Material Return, newest first, a page at a time, with no filter (#332 Q19, P7).
+   * F013-T3 (#335 R10): with `can_record`, whether the reader may record a Material Return without a Material Request
+   * (material-issue:record); a failed lookup fails closed.
    * Protected: requires 'material-request:view' capability (Supply Officer, Administrator)
    */
   fastify.get('/material-returns', { preHandler: [requireCapability('material-request:view')] }, async (request, reply) => {
@@ -122,7 +165,9 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
       return reply.status(400).send(invalidQueryBody(parsed.error));
     }
     const { limit = 25, offset = 0 } = parsed.data;
-    return reply.status(200).send(await materialReturnReadService.list({ limit, offset }));
+    const list = await materialReturnReadService.list({ limit, offset });
+    const canRecord = await capabilityService.hasCapability(request.user!.id, 'material-issue:record');
+    return reply.status(200).send({ ...list, can_record: canRecord });
   });
 
   /**
