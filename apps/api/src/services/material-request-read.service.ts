@@ -23,7 +23,10 @@ import { requestableMaterialNamesOf } from './requestable-material-read.service.
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinMaterialReturn } from './material-return-joins.ts';
 import { materialReturnsOfMaterialRequest, type MaterialReturnDetail, type RequesterMaterialReturn } from './material-return-read.service.ts';
-import { returnedQuantity } from './material-return-returned.ts';
+import { returnedQuantity, returnLineIdsOfIssueLines } from './material-return-returned.ts';
+import { joinReplacement } from './replacement-joins.ts';
+import { replacementsOfMaterialRequest, type ReplacementDetail, type RequesterReplacement } from './replacement-read.service.ts';
+import { replacedQuantity } from './replacement-replaced.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // One row of "คำขอของฉัน" and of "คำขอเบิก" (#202 Q19; #208 start decision 3).
@@ -87,6 +90,10 @@ export interface RequestedItem {
   // F013-T1 (#333 R9, #332 P4): คืนแล้ว, what came back of it on Return Lines in effect, in the Request Unit by each Issue
   // Line's factor, "0" when nothing did; for everyone who reads the page, the Requester included (MRQ-38, Q5).
   returned_quantity: string;
+  // F013-T5 (#337 R11, #332 P4): ทดแทนแล้ว, what was handed out in place of what came back Unusable on Replacement Lines
+  // in effect, in the Request Unit, "0" when nothing was; for everyone who reads the page, the Requester included
+  // (MRQ-40, ADR 0007).
+  replaced_quantity: string;
   // F012-T5 (#304 Q15, Q17; #309 R2): whether its remainder was Cancelled (ยกเลิกส่วนที่เหลือ): it is จ่ายเสร็จแล้ว with
   // ค้างจ่าย 0; for everyone who reads the page, the Requester included.
   is_remainder_cancelled: boolean;
@@ -154,12 +161,24 @@ export const viewerOf = async (capabilities: Pick<CapabilityService, 'hasCapabil
 // Issue with the Requested Items it handed out for, and its Issue Number, null for every other kind.
 export interface MaterialRequestHistoryEntry {
   version: number;
-  kind: 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED' | 'MATERIAL_RETURNED' | 'MATERIAL_RETURN_VOIDED';
+  kind:
+    | 'CREATED'
+    | 'REQUESTED_ITEM_CANCELLED'
+    | 'MATERIAL_REQUEST_CANCELLED'
+    | 'REQUESTED_ITEM_DECIDED'
+    | 'DECISION_REVISED'
+    | 'MATERIAL_ISSUED'
+    | 'MATERIAL_RETURNED'
+    | 'MATERIAL_RETURN_VOIDED'
+    | 'REPLACEMENT_ISSUED'
+    | 'REPLACEMENT_VOIDED';
   requested_item_ids: string[] | null;
   issue_number: string | null;
   // F013-T1 (#333 R9, #332 P9): a Material Return's Return Number, of its record or (F013-T4, #336 R8) its void; null for
   // every other kind.
   return_number: string | null;
+  // F013-T5 (#337 R6, R8): a Replacement's Replacement Number, of its record or its void; null for every other kind.
+  replacement_number: string | null;
   note: string | null;
   recorded_by: string;
   recorded_by_username: string;
@@ -194,6 +213,9 @@ export interface MaterialRequestDetail {
   // F013-T1 (#333 R9): its Material Returns, oldest first: as the office reads them for a holder of material-request:view,
   // and only the Requester's part of each for anyone else (#332 Q5, story 25).
   material_returns: MaterialReturnDetail[] | RequesterMaterialReturn[];
+  // F013-T5 (#337 R11): its Replacements, oldest first: as the office reads them for a holder of material-request:view,
+  // and only the Requester's part of each for anyone else (SQ6).
+  replacements: ReplacementDetail[] | RequesterReplacement[];
 }
 
 const isoOrNull = (value: Date | string | null): string | null => (value === null ? null : new Date(value).toISOString());
@@ -306,6 +328,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
             ${requestedItemState('i')} AS state, i.cancelled_by, c.username AS cancelled_by_username, i.cancelled_at, i.cancel_note,
             trim_scale(${issuedQuantity('i')})::text AS issued_quantity, trim_scale(${remainingToIssue('i')})::text AS remaining_to_issue,
             trim_scale(${returnedQuantity(issueLineIdsOfRequestedItem('i'))})::text AS returned_quantity,
+            trim_scale(${replacedQuantity(returnLineIdsOfIssueLines(issueLineIdsOfRequestedItem('i')))})::text AS replaced_quantity,
             ${remainderCancelled('i')} AS is_remainder_cancelled,
             ${DECISION_COLUMNS}
      FROM requested_items i
@@ -324,12 +347,13 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
   const plans =
     earlier === null ? null : await plannedAllocationsOf(client, [...items.rows.map(({ decision_id }: any) => decision_id), ...earlier.map(({ decision_id }) => decision_id)]);
   const history = await client.query(
-    `SELECT h.version, h.kind, h.requested_item_ids, mi.issue_number::text AS issue_number, mrt.return_number::text AS return_number, h.note, h.recorded_by,
-            u.username AS recorded_by_username, h.recorded_at
+    `SELECT h.version, h.kind, h.requested_item_ids, mi.issue_number::text AS issue_number, mrt.return_number::text AS return_number,
+            rpl.replacement_number::text AS replacement_number, h.note, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
      FROM material_request_history h
      JOIN users u ON u.id = h.recorded_by
      ${joinMaterialIssue('mi', 'h.material_issue_id')}
      ${joinMaterialReturn('mrt', 'h.material_return_id')}
+     ${joinReplacement('rpl', 'h.replacement_id')}
      WHERE h.material_request_id = $1
      ORDER BY h.version ASC`,
     [id]
@@ -363,6 +387,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
       issued_quantity: item.issued_quantity,
       remaining_to_issue: item.remaining_to_issue,
       returned_quantity: item.returned_quantity,
+      replaced_quantity: item.replaced_quantity,
       is_remainder_cancelled: item.is_remainder_cancelled,
       ...(earlier === null
         ? {}
@@ -374,6 +399,7 @@ export const materialRequestDetailIn = async (client: pg.PoolClient, id: string,
     history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
     material_issues: await materialIssuesOfMaterialRequest(client, id, { mayOpenMaterialIssues: viewer.mayViewPlan }),
     material_returns: await materialReturnsOfMaterialRequest(client, id, { mayViewReturns: viewer.mayViewPlan }),
+    replacements: await replacementsOfMaterialRequest(client, id, { mayViewReplacements: viewer.mayViewPlan }),
   };
 };
 

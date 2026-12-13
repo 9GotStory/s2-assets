@@ -478,6 +478,15 @@ export default tseslint.config(
     rules: apiRuleOwning(WRITES_TO_MATERIAL_RETURN_TABLES, READS_MATERIAL_RETURN_TABLES),
   },
   {
+    // F013-T5 (#337): the Replacement module, which owns 0038's Replacement tables.
+    files: ['apps/api/src/services/replacement*.ts'],
+    rules: apiRuleOwning(READS_REPLACEMENT_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/replacement.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_REPLACEMENT_TABLES, READS_REPLACEMENT_TABLES),
+  },
+  {
     // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the
     // offered and Request Unit reads, and the one source itself.
     files: [

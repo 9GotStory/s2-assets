@@ -3,6 +3,7 @@ import { joinCatalogListEntry, joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
 import { leftJoinMaterialRequest, leftJoinRequestedItem } from './material-request-joins.ts';
 import { inEffect } from './material-return-returned.ts';
+import { replacedQuantity } from './replacement-replaced.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
@@ -296,6 +297,81 @@ export async function materialReturnsInEffectOnOrBefore(runner: pg.Pool | pg.Poo
     [ids, date]
   );
   return new Map(res.rows.map(({ stock_material_id: id, ...materialReturn }: any) => [id, materialReturn]));
+}
+
+// F013-T5 (#337 R2, R7): a Return Line as a Replacement reads it: Usable or not, in effect or not, the Stock Material
+// that came back, what it counts in the Request Unit, and the Requested Item, Requestable Material and Request Unit of
+// its Issue Line.
+export interface ReturnLineForReplacement {
+  id: string;
+  position: number;
+  is_usable: boolean;
+  is_voided: boolean;
+  stock_material: { id: string; name: string; is_active: boolean };
+  quantity: string;
+  unit: { unit_id: string; name: string };
+  request_unit_quantity: string;
+  // Its Request Unit quantity less what Replacement Lines in effect handed out in its place (P4).
+  replaceable: string;
+  requested_item_id: string;
+  requestable_material_id: string;
+  request_unit: { unit_id: string; name: string };
+}
+
+// F013-T5 (#337 R2, R7): a Material Return as a Replacement reads it: its Material Request, none for one without, its
+// Return Number and Material Return Date, whether it is voided as a whole, and every line of it with a Material Request.
+export interface MaterialReturnForReplacement {
+  id: string;
+  return_number: string;
+  return_date: string;
+  material_request_id: string | null;
+  is_voided: boolean;
+  lines: ReturnLineForReplacement[];
+}
+
+/**
+ * F013-T5 (#337): the Material Return `id` as a Replacement reads it, or undefined when there is none. A write reads it
+ * under its Material Request's lock, which a Material Return void takes too (P5).
+ */
+export async function materialReturnForReplacement(runner: pg.Pool | pg.PoolClient, id: string): Promise<MaterialReturnForReplacement | undefined> {
+  const header = await runner.query(
+    'SELECT r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.material_request_id, r.is_voided FROM material_returns r WHERE r.id = $1',
+    [id]
+  );
+  if (header.rows.length === 0) {
+    return undefined;
+  }
+  const lines = await runner.query(
+    `SELECT l.id, l.position, l.is_usable, l.is_voided, l.stock_material_id, sm.name AS stock_material_name, sm.is_active AS stock_material_is_active,
+            trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name, trim_scale(l.request_unit_quantity)::text AS request_unit_quantity,
+            trim_scale(l.request_unit_quantity - ${replacedQuantity('(l.id)')})::text AS replaceable, il.requested_item_id, ri.requestable_material_id, ru.id AS request_unit_id, ru.name AS request_unit_name
+     FROM material_return_lines l
+     ${joinIssueLine('il', 'l.material_issue_line_id')}
+     ${leftJoinRequestedItem('ri', 'il.requested_item_id')}
+     ${joinCatalogListEntry('unit', 'ru', 'ri.request_unit_id')}
+     ${joinStockMaterial('sm', 'l.stock_material_id')}
+     ${joinUnitEntry('u', 'l.unit_id')}
+     WHERE l.material_return_id = $1 AND l.material_issue_line_id IS NOT NULL
+     ORDER BY l.position`,
+    [id]
+  );
+  return {
+    ...header.rows[0],
+    lines: lines.rows.map((line: any) => ({
+      id: line.id,
+      position: line.position,
+      is_usable: line.is_usable,
+      is_voided: line.is_voided,
+      stock_material: { id: line.stock_material_id, name: line.stock_material_name, is_active: line.stock_material_is_active },
+      quantity: line.quantity,
+      unit: { unit_id: line.unit_id, name: line.unit_name },
+      request_unit_quantity: line.request_unit_quantity,
+      replaceable: line.replaceable,
+      requested_item_id: line.requested_item_id,
+      requestable_material_id: line.requestable_material_id,
+      request_unit: { unit_id: line.request_unit_id, name: line.request_unit_name },
+    })),
+  };
 }
 
 /** F013-T2 (#334): the "รับคืนวัสดุ" list and a Material Return's page, for a holder of material-request:view (#332 Q17). */
