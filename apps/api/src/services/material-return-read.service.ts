@@ -150,8 +150,8 @@ const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: stri
             l.is_voided, v.reason AS voided_reason, v.recorded_by AS voided_by, vu.username AS voided_by_username, v.recorded_at AS voided_at
      FROM material_return_lines l
      JOIN material_returns r ON r.id = l.material_return_id
-     -- F013-T4 (#336 R11): the VOIDED entry naming a voided line, which one void records once.
-     LEFT JOIN material_return_history v ON l.is_voided AND v.material_return_id = l.material_return_id AND v.kind = 'VOIDED'
+     -- F013-T4 (#336 R11): the VOIDED entry naming a voided line, which one void records once; only a void names a line.
+     LEFT JOIN material_return_history v ON v.material_return_id = l.material_return_id AND v.kind = 'VOIDED'
                                            AND v.facts->'lines' @> jsonb_build_array(jsonb_build_object('line_id', l.id))
      LEFT JOIN users vu ON vu.id = v.recorded_by
      ${joinIssueLine('il', 'l.material_issue_line_id')}
