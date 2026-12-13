@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { bangkokDate } from '../../src/services/assignment.service.ts';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { withCapabilityAnswer } from './support/capability-helpers.ts';
+import { lockHelpers } from './support/lock-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { materialIssueHelpers } from './support/material-issue-helpers.ts';
 import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
@@ -39,6 +40,7 @@ describe('Material Return void (Seam A - F013-T4)', () => {
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
   const { issued } = materialIssueHelpers(() => ({ api, officer, issueDate: issueDay() }));
   const { givenBack, giveBack, returnContextOf, takenBack, materialReturnOf, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
+  const { whileWriting, untilWaitingOnTable } = lockHelpers(() => ({ api }));
 
   type Answer = { statusCode: number; json: () => any };
 
@@ -581,6 +583,29 @@ describe('Material Return void (Seam A - F013-T4)', () => {
         },
       ]);
       expect(JSON.stringify(own)).not.toContain('รับคืนซ้ำ');
+    });
+
+    // R11: the page reads its header, lines and history in one snapshot, as a void changes all three at once. A void
+    // takes every table the page reads after its header, so the write that commits while the page waits is a Material
+    // Correction of a line's Stock Material name, as L8 of the order test writes it.
+    it('reads its page in one snapshot: a rename that commits while the page is being read shows nowhere on it', async () => {
+      const stockMaterial = await materials.created({ name: 'กระดาษ ยกเลิก snapshot ชื่อเดิม', base_unit: { unit_id: ream, whole_number_only: false } });
+      const { material_return_id: returnId } = await takenBack('คืนจากงานก่อนใช้ระบบ', [[stockMaterial, false, '1', ream]]);
+      const before = await materialReturnOf(returnId);
+
+      // The page waits at its lines, which name their Units, after it has read the header; the rename touches no Unit.
+      const [page] = await whileWriting(
+        { sql: 'LOCK TABLE units IN ACCESS EXCLUSIVE MODE', params: [] },
+        () => [api.get(officer, `/material-returns/${returnId}`)],
+        async () => {
+          await untilWaitingOnTable('units');
+          await api.pool.query('UPDATE stock_materials SET name = $2, version = version + 1 WHERE id = $1', [stockMaterial, 'กระดาษ ยกเลิก snapshot ชื่อใหม่']);
+        }
+      );
+
+      expect(page.statusCode, page.body).toBe(200);
+      expect(page.json()).toEqual(before);
+      expect((await materialReturnOf(returnId)).lines[0].stock_material_name).toBe('กระดาษ ยกเลิก snapshot ชื่อใหม่');
     });
   });
 });

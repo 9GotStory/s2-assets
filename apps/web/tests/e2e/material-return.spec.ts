@@ -1092,7 +1092,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-entry')).toHaveCount(0);
   });
 
-  test('Journey F013-T4.1: a Supply Officer is refused "ยกเลิกรายการ" of a whole Material Return with คงเหลือ and the shortfall, voids one ใช้ต่อได้ line with a reason, then the rest, and sees ยกเลิกแล้ว with the reason, who and when on its page, the list and the Material Request page; the Requester sees the mark alone and the Administrator no "ยกเลิกรายการ"', async ({
+  test('Journey F013-T4.1: a Supply Officer is refused "ยกเลิกรายการ" of a whole Material Return with คงเหลือ and the shortfall, voids one ใช้ต่อได้ line with a reason, then the rest past a stale save, and sees ยกเลิกแล้ว with the reason, who and when on its page, the list and the Material Request page; the Requester sees the mark alone and the Administrator no "ยกเลิกรายการ"', async ({
     page,
     context,
   }) => {
@@ -1215,13 +1215,20 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-void-lines li')).toHaveText(['1. ซองเอกสาร (คลัง) ใช้ต่อได้ 2 ซอง', '3. ซองเอกสาร (คลัง) ใช้ต่อไม่ได้ 1 ซอง']);
     await page.locator('#material-return-void-whole').check();
     await page.locator('#material-return-void-reason').fill('รับคืนผิดใบ');
+    // Meanwhile the ใช้ต่อไม่ได้ line is voided elsewhere: the save is refused as stale until the page is read again.
+    const unusableLineId = (await pool.query('SELECT id FROM material_return_lines WHERE material_return_id = $1 AND position = 2', [voidReturnId])).rows[0].id;
+    await new MaterialReturnService({ db: pool }).void(officerUserId, voidReturnId, { expected_version: 2, reason: 'นับซ้ำ', line_ids: [unusableLineId] }, retry());
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toHaveText('มีผู้แก้ไขรับคืนวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#material-return-void-reload').click();
+    await expect(voidFacts(2)).toHaveText(voidedBy('นับซ้ำ'));
     await page.locator('#material-return-void-submit').click();
     await expect(page.locator('[data-testid="material-return-voided"]')).toHaveText('ยกเลิกแล้ว');
     await expect(voidAction).toHaveCount(0);
     await expect(voidFacts(0)).toHaveText(voidedBy('รับคืนผิดใบ'));
     await expect(voidFacts(1)).toHaveText(voidedBy('บันทึกซ้ำ'));
-    await expect(voidFacts(2)).toHaveText(voidedBy('รับคืนผิดใบ'));
-    await expect(page.locator('[data-testid="material-return-history-3"]')).toContainText('เหตุผล: รับคืนผิดใบ');
+    await expect(voidFacts(2)).toHaveText(voidedBy('นับซ้ำ'));
+    await expect(page.locator('[data-testid="material-return-history-4"]')).toContainText('เหตุผล: รับคืนผิดใบ');
 
     // The list marks it.
     await page.goto(`${targetBaseUrl}/material-returns`);
@@ -1234,7 +1241,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
       await expect(page.locator(`[data-testid="material-request-return-line-${voidReturnNumber}-${index}-voided"]`)).toHaveText('ยกเลิกแล้ว');
     }
     await expect(page.locator(`[data-testid="material-request-return-line-${voidReturnNumber}-1-void-facts"]`)).toHaveText(voidedBy('บันทึกซ้ำ'));
-    await expect(page.locator('#material-request-history li', { hasText: 'ยกเลิกรายการรับคืนวัสดุ' })).toHaveCount(2);
+    await expect(page.locator('#material-request-history li', { hasText: 'ยกเลิกรายการรับคืนวัสดุ' })).toHaveCount(3);
 
     // The Requester sees the marks with no reason, who or when.
     await switchActor(page, context, requesterUserId);
