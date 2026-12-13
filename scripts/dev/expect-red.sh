@@ -34,7 +34,7 @@
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
 # line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
-# RED ELSEWHERE, RED BY 500 or RED BEYOND -g, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
+# RED ELSEWHERE, RED EARLIER, RED BY 500 or RED BEYOND -g, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
 # to the running break and waits for it to restore its files and its test run to clean up, then ends the
 # batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
 # after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
@@ -73,9 +73,9 @@
 # cover, lists them in "red": [<part of each test's name>, ...]. The break is red only when every one of
 # them fails, and the table names each that passed as STAYED GREEN: the table shows one failing test,
 # so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205). A run in which
-# tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake in
-# an earlier journey of a serial spec, which then skips the journey the break names. Run it again, or
-# name the test that covers the line.
+# tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake.
+# Run it again, or name the test that covers the line. A web break whose named journeys did not run, after
+# an earlier journey of its serial spec failed, is RED EARLIER: name that earlier journey (#335 retro).
 #
 # A web break names its journey in "red", as "Journey F010-T7.2:", and --uncovered and --batch refuse one
 # that names none: a serial spec stops at its first failure, so a flake before the break's journey read
@@ -162,14 +162,59 @@ note() { echo "${0##*/}: $*" >&2; }
 # its "red" names. -g is matched as Playwright matches it, against the spec's path, its describe titles and the
 # journey's title. In #334 -g 'Journey F013-T1\.1:' named "Journey F013-T1.1 (J1):": 24 breaks ran no test and 23 ran
 # T1.3 without T1.1, so a batch of 56 minutes ran again (#334 retro, decision 7574287049).
+# It prints one too for a web break whose "red" names two journeys of one serial spec: the first that fails stops the
+# ones after it, which then never run (in #335 W6 named T1.1 and T2.1, and read STAYED GREEN); and for a break run by
+# integration.sh or unit.sh whose -t selects no test title of its files (apps/api/tests when it names none), as Vitest
+# matches it against the describe titles and the test's title (#335 retro, decision 7665707540).
 journey_problems() {
   python3 -I - "$1" <<'EOF'
 import glob, json, os, re, sys
 TITLE = re.compile(r'''^\s*test(?:\.(?:only|skip|fixme))?\((['"`])((?:\\.|(?!\1).)*)\1''')
 DESCRIBE = re.compile(r'''\btest\.describe(?:\.\w+)*\((['"`])((?:\\.|(?!\1).)*)\1''')
+SERIAL = re.compile(r'''\btest\.describe\.serial\(|\bmode:\s*['"]serial['"]''')
+VITEST_TITLE = re.compile(r'''\b(?:it|test)(?:\.(?:only|skip|todo|concurrent|fails))*\(\s*(['"`])((?:\\.|(?!\1).)*)\1''', re.S)
+VITEST_DESCRIBE = re.compile(r'''\bdescribe(?:\.\w+)*\(\s*(['"`])((?:\\.|(?!\1).)*)\1''', re.S)
 unescape = lambda text: re.sub(r'\\(.)', r'\1', text)
+
+
+def test_name_problems(b, test):
+    """Prints a line when the -t of a Vitest break selects no test title of the files it names."""
+    args = test[next(i for i, part in enumerate(test) if re.search(r'\b(?:integration|unit)\.sh\b', part)) + 1:]
+    pattern, files = None, []
+    for i, arg in enumerate(args):
+        if arg in ('-t', '--testNamePattern') and i + 1 < len(args):
+            pattern = args[i + 1]
+        elif arg.startswith('--testNamePattern='):
+            pattern = arg[len('--testNamePattern='):]
+        elif arg.endswith('.test.ts') and (i == 0 or args[i - 1] not in ('-t', '--testNamePattern')):
+            files.append(arg)
+    if pattern is None:
+        return
+    paths = [os.path.join('apps/api', name) for name in files] or sorted(glob.glob('apps/api/tests/**/*.test.ts', recursive=True))
+    missing = [path for path in paths if not os.path.isfile(path)]
+    if missing:
+        print(f"{b['name']}: {', '.join(missing)} is no test file")
+        return
+    try:
+        compiled = re.compile(pattern)
+    except re.error as error:
+        print(f"{b['name']}: -t {pattern!r} is no regular expression ({error})")
+        return
+    for path in paths:
+        text = open(path, encoding='utf-8').read()
+        describes = ' '.join(unescape(found.group(2)) for found in VITEST_DESCRIBE.finditer(text))
+        for found in VITEST_TITLE.finditer(text):
+            title = unescape(found.group(2))
+            if compiled.search(title) or compiled.search(f'{describes} {title}'):
+                return
+    print(f"{b['name']}: -t {pattern!r} selects no test of {', '.join(files) or 'apps/api/tests'}")
+
+
 for b in json.load(open(sys.argv[1], encoding='utf-8')):
     test = [str(part) for part in b.get('test') or []]
+    if re.search(r'\b(?:integration|unit)\.sh\b', ' '.join(test)):
+        test_name_problems(b, test)
+        continue
     if not b.get('red') or not re.search(r'\be2e\.sh\b', ' '.join(test)):
         continue
     args = test[next(i for i, part in enumerate(test) if re.search(r'\be2e\.sh\b', part)) + 1:]
@@ -188,24 +233,33 @@ for b in json.load(open(sys.argv[1], encoding='utf-8')):
         continue
     journeys = []
     for path in paths:
-        lines = open(path, encoding='utf-8').read().split('\n')
+        text = open(path, encoding='utf-8').read()
+        lines = text.split('\n')
         describes = ' '.join(unescape(found.group(2)) for found in map(DESCRIBE.search, lines) if found)
+        spec = os.path.relpath(path, 'apps/web')
         for line in lines:
             found = TITLE.match(line)
             if found:
                 title = unescape(found.group(2))
-                journeys.append((title, f"{os.path.relpath(path, 'apps/web')} {describes} {title}"))
+                journeys.append((title, f"{spec} {describes} {title}", spec if SERIAL.search(text) else None))
     try:
         pattern = re.compile(grep) if grep is not None else None
     except re.error as error:
         print(f"{b['name']}: -g {grep!r} is no regular expression ({error})")
         continue
+    serial = {}
     for red in b['red']:
-        named = [(title, full) for title, full in journeys if red in title]
+        named = [(title, full, spec) for title, full, spec in journeys if red in title]
         if not named:
             print(f"{b['name']}: \"red\" names \"{red}\", which no journey title in {', '.join(specs) or 'tests/e2e'} holds")
-        elif pattern and not any(pattern.search(full) for _, full in named):
+        elif pattern and not any(pattern.search(full) for _, full, _ in named):
             print(f"{b['name']}: -g {grep!r} selects no journey \"red\" names (\"{red}\"), such as \"{named[0][0][:60]}\"")
+        for title, _, spec in named:
+            if spec is not None:
+                serial.setdefault(spec, set()).add(title)
+    for spec, titles in serial.items():
+        if len(titles) > 1:
+            print(f"{b['name']}: \"red\" names {len(titles)} journeys of the serial {spec}: the first that fails stops the rest, so name that one alone")
 EOF
 }
 
@@ -370,7 +424,7 @@ if [[ ${1-} == --batch ]]; then
   # Before any break runs, as --uncovered checks it: a web break's "red" names a journey title its -g selects (#334 retro).
   journeys=$(journey_problems "$2")
   if [[ -n $journeys ]]; then
-    note "name a journey title in \"red\" and select it with -g: $journeys"
+    note "name a journey title in \"red\" and select it with -g, a test title with -t: $journeys"
     exit 2
   fi
   scripts/dev/memory-note.sh expect-red.sh
@@ -582,7 +636,12 @@ def run_breaks(applier):
         # A first Error: line that received a 500 shows the break failed the route, not the rule its test checks: a
         # break of a query that left one of its parameters unused (#275 retro). "says" names a 500 a break aims at.
         crashed = result == 'RED' and says is None and bool(errors) and errors[0].startswith('expected 500 to be ')
-        if passed:
+        # A journey of a serial spec after one that failed never runs: the break went red earlier (#335 retro).
+        ran = [m.group(1).strip() for m in re.finditer(r'^\s*✓\s+(.*)$', out, re.M)]
+        earlier = bool(passed and failed) and bool(re.search(r'\be2e\.sh\b', ' '.join(b['test']))) and not any(name in test for name in passed for test in ran)
+        if earlier:
+            result = 'RED EARLIER'
+        elif passed:
             # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
             result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
         elif other_round:
@@ -599,7 +658,7 @@ def run_breaks(applier):
             if wide_status == 0:
                 result = 'RED BEYOND -g'
                 beyond = next((m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', wide_out, re.M) if 'pnpm recursive exec' not in m.group(1)), 'its whole spec')
-        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'RED BY 500': 1, 'RED BEYOND -g': 1, 'ERROR': 2}[result])
+        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'RED EARLIER': 1, 'RED BY 500': 1, 'RED BEYOND -g': 1, 'ERROR': 2}[result])
         # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
         notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
         if beyond:
@@ -608,6 +667,8 @@ def run_breaks(applier):
             detail = f'not "{says}", but {errors[0] if errors else "no Error: line"}'
         elif result == 'RED ELSEWHERE':
             detail = f'not {", ".join(passed)}, but {failed[0]}'
+        elif result == 'RED EARLIER':
+            detail = f'{", ".join(passed)} did not run: the serial spec stopped at {failed[0]}; name that journey in "red"'
         elif passed:
             detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
         elif crashed:

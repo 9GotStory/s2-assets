@@ -42,6 +42,7 @@ stand_in "$repo/scripts/ci/integration.sh" 'exit 1'
 # A spec whose Journey W2 fails: a run that names -g or --grep=, or all-green, passes, and one that names always-red
 # fails at Journey W1 (#333 retro).
 stand_in "$repo/scripts/ci/e2e.sh" 'case " $* " in *" always-red "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n"; exit 1;; esac
+case " $* " in *" w2-passed "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n  ✓  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1;; esac
 case " $* " in *" -g "*|*" --grep="*|*" all-green "*) exit 0;; esac
 printf "  ✘  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1'
 stand_in "$tmp/failing-hooks/post-checkout" 'echo "post-checkout refused" >&2; exit 1'
@@ -88,6 +89,11 @@ printf '%s\n' "it('C9: an order test from before', async () => {" '  await while
 mkdir -p apps/web/tests/e2e
 printf '%s\n' "test.describe.serial('W journeys', () => {" "  test('Journey W1: the step', async () => {});" \
   "  test('Journey W2: the later step\\'s title', async () => {});" '});' >apps/web/tests/e2e/w.spec.ts
+# The tests a Vitest break's -t names (#335 retro); same.test.ts holds a title that names a file, which
+# S-pattern-value's -t selects.
+printf '%s\n' "describe('T rules', () => {" "  it('T1: the rule holds', async () => {});" \
+  "  it(" "    'T2: another\\'s rule'," '    async () => {}' '  );' '});' >apps/api/tests/integration/t.test.ts
+echo "it('tests/integration/changed.test.ts, a title that names a file', () => {});" >>apps/api/tests/integration/same.test.ts
 git add -A
 git commit -q -m base
 base=$(git rev-parse HEAD)
@@ -309,6 +315,40 @@ check 'a web break whose -g or "red" names no journey title, before any break ru
 run --uncovered "$base" "$tmp/journeys.json"
 check '--uncovered lists a web break whose -g or "red" names no journey title' 1 'J-grep-misses: -g' \
   'J-grep-option-misses: -g' 'J-no-title: "red" names' 'J-no-spec:' 'J-bad-grep:' '!J-ok' '!J-describe' '!J-quoted' '!J-every-spec'
+# A web break whose "red" names two journeys of one serial spec, and a Vitest break whose -t selects no test title,
+# checked before any break runs: in #335 W6 named T1.1 and T2.1 and read STAYED GREEN, and three -t named no test
+# (#335 retro, decision 7665707540).
+vitest_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/integration.sh", *t]}))' "$@"
+}
+breaks names "[$(vitest_of T-ok tests/integration/t.test.ts -t 'T1:'),
+  $(vitest_of T-describe tests/integration/t.test.ts -t 'T rules T2'),
+  $(vitest_of T-quoted tests/integration/t.test.ts --testNamePattern="another's"),
+  $(vitest_of T-every-file -t 'T1:'),
+  $(vitest_of T-no-pattern tests/integration/none.test.ts),
+  $(vitest_of T-misses tests/integration/t.test.ts -t 'T9'),
+  $(vitest_of T-no-file tests/integration/none.test.ts -t 'T1'),
+  $(vitest_of T-bad tests/integration/t.test.ts -t '('),
+  {\"name\": \"J-two-serial\", \"file\": \"README.md\", \"old\": \"the old line of README.md\", \"new\": \"BROKEN\", \"test\": [\"scripts/ci/e2e.sh\", \"tests/e2e/w.spec.ts\", \"-g\", \"Journey W\"], \"red\": [\"Journey W1:\", \"Journey W2:\"]}]"
+run --batch "$tmp/names.json"
+check 'a Vitest break whose -t selects no test, and "red" naming two journeys of a serial spec, before any break runs' 2 \
+  'a test title with -t' "T-misses: -t 'T9' selects no test of tests/integration/t.test.ts" \
+  'T-no-file: apps/api/tests/integration/none.test.ts is no test file' "T-bad: -t '(' is no regular expression" \
+  'J-two-serial: "red" names 2 journeys of the serial tests/e2e/w.spec.ts' \
+  '!T-ok' '!T-describe' '!T-quoted' '!T-every-file' '!T-no-pattern' '!| Break |'
+run --uncovered "$base" "$tmp/names.json"
+check '--uncovered lists them too' 1 'T-misses: -t' 'T-no-file:' 'T-bad: -t' 'J-two-serial: "red" names 2' '!T-ok' '!T-describe'
+# A journey that did not run after an earlier one of its serial spec failed is RED EARLIER; one that ran and passed
+# is RED ELSEWHERE (#335 retro).
+earlier_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", "tests/e2e/w.spec.ts", "-g", "Journey W", *t], "red": ["Journey W2:"]}))' "$@"
+}
+breaks earlier "[$(earlier_of E-earlier always-red), $(earlier_of E-elsewhere w2-passed)]"
+run --batch "$tmp/earlier.json"
+check 'a journey a failed earlier one stopped is RED EARLIER' 1 '| E-earlier | RED EARLIER |' \
+  'Journey W2: did not run: the serial spec stopped at 1 [chromium] › tests/e2e/w.spec.ts › Journey W1' \
+  '| E-elsewhere | RED ELSEWHERE |' 'not Journey W2:, but 1 [chromium]'
+check_left_behind 'RED EARLIER'
 
 echo 'an uncommitted change' >>a.txt
 run --batch "$tmp/quick.json" --worktree
