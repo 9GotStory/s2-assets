@@ -135,8 +135,8 @@ const RepairDetailContent: React.FC = () => {
   });
 
   // The write forms need this session's CSRF token.
-  const canRecordRepair = record.data?.can_record_repair === true;
-  const canCorrectRepair = record.data?.can_correct_repair === true;
+  const canRecordRepair = record.isSuccess && record.data.can_record_repair;
+  const canCorrectRepair = record.isSuccess && record.data.can_correct_repair;
   const session = useQuery<{ csrfToken: string | null } | null>({
     queryKey: ['repair-session', id],
     queryFn: async ({ signal }) => {

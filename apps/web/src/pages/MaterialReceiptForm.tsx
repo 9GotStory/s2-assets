@@ -209,7 +209,7 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
   }, [isSignedOut, navigate]);
 
   // A Draft is edited; a Received Material Receipt only corrected (F010-T6, #237).
-  const mayManage = id === null ? grant.data?.can_manage === true : existing.data?.can_manage === true && existing.data.state === (correcting ? 'RECEIVED' : 'DRAFT');
+  const mayManage = id === null ? grant.isSuccess && grant.data.can_manage : existing.isSuccess && existing.data.can_manage && existing.data.state === (correcting ? 'RECEIVED' : 'DRAFT');
   const session = useCsrfToken(mayManage);
   const csrfToken = session.data ?? null;
   const ready = mayManage && csrfToken !== null && (id === null || version !== null);

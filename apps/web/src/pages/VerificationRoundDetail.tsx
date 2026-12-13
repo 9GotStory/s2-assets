@@ -394,10 +394,8 @@ const VerificationRoundDetailContent: React.FC = () => {
 
   // The actions need this session's CSRF token, and wait for it: a request sent without it is refused as if the grant were gone.
   const isHolder =
-    round.data?.can_manage_verification === true ||
-    round.data?.can_correct_verification === true ||
-    round.data?.can_record_repair === true ||
-    round.data?.can_reassign === true;
+    round.isSuccess &&
+    (round.data.can_manage_verification || round.data.can_correct_verification || round.data.can_record_repair || round.data.can_reassign);
   // The Reassignment form also needs who the viewer is, for its reads (F006-T8).
   const session = useQuery<{ csrfToken: string | null; actorId: string | null } | null>({
     queryKey: ['verification-round-session'],
@@ -472,7 +470,7 @@ const VerificationRoundDetailContent: React.FC = () => {
     void round.refetch();
   };
   const repairAction: RowRepairAction | null =
-    round.data.can_record_repair && csrfToken !== null
+    round.isSuccess && round.data.can_record_repair && csrfToken !== null
     ? {
         roundName: name,
         csrfToken,
@@ -482,7 +480,7 @@ const VerificationRoundDetailContent: React.FC = () => {
         onPermissionRevoked: onRowPermissionRevoked,
       }
     : null;
-  const reassignAction: RowReassignAction | null = round.data.can_reassign
+  const reassignAction: RowReassignAction | null = round.isSuccess && round.data.can_reassign
     ? {
         roundName: name,
         actorId: session.data?.actorId ?? null,

@@ -123,9 +123,9 @@ const LoanDetailContent: React.FC = () => {
   });
 
   // The write forms need this session's CSRF token, and a correction's Person lists the user.
-  const canRecordLoan = loan.data?.can_record_loan === true;
-  const canCorrectLoan = loan.data?.can_correct_loan === true;
-  const canRecordRepair = loan.data?.can_record_repair === true;
+  const canRecordLoan = loan.isSuccess && loan.data.can_record_loan;
+  const canCorrectLoan = loan.isSuccess && loan.data.can_correct_loan;
+  const canRecordRepair = loan.isSuccess && loan.data.can_record_repair;
   const session = useQuery<{ csrfToken: string | null; userId: string | null } | null>({
     queryKey: ['loan-session', id],
     queryFn: async ({ signal }) => {

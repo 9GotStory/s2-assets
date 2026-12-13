@@ -181,7 +181,7 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
   }, [isSignedOut, navigate]);
 
   // A Draft is edited; a confirmed Opening Balance only corrected (F010-T7, #238).
-  const mayManage = id === null ? grant.data?.can_manage === true : existing.data?.can_manage === true && existing.data.state === (correcting ? 'CONFIRMED' : 'DRAFT');
+  const mayManage = id === null ? grant.isSuccess && grant.data.can_manage : existing.isSuccess && existing.data.can_manage && existing.data.state === (correcting ? 'CONFIRMED' : 'DRAFT');
   const session = useCsrfToken(mayManage);
   const csrfToken = session.data ?? null;
   const ready = mayManage && csrfToken !== null && (id === null || version !== null);
