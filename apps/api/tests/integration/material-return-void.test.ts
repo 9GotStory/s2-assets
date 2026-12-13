@@ -424,8 +424,8 @@ describe('Material Return void (Seam A - F013-T4)', () => {
 
       for (const [lineIds, message] of [
         [[lines[0], other.lines[0]], 'line_ids[1] is not a Return Line of this Material Return'],
-        [[lines[0], lines[0].toUpperCase()], 'line_ids[1] repeats line_ids[0]'],
-        [['not-a-uuid'], 'line_ids[0] must be a valid UUID'],
+        [[lines[1], lines[0], lines[0].toUpperCase()], 'line_ids[2] repeats line_ids[1]'],
+        [[lines[0], 'not-a-uuid'], 'line_ids[1] must be a valid UUID'],
       ] as const) {
         await expectRefused(await voidReturn(returnId, { lineIds: [...lineIds], version: 1 }), 400, { code: 'VALIDATION_FAILED', message }, returnId, id, [stockMaterial], before);
       }
