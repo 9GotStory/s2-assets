@@ -222,9 +222,6 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
   </section>
 );
 
-// F013-T4 (#336 R12): a voided Return Line's cells are greyed, as its row is struck through.
-const returnCellStyle = (line: { is_voided: boolean }): React.CSSProperties => (line.is_voided ? { ...cellStyle, color: '#6b7280' } : cellStyle);
-
 // F013-T2 (#334 R11): the Return Number of a Material Return, a link to its page when the reader is given its id, which
 // only a holder of material-request:view is (#332 Q17); plain text for the Requester.
 const ReturnNumber: React.FC<{ materialReturn: RequestDetail['material_returns'][number] }> = ({ materialReturn }) =>
@@ -278,13 +275,13 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
                   data-testid={`material-request-return-line-${materialReturn.return_number}-${index}`}
                   style={line.is_voided ? { textDecoration: 'line-through', color: '#6b7280' } : undefined}
                 >
-                  <td style={returnCellStyle(line)}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
-                  <td style={returnCellStyle(line)}>
+                  <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
+                  <td style={cellStyle}>
                     {line.stock_material_name}
                     {line.is_voided && <VoidedTag testId={`material-request-return-line-${materialReturn.return_number}-${index}-voided`} />}
                   </td>
-                  <td style={returnCellStyle(line)}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
-                  <td style={returnCellStyle(line)}>
+                  <td style={cellStyle}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
+                  <td style={cellStyle}>
                     {line.quantity} {line.unit.name}
                   </td>
                 </tr>

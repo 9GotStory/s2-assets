@@ -40,9 +40,6 @@ const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0
 const linkStyle: React.CSSProperties = { color: '#2563eb', textDecoration: 'underline' };
 const actionStyle: React.CSSProperties = { padding: '0.5rem 1rem', borderRadius: '6px', border: 'none', fontSize: '0.875rem', fontWeight: 600, cursor: 'pointer', textDecoration: 'none' };
 
-// F013-T4 (#336 R12): a voided Return Line's cells are greyed, as its row is struck through.
-const lineCellStyle = (line: MaterialReturnPageLine): React.CSSProperties => (line.is_voided ? { ...cellStyle, color: '#6b7280' } : cellStyle);
-
 // F013-T4 (#336 R12): a Return Line as the void names it: its position, Stock Material, Usable or not, and quantity.
 const lineWords = (line: MaterialReturnPageLine): string =>
   `${line.position + 1}. ${line.stock_material_name} ${line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL} ${line.quantity} ${line.unit.name}`;
@@ -70,9 +67,9 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // A failed read hides what an earlier one showed: a lost grant fails closed.
   const detail = materialReturn.isError ? undefined : materialReturn.data;
   const isForbidden = materialReturn.error?.status === 403 || materialReturn.error?.status === 404 || materialReturn.error?.status === 400;
-  // F013-T4 (#336 R11, R12): offered while it is not voided, to whoever may record Material Returns; a failed reload fails
-  // closed.
-  const mayVoid = materialReturn.isSuccess && materialReturn.data.can_void;
+  // F013-T4 (#336 R11, R12): offered while it is not voided, to whoever may record Material Returns, as a Material
+  // Receipt's void is.
+  const mayVoid = detail?.can_void === true;
   // The void waits for the token: a request sent without it is refused as if the grant were gone (#135).
   const session = useCsrfToken(mayVoid);
   const csrfToken = session.data ?? null;
@@ -261,7 +258,7 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                       data-testid={`material-return-line-${line.position}`}
                       style={{ borderBottom: '1px solid #e5e7eb', ...(line.is_voided ? { textDecoration: 'line-through', color: '#6b7280' } : {}) }}
                     >
-                      <td style={lineCellStyle(line)}>
+                      <td style={cellStyle}>
                         {/* F013-T3 (#335 R13): a line without a Material Request names no Material Issue. */}
                         {line.material_issue_id === null ? (
                           '-'
@@ -271,16 +268,16 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                           </Link>
                         )}
                       </td>
-                      <td style={lineCellStyle(line)}>
+                      <td style={cellStyle}>
                         {line.stock_material_name}
                         {line.is_voided && <VoidedTag testId={`material-return-line-${line.position}-voided`} />}
                       </td>
-                      <td style={lineCellStyle(line)}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
-                      <td style={lineCellStyle(line)}>
+                      <td style={cellStyle}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
+                      <td style={cellStyle}>
                         {line.quantity} {line.unit.name}
                       </td>
-                      <td style={lineCellStyle(line)}>{line.request_unit === null ? '-' : `${line.request_unit_quantity} ${line.request_unit.name}`}</td>
-                      <td style={lineCellStyle(line)}>
+                      <td style={cellStyle}>{line.request_unit === null ? '-' : `${line.request_unit_quantity} ${line.request_unit.name}`}</td>
+                      <td style={cellStyle}>
                         {line.base_quantity} {line.base_unit.name}
                       </td>
                     </tr>
