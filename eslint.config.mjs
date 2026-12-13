@@ -505,6 +505,13 @@ export default tseslint.config(
           selector: "ExpressionStatement[expression.callee.name=/^set\\w*Version$/] ~ :has(CallExpression[callee.property.name='refetch'])",
           message: 'Clear the version once the refetch has succeeded: cleared before it, the form reloads the data it holds (#237 retro).',
         },
+        {
+          // #335 retro: a failed read again keeps the query's last data, so a grant read from it alone stays true beside
+          // the 403 (the summary of /material-returns/new stayed open, 5788123).
+          selector:
+            "MemberExpression[property.name=/^can_/][object.type='MemberExpression'][object.property.name='data']:not(LogicalExpression[operator='&&']:has(MemberExpression[property.name='isSuccess'], UnaryExpression[operator='!'] > MemberExpression[property.name='isError']) *)",
+          message: "Read a grant as `query.isSuccess && query.data.can_…`: a failed read again keeps the last data, and the grant with it (#335 retro).",
+        },
       ],
     },
   },
