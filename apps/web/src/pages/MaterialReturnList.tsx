@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { readJson } from '../components/materialQueries';
+import { VoidedTag } from '../components/VoidedTag';
 import { REQUEST_NUMBER_LABEL, REQUESTER_LABEL } from '../components/materialRequestFacts';
 import {
   NO_MATERIAL_REQUEST_LABEL,
@@ -118,6 +119,8 @@ const MaterialReturnListContent: React.FC = () => {
                           <Link to={`/material-returns/${materialReturn.id}`} style={linkStyle}>
                             {materialReturn.return_number}
                           </Link>
+                          {/* F013-T4 (#336 R12): a Material Return voided as a whole. */}
+                          {materialReturn.is_voided && <VoidedTag testId={`material-return-row-voided-${materialReturn.id}`} />}
                         </td>
                         <td style={cellStyle}>{thaiDate(materialReturn.return_date)}</td>
                         <td style={cellStyle}>

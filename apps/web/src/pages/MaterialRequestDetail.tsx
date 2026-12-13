@@ -6,6 +6,8 @@ import { MaterialRequestCancelForm, RequestedItemCancelForm } from '../component
 import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionForm';
 import { catalogChangeNoticeStyle } from '../components/PendingCountNotice';
 import { OffPlanTag } from '../components/OffPlanTag';
+import { VoidedTag } from '../components/VoidedTag';
+import { VOIDED_LINE_LABEL } from '../components/materialReceiptFacts';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import { thaiDate } from '../components/assignmentFacts';
@@ -220,6 +222,9 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
   </section>
 );
 
+// F013-T4 (#336 R12): a voided Return Line's cells are greyed, as its row is struck through.
+const returnCellStyle = (line: { is_voided: boolean }): React.CSSProperties => (line.is_voided ? { ...cellStyle, color: '#6b7280' } : cellStyle);
+
 // F013-T2 (#334 R11): the Return Number of a Material Return, a link to its page when the reader is given its id, which
 // only a holder of material-request:view is (#332 Q17); plain text for the Requester.
 const ReturnNumber: React.FC<{ materialReturn: RequestDetail['material_returns'][number] }> = ({ materialReturn }) =>
@@ -247,6 +252,8 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
       >
         <div style={{ fontWeight: 600, color: '#111827' }}>
           <ReturnNumber materialReturn={materialReturn} />
+          {/* F013-T4 (#336 R12, SQ2): voided as a whole, for every reader. */}
+          {materialReturn.is_voided && <VoidedTag testId={`material-request-return-voided-${materialReturn.return_number}`} />}
         </div>
         <div data-testid={`material-request-return-facts-${materialReturn.return_number}`} style={factStyle}>
           {`${RETURN_DATE_LABEL} ${thaiDate(materialReturn.return_date)} · ${RETURNED_BY_NAME_LABEL} ${materialReturn.returned_by_name ?? '-'}`}
@@ -265,14 +272,31 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
           </thead>
           <tbody>
             {materialReturn.lines.map((line, index) => (
-              <tr key={index} data-testid={`material-request-return-line-${materialReturn.return_number}-${index}`}>
-                <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
-                <td style={cellStyle}>{line.stock_material_name}</td>
-                <td style={cellStyle}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
-                <td style={cellStyle}>
-                  {line.quantity} {line.unit.name}
-                </td>
-              </tr>
+              <React.Fragment key={index}>
+                {/* F013-T4 (#336 R12): a voided line stays shown, struck through, as ยกเลิกแล้ว. */}
+                <tr
+                  data-testid={`material-request-return-line-${materialReturn.return_number}-${index}`}
+                  style={line.is_voided ? { textDecoration: 'line-through', color: '#6b7280' } : undefined}
+                >
+                  <td style={returnCellStyle(line)}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
+                  <td style={returnCellStyle(line)}>
+                    {line.stock_material_name}
+                    {line.is_voided && <VoidedTag testId={`material-request-return-line-${materialReturn.return_number}-${index}-voided`} />}
+                  </td>
+                  <td style={returnCellStyle(line)}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
+                  <td style={returnCellStyle(line)}>
+                    {line.quantity} {line.unit.name}
+                  </td>
+                </tr>
+                {/* The reason, who voided it and when, for a reader given them; the Requester sees the mark alone (SQ2). */}
+                {'voided' in line && line.voided !== null && (
+                  <tr data-testid={`material-request-return-line-${materialReturn.return_number}-${index}-void-facts`}>
+                    <td colSpan={4} style={{ ...cellStyle, fontSize: '0.8125rem', color: '#4b5563', paddingTop: 0 }}>
+                      {VOIDED_LINE_LABEL}: {line.voided.reason} โดย {line.voided.voided_by_username} เมื่อ {THAI_DATE_TIME.format(new Date(line.voided.voided_at))}
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
             ))}
           </tbody>
         </table>

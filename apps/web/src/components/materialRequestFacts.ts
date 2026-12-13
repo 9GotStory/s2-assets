@@ -2,6 +2,7 @@
 
 import { CURRENT_STOCK_LABEL, HISTORY_KIND_LABELS, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL, type StockFigures } from './materialFacts';
 import { ISSUE_COMPLETE_LABEL, ISSUE_MATERIAL_LABEL, PARTLY_ISSUED_LABEL, type MaterialIssueDetail, type RequesterMaterialIssue } from './materialIssueFacts';
+import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import { RETURN_MATERIAL_LABEL, type MaterialReturnDetail, type RequesterMaterialReturn } from './materialReturnFacts';
 import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL } from './requestableMaterialFacts';
 
@@ -160,7 +161,9 @@ export type MaterialRequestHistoryKind =
   | 'REQUESTED_ITEM_DECIDED'
   | 'DECISION_REVISED'
   | 'MATERIAL_ISSUED'
-  | 'MATERIAL_RETURNED';
+  | 'MATERIAL_RETURNED'
+  // F013-T4 (#336 R8): a void of a Material Return, naming it and the Requested Items of the lines it voided.
+  | 'MATERIAL_RETURN_VOIDED';
 
 export interface MaterialRequestHistoryEntry {
   version: number;
@@ -295,6 +298,8 @@ export const MATERIAL_REQUEST_HISTORY_KIND_LABELS: Record<MaterialRequestHistory
   DECISION_REVISED: REVISE_DECISION_LABEL,
   MATERIAL_ISSUED: ISSUE_MATERIAL_LABEL,
   MATERIAL_RETURNED: RETURN_MATERIAL_LABEL,
+  // ยกเลิกรายการรับคืนวัสดุ (#336 R12).
+  MATERIAL_RETURN_VOIDED: `${VOID_LINE_LABEL}${RETURN_MATERIAL_LABEL}`,
 };
 
 // "รายการที่ขอที่ 2": the Requested Item at the zero-based `position`, as a refusal names it.
