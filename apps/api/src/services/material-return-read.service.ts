@@ -330,12 +330,17 @@ export interface MaterialReturnForReplacement {
 }
 
 /**
- * F013-T5 (#337): the Material Return `id` as a Replacement reads it, or undefined when there is none. A write reads it
- * under its Material Request's lock, which a Material Return void takes too (P5).
+ * F013-T5 (#337): the Material Return `id` as a Replacement reads it, or undefined when there is none. With `locked`, its
+ * row is taken FOR SHARE: a Replacement takes it before its Material Request, in the order a Material Return void locks
+ * them (decision on the L17 deadlock), and reads its rules again under the Material Request's lock (P5).
  */
-export async function materialReturnForReplacement(runner: pg.Pool | pg.PoolClient, id: string): Promise<MaterialReturnForReplacement | undefined> {
+export async function materialReturnForReplacement(
+  runner: pg.Pool | pg.PoolClient,
+  id: string,
+  { locked = false }: { locked?: boolean } = {}
+): Promise<MaterialReturnForReplacement | undefined> {
   const header = await runner.query(
-    'SELECT r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.material_request_id, r.is_voided FROM material_returns r WHERE r.id = $1',
+    `SELECT r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.material_request_id, r.is_voided FROM material_returns r WHERE r.id = $1${locked ? ' FOR SHARE' : ''}`,
     [id]
   );
   if (header.rows.length === 0) {

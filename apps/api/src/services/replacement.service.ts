@@ -303,7 +303,7 @@ export class ReplacementService {
 
   /**
    * Records a Replacement from the Material Return `returnId` by `actorId` (R1), and answers its id and Replacement
-   * Number. It locks the Material Request row and checks its version (SQ1), then the Requestable Materials of the Return
+   * Number. It takes the Material Return FOR SHARE, then locks the Material Request row and checks its version (SQ1), then the Requestable Materials of the Return
    * Lines it names FOR SHARE and the Stock Materials FOR UPDATE, each in id order, and reads every rule in statements after
    * those locks (P5). Every problem is refused at once with nothing written (SQ2); then today's Current Stock (R4).
    */
@@ -331,7 +331,9 @@ export class ReplacementService {
       lines: lines.map(({ material_return_line_id, stock_material_id, quantity, unit_id }) => ({ material_return_line_id, stock_material_id, quantity: fingerprintQuantity(quantity), unit_id })),
     };
     return commitOnce(this.db, { actorId, operation: 'replacement:record', retryToken, payload, explicitContinuation: false }, async (client) => {
-      const found = await materialReturnForReplacement(client, returnId);
+      // The Material Return FOR SHARE before its Material Request, as a Material Return void locks them: the Replacement's
+      // foreign key would otherwise wait on a void that waits on the Material Request it holds (L17).
+      const found = await materialReturnForReplacement(client, returnId, { locked: true });
       if (found === undefined) {
         throw new NotFoundError('Material Return not found');
       }
