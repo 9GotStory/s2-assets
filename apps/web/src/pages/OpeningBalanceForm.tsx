@@ -181,7 +181,10 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
   }, [isSignedOut, navigate]);
 
   // A Draft is edited; a confirmed Opening Balance only corrected (F010-T7, #238).
-  const mayManage = id === null ? grant.isSuccess && grant.data.can_manage : existing.isSuccess && existing.data.can_manage && existing.data.state === (correcting ? 'CONFIRMED' : 'DRAFT');
+  // A failed reload keeps the form and its last grant, to try the reload again; a save the grant no longer allows is
+  // refused by the server (#335 retro, decision 7670300498).
+  // eslint-disable-next-line no-restricted-syntax -- a failed reload keeps the form to retry it (F010-T2.2)
+  const mayManage = id === null ? grant.data?.can_manage === true : existing.data?.can_manage === true && existing.data.state === (correcting ? 'CONFIRMED' : 'DRAFT');
   const session = useCsrfToken(mayManage);
   const csrfToken = session.data ?? null;
   const ready = mayManage && csrfToken !== null && (id === null || version !== null);

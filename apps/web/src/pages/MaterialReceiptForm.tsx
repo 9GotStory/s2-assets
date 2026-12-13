@@ -209,7 +209,10 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
   }, [isSignedOut, navigate]);
 
   // A Draft is edited; a Received Material Receipt only corrected (F010-T6, #237).
-  const mayManage = id === null ? grant.isSuccess && grant.data.can_manage : existing.isSuccess && existing.data.can_manage && existing.data.state === (correcting ? 'RECEIVED' : 'DRAFT');
+  // A failed reload keeps the form and its last grant, to try the reload again; a save the grant no longer allows is
+  // refused by the server (#335 retro, decision 7670300498).
+  // eslint-disable-next-line no-restricted-syntax -- a failed reload keeps the form to retry it (material-stock.spec.ts:907)
+  const mayManage = id === null ? grant.data?.can_manage === true : existing.data?.can_manage === true && existing.data.state === (correcting ? 'RECEIVED' : 'DRAFT');
   const session = useCsrfToken(mayManage);
   const csrfToken = session.data ?? null;
   const ready = mayManage && csrfToken !== null && (id === null || version !== null);
