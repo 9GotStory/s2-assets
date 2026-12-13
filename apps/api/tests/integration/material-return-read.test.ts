@@ -111,6 +111,8 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
         source_note: null,
         recorded_by: officer.id,
         recorded_by_username: 'officer_return_read',
+        // F013-T4 (#336 R11).
+        is_voided: false,
       });
 
       const top = await api.get(officer, '/material-returns?limit=2');
@@ -279,6 +281,10 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
         recorded_by: officer.id,
         recorded_by_username: 'officer_return_read',
         recorded_at: expect.any(String),
+        // F013-T4 (#336 R11): its version, not voided, and "ยกเลิกรายการ" offered to the Supply Officer.
+        version: 1,
+        is_voided: false,
+        can_void: true,
         lines: [
           {
             id: expect.stringMatching(UUID),
@@ -296,6 +302,8 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
             request_unit_quantity: '0.5',
             base_quantity: '250',
             base_unit: { unit_id: sheet, name: 'แผ่น' },
+            is_voided: false,
+            voided: null,
           },
           {
             id: expect.stringMatching(UUID),
@@ -313,18 +321,20 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
             request_unit_quantity: '1.5',
             base_quantity: '750',
             base_unit: { unit_id: sheet, name: 'แผ่น' },
+            is_voided: false,
+            voided: null,
           },
         ],
-        history: [{ version: 1, kind: 'RECORDED', recorded_by: officer.id, recorded_by_username: 'officer_return_read', recorded_at: expect.any(String) }],
+        history: [{ version: 1, kind: 'RECORDED', reason: null, recorded_by: officer.id, recorded_by_username: 'officer_return_read', recorded_at: expect.any(String) }],
       });
       const page = res.json();
       expect(Date.parse(page.recorded_at)).toBeGreaterThanOrEqual(recordedAfter - 1000);
       expect(new Date(page.recorded_at).toISOString()).toBe(page.recorded_at);
       expect(page.history[0].recorded_at).toBe(page.recorded_at);
-      // The Administrator reads the same page.
-      expect((await api.get(admin, `/material-returns/${returnId}`)).json()).toEqual(page);
+      // The Administrator reads the same page, with no "ยกเลิกรายการ" (F013-T4, #336 R11).
+      expect((await api.get(admin, `/material-returns/${returnId}`)).json()).toEqual({ ...page, can_void: false });
       // The Material Request's page gives the same Material Return, its lines as on its page.
-      const { lines: pageLines, material_request_id: _r, request_number: _n, requested_by: _b, requested_by_username: _u, source_note: _s, history: _h, ...header } = page;
+      const { lines: pageLines, material_request_id: _r, request_number: _n, requested_by: _b, requested_by_username: _u, source_note: _s, history: _h, version: _v, can_void: _c, ...header } = page;
       const { material_returns: returns } = await requestOf(id, officer);
       expect(returns.map(({ id: found }: { id: string }) => found)).toEqual([returnId, laterId]);
       expect(returns[0]).toEqual({ ...header, lines: pageLines });
@@ -371,7 +381,7 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
       }
       // The Requester reads their Material Return through the Material Request, with no id to open it by (#332 story 96).
       expect((await requestOf(id, requester)).material_returns).toEqual([
-        { return_number: expect.stringMatching(/^\d+$/), return_date: today(), returned_by_name: null, lines: [expect.not.objectContaining({ id: expect.anything() })] },
+        { return_number: expect.stringMatching(/^\d+$/), return_date: today(), returned_by_name: null, is_voided: false, lines: [expect.not.objectContaining({ id: expect.anything() })] },
       ]);
       expect(JSON.stringify((await requestOf(id, requester)).material_returns)).not.toContain(returnId);
     });

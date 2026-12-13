@@ -174,6 +174,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
           recorded_by: officer.id,
           recorded_by_username: 'officer_return',
           recorded_at: expect.any(String),
+          is_voided: false,
           lines: [
             {
               id: expect.any(String),
@@ -191,6 +192,8 @@ describe('Material Return (Seam A - F013-T1)', () => {
               request_unit_quantity: '0.5',
               base_quantity: '250',
               base_unit: { unit_id: sheet, name: 'แผ่น' },
+              is_voided: false,
+              voided: null,
             },
             {
               id: expect.any(String),
@@ -208,6 +211,8 @@ describe('Material Return (Seam A - F013-T1)', () => {
               request_unit_quantity: '1',
               base_quantity: '500',
               base_unit: { unit_id: sheet, name: 'แผ่น' },
+              is_voided: false,
+              voided: null,
             },
           ],
         },
@@ -755,9 +760,10 @@ describe('Material Return (Seam A - F013-T1)', () => {
           return_number: returnNumber,
           return_date: today(),
           returned_by_name: 'สมชาย',
+          is_voided: false,
           lines: [
-            { requested_item_id: itemId, stock_material_name: stockMaterialName, is_usable: true, quantity: '1', unit: { unit_id: ream, name: 'รีม' } },
-            { requested_item_id: itemId, stock_material_name: stockMaterialName, is_usable: false, quantity: '0.5', unit: { unit_id: ream, name: 'รีม' } },
+            { requested_item_id: itemId, stock_material_name: stockMaterialName, is_usable: true, quantity: '1', unit: { unit_id: ream, name: 'รีม' }, is_voided: false },
+            { requested_item_id: itemId, stock_material_name: stockMaterialName, is_usable: false, quantity: '0.5', unit: { unit_id: ream, name: 'รีม' }, is_voided: false },
           ],
         },
       ]);

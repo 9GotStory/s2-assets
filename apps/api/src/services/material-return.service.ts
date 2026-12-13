@@ -2,14 +2,16 @@ import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
 import { formatDecimal, parseDecimal, SCALE } from './exact-decimal.ts';
+import { joinIssueLine } from './material-issue-joins.ts';
 import { issueLinesForReturn, type IssueLineForReturn } from './material-issue-read.service.ts';
 import { materialRequestForIssue } from './material-request-issuable.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
-import { NotFoundError } from './service-errors.ts';
-import { recordStockMovement } from './stock-movements.ts';
+import { refuseNegativeStock } from './negative-stock.ts';
+import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
+import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
 import { lockedStockMaterialsForStock, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { fingerprintQuantity, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
@@ -17,7 +19,7 @@ import { ValidationError } from './validation-error.ts';
 // F013-T1 (#333, #332): the Material Return (รับคืนวัสดุ) of a Material Request: material handed out on its Issue Lines
 // that came back, each Return Line Usable (ใช้ต่อได้), which puts its Base Quantity back into Current Stock, or Unusable
 // (ใช้ต่อไม่ได้), which moves no stock (MRT-01–MRT-05, Q2–Q6, Q21, Q25). It is recorded once, with no Draft, and fixed
-// by voiding only (T4). It changes no Issued Quantity, Remaining-to-Issue or state (MRQ-38, MRQ-39).
+// by voiding only (F013-T4, #336). It changes no Issued Quantity, Remaining-to-Issue or state (MRQ-38, MRQ-39).
 
 // P8: the lengths of ผู้นำมาคืน and the note.
 export const RETURNED_BY_NAME_MAX_LENGTH = 200;
@@ -92,6 +94,57 @@ export class MaterialReturnNotReturnableError extends Error {
     this.name = 'MaterialReturnNotReturnableError';
     this.problems = problems;
   }
+}
+
+// F013-T4 (#336 R1): the void of a Material Return: the version the request read, a reason and the Return Lines it voids,
+// or none for the whole Material Return.
+export interface VoidReturnInput {
+  expected_version: number;
+  reason: string;
+  line_ids?: string[];
+}
+
+// P8: a void's reason is at most 2000 characters.
+export const VOID_REASON_MAX_LENGTH = 2000;
+
+// What a void answers: the Material Return and the version a later write expects.
+export interface VoidedMaterialReturn {
+  material_return_id: string;
+  version: number;
+}
+
+// F013-T4 (#336 R6): a void of a Material Return voided as a whole, or naming a Return Line already voided, at the
+// version it has (#332 P6).
+export class MaterialReturnVoidedError extends Error {
+  statusCode = 409;
+  code = 'VOIDED';
+  current_values: { version: number };
+  expected_values: { version: number };
+
+  constructor(message: string, version: number) {
+    super(message);
+    this.name = 'MaterialReturnVoidedError';
+    this.current_values = { version };
+    this.expected_values = { version };
+  }
+}
+
+// A Return Line as a void reads it, with the Requested Item of its Issue Line when it names one.
+interface RecordedReturnLine {
+  id: string;
+  position: number;
+  material_issue_line_id: string | null;
+  requested_item_id: string | null;
+  stock_material_id: string;
+  is_usable: boolean;
+  quantity: string;
+  unit_id: string;
+  base_unit_id: string;
+  conversion_factor: string;
+  base_quantity: string;
+  request_unit_quantity: string | null;
+  is_voided: boolean;
+  stock_movement_id: string | null;
 }
 
 // An active Unit of a Stock Material as the return form offers it.
@@ -595,6 +648,129 @@ export class MaterialReturnService {
         actorId,
       ]);
       return { material_return_id: returnId, return_number: returnNumber };
+    });
+  }
+
+  /**
+   * F013-T4 (#336): voids (ยกเลิกรายการ) the Return Lines `input.line_ids` of the Material Return `id`, or every line in
+   * effect when it names none, by `actorId` with a reason (R1–R3, Q6). Naming every line in effect voids the Material
+   * Return as a whole (SQ1). It locks the Material Return FOR UPDATE and checks its version, then its Material Request
+   * when it has one, then the Stock Materials of the lines it voids FOR UPDATE in id order, and reads their Units and
+   * today's Current Stock in statements after those locks (P5). Each voided Usable line gets a Reversal of its Stock
+   * Movement, refused when today's Current Stock would end below nothing (R4, R5); an Unusable line moves none. Both
+   * histories record the void (R8).
+   */
+  async void(actorId: string, id: string, input: VoidReturnInput, { retryToken }: { retryToken: string }): Promise<VoidedMaterialReturn> {
+    const reason = normalizeText(input.reason, 'reason', VOID_REASON_MAX_LENGTH, '');
+    if (reason === null) {
+      throw new ValidationError('reason must not be blank');
+    }
+    const named = new Map<string, number>();
+    const lineIds = (input.line_ids ?? []).map((value, index) => {
+      const lineId = uuidOf(value, `line_ids[${index}]`);
+      if (named.has(lineId)) {
+        throw new ValidationError(`line_ids[${index}] repeats line_ids[${named.get(lineId)}]`);
+      }
+      named.set(lineId, index);
+      return lineId;
+    });
+    const payload = { material_return_id: id, expected_version: input.expected_version, reason, line_ids: lineIds };
+    return commitOnce(this.db, { actorId, operation: 'material-return:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+      const locked = (await client.query('SELECT version, is_voided, material_request_id, return_number::text AS return_number FROM material_returns WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (locked === undefined) {
+        throw new NotFoundError('Material Return not found');
+      }
+      if (locked.version !== input.expected_version) {
+        throw new StaleBeforeConflictError('The Material Return changed since it was read', { version: locked.version }, { version: input.expected_version });
+      }
+      if (locked.is_voided) {
+        throw new MaterialReturnVoidedError('The Material Return is voided: it cannot be voided again', locked.version);
+      }
+      const requestId: string | null = locked.material_request_id;
+      if (requestId !== null) {
+        await lockedMaterialRequest(client, requestId);
+      }
+      const lines: RecordedReturnLine[] = (
+        await client.query(
+          `SELECT l.id, l.position, l.material_issue_line_id, il.requested_item_id, l.stock_material_id, l.is_usable, trim_scale(l.quantity)::text AS quantity, l.unit_id,
+                  l.base_unit_id, trim_scale(l.conversion_factor)::text AS conversion_factor, trim_scale(l.base_quantity)::text AS base_quantity,
+                  trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, l.is_voided, l.stock_movement_id
+           FROM material_return_lines l
+           ${joinIssueLine('il', 'l.material_issue_line_id')}
+           WHERE l.material_return_id = $1
+           ORDER BY l.position`,
+          [id]
+        )
+      ).rows;
+      const inEffect = lines.filter(({ is_voided: voided }) => !voided);
+      const byId = new Map(lines.map((line) => [line.id, line]));
+      lineIds.forEach((lineId, index) => {
+        if (!byId.has(lineId)) {
+          throw new ValidationError(`line_ids[${index}] is not a Return Line of this Material Return`);
+        }
+      });
+      lineIds.forEach((lineId, index) => {
+        if (byId.get(lineId)!.is_voided) {
+          throw new MaterialReturnVoidedError(`line_ids[${index}] is a voided Return Line: it cannot be voided again`, locked.version);
+        }
+      });
+      const voiding = lineIds.length === 0 ? inEffect : inEffect.filter(({ id: lineId }) => named.has(lineId));
+      const whole = voiding.length === inEffect.length;
+
+      // The Stock Materials of the lines it voids, Usable or not, locked before anything they decide is read (P5).
+      const stockMaterialIds = [...new Set(voiding.map(({ stock_material_id: materialId }) => materialId))].sort();
+      const names = await lockedStockMaterialsForStock(client, stockMaterialIds);
+      const units = new Map<string, StockMaterialUnit[]>();
+      for (const materialId of names.keys()) {
+        units.set(materialId, await stockMaterialUnitsOf(client, materialId, { locked: true }));
+      }
+      const usable = voiding.filter(({ is_usable: isUsable }) => isUsable);
+      const movements = await stockMovementsInEffectOf(
+        client,
+        usable.map(({ stock_movement_id: movementId }) => movementId!)
+      );
+      // Today's Current Stock of each, read under that lock, must not end below nothing (R5).
+      await refuseNegativeStock(
+        client,
+        { reversed: usable.map((line) => ({ stock_material_id: line.stock_material_id, base_quantity: movements.get(line.stock_movement_id!)!.base_quantity })), recorded: [] },
+        units
+      );
+
+      for (const { stock_movement_id: movementId } of usable) {
+        await reverseStockMovement(client, movementId!, actorId);
+      }
+      await client.query('UPDATE material_return_lines SET stock_movement_id = NULL, is_voided = true WHERE id = ANY($1::uuid[])', [voiding.map(({ id: lineId }) => lineId)]);
+      const { version } = (await client.query('UPDATE material_returns SET version = version + 1, is_voided = $2 WHERE id = $1 RETURNING version', [id, whole])).rows[0];
+      // Each line it voids with the names as they are now, read under the Stock Material and Unit locks (#175 P6, R8).
+      const unitOf = (materialId: string, unitId: string) => ({ id: unitId, name: units.get(materialId)!.find(({ unit_id }) => unit_id === unitId)!.name });
+      const facts = {
+        return_number: locked.return_number,
+        lines: voiding.map((line) => ({
+          line_id: line.id,
+          position: line.position,
+          material_issue_line_id: line.material_issue_line_id,
+          is_usable: line.is_usable,
+          stock_material: { id: line.stock_material_id, name: names.get(line.stock_material_id)! },
+          quantity: line.quantity,
+          unit: unitOf(line.stock_material_id, line.unit_id),
+          base_unit: unitOf(line.stock_material_id, line.base_unit_id),
+          conversion_factor: line.conversion_factor,
+          base_quantity: line.base_quantity,
+          request_unit_quantity: line.request_unit_quantity,
+        })),
+      };
+      await client.query(`INSERT INTO material_return_history (material_return_id, version, kind, facts, reason, recorded_by) VALUES ($1, $2, 'VOIDED', $3, $4, $5)`, [
+        id,
+        version,
+        JSON.stringify(facts),
+        reason,
+        actorId,
+      ]);
+      // The Requested Items of the lines it voids, in the order they first appear in them (R8, P9).
+      if (requestId !== null) {
+        await recordHistory(client, actorId, requestId, 'MATERIAL_RETURN_VOIDED', [...new Set(voiding.map(({ requested_item_id: itemId }) => itemId!))], null, null, id);
+      }
+      return { material_return_id: id, version };
     });
   }
 }

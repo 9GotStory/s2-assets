@@ -1,7 +1,10 @@
 // F013-T1 (#333): what the API answers to the return form of a Material Request and about a Material Request's Material
 // Returns, and the labels of Material Returns from GLOSSARY.md (Material Returns and Adjustments; #333 R13). F013-T2
 // (#334): the "รับคืนวัสดุ" list and a Material Return's page. F013-T3 (#335): a Material Return without a Material
-// Request, its form and the Stock Materials it names. A leaf: it imports nothing.
+// Request, its form and the Stock Materials it names. F013-T4 (#336): its void, with the void label of Material
+// Receipts (ยกเลิกรายการ), its one import.
+
+import { VOID_LINE_LABEL } from './materialReceiptFacts';
 
 export const RETURN_MATERIAL_LABEL = 'รับคืนวัสดุ';
 export const RETURN_NUMBER_LABEL = 'เลขที่รับคืน';
@@ -91,6 +94,17 @@ export interface MaterialReturnLine {
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
+  // F013-T4 (#336 R11): ยกเลิกแล้ว, with the reason, who voided it and when; null while it is in effect.
+  is_voided: boolean;
+  voided: VoidedFacts | null;
+}
+
+// F013-T4 (#336 R11): the void of a Return Line.
+export interface VoidedFacts {
+  reason: string;
+  voided_by: string;
+  voided_by_username: string;
+  voided_at: string;
 }
 
 // A Material Return as a Material Request's page shows it to the office.
@@ -103,15 +117,19 @@ export interface MaterialReturnDetail {
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
+  // F013-T4 (#336 R11): voided as a whole.
+  is_voided: boolean;
   lines: MaterialReturnLine[];
 }
 
-// What the Requester reads of a Material Return of their own Material Request: no id, note or recorder (#333 R9).
+// What the Requester reads of a Material Return of their own Material Request: no id, note or recorder (#333 R9);
+// F013-T4 (#336 SQ2): ยกเลิกแล้ว with no reason, voider or time.
 export interface RequesterMaterialReturn {
   return_number: string;
   return_date: string;
   returned_by_name: string | null;
-  lines: { requested_item_id: string; stock_material_name: string; is_usable: boolean; quantity: string; unit: { unit_id: string; name: string } }[];
+  is_voided: boolean;
+  lines: { requested_item_id: string; stock_material_name: string; is_usable: boolean; quantity: string; unit: { unit_id: string; name: string }; is_voided: boolean }[];
 }
 
 // F013-T2 (#334 R1): one row of the "รับคืนวัสดุ" list, newest first. F013-T3 (#335 R10): one without a Material Request
@@ -129,6 +147,8 @@ export interface MaterialReturnRow {
   line_count: number;
   recorded_by: string;
   recorded_by_username: string;
+  // F013-T4 (#336 R11): voided as a whole.
+  is_voided: boolean;
 }
 
 // GET /material-returns.
@@ -142,10 +162,12 @@ export interface MaterialReturnList {
   can_record: boolean;
 }
 
-// F013-T2 (#334 R2): an entry of a Material Return's history, oldest first; T1 writes RECORDED alone.
+// F013-T2 (#334 R2): an entry of a Material Return's history, oldest first; F013-T4 (#336 R8): each void is VOIDED with
+// its reason, null on RECORDED.
 export interface MaterialReturnHistoryEntry {
   version: number;
-  kind: 'RECORDED';
+  kind: 'RECORDED' | 'VOIDED';
+  reason: string | null;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -173,9 +195,13 @@ export interface MaterialReturnPage extends Omit<MaterialReturnDetail, 'lines'> 
   requested_by: string | null;
   requested_by_username: string | null;
   source_note: string | null;
+  // F013-T4 (#336 R11): the version a void expects, and whether the page offers "ยกเลิกรายการ".
+  version: number;
+  can_void: boolean;
   lines: MaterialReturnPageLine[];
   history: MaterialReturnHistoryEntry[];
 }
+
 
 // F013-T3 (#335 R14): a line of a Material Return without a Material Request as POST /material-returns takes it.
 export interface ReturnWithoutRequestLine {
@@ -195,4 +221,6 @@ export interface ReturnWithoutRequestProblem {
 
 export const MATERIAL_RETURN_HISTORY_KIND_LABELS: Record<MaterialReturnHistoryEntry['kind'], string> = {
   RECORDED: RETURN_MATERIAL_LABEL,
+  // F013-T4 (#336 R8).
+  VOIDED: VOID_LINE_LABEL,
 };

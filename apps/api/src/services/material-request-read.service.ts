@@ -154,10 +154,11 @@ export const viewerOf = async (capabilities: Pick<CapabilityService, 'hasCapabil
 // Issue with the Requested Items it handed out for, and its Issue Number, null for every other kind.
 export interface MaterialRequestHistoryEntry {
   version: number;
-  kind: 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED' | 'MATERIAL_RETURNED';
+  kind: 'CREATED' | 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED' | 'MATERIAL_RETURNED' | 'MATERIAL_RETURN_VOIDED';
   requested_item_ids: string[] | null;
   issue_number: string | null;
-  // F013-T1 (#333 R9, #332 P9): a Material Return's Return Number, null for every other kind.
+  // F013-T1 (#333 R9, #332 P9): a Material Return's Return Number, of its record or (F013-T4, #336 R8) its void; null for
+  // every other kind.
   return_number: string | null;
   note: string | null;
   recorded_by: string;

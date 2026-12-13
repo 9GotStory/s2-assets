@@ -18,6 +18,7 @@ import { OpeningBalanceService } from '../../../api/src/services/opening-balance
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
 import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
+import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { holdRead } from './support/held-read.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
@@ -41,7 +42,9 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // the list's and the page's own states. F013-T3 (#335, start decision SQ3): Journey J3 starts in F013-T3.1, a Material
 // Return without a Material Request from the list to its page, the list row and คงเหลือ; it ends on a Stock Material with
 // stock, for T8. F013-T3.2 is the form's own refusals and an Opening Balance confirmation the Material Return holds;
-// F013-T2.1 gains the Administrator's view of both. F013-T3.3 walks the form's own states (decision 7577898372).
+// F013-T2.1 gains the Administrator's view of both. F013-T3.3 walks the form's own states (decision 7577898372). F013-T4
+// (#336, start decision SQ3): F013-T4.1 voids a Material Return, refused below nothing, then a line, then the rest, and
+// reads ยกเลิกแล้ว on its page, the list and the Material Request page; J2 voids one from T6 on.
 test.describe.serial('Material Return journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -1087,5 +1090,224 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.goto(`${targetBaseUrl}/material-returns/new`);
     await expect(page.locator('#material-return-error')).toHaveText('คุณไม่มีสิทธิ์รับคืนวัสดุที่ไม่มีคำขอ (403 Forbidden)');
     await expect(page.locator('#material-return-entry')).toHaveCount(0);
+  });
+
+  test('Journey F013-T4.1: a Supply Officer is refused "ยกเลิกรายการ" of a whole Material Return with คงเหลือ and the shortfall, voids one ใช้ต่อได้ line with a reason, then the rest past a stale save, and sees ยกเลิกแล้ว with the reason, who and when on its page, the list and the Material Request page; the Requester sees the mark alone and the Administrator no "ยกเลิกรายการ"', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    // ซองเอกสาร (คลัง) holds 6 ซอง; a Material Request of 4 ซอง is handed out in two Material Issues of 2, and 2 ใช้ต่อได้
+    // of the first, 1 ใช้ต่อได้ and 1 ใช้ต่อไม่ได้ of the second come back (คงเหลือ 5); another Material Request then takes
+    // 4 (คงเหลือ 1), so voiding all 3 ใช้ต่อได้ ซอง is 2 short.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const envelope = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'ซอง' }, retry());
+    const { stock_material_id: envelopeStore } = await new StockMaterialService({ db: pool }).create(
+      officerUserId,
+      { name: 'ซองเอกสาร (คลัง)', base_unit: { unit_id: envelope.id } },
+      retry()
+    );
+    const requestables = new RequestableMaterialService({ db: pool });
+    const { requestable_material_id: envelopes } = await requestables.create(officerUserId, { name: 'ซองเอกสาร', request_unit_id: envelope.id }, retry());
+    await requestables.addCompatibleStockMaterial(officerUserId, envelopes, { stock_material_id: envelopeStore, expected_version: 1 }, retry());
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: balanceId } = await balances.create(
+      officerUserId,
+      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: envelopeStore, unit_id: envelope.id, quantity: '6' }] },
+      retry()
+    );
+    await balances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
+    const issuedRequest = async (quantity: string, issues: string[]) => {
+      const { material_request_id: id } = await new MaterialRequestService({ db: pool }).create(
+        requesterUserId,
+        { requested_items: [{ requestable_material_id: envelopes, requested_quantity: quantity }] },
+        retry()
+      );
+      const item = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [id])).rows[0].id as string;
+      await new MaterialRequestDecisionService({ db: pool }).decide(
+        officerUserId,
+        id,
+        item,
+        { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: envelopeStore, quantity }] },
+        { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+        retry()
+      );
+      const lines: string[] = [];
+      for (const [index, handed] of issues.entries()) {
+        const { material_issue_id: issueId } = await new MaterialIssueService({ db: pool }).record(
+          officerUserId,
+          id,
+          { expected_version: 2 + index, issue_date: bangkokToday(), lines: [{ requested_item_id: item, stock_material_id: envelopeStore, quantity: handed }] },
+          retry()
+        );
+        lines.push((await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1', [issueId])).rows[0].id);
+      }
+      return { id, lines, version: 2 + issues.length };
+    };
+    const voidRequest = await issuedRequest('4', ['2', '2']);
+    const { material_return_id: voidReturnId, return_number: voidReturnNumber } = await new MaterialReturnService({ db: pool }).record(
+      officerUserId,
+      voidRequest.id,
+      {
+        expected_version: voidRequest.version,
+        return_date: bangkokToday(),
+        lines: [
+          { material_issue_line_id: voidRequest.lines[0], is_usable: true, quantity: '2', unit_id: envelope.id },
+          { material_issue_line_id: voidRequest.lines[1], is_usable: true, quantity: '1', unit_id: envelope.id },
+          { material_issue_line_id: voidRequest.lines[1], is_usable: false, quantity: '1', unit_id: envelope.id },
+        ],
+      },
+      retry()
+    );
+    // Another Material Request takes 4, and 1 ใช้ต่อไม่ได้ ซอง of it comes back, a Material Return left in effect.
+    const keptRequest = await issuedRequest('4', ['4']);
+    const { material_return_id: keptReturnId, return_number: keptReturnNumber } = await new MaterialReturnService({ db: pool }).record(
+      officerUserId,
+      keptRequest.id,
+      { expected_version: keptRequest.version, return_date: bangkokToday(), lines: [{ material_issue_line_id: keptRequest.lines[0], is_usable: false, quantity: '1', unit_id: envelope.id }] },
+      retry()
+    );
+    const row = (position: number) => page.locator(`[data-testid="material-return-line-${position}"]`);
+    const voidedTag = (position: number) => page.locator(`[data-testid="material-return-line-${position}-voided"]`);
+    const voidFacts = (position: number) => page.locator(`[data-testid="material-return-line-${position}-void-facts"]`);
+    const voidAction = page.locator('#material-return-void-action');
+    const pageUrl = `${targetBaseUrl}/material-returns/${voidReturnId}`;
+    const voidedBy = (reason: string) => new RegExp(`^ยกเลิกแล้ว: ${reason} โดย officer_return เมื่อ \\d{1,2} \\S+ \\d{4} เวลา \\d{2}:\\d{2}$`);
+
+    // The Administrator reads the page with no "ยกเลิกรายการ", where the Supply Officer is offered it.
+    await loginAs(context, adminUserId);
+    await page.goto(pageUrl);
+    await expect(row(2)).toContainText('ใช้ต่อไม่ได้');
+    await expect(voidAction).toHaveCount(0);
+
+    // The whole Material Return, refused: คงเหลือ 1 ซอง cannot give back 3, 2 short.
+    // The dialog waits for the session's token (#135); "ยกเลิกรายการ" goes while it is open.
+    await switchActor(page, context, officerUserId);
+    await delaySessionCheck(page);
+    await page.goto(pageUrl);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`รับคืนวัสดุ เลขที่รับคืน ${voidReturnNumber}`);
+    await expect(page.locator('[data-testid="material-return-history-1"]')).toContainText('รับคืนวัสดุ โดย officer_return');
+    await expect(page.locator('[data-testid="material-return-history-1"]')).not.toContainText('เหตุผล');
+    await voidAction.click();
+    await expect(voidAction).toHaveCount(0);
+    await expect(page.locator('#material-return-void-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await expect(page.getByRole('radio', { name: 'ยกเลิกทุกรายการ' })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'เลือกบางรายการ' })).not.toBeChecked();
+    await expect(page.locator('#material-return-void-lines')).toHaveCount(0);
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toHaveText('กรุณากรอกเหตุผลที่ยกเลิก');
+    await page.locator('#material-return-void-reason').fill('บันทึกซ้ำ');
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-shortfalls"] li')).toHaveText(['ซองเอกสาร (คลัง): คงเหลือ 1 ซอง (ขาดอีก 2 ซอง)']);
+    await expect(voidedTag(0)).toHaveCount(0);
+
+    // The grant goes while the dialog is open: the void is refused, and the page, read again, fails closed.
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#material-return-void-submit').click();
+      await expect(page.locator('#material-return-void-form')).toHaveCount(0);
+      await expect(voidAction).toHaveCount(0);
+      await expect(page.locator('#material-return-page-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงข้อมูลรับคืนวัสดุ (403 Forbidden)');
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+    await page.reload();
+    await voidAction.click();
+    await page.locator('#material-return-void-reason').fill('บันทึกซ้ำ');
+
+    // One ใช้ต่อได้ line, the second: its 1 ซอง goes back out, and it stays shown struck through as ยกเลิกแล้ว.
+    await page.locator('#material-return-void-some').check();
+    await expect(page.locator('#material-return-void-lines li')).toHaveText(['1. ซองเอกสาร (คลัง) ใช้ต่อได้ 2 ซอง', '2. ซองเอกสาร (คลัง) ใช้ต่อได้ 1 ซอง', '3. ซองเอกสาร (คลัง) ใช้ต่อไม่ได้ 1 ซอง']);
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toHaveText('กรุณาเลือกรายการที่จะยกเลิก');
+    await page.locator('[data-testid="material-return-void-line-0"]').check();
+    await page.locator('[data-testid="material-return-void-line-0"]').uncheck();
+    await page.locator('[data-testid="material-return-void-line-1"]').check();
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('#material-return-void-form')).toHaveCount(0);
+    await expect(voidedTag(1)).toHaveText('ยกเลิกแล้ว');
+    await expect(row(1)).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(voidFacts(1)).toHaveText(voidedBy('บันทึกซ้ำ'));
+    await expect(voidedTag(0)).toHaveCount(0);
+    await expect(voidFacts(0)).toHaveCount(0);
+    await expect(row(0)).toHaveCSS('text-decoration-line', 'none');
+    await expect(page.locator('[data-testid="material-return-voided"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="material-return-history-2"]')).toContainText('ยกเลิกรายการ โดย officer_return');
+    await expect(page.locator('[data-testid="material-return-history-2"]')).toContainText('เหตุผล: บันทึกซ้ำ');
+
+    // 2 ซอง more come in; the rest is voided as a whole, and "ยกเลิกรายการ" goes.
+    const receipts = new MaterialReceiptService({ db: pool });
+    const { material_receipt_id: receiptId } = await receipts.create(officerUserId, { received_date: bangkokToday(), lines: [{ stock_material_id: envelopeStore, unit_id: envelope.id, quantity: '2' }] }, retry());
+    await receipts.confirm(officerUserId, receiptId, { expected_version: 1 }, retry());
+    await voidAction.click();
+    await expect(page.locator('#material-return-void-whole')).toBeChecked();
+    await page.locator('#material-return-void-some').check();
+    await expect(page.locator('#material-return-void-lines li')).toHaveText(['1. ซองเอกสาร (คลัง) ใช้ต่อได้ 2 ซอง', '3. ซองเอกสาร (คลัง) ใช้ต่อไม่ได้ 1 ซอง']);
+    // Both lines left are chosen, and the ใช้ต่อไม่ได้ one is voided elsewhere meanwhile: the save is refused as stale
+    // until the page is read again, and then sends the line still offered alone, every line in effect (SQ1).
+    await page.locator('[data-testid="material-return-void-line-0"]').check();
+    await page.locator('[data-testid="material-return-void-line-2"]').check();
+    await page.locator('#material-return-void-reason').fill('รับคืนผิดใบ');
+    const unusableLineId = (await pool.query('SELECT id FROM material_return_lines WHERE material_return_id = $1 AND position = 2', [voidReturnId])).rows[0].id;
+    await new MaterialReturnService({ db: pool }).void(officerUserId, voidReturnId, { expected_version: 2, reason: 'นับซ้ำ', line_ids: [unusableLineId] }, retry());
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toContainText('มีผู้แก้ไขรับคืนวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#material-return-void-reload').click();
+    await expect(voidFacts(2)).toHaveText(voidedBy('นับซ้ำ'));
+    await expect(page.locator('#material-return-void-lines li')).toHaveText(['1. ซองเอกสาร (คลัง) ใช้ต่อได้ 2 ซอง']);
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(voidAction).toHaveCount(0);
+    await expect(voidFacts(0)).toHaveText(voidedBy('รับคืนผิดใบ'));
+    await expect(voidFacts(1)).toHaveText(voidedBy('บันทึกซ้ำ'));
+    await expect(voidFacts(2)).toHaveText(voidedBy('นับซ้ำ'));
+    await expect(page.locator('[data-testid="material-return-history-4"]')).toContainText('เหตุผล: รับคืนผิดใบ');
+
+    // The list marks it, and not the Material Return still in effect.
+    await page.goto(`${targetBaseUrl}/material-returns`);
+    await expect(page.locator(`[data-testid="material-return-row-voided-${voidReturnId}"]`)).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator(`[data-testid="material-return-row-${keptReturnId}"]`)).toBeVisible();
+    await expect(page.locator(`[data-testid="material-return-row-voided-${keptReturnId}"]`)).toHaveCount(0);
+
+    // The Material Request page: the mark, each line's reason, who and when, and both voids in its history.
+    await page.goto(`${targetBaseUrl}/material-requests/${voidRequest.id}?from=all`);
+    await expect(page.locator(`[data-testid="material-request-return-voided-${voidReturnNumber}"]`)).toHaveText('ยกเลิกแล้ว');
+    for (const index of [0, 1, 2]) {
+      await expect(page.locator(`[data-testid="material-request-return-line-${voidReturnNumber}-${index}-voided"]`)).toHaveText('ยกเลิกแล้ว');
+    }
+    await expect(page.locator(`[data-testid="material-request-return-line-${voidReturnNumber}-1-void-facts"]`)).toHaveText(voidedBy('บันทึกซ้ำ'));
+    await expect(page.locator(`[data-testid="material-request-return-line-${voidReturnNumber}-1"]`)).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(page.locator('#material-request-history li', { hasText: 'ยกเลิกรายการรับคืนวัสดุ' })).toHaveCount(3);
+
+    // The Material Return in effect is not marked.
+    await page.goto(`${targetBaseUrl}/material-requests/${keptRequest.id}?from=all`);
+    await expect(page.locator(`[data-testid="material-request-return-line-${keptReturnNumber}-0"]`)).toContainText('ใช้ต่อไม่ได้');
+    await expect(page.locator(`[data-testid="material-request-return-line-${keptReturnNumber}-0"]`)).toHaveCSS('text-decoration-line', 'none');
+    await expect(page.locator(`[data-testid="material-request-return-voided-${keptReturnNumber}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-testid="material-request-return-line-${keptReturnNumber}-0-voided"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-testid="material-request-return-line-${keptReturnNumber}-0-void-facts"]`)).toHaveCount(0);
+
+    // The Requester sees the marks with no reason, who or when.
+    await switchActor(page, context, requesterUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${voidRequest.id}`);
+    await expect(page.locator(`[data-testid="material-request-return-voided-${voidReturnNumber}"]`)).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator(`[data-testid="material-request-return-line-${voidReturnNumber}-1-voided"]`)).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator(`[data-testid^="material-request-return-line-${voidReturnNumber}-"][data-testid$="-void-facts"]`)).toHaveCount(0);
+    await expect(page.getByText('บันทึกซ้ำ')).toHaveCount(0);
+
+    // The Material Return in effect is voided elsewhere while its dialog is open: the save is refused as stale, and the
+    // reload closes the dialog on it, now ยกเลิกแล้ว.
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-returns/${keptReturnId}`);
+    await voidAction.click();
+    await page.locator('#material-return-void-reason').fill('รับคืนผิดใบ');
+    await new MaterialReturnService({ db: pool }).void(officerUserId, keptReturnId, { expected_version: 1, reason: 'บันทึกผิด' }, retry());
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toContainText('มีผู้แก้ไขรับคืนวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#material-return-void-reload').click();
+    await expect(page.locator('[data-testid="material-return-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('#material-return-void-form')).toHaveCount(0);
+    await expect(voidAction).toHaveCount(0);
   });
 });
