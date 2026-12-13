@@ -6,8 +6,7 @@ import { MaterialRequestCancelForm, RequestedItemCancelForm } from '../component
 import { RequestedItemDecideForm } from '../components/MaterialRequestDecisionForm';
 import { catalogChangeNoticeStyle } from '../components/PendingCountNotice';
 import { OffPlanTag } from '../components/OffPlanTag';
-import { VoidedTag } from '../components/VoidedTag';
-import { VOIDED_LINE_LABEL } from '../components/materialReceiptFacts';
+import { STRUCK_ROW, VoidedTag, voidedFactsLine } from '../components/VoidedTag';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, conversionLine } from '../components/materialFacts';
 import { thaiDate } from '../components/assignmentFacts';
@@ -273,7 +272,7 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
                 {/* F013-T4 (#336 R12): a voided line stays shown, struck through, as ยกเลิกแล้ว. */}
                 <tr
                   data-testid={`material-request-return-line-${materialReturn.return_number}-${index}`}
-                  style={line.is_voided ? { textDecoration: 'line-through', color: '#6b7280' } : undefined}
+                  style={line.is_voided ? STRUCK_ROW : undefined}
                 >
                   <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
                   <td style={cellStyle}>
@@ -289,7 +288,7 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
                 {'voided' in line && line.voided !== null && (
                   <tr data-testid={`material-request-return-line-${materialReturn.return_number}-${index}-void-facts`}>
                     <td colSpan={4} style={{ ...cellStyle, fontSize: '0.8125rem', color: '#4b5563', paddingTop: 0 }}>
-                      {VOIDED_LINE_LABEL}: {line.voided.reason} โดย {line.voided.voided_by_username} เมื่อ {THAI_DATE_TIME.format(new Date(line.voided.voided_at))}
+                      {voidedFactsLine(line.voided)}
                     </td>
                   </tr>
                 )}

@@ -9,7 +9,7 @@ import { readJson, useCsrfToken } from '../components/materialQueries';
 import { VOID_LINE_LABEL, VOIDED_LINE_LABEL } from '../components/materialReceiptFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
-import { VoidedTag } from '../components/VoidedTag';
+import { STRUCK_ROW, VoidedTag, voidedFactsLine } from '../components/VoidedTag';
 import { MATERIAL_REQUEST_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
 import {
@@ -76,6 +76,9 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // The void closes once the Material Return is voided or the grant goes.
   const voidOpen = mayVoid && voiding;
   const inEffect = (detail?.lines ?? []).filter(({ is_voided: voided }) => !voided);
+  // The lines chosen that are still offered: one voided elsewhere leaves the list after a reload, and is not sent (#336
+  // review: a form sends only what it shows).
+  const chosenInEffect = chosen.filter((lineId) => inEffect.some(({ id: offered }) => offered === lineId));
 
   return (
     <main style={{ minHeight: '100vh', backgroundColor: '#f3f4f6', padding: '1rem', fontFamily: 'system-ui, -apple-system, sans-serif', boxSizing: 'border-box' }}>
@@ -135,12 +138,12 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 saveUrl={`/material-returns/${encodeURIComponent(id)}/void`}
                 csrfToken={csrfToken}
                 requestError={() => {
-                  if (!whole && chosen.length === 0) {
+                  if (!whole && chosenInEffect.length === 0) {
                     return 'กรุณาเลือกรายการที่จะยกเลิก';
                   }
                   return reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null;
                 }}
-                requestBody={() => ({ expected_version: detail.version, reason, ...(whole ? {} : { line_ids: chosen }) })}
+                requestBody={() => ({ expected_version: detail.version, reason, ...(whole ? {} : { line_ids: chosenInEffect }) })}
                 refusedList={(body) => stockShortfallRefusal(body, 'material-return-void-shortfalls')}
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${RETURN_MATERIAL_LABEL}`}
                 refusedMessage={`ไม่สามารถ${VOID_LINE_LABEL}ได้`}
@@ -161,7 +164,7 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                     </p>
                     <div role="radiogroup" aria-label="รายการที่จะยกเลิก" style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginBottom: '0.75rem', fontSize: '0.875rem' }}>
                       <label>
-                        <input type="radio" id="material-return-void-whole" name="material-return-void-scope" checked={whole} onChange={() => setWhole(true)} /> ยกเลิกทั้งใบ
+                        <input type="radio" id="material-return-void-whole" name="material-return-void-scope" checked={whole} onChange={() => setWhole(true)} /> ยกเลิกทุกรายการ
                       </label>
                       <label>
                         <input type="radio" id="material-return-void-some" name="material-return-void-scope" checked={!whole} onChange={() => setWhole(false)} /> เลือกบางรายการ
@@ -256,7 +259,7 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                     {/* F013-T4 (#336 R12): a voided line stays shown, struck through, as ยกเลิกแล้ว. */}
                     <tr
                       data-testid={`material-return-line-${line.position}`}
-                      style={{ borderBottom: '1px solid #e5e7eb', ...(line.is_voided ? { textDecoration: 'line-through', color: '#6b7280' } : {}) }}
+                      style={{ borderBottom: '1px solid #e5e7eb', ...(line.is_voided ? STRUCK_ROW : {}) }}
                     >
                       <td style={cellStyle}>
                         {/* F013-T3 (#335 R13): a line without a Material Request names no Material Issue. */}
@@ -285,7 +288,7 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                     {line.voided !== null && (
                       <tr data-testid={`material-return-line-${line.position}-void-facts`}>
                         <td colSpan={6} style={{ ...cellStyle, fontSize: '0.8125rem', color: '#4b5563', paddingTop: 0 }}>
-                          {VOIDED_LINE_LABEL}: {line.voided.reason} โดย {line.voided.voided_by_username} เมื่อ {THAI_DATE_TIME.format(new Date(line.voided.voided_at))}
+                          {voidedFactsLine(line.voided)}
                         </td>
                       </tr>
                     )}

@@ -466,7 +466,7 @@ describe('Material Return void (Seam A - F013-T4)', () => {
       const otherBefore = await materialReturnOf(otherId);
 
       for (const [label, res] of [
-        ['the Material Return', await voidReturn(otherId, { ...options, lineIds: undefined })],
+        ['the Material Return', await voidReturn(otherId, options)],
         ['the version', await voidReturn(returnId, { ...options, version: 2 })],
         ['the reason', await voidReturn(returnId, { ...options, reason: 'บันทึกซ้ำ' })],
         ['the lines', await voidReturn(returnId, { ...options, lineIds: [usable] })],

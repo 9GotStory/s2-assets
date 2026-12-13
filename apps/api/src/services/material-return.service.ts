@@ -676,7 +676,7 @@ export class MaterialReturnService {
     });
     const payload = { material_return_id: id, expected_version: input.expected_version, reason, line_ids: lineIds };
     return commitOnce(this.db, { actorId, operation: 'material-return:void', retryToken, payload, explicitContinuation: false }, async (client) => {
-      const locked = (await client.query('SELECT version, is_voided, material_request_id FROM material_returns WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      const locked = (await client.query('SELECT version, is_voided, material_request_id, return_number::text AS return_number FROM material_returns WHERE id = $1 FOR UPDATE', [id])).rows[0];
       if (locked === undefined) {
         throw new NotFoundError('Material Return not found');
       }
@@ -690,7 +690,6 @@ export class MaterialReturnService {
       if (requestId !== null) {
         await lockedMaterialRequest(client, requestId);
       }
-      const { return_number: returnNumber } = (await client.query('SELECT return_number::text AS return_number FROM material_returns WHERE id = $1', [id])).rows[0];
       const lines: RecordedReturnLine[] = (
         await client.query(
           `SELECT l.id, l.position, l.material_issue_line_id, il.requested_item_id, l.stock_material_id, l.is_usable, trim_scale(l.quantity)::text AS quantity, l.unit_id,
@@ -745,7 +744,7 @@ export class MaterialReturnService {
       // Each line it voids with the names as they are now, read under the Stock Material and Unit locks (#175 P6, R8).
       const unitOf = (materialId: string, unitId: string) => ({ id: unitId, name: units.get(materialId)!.find(({ unit_id }) => unit_id === unitId)!.name });
       const facts = {
-        return_number: returnNumber,
+        return_number: locked.return_number,
         lines: voiding.map((line) => ({
           line_id: line.id,
           position: line.position,

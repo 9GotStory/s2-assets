@@ -1192,7 +1192,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(voidAction).toHaveCount(0);
     await expect(page.locator('#material-return-void-form')).toHaveCount(0);
     await endSessionDelay(page);
-    await expect(page.locator('#material-return-void-whole')).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'ยกเลิกทุกรายการ' })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'เลือกบางรายการ' })).not.toBeChecked();
     await expect(page.locator('#material-return-void-lines')).toHaveCount(0);
     await page.locator('#material-return-void-submit').click();
     await expect(page.locator('[data-testid="material-return-void-form-error"]')).toHaveText('กรุณากรอกเหตุผลที่ยกเลิก');
@@ -1243,15 +1244,18 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-void-whole')).toBeChecked();
     await page.locator('#material-return-void-some').check();
     await expect(page.locator('#material-return-void-lines li')).toHaveText(['1. ซองเอกสาร (คลัง) ใช้ต่อได้ 2 ซอง', '3. ซองเอกสาร (คลัง) ใช้ต่อไม่ได้ 1 ซอง']);
-    await page.locator('#material-return-void-whole').check();
+    // Both lines left are chosen, and the ใช้ต่อไม่ได้ one is voided elsewhere meanwhile: the save is refused as stale
+    // until the page is read again, and then sends the line still offered alone, every line in effect (SQ1).
+    await page.locator('[data-testid="material-return-void-line-0"]').check();
+    await page.locator('[data-testid="material-return-void-line-2"]').check();
     await page.locator('#material-return-void-reason').fill('รับคืนผิดใบ');
-    // Meanwhile the ใช้ต่อไม่ได้ line is voided elsewhere: the save is refused as stale until the page is read again.
     const unusableLineId = (await pool.query('SELECT id FROM material_return_lines WHERE material_return_id = $1 AND position = 2', [voidReturnId])).rows[0].id;
     await new MaterialReturnService({ db: pool }).void(officerUserId, voidReturnId, { expected_version: 2, reason: 'นับซ้ำ', line_ids: [unusableLineId] }, retry());
     await page.locator('#material-return-void-submit').click();
     await expect(page.locator('[data-testid="material-return-void-form-error"]')).toContainText('มีผู้แก้ไขรับคืนวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
     await page.locator('#material-return-void-reload').click();
     await expect(voidFacts(2)).toHaveText(voidedBy('นับซ้ำ'));
+    await expect(page.locator('#material-return-void-lines li')).toHaveText(['1. ซองเอกสาร (คลัง) ใช้ต่อได้ 2 ซอง']);
     await page.locator('#material-return-void-submit').click();
     await expect(page.locator('[data-testid="material-return-voided"]')).toHaveText('ยกเลิกแล้ว');
     await expect(voidAction).toHaveCount(0);
