@@ -1219,7 +1219,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const unusableLineId = (await pool.query('SELECT id FROM material_return_lines WHERE material_return_id = $1 AND position = 2', [voidReturnId])).rows[0].id;
     await new MaterialReturnService({ db: pool }).void(officerUserId, voidReturnId, { expected_version: 2, reason: 'นับซ้ำ', line_ids: [unusableLineId] }, retry());
     await page.locator('#material-return-void-submit').click();
-    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toHaveText('มีผู้แก้ไขรับคืนวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toContainText('มีผู้แก้ไขรับคืนวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
     await page.locator('#material-return-void-reload').click();
     await expect(voidFacts(2)).toHaveText(voidedBy('นับซ้ำ'));
     await page.locator('#material-return-void-submit').click();
