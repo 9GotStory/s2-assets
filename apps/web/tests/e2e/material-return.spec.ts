@@ -1201,6 +1201,20 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="material-return-void-shortfalls"] li')).toHaveText(['ซองเอกสาร (คลัง): คงเหลือ 1 ซอง (ขาดอีก 2 ซอง)']);
     await expect(voidedTag(0)).toHaveCount(0);
 
+    // The grant goes while the dialog is open: the void is refused, and the page, read again, fails closed.
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#material-return-void-submit').click();
+      await expect(page.locator('#material-return-void-form')).toHaveCount(0);
+      await expect(voidAction).toHaveCount(0);
+      await expect(page.locator('#material-return-page-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงข้อมูลรับคืนวัสดุ (403 Forbidden)');
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+    await page.reload();
+    await voidAction.click();
+    await page.locator('#material-return-void-reason').fill('บันทึกซ้ำ');
+
     // One ใช้ต่อได้ line, the second: its 1 ซอง goes back out, and it stays shown struck through as ยกเลิกแล้ว.
     await page.locator('#material-return-void-some').check();
     await expect(page.locator('#material-return-void-lines li')).toHaveText(['1. ซองเอกสาร (คลัง) ใช้ต่อได้ 2 ซอง', '2. ซองเอกสาร (คลัง) ใช้ต่อได้ 1 ซอง', '3. ซองเอกสาร (คลัง) ใช้ต่อไม่ได้ 1 ซอง']);
@@ -1277,5 +1291,19 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator(`[data-testid="material-request-return-line-${voidReturnNumber}-1-voided"]`)).toHaveText('ยกเลิกแล้ว');
     await expect(page.locator(`[data-testid^="material-request-return-line-${voidReturnNumber}-"][data-testid$="-void-facts"]`)).toHaveCount(0);
     await expect(page.getByText('บันทึกซ้ำ')).toHaveCount(0);
+
+    // The Material Return in effect is voided elsewhere while its dialog is open: the save is refused as stale, and the
+    // reload closes the dialog on it, now ยกเลิกแล้ว.
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-returns/${keptReturnId}`);
+    await voidAction.click();
+    await page.locator('#material-return-void-reason').fill('รับคืนผิดใบ');
+    await new MaterialReturnService({ db: pool }).void(officerUserId, keptReturnId, { expected_version: 1, reason: 'บันทึกผิด' }, retry());
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-form-error"]')).toContainText('มีผู้แก้ไขรับคืนวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#material-return-void-reload').click();
+    await expect(page.locator('[data-testid="material-return-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('#material-return-void-form')).toHaveCount(0);
+    await expect(voidAction).toHaveCount(0);
   });
 });
