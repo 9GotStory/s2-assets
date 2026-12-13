@@ -430,12 +430,17 @@ export class MaterialReturnReadService {
    * The Material Return `id` with its lines and history, or undefined when there is none. F013-T4 (#336 R11): a void
    * changes its header, lines and history at once, so they are read in one snapshot.
    */
-  async read(id: string): Promise<MaterialReturnPage | undefined> {
+  async read(id: string): Promise<(MaterialReturnPage & { has_replaceable_line: boolean }) | undefined> {
     const client: pg.PoolClient = await this.db.connect();
     try {
       await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      // F013-T5 (#337 R11): and whether an Unusable Return Line in effect has some of what came back not yet replaced,
+      // for "จ่ายทดแทน"; a line without a Material Request counts nothing in a Request Unit.
       const header = await client.query(
-        `SELECT ${HEADER_COLUMNS}, r.note, r.recorded_at, r.version
+        `SELECT ${HEADER_COLUMNS}, r.note, r.recorded_at, r.version,
+                EXISTS (SELECT 1 FROM material_return_lines rl
+                        WHERE rl.material_return_id = r.id AND NOT rl.is_usable AND NOT rl.is_voided
+                          AND rl.request_unit_quantity > ${replacedQuantity('(rl.id)')}) AS has_replaceable_line
          FROM ${HEADER_TABLES}
          WHERE r.id = $1`,
         [id]
@@ -473,6 +478,7 @@ export class MaterialReturnReadService {
         is_voided: row.is_voided,
         lines: lines.map(({ material_return_id: _id, ...line }) => line),
         history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
+        has_replaceable_line: row.has_replaceable_line,
       };
     } catch (err) {
       await rollbackQuietly(client);

@@ -10,6 +10,7 @@ import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
 import { materialRequestHelpers } from './support/material-request-helpers.ts';
 import { materialReturnHelpers } from './support/material-return-helpers.ts';
 import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
+import { replacementHelpers } from './support/replacement-helpers.ts';
 import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
 
 const DAY = 86_400_000;
@@ -41,6 +42,7 @@ describe('Material Return void (Seam A - F013-T4)', () => {
   const { issued } = materialIssueHelpers(() => ({ api, officer, issueDate: issueDay() }));
   const { givenBack, giveBack, returnContextOf, takenBack, materialReturnOf, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
   const { whileWriting, untilWaitingOnTable } = lockHelpers(() => ({ api }));
+  const { replaced, voidReplacement } = replacementHelpers(() => ({ api, officer, replacementDate: today() }));
 
   type Answer = { statusCode: number; json: () => any };
 
@@ -147,6 +149,7 @@ describe('Material Return void (Seam A - F013-T4)', () => {
         requested_item_ids: [itemId],
         issue_number: null,
         return_number: returnNumber,
+        replacement_number: null,
         note: null,
         recorded_by: officer.id,
         recorded_by_username: 'officer_return_void',
@@ -606,6 +609,70 @@ describe('Material Return void (Seam A - F013-T4)', () => {
       expect(page.statusCode, page.body).toBe(200);
       expect(page.json()).toEqual(before);
       expect((await materialReturnOf(returnId)).lines[0].stock_material_name).toBe('กระดาษ ยกเลิก snapshot ชื่อใหม่');
+    });
+  });
+
+  // F013-T5 (#337 R9, #332 P6): a Replacement in effect stands on the Unusable Return Line it replaces.
+  describe('Held by a Replacement (HELD_BY_LATER_RECORD, #337 R9)', () => {
+    // A Material Return of a Usable and an Unusable line of one Issue Line, the Unusable one replaced by two Replacements
+    // that take the stock to nothing: their ids and numbers, the Material Return's, its lines' and its Material Request's.
+    const heldTwice = async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '5');
+      const { id, lineId } = await issuedFor(requestable, stockMaterial, '4', '4');
+      const { material_return_id: returnId } = await givenBack(id, [[lineId, true, '1', ream], [lineId, false, '3', ream]]);
+      const [usable, unusable] = (await materialReturnOf(returnId)).lines.map(({ id: found }: any) => found as string);
+      const first = await replaced(returnId, [[unusable, stockMaterial, '1', ream]]);
+      const second = await replaced(returnId, [[unusable, stockMaterial, '1', ream]]);
+      expect((await stockOf(stockMaterial)).material.current_stock).toBe('0');
+      return { id, stockMaterial, returnId, usable, unusable, first, second };
+    };
+    const heldBy = (...replacements: { replacement_id: string; replacement_number: string }[]) => ({
+      code: 'HELD_BY_LATER_RECORD',
+      message: `The Material Return is held by later records: ${replacements.map(({ replacement_number: number }) => `Replacement ${number}`).join(', ')}`,
+      held_by: replacements.map(({ replacement_id, replacement_number }) => ({ replacement_id, replacement_number })),
+    });
+
+    it('refuses a void of the whole Material Return or of the Unusable line while a Replacement in effect names it, naming each, lowest number first, before today\'s Current Stock; a Usable line alone is not held', async () => {
+      const { id, stockMaterial, returnId, usable, unusable, first, second } = await heldTwice();
+      const before = await snapshotOf(returnId, id, [stockMaterial]);
+
+      for (const lineIds of [undefined, [unusable], [usable, unusable]]) {
+        const res = await voidReturn(returnId, { lineIds, version: 1 });
+        await expectRefused(res, 409, heldBy(first, second), returnId, id, [stockMaterial], before);
+        expect(res.json().held_by).toHaveLength(2);
+      }
+      // The Usable line alone is held by nothing; its Reversal would take the stock below nothing.
+      const usableOnly = await voidReturn(returnId, { lineIds: [usable], version: 1 });
+      expect(usableOnly.statusCode).toBe(409);
+      expect(usableOnly.json()).toMatchObject({ code: 'INSUFFICIENT_STOCK', message: expect.stringMatching(/^The write would leave Current Stock below nothing: /) });
+    });
+
+    it('refuses a void naming a voided line with VOIDED before the hold, and accepts the void once every Replacement holding the line is voided', async () => {
+      const { id, stockMaterial, returnId, usable, unusable, first, second } = await heldTwice();
+      await receipts.received([receipts.line(stockMaterial, ream, '1')]);
+      expect((await voidReturn(returnId, { lineIds: [usable], version: 1 })).statusCode).toBe(200);
+      const before = await snapshotOf(returnId, id, [stockMaterial]);
+
+      await expectRefused(
+        await voidReturn(returnId, { lineIds: [unusable, usable], version: 2 }),
+        409,
+        { code: 'VOIDED', message: 'line_ids[1] is a voided Return Line: it cannot be voided again' },
+        returnId,
+        id,
+        [stockMaterial],
+        before
+      );
+      expect((await voidReplacement(first.replacement_id)).statusCode).toBe(200);
+      const held = await voidReturn(returnId, { version: 2 });
+      expect(held.statusCode).toBe(409);
+      expect(held.json()).toEqual({ statusCode: 409, error: 'HELD_BY_LATER_RECORD', ...heldBy(second) });
+
+      expect((await voidReplacement(second.replacement_id)).statusCode).toBe(200);
+      const accepted = await voidReturn(returnId, { version: 2 });
+
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      expect(await materialReturnOf(returnId)).toMatchObject({ version: 3, is_voided: true });
     });
   });
 });

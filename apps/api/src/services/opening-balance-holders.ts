@@ -1,27 +1,34 @@
 import type { InEffectMaterialIssue } from './material-issue-read.service.ts';
 import type { InEffectMaterialReceipt } from './material-receipt-read.service.ts';
 import type { InEffectMaterialReturn } from './material-return-read.service.ts';
+import type { NamedReplacement } from './replacement-read.service.ts';
 
 // F012-T8 (#312): what holds a Stock Material's Stock Movement in effect, as an Opening Balance confirm or correction
 // names it when it refuses the Stock Material: an Opening Balance, else the Material Receipt of the lowest Receipt
 // Number, else the Material Issue of the lowest Issue Number (#255 Q28; #304 Q13, Q14). The one place that order and
 // its wording live (review S1). A leaf: it imports types alone. F013-T3 (#335 R8, SQ1): else the Material Return without
 // a Material Request of the lowest Return Number that names the Stock Material in a Return Line in effect, Usable or not
-// (#332 Q29).
+// (#332 Q29). F013-T5 (#337 R12): else the Replacement of the lowest Replacement Number with a Replacement Line in effect
+// naming it.
 
-// Exactly one of the four, under the field a refusal's problem carries it in.
+// Exactly one of the five, under the field a refusal's problem carries it in.
 export type InEffectHolder =
   | { in_effect_opening_balance: { opening_balance_id: string; opening_balance_number: string } }
   | { in_effect_material_receipt: InEffectMaterialReceipt }
   | { in_effect_material_issue: InEffectMaterialIssue }
-  | { in_effect_material_return: InEffectMaterialReturn };
+  | { in_effect_material_return: InEffectMaterialReturn }
+  | { in_effect_replacement: NamedReplacement };
 
-/** The first of `openingBalance`, `receipt`, `issue` and `materialReturn` that holds the Stock Material, in that order; none, undefined. */
+/**
+ * The first of `openingBalance`, `receipt`, `issue`, `materialReturn` and `replacement` that holds the Stock Material,
+ * in that order; none, undefined.
+ */
 export const firstHolder = (
   openingBalance: { opening_balance_id: string; opening_balance_number: string } | undefined,
   receipt: InEffectMaterialReceipt | undefined,
   issue: InEffectMaterialIssue | undefined,
-  materialReturn: InEffectMaterialReturn | undefined
+  materialReturn: InEffectMaterialReturn | undefined,
+  replacement: NamedReplacement | undefined
 ): InEffectHolder | undefined => {
   if (openingBalance !== undefined) {
     return { in_effect_opening_balance: { opening_balance_id: openingBalance.opening_balance_id, opening_balance_number: openingBalance.opening_balance_number } };
@@ -35,16 +42,25 @@ export const firstHolder = (
   if (materialReturn !== undefined) {
     return { in_effect_material_return: { material_return_id: materialReturn.material_return_id, return_number: materialReturn.return_number } };
   }
+  if (replacement !== undefined) {
+    return { in_effect_replacement: { replacement_id: replacement.replacement_id, replacement_number: replacement.replacement_number } };
+  }
   return undefined;
 };
 
-/** What a refusal's message says holds the Stock Material: "Opening Balance <n>", "Material Receipt <n>" or "Material Issue <n>". */
+/**
+ * What a refusal's message says holds the Stock Material: "Opening Balance <n>", "Material Receipt <n>", "Material
+ * Issue <n>" or "Replacement <n>".
+ */
 export const holderLine = (holder: Exclude<InEffectHolder, { in_effect_material_return: InEffectMaterialReturn }>): string => {
   if ('in_effect_opening_balance' in holder) {
     return `Opening Balance ${holder.in_effect_opening_balance.opening_balance_number}`;
   }
   if ('in_effect_material_receipt' in holder) {
     return `Material Receipt ${holder.in_effect_material_receipt.receipt_number}`;
+  }
+  if ('in_effect_replacement' in holder) {
+    return `Replacement ${holder.in_effect_replacement.replacement_number}`;
   }
   return `Material Issue ${holder.in_effect_material_issue.issue_number}`;
 };

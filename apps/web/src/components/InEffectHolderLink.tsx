@@ -4,10 +4,11 @@ import { issueNumberLine } from './materialIssueFacts';
 import { receiptNumberLine } from './materialReceiptFacts';
 import { returnNumberLine } from './materialReturnFacts';
 import { openingBalanceNumberLine, type ConfirmProblem } from './openingBalanceFacts';
+import { replacementNumberLine } from './replacementFacts';
 
 // The page and the number of what holds the Stock Material a problem names, or null when it names none. The API sends
 // at most one, in the order Opening Balance, Material Receipt, Material Issue (#304 Q13, Q14), then a Material Return
-// without a Material Request (F013-T3, #335 R15).
+// without a Material Request (F013-T3, #335 R15), then a Replacement (F013-T5, #337 R12).
 const holderOf = (problem: ConfirmProblem): { to: string; label: string } | null => {
   if (problem.in_effect_opening_balance) {
     const { opening_balance_id: id, opening_balance_number: number } = problem.in_effect_opening_balance;
@@ -24,6 +25,10 @@ const holderOf = (problem: ConfirmProblem): { to: string; label: string } | null
   if (problem.in_effect_material_return) {
     const { material_return_id: id, return_number: number } = problem.in_effect_material_return;
     return { to: `/material-returns/${id}`, label: returnNumberLine(number) };
+  }
+  if (problem.in_effect_replacement) {
+    const { replacement_id: id, replacement_number: number } = problem.in_effect_replacement;
+    return { to: `/replacements/${id}`, label: replacementNumberLine(number) };
   }
   return null;
 };

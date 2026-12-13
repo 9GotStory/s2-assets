@@ -117,6 +117,8 @@ export interface ConfirmProblem {
   // F013-T3 (#335 R8, R15): or, when none of those holds it, the Material Return without a Material Request of the lowest
   // Return Number naming it.
   in_effect_material_return?: { material_return_id: string; return_number: string };
+  // F013-T5 (#337 R12): or, when none of those holds it, the Replacement of the lowest Replacement Number naming it.
+  in_effect_replacement?: { replacement_id: string; replacement_number: string };
 }
 
 export const OPENING_BALANCE_LABEL = 'ยอดตั้งต้น';
