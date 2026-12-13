@@ -74,7 +74,27 @@ export function materialReturnHelpers(context: () => { api: ApiHarness; officer:
     return res.json();
   };
 
-  return { giveBack, givenBack, returnContextOf, takeBack, takenBack };
+  // F013-T4 (#336): a Material Return's page as the Supply Officer reads it.
+  const materialReturnOf = async (id: string, actor: Actor = context().officer) => {
+    const res = await context().api.get(actor, `/material-returns/${id}`);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json();
+  };
+
+  // F013-T4 (#336 R1): voids the Return Lines `lineIds` of the Material Return `id`, or the whole Material Return when
+  // `lineIds` is left out, with `reason`, at `version` (its current one when left out).
+  const voidReturn = async (
+    id: string,
+    { lineIds, reason = 'บันทึกผิด', version, extra = {}, token = crypto.randomUUID(), actor = context().officer }: { lineIds?: string[]; reason?: string; version?: number; extra?: Record<string, unknown>; token?: string; actor?: Actor } = {}
+  ) =>
+    context().api.post(
+      actor,
+      `/material-returns/${id}/void`,
+      { expected_version: version ?? (await materialReturnOf(id)).version, reason, ...(lineIds === undefined ? {} : { line_ids: lineIds }), ...extra },
+      { 'x-retry-token': token }
+    );
+
+  return { giveBack, givenBack, returnContextOf, takeBack, takenBack, materialReturnOf, voidReturn };
 }
 
 // F013-T3 (#335): one line of a Material Return without a Material Request as a test names it: the Stock Material, Usable

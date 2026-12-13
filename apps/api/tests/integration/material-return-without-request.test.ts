@@ -378,6 +378,7 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
           line_count: 2,
           recorded_by: officer.id,
           recorded_by_username: 'officer_loose_return',
+          is_voided: false,
         },
         expect.objectContaining({ id: linked.json().material_return_id, material_request_id: requestId, request_number: (await requestOf(requestId)).request_number, requested_by: requester.id, source_note: null }),
       ]);

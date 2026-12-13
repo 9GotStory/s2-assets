@@ -5,7 +5,8 @@ import { invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialReturnReadService } from '../services/material-return-read.service.ts';
-import { MaterialReturnNotReturnableError, type MaterialReturnService } from '../services/material-return.service.ts';
+import { MaterialReturnNotReturnableError, MaterialReturnVoidedError, type MaterialReturnService } from '../services/material-return.service.ts';
+import { InsufficientStockError } from '../services/negative-stock.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
@@ -55,10 +56,26 @@ const RecordReturnWithoutRequestSchema = z
   })
   .strict();
 
+// F013-T4 (#336 R1): the void of a Material Return: the version it read, a reason and the Return Lines it voids, none
+// for the whole Material Return.
+const VoidReturnSchema = z
+  .object({
+    expected_version: z.number().int().positive(),
+    reason: z.string(),
+    line_ids: z.array(z.string()).max(MAX_RETURN_LINES).optional(),
+    retry_token: z.string().optional(),
+  })
+  .strict();
+
 // The answer to a refused Material Return, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
-  // Refused with the current state and the version it expected, as a Material Issue is (#332 P6).
-  if (err instanceof StaleBeforeConflictError) {
+  // F013-T4 (#336 R5): the Stock Materials a void would leave below nothing (#304 P6).
+  if (err instanceof InsufficientStockError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), shortfalls: err.shortfalls };
+  }
+  // Refused with the current state and the version it expected, as a Material Issue is (#332 P6); F013-T4 (#336 R6): a
+  // void of what is voided too.
+  if (err instanceof StaleBeforeConflictError || err instanceof MaterialReturnVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
   // Every problem at once, each naming its line and field, in the shape of NOT_ISSUABLE (#333 SQ2).
@@ -186,6 +203,36 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
     if (!materialReturn) {
       return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Return not found'));
     }
-    return reply.status(200).send(materialReturn);
+    // F013-T4 (#336 R11): whether the page offers "ยกเลิกรายการ": while it is not voided, to a holder of
+    // material-issue:record; a failed lookup fails closed.
+    const canVoid = !materialReturn.is_voided && (await capabilityService.hasCapability(request.user!.id, 'material-issue:record'));
+    return reply.status(200).send({ ...materialReturn, can_void: canVoid });
+  });
+
+  /**
+   * POST /material-returns/:id/void
+   * F013-T4 (#336 R1): voids ("ยกเลิกรายการ") the Return Lines it names, or the whole Material Return when it names none,
+   * with a reason, at the version the request read, and answers 200 with the version it leaves (#332 Q6, P7).
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.post('/material-returns/:id/void', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Return ID must be a valid UUID string'));
+    }
+    const parsed = parseWrite(VoidReturnSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    try {
+      return reply.status(200).send(await materialReturnService.void(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
   });
 };

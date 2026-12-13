@@ -3,6 +3,7 @@ import { joinCatalogListEntry, joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
 import { leftJoinMaterialRequest, leftJoinRequestedItem } from './material-request-joins.ts';
 import { inEffect } from './material-return-returned.ts';
+import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F013-T1 (#333 R9): the reads of the Material Returns (รับคืนวัสดุ): the Material Returns of a Material Request as its
@@ -29,6 +30,18 @@ export interface MaterialReturnLine {
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
+  // F013-T4 (#336 R11): voided (ยกเลิกแล้ว), and then the reason, who voided it and when, from its VOIDED entry; null
+  // while it is in effect.
+  is_voided: boolean;
+  voided: VoidedFacts | null;
+}
+
+// F013-T4 (#336 R11): the void of a Return Line: the reason, who voided it and when.
+export interface VoidedFacts {
+  reason: string;
+  voided_by: string;
+  voided_by_username: string;
+  voided_at: string;
 }
 
 // F013-T3 (#335 R10): a Return Line as a Material Return's page reads it: one of a Material Return without a Material
@@ -56,6 +69,8 @@ export interface MaterialReturnDetail {
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
+  // F013-T4 (#336 R11): voided as a whole (ยกเลิกแล้ว).
+  is_voided: boolean;
   // In their order.
   lines: MaterialReturnLine[];
 }
@@ -68,12 +83,16 @@ export interface RequesterReturnLine {
   is_usable: boolean;
   quantity: string;
   unit: { unit_id: string; name: string };
+  // F013-T4 (#336 SQ2): ยกเลิกแล้ว, with no reason, voider or time.
+  is_voided: boolean;
 }
 
 export interface RequesterMaterialReturn {
   return_number: string;
   return_date: string;
   returned_by_name: string | null;
+  // F013-T4 (#336 SQ2): ยกเลิกแล้ว as a whole.
+  is_voided: boolean;
   lines: RequesterReturnLine[];
 }
 
@@ -81,7 +100,15 @@ const requesterPartOf = (materialReturn: MaterialReturnDetail): RequesterMateria
   return_number: materialReturn.return_number,
   return_date: materialReturn.return_date,
   returned_by_name: materialReturn.returned_by_name,
-  lines: materialReturn.lines.map(({ requested_item_id, stock_material_name, is_usable, quantity, unit }) => ({ requested_item_id, stock_material_name, is_usable, quantity, unit })),
+  is_voided: materialReturn.is_voided,
+  lines: materialReturn.lines.map(({ requested_item_id, stock_material_name, is_usable, quantity, unit, is_voided }) => ({
+    requested_item_id,
+    stock_material_name,
+    is_usable,
+    quantity,
+    unit,
+    is_voided,
+  })),
 });
 
 /**
@@ -94,7 +121,8 @@ export const materialReturnsOfMaterialRequest = async (
   { mayViewReturns }: { mayViewReturns: boolean }
 ): Promise<MaterialReturnDetail[] | RequesterMaterialReturn[]> => {
   const headers = await runner.query(
-    `SELECT r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.returned_by_name, r.note, r.recorded_by, rb.username AS recorded_by_username, r.recorded_at
+    `SELECT r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.returned_by_name, r.note, r.recorded_by, rb.username AS recorded_by_username, r.recorded_at,
+            r.is_voided
      FROM material_returns r
      JOIN users rb ON rb.id = r.recorded_by
      WHERE r.material_request_id = $1
@@ -118,9 +146,14 @@ const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: stri
     `SELECT l.material_return_id, l.id, l.position, l.material_issue_line_id, il.material_issue_id, il.issue_number::text AS issue_number, il.requested_item_id,
             l.stock_material_id, sm.name AS stock_material_name, l.is_usable, trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name,
             ru.id AS request_unit_id, ru.name AS request_unit_name, trim_scale(l.request_unit_quantity)::text AS request_unit_quantity,
-            trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name
+            trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name,
+            l.is_voided, v.reason AS voided_reason, v.recorded_by AS voided_by, vu.username AS voided_by_username, v.recorded_at AS voided_at
      FROM material_return_lines l
      JOIN material_returns r ON r.id = l.material_return_id
+     -- F013-T4 (#336 R11): the VOIDED entry naming a voided line, which one void records once.
+     LEFT JOIN material_return_history v ON l.is_voided AND v.material_return_id = l.material_return_id AND v.kind = 'VOIDED'
+                                           AND v.facts->'lines' @> jsonb_build_array(jsonb_build_object('line_id', l.id))
+     LEFT JOIN users vu ON vu.id = v.recorded_by
      ${joinIssueLine('il', 'l.material_issue_line_id')}
      ${leftJoinRequestedItem('ri', 'il.requested_item_id')}
      ${joinCatalogListEntry('unit', 'ru', 'ri.request_unit_id')}
@@ -148,6 +181,10 @@ const returnLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition: stri
     request_unit_quantity: line.request_unit_quantity,
     base_quantity: line.base_quantity,
     base_unit: { unit_id: line.base_unit_id, name: line.base_unit_name },
+    is_voided: line.is_voided,
+    voided: line.is_voided
+      ? { reason: line.voided_reason, voided_by: line.voided_by, voided_by_username: line.voided_by_username, voided_at: new Date(line.voided_at).toISOString() }
+      : null,
   }));
 };
 
@@ -166,13 +203,16 @@ export interface MaterialReturnRow {
   line_count: number;
   recorded_by: string;
   recorded_by_username: string;
+  // F013-T4 (#336 R11): voided as a whole (ยกเลิกแล้ว).
+  is_voided: boolean;
 }
 
-// F013-T2 (#334 R2): an entry of a Material Return's history, oldest first. T1 writes RECORDED alone; T4's void brings
-// VOIDED with its reason (#336).
+// F013-T2 (#334 R2): an entry of a Material Return's history, oldest first: RECORDED, and F013-T4 (#336 R8) each void,
+// VOIDED with its reason (null on RECORDED).
 export interface MaterialReturnHistoryEntry {
   version: number;
-  kind: 'RECORDED';
+  kind: 'RECORDED' | 'VOIDED';
+  reason: string | null;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -186,6 +226,8 @@ export interface MaterialReturnPage extends Omit<MaterialReturnDetail, 'lines'> 
   requested_by: string | null;
   requested_by_username: string | null;
   source_note: string | null;
+  // F013-T4 (#336 R11): the version a void expects.
+  version: number;
   lines: MaterialReturnPageLine[];
   history: MaterialReturnHistoryEntry[];
 }
@@ -202,7 +244,7 @@ export interface MaterialReturnList {
 // Return Date, Material Request and Requester, or its ที่มา when it has no Material Request (F013-T3, #335 R10),
 // ผู้นำมาคืน and who recorded it.
 const HEADER_COLUMNS = `r.id, r.return_number::text AS return_number, r.return_date::text AS return_date, r.material_request_id, mr.request_number::text AS request_number,
-            mr.requested_by, mr.requested_by_username, r.source_note, r.returned_by_name, r.recorded_by, rb.username AS recorded_by_username`;
+            mr.requested_by, mr.requested_by_username, r.source_note, r.returned_by_name, r.recorded_by, rb.username AS recorded_by_username, r.is_voided`;
 const HEADER_TABLES = `material_returns r
      ${leftJoinMaterialRequest('mr', 'r.material_request_id')}
      JOIN users rb ON rb.id = r.recorded_by`;
@@ -215,8 +257,8 @@ export interface InEffectMaterialReturn {
   return_number: string;
 }
 
-// A Return Line in effect of a Material Return without a Material Request, the SQL of the two reads below. T4's void
-// (#336) marks the line and its Material Return voided.
+// A Return Line in effect of a Material Return without a Material Request, the SQL of the two reads below. F013-T4's
+// void (#336 R7) marks the line, or its Material Return, voided.
 const RETURN_LINES_WITHOUT_REQUEST = `material_return_lines l
      JOIN material_returns r ON r.id = l.material_return_id
      WHERE l.stock_material_id = ANY($1::uuid[]) AND l.material_issue_line_id IS NULL AND ${inEffect('l', 'r')}`;
@@ -303,50 +345,64 @@ export class MaterialReturnReadService {
         line_count: row.line_count,
         recorded_by: row.recorded_by,
         recorded_by_username: row.recorded_by_username,
+        is_voided: row.is_voided,
       }));
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
   }
 
   /**
-   * The Material Return `id` with its lines and history, or undefined when there is none. Nothing changes a Material
-   * Return before T4 brings its void (#336), so its reads need no shared snapshot until then.
+   * The Material Return `id` with its lines and history, or undefined when there is none. F013-T4 (#336 R11): a void
+   * changes its header, lines and history at once, so they are read in one snapshot.
    */
   async read(id: string): Promise<MaterialReturnPage | undefined> {
-    const header = await this.db.query(
-      `SELECT ${HEADER_COLUMNS}, r.note, r.recorded_at
-       FROM ${HEADER_TABLES}
-       WHERE r.id = $1`,
-      [id]
-    );
-    const row = header.rows[0];
-    if (!row) {
-      return undefined;
+    const client: pg.PoolClient = await this.db.connect();
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const header = await client.query(
+        `SELECT ${HEADER_COLUMNS}, r.note, r.recorded_at, r.version
+         FROM ${HEADER_TABLES}
+         WHERE r.id = $1`,
+        [id]
+      );
+      const row = header.rows[0];
+      if (!row) {
+        await client.query('COMMIT');
+        return undefined;
+      }
+      const lines = await returnLinesWhere(client, 'r.id = $1', id);
+      const history = await client.query(
+        `SELECT h.version, h.kind, h.reason, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
+         FROM material_return_history h
+         JOIN users u ON u.id = h.recorded_by
+         WHERE h.material_return_id = $1
+         ORDER BY h.version`,
+        [id]
+      );
+      await client.query('COMMIT');
+      return {
+        id: row.id,
+        return_number: row.return_number,
+        return_date: row.return_date,
+        material_request_id: row.material_request_id,
+        request_number: row.request_number,
+        requested_by: row.requested_by,
+        requested_by_username: row.requested_by_username,
+        source_note: row.source_note,
+        returned_by_name: row.returned_by_name,
+        note: row.note,
+        recorded_by: row.recorded_by,
+        recorded_by_username: row.recorded_by_username,
+        recorded_at: new Date(row.recorded_at).toISOString(),
+        version: row.version,
+        is_voided: row.is_voided,
+        lines: lines.map(({ material_return_id: _id, ...line }) => line),
+        history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
+      };
+    } catch (err) {
+      await rollbackQuietly(client);
+      throw err;
+    } finally {
+      client.release();
     }
-    const lines = await returnLinesWhere(this.db, 'r.id = $1', id);
-    const history = await this.db.query(
-      `SELECT h.version, h.kind, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
-       FROM material_return_history h
-       JOIN users u ON u.id = h.recorded_by
-       WHERE h.material_return_id = $1
-       ORDER BY h.version`,
-      [id]
-    );
-    return {
-      id: row.id,
-      return_number: row.return_number,
-      return_date: row.return_date,
-      material_request_id: row.material_request_id,
-      request_number: row.request_number,
-      requested_by: row.requested_by,
-      requested_by_username: row.requested_by_username,
-      source_note: row.source_note,
-      returned_by_name: row.returned_by_name,
-      note: row.note,
-      recorded_by: row.recorded_by,
-      recorded_by_username: row.recorded_by_username,
-      recorded_at: new Date(row.recorded_at).toISOString(),
-      lines: lines.map(({ material_return_id: _id, ...line }) => line),
-      history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
-    };
   }
 }

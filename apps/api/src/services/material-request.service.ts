@@ -180,13 +180,13 @@ export const refuseStale = (current: CurrentState, expectedVersion: number): voi
 /**
  * Moves the Material Request `id` to its next version with one history entry of `kind` by `actorId`, naming the
  * Requested Items `ids` with `note`, and answers that version (#202 P4, #270 P4, P9). F012-T1 (#304 P10): a Material
- * Issue's entry names it as `materialIssueId`. F013-T1 (#333 R3, #332 P9): a Material Return's as `materialReturnId`.
+ * Issue's entry names it as `materialIssueId`. F013-T1 (#333 R3, #332 P9): a Material Return's as `materialReturnId`, F013-T4 (#336 R8) as its void's.
  */
 export const recordHistory = async (
   client: pg.PoolClient,
   actorId: string,
   id: string,
-  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED' | 'MATERIAL_RETURNED',
+  kind: 'REQUESTED_ITEM_CANCELLED' | 'MATERIAL_REQUEST_CANCELLED' | 'REQUESTED_ITEM_DECIDED' | 'DECISION_REVISED' | 'MATERIAL_ISSUED' | 'MATERIAL_RETURNED' | 'MATERIAL_RETURN_VOIDED',
   ids: string[],
   note: string | null,
   materialIssueId: string | null = null,
