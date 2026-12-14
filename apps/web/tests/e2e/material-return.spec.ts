@@ -891,6 +891,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const returnId = await returnIdOf('27');
     expect(page.url()).toBe(`${targetBaseUrl}/material-returns/${returnId}`);
     expect(writes).toHaveLength(1);
+    // Saved with "ยืนยันการรับคืน", it says so; nothing on it can be replaced (#337 decision 7694250851 on SQ5).
+    await expect(page.locator('#material-return-saved')).toHaveText('บันทึกการรับคืนวัสดุแล้ว');
+    await expect(page.locator('#material-return-saved-replace, #material-return-replace-action')).toHaveCount(0);
     await expect(page.locator('#material-return-no-request')).toHaveText('ไม่มีคำขอ');
     await expect(page.locator('#material-return-source-fact')).toHaveText('คืนจากงานกีฬาสี 2569');
     await expect(page.locator('#material-return-returned-by-fact')).toHaveText('สมหญิง ฝ่ายกิจกรรม');

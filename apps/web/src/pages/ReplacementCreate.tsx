@@ -10,7 +10,6 @@ import { RECIPIENT_NAME_LABEL } from '../components/materialIssueFacts';
 import { readJson, useCsrfToken } from '../components/materialQueries';
 import { MATERIAL_REQUEST_LABEL, MATERIAL_REQUEST_STALE_MESSAGE, REQUESTED_ITEM_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { RETURN_MATERIAL_LABEL, UNUSABLE_LABEL, returnNumberLine } from '../components/materialReturnFacts';
-import type { ConfirmProblem } from '../components/openingBalanceFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
 import {
   CONFIRM_REPLACEMENT_LABEL,
@@ -60,7 +59,7 @@ interface ReplacementLineEntry {
 const ProblemLine: React.FC<{ problem: ReplacementProblem }> = ({ problem }) => (
   <p role="alert" style={problemStyle}>
     {problem.replaceable === undefined ? problem.message : `เกินจำนวนที่${REPLACEABLE_LABEL} ${problem.replaceable} ${problem.request_unit!.name}`}
-    <InEffectHolderLink problem={problem as ConfirmProblem} />
+    <InEffectHolderLink problem={problem} />
   </p>
 );
 
@@ -79,8 +78,8 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
   // Entry, then a summary of every line before "ยืนยันการจ่ายทดแทน"; nothing is saved before it (R13).
   const [step, setStep] = useState<'entry' | 'summary'>('entry');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
-  // The Stock Material and the Unit chosen on each row, by Return Line: the one that came back and the Unit it came back
-  // in until others are chosen.
+  // The Stock Material and the Unit chosen on each row, by Return Line: until others are chosen, the one that came back
+  // and the first Unit it offers.
   const [stockMaterials, setStockMaterials] = useState<Record<string, string>>({});
   const [units, setUnits] = useState<Record<string, string>>({});
   // null until changed: วันที่จ่ายทดแทน starts as today.
