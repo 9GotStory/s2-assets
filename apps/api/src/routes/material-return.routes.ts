@@ -211,9 +211,9 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
     // material-issue:record; a failed lookup fails closed.
     const { has_replaceable_line: hasReplaceableLine, ...page } = materialReturn;
     const mayRecord = !page.is_voided && (await capabilityService.hasCapability(request.user!.id, 'material-issue:record'));
-    // F013-T5 (#337 R11): whether it offers "จ่ายทดแทน": as "ยกเลิกรายการ", for a Material Return of a Material Request
-    // with an Unusable line in effect not yet replaced in full.
-    const canReplace = mayRecord && page.material_request_id !== null && hasReplaceableLine;
+    // F013-T5 (#337 R11): whether it offers "จ่ายทดแทน": as "ยกเลิกรายการ", with an Unusable line in effect not yet
+    // replaced in full, which only a Material Return of a Material Request has (a line of none has no Request Unit).
+    const canReplace = mayRecord && hasReplaceableLine;
     return reply.status(200).send({ ...page, can_void: mayRecord, can_replace: canReplace });
   });
 
