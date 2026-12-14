@@ -15,7 +15,8 @@ const DAY = 86_400_000;
 
 // F013-T5 (#337): the order of a Replacement and its void against each write that changes a rule they read under their
 // locks (start decision 7676604337, lock plan L1–L18; P5): the write that holds the lock first commits, and the other
-// reads what it left. The Opening Balance pairs L19–L22 are in opening-balance-replacement-holder-order.test.ts.
+// reads what it left. The Opening Balance pairs L19–L22 are in opening-balance-replacement-holder-order.test.ts; L23
+// pins the void's own lock order.
 describe('Replacement order (Seam A - F013-T5)', () => {
   let api: ApiHarness;
   let requester: Actor;
@@ -367,6 +368,28 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
       expect((await factsOf(id, 'VOIDED', 2)).lines[0].unit).toEqual({ id: pack, name: 'ห่อ ทดแทน L16' });
+    });
+
+    // The void holds its Material Request while it waits on a Stock Material, so a Replacement of that Material Request
+    // and Stock Material waits on the Material Request. Locked the other way, the void would hold the Stock Material
+    // while the Replacement holds the Material Request: a deadlock (lock plan, the order a write takes its locks in).
+    it('L23: a Replacement of its Material Request and Stock Material waits on the Material Request the void takes before its Stock Materials, and then refuses the version it read as stale', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { id: requestId, returnId, returnLineId } = await returnedUnusable(requestable, stockMaterial, '3', '2');
+      const { replacement_id: id } = await replaced(returnId, [[returnLineId, stockMaterial, '1', ream]]);
+      const version = (await requestOf(requestId, officer)).version as number;
+
+      const [voided, res] = await whileHolding(
+        'stock_materials',
+        stockMaterial,
+        () => [voidReplacement(id, { version: 1 }), untilWaiting('stock_materials').then(() => replace(returnId, [[returnLineId, stockMaterial, '1', ream]], { version }))],
+        () => untilWaiting('material_requests')
+      );
+
+      expect(voided.statusCode, JSON.stringify(voided.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Material Request changed since it was read', current_values: { version: version + 1 } });
     });
   });
 
