@@ -241,7 +241,8 @@ export class ReplacementService {
       }
       const requestId = materialReturn.material_request_id;
       const request = requestId === null ? null : await materialRequestForIssue(client, requestId);
-      const offered = materialReturn.is_voided ? [] : materialReturn.lines.filter(({ is_usable: usable, is_voided: voided }) => !usable && !voided);
+      // A voided Material Return has every line voided (#336 R2), so it offers none.
+      const offered = materialReturn.lines.filter(({ is_usable: usable, is_voided: voided }) => !usable && !voided);
       const requestables = new Map<string, RequestableMaterialForDecision>();
       for (const id of new Set(offered.map(({ requestable_material_id: requestable }) => requestable))) {
         requestables.set(id, await requestableMaterialForDecision(client, id));
@@ -259,7 +260,8 @@ export class ReplacementService {
           id,
           name,
           is_active,
-          current_stock: figures.get(id)!.has_stock_movement ? figures.get(id)!.current_stock : null,
+          // null with no Stock Movement.
+          current_stock: figures.get(id)!.current_stock,
           base_unit: { unit_id: base.unit_id, name: base.name },
           units: activeUnitsOf(units),
         });

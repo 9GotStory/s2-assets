@@ -125,7 +125,7 @@ describe('Replacement reads and permissions (Seam A - F013-T5)', () => {
       });
     });
 
-    it('gives no line for a Material Return without a Material Request, or voided, and 404 for no Material Return', async () => {
+    it('gives no line for a Material Return without a Material Request, or voided, or whose Unusable line alone is voided, and 404 for no Material Return', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');
       const { material_return_id: looseId } = await takenBack('คืนจากงานก่อนใช้ระบบ', [[stockMaterial, false, '1', ream]]);
@@ -133,6 +133,10 @@ describe('Replacement reads and permissions (Seam A - F013-T5)', () => {
       const { returnId } = await returned(requestable, stockMaterial, '2', null, '1');
       expect((await voidReturn(returnId)).statusCode).toBe(200);
       expect(await replacementContextOf(returnId)).toMatchObject({ is_voided: true, lines: [] });
+      // In effect by its Usable line, its Unusable line voided: nothing to replace.
+      const kept = await returned(requestable, stockMaterial, '3', '1', '1');
+      expect((await voidReturn(kept.returnId, { lineIds: [kept.unusableLine] })).statusCode).toBe(200);
+      expect(await replacementContextOf(kept.returnId)).toMatchObject({ is_voided: false, lines: [] });
       const missing = await api.get(officer, `/material-returns/${crypto.randomUUID()}/replacement-context`);
       expect(missing.statusCode).toBe(404);
       expect(missing.json()).toMatchObject({ code: 'NOT_FOUND', message: 'Material Return not found' });
