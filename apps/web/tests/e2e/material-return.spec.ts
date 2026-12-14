@@ -1359,7 +1359,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const stockBefore = await stockOf(storeId);
     await expect(page.locator('[data-testid="replacement-current-stock-1"]')).toHaveText(`คงเหลือ ${stockBefore} รีม`);
     await expect(page.locator('#replacement-date')).toHaveValue(bangkokToday());
-    await expect(page.locator('#replacement-form')).toHaveCount(0);
+    await expect(page.locator('#replacement-return-facts a')).toHaveCount(1);
+    await expect(page.locator('#replacement-form, #replacement-none, #replacement-entry-error, [aria-busy="true"]')).toHaveCount(0);
 
     // No line, then no วันที่จ่ายทดแทน, then no reason: each stops the entry.
     await page.locator('#replacement-review').click();
@@ -1368,8 +1369,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#replacement-date').fill('');
     await page.locator('#replacement-review').click();
     await expect(page.locator('#replacement-entry-error')).toHaveText('กรุณากรอกวันที่จ่ายทดแทน');
-    const tomorrow = new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-    await page.locator('#replacement-date').fill(tomorrow);
+    await page.locator('#replacement-date').fill(bangkokToday());
     await page.locator('#replacement-review').click();
     await expect(page.locator('#replacement-entry-error')).toHaveText('กรุณากรอกเหตุผล');
     await page.locator('#replacement-reason').fill('กระดาษเปียกใช้ไม่ได้');
@@ -1383,7 +1383,17 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#replacement-summary-recipient')).toHaveText('สมชาย ฝ่ายธุรการ');
     await expect(page.locator('#replacement-summary-note')).toHaveText('ส่งที่ห้องธุรการ');
     await expect(page.locator('#replacement-submit')).toHaveText('ยืนยันการจ่ายทดแทน');
-    // Refused at once (SQ2): 2 รีม pass what came back, named on its line with ทดแทนได้อีก; a date after today above.
+    // 2 รีม pass what came back: refused on its line with ทดแทนได้อีก, nothing above it.
+    await page.locator('#replacement-submit').click();
+    await expect(page.locator('[data-testid="replacement-summary-problems-0"]')).toHaveText('เกินจำนวนที่ทดแทนได้อีก 1 รีม');
+    await expect(page.locator('[data-testid="replacement-problems"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('[data-testid="replacement-row-problems-1"]')).toHaveText('เกินจำนวนที่ทดแทนได้อีก 1 รีม');
+    await expect(page.locator('[data-testid="replacement-entry-problems"]')).toHaveCount(0);
+    // Refused at once (SQ2): the line again, and a date after today above the lines.
+    const tomorrow = new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    await page.locator('#replacement-date').fill(tomorrow);
+    await page.locator('#replacement-review').click();
     await page.locator('#replacement-submit').click();
     const afterToday = `replacement_date must not be after today (${bangkokToday()}, Asia/Bangkok)`;
     await expect(page.locator('[data-testid="replacement-summary-problems-0"]')).toHaveText('เกินจำนวนที่ทดแทนได้อีก 1 รีม');
@@ -1408,7 +1418,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#replacement-recipient-fact')).toHaveText('สมชาย ฝ่ายธุรการ');
     await expect(page.locator('#replacement-reason-fact')).toHaveText('กระดาษเปียกใช้ไม่ได้');
     await expect(page.locator('#replacement-note-fact')).toHaveText('ส่งที่ห้องธุรการ');
-    await expect(page.locator('[data-testid="replacement-voided"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="replacement-voided"], [aria-busy="true"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="replacement-line-0"] td')).toHaveText(['1. กระดาษ A4 (คลัง)', 'กระดาษ A4', 'กระดาษ A4 (คลัง)', '0.5 รีม', '0.5 รีม', '0.5 รีม']);
     await expect(page.locator('[data-testid="replacement-line-1"] td')).toHaveText(['2. กระดาษ A4 (คลัง)', 'กระดาษ A4', 'กระดาษ A4 (คลัง)', '1 รีม', '1 รีม', '1 รีม']);
     await expect(page.locator('[data-testid="replacement-line-0-voided"], [data-testid="replacement-line-0-void-facts"]')).toHaveCount(0);
@@ -1481,7 +1491,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-saved')).toHaveCount(0);
     await page.locator('#material-return-replace-action').click();
     await expect(page.locator('#replacement-stock-material-0 option')).toHaveText(['กระดาษ A4 (คลัง) (หยุดใช้)', 'กระดาษ A4 (สำรอง)']);
+    await expect(page.locator('#replacement-stock-material-0 option:checked')).toHaveText('กระดาษ A4 (คลัง) (หยุดใช้)');
     await page.locator('#replacement-stock-material-0').selectOption({ label: 'กระดาษ A4 (สำรอง)' });
+    await expect(page.locator('#replacement-unit-0 option:checked')).toHaveText('รีม');
     // With no Stock Movement, คงเหลือ 0.
     await expect(page.locator('[data-testid="replacement-current-stock-0"]')).toHaveText('คงเหลือ 0 รีม');
 
@@ -1586,6 +1598,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.goto(`${targetBaseUrl}/material-requests/${requestId}?from=all`);
     await expect(page.locator('[data-testid="requested-item-replaced-0"]')).toHaveText('ทดแทนแล้ว 1.5 รีม');
     await expect(page.locator('[data-testid="material-request-replacement-voided-2"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('[data-testid="material-request-replacement-2"]')).toContainText('เหตุผล: ชำรุด');
+    await expect(page.locator('[data-testid="material-request-replacement-2"]')).not.toContainText('หมายเหตุ');
     await expect(page.locator('#material-request-history li', { hasText: 'ยกเลิกรายการจ่ายทดแทน' })).toContainText('เลขที่จ่ายทดแทน 2');
 
     // One line of Replacement 1 voided: a line must be chosen, the one chosen alone is voided, and the rest stays.
@@ -1690,9 +1704,23 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await loginAs(context, officerUserId);
     const pageUrl = `${targetBaseUrl}/replacements/${await replacementIdOf('1')}`;
     const isPage = (url: URL) => url.pathname === `/replacements/${pageUrl.split('/').pop()}`;
-    await page.route(isPage, (route) => (route.request().resourceType() === 'document' ? route.continue() : route.fulfill({ status: 500, body: '{}' })));
+    let answerPage: () => void = () => undefined;
+    const pageAnswered = new Promise<void>((resolve) => {
+      answerPage = resolve;
+    });
+    await page.route(isPage, async (route) => {
+      if (route.request().resourceType() === 'document') {
+        await route.continue();
+        return;
+      }
+      await pageAnswered;
+      await route.fulfill({ status: 500, body: '{}' });
+    });
     await page.goto(pageUrl);
+    await expect(page.getByRole('status')).toHaveText('กำลังโหลดข้อมูลจ่ายทดแทน...');
+    answerPage();
     await expect(page.locator('#replacement-page-error')).toContainText('เกิดข้อผิดพลาดในการโหลดข้อมูลจ่ายทดแทน');
+    await expect(page.getByRole('status')).toHaveCount(0);
     await expect(page.locator('#back-material-return-list-link')).toHaveText('← กลับสู่รับคืนวัสดุ');
     await page.unroute(isPage);
     await page.locator('#replacement-page-retry').click();
