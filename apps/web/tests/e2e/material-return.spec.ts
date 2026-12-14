@@ -1402,12 +1402,12 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('จ่ายทดแทน เลขที่จ่ายทดแทน 1');
   });
 
-  test('Journey F013-T5.2: a Supply Officer replaces from Material Return 1 in a Compatible Stock Material, the Requester sees ทดแทนแล้ว with no link, a void of Material Return 1 is refused with a link to the Replacement, which is voided; the Administrator is offered neither "จ่ายทดแทน" nor "ยกเลิกรายการ"', async ({
+  test('Journey F013-T5.2: a Supply Officer replaces from Material Return 1 in a Compatible Stock Material, refused above its คงเหลือ with the figures first, the Requester sees ทดแทนแล้ว with no link, a void of Material Return 1 is refused with a link to the Replacement, which is voided; the Administrator is offered neither "จ่ายทดแทน" nor "ยกเลิกรายการ"', async ({
     page,
     context,
   }) => {
     test.setTimeout(120_000);
-    // กระดาษ A4 (สำรอง), a Compatible Stock Material of กระดาษ A4 with 5 รีม from an Opening Balance.
+    // กระดาษ A4 (สำรอง), a Compatible Stock Material of กระดาษ A4 with 0.25 รีม from an Opening Balance.
     const retry = () => ({ retryToken: crypto.randomUUID() });
     const { stock_material_id: spareId } = await new StockMaterialService({ db: pool }).create(
       officerUserId,
@@ -1421,7 +1421,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const balances = new OpeningBalanceService({ db: pool });
     const { opening_balance_id: spareBalance } = await balances.create(
       officerUserId,
-      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: spareId, unit_id: reamId, quantity: '5' }] },
+      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: spareId, unit_id: reamId, quantity: '0.25' }] },
       retry()
     );
     await balances.confirm(officerUserId, spareBalance, { expected_version: 1 }, retry());
@@ -1436,20 +1436,26 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-return-replace-action').click();
     await expect(page.locator('#replacement-stock-material-0 option')).toHaveText(['กระดาษ A4 (คลัง) (หยุดใช้)', 'กระดาษ A4 (สำรอง)']);
     await page.locator('#replacement-stock-material-0').selectOption({ label: 'กระดาษ A4 (สำรอง)' });
-    await expect(page.locator('[data-testid="replacement-current-stock-0"]')).toHaveText('คงเหลือ 5 รีม');
+    await expect(page.locator('[data-testid="replacement-current-stock-0"]')).toHaveText('คงเหลือ 0.25 รีม');
+    // The whole 0.5 รีม is more than คงเหลือ: refused with the figures; 0.25 รีม is taken.
     await page.locator('#replacement-quantity-0').fill('0.5');
     await page.locator('#replacement-reason').fill('ชำรุด');
     await page.locator('#replacement-review').click();
     await page.locator('#replacement-submit').click();
+    await expect(page.locator('[data-testid="replacement-shortfalls"] li')).toHaveText(['กระดาษ A4 (สำรอง): คงเหลือ 0.25 รีม (ขาดอีก 0.25 รีม)']);
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await page.locator('#replacement-quantity-0').fill('0.25');
+    await page.locator('#replacement-review').click();
+    await page.locator('#replacement-submit').click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('จ่ายทดแทน เลขที่จ่ายทดแทน 2');
     const replacementTwo = page.url();
-    expect(await stockOf(spareId)).toBe('4.5');
+    expect(await stockOf(spareId)).toBe('0');
 
     // The Requester: ทดแทนแล้ว and what was handed out, with no link, reason or Material Return.
     await switchActor(page, context, requesterUserId);
     await page.goto(`${targetBaseUrl}/material-requests/${requestId}`);
-    await expect(page.locator('[data-testid="requested-item-replaced-0"]')).toHaveText('ทดแทนแล้ว 1.5 รีม');
-    await expect(page.locator('[data-testid="material-request-replacement-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (สำรอง)', '0.5 รีม']);
+    await expect(page.locator('[data-testid="requested-item-replaced-0"]')).toHaveText('ทดแทนแล้ว 1.25 รีม');
+    await expect(page.locator('[data-testid="material-request-replacement-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (สำรอง)', '0.25 รีม']);
     await expect(page.locator('#material-request-replacements').getByRole('link')).toHaveCount(0);
     await expect(page.locator('#material-request-replacements')).not.toContainText('เหตุผล');
 
@@ -1485,7 +1491,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="replacement-history-2"]')).toContainText('ยกเลิกรายการ โดย officer_return');
     await expect(page.locator('[data-testid="replacement-history-2"]')).toContainText('เหตุผล: จ่ายผิดรายการ');
     await expect(page.locator('#replacement-void-action')).toHaveCount(0);
-    expect(await stockOf(spareId)).toBe('5');
+    expect(await stockOf(spareId)).toBe('0.25');
     await page.goto(`${targetBaseUrl}/stock-materials/${spareId}`);
     await expect(page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่ายทดแทน 2' })).toHaveCount(2);
     await expect(page.locator('#stock-movement-table tbody tr', { hasText: 'กลับรายการ' })).toContainText('เลขที่จ่ายทดแทน 2');
