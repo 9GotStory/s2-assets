@@ -209,12 +209,7 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
 
         {read.isError && (
           <div role="alert" id="replacement-error" style={{ ...alertStyle, margin: '1rem 0' }}>
-            {LOAD_ERRORS[Number(read.error.status)] ?? `เกิดข้อผิดพลาดในการโหลดข้อมูล${RETURN_MATERIAL_LABEL}`}{' '}
-            {LOAD_ERRORS[Number(read.error.status)] === undefined && (
-              <button type="button" id="replacement-retry" onClick={() => read.refetch()}>
-                ลองใหม่
-              </button>
-            )}
+            {LOAD_ERRORS[Number(read.error.status)] ?? `เกิดข้อผิดพลาดในการโหลดข้อมูล${RETURN_MATERIAL_LABEL}`}
           </div>
         )}
         {read.isPending && (

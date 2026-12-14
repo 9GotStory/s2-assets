@@ -20,6 +20,7 @@ import { MaterialRequestService } from '../../../api/src/services/material-reque
 import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
 import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
+import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
@@ -50,6 +51,8 @@ interface Fixtures {
   issueNumber: string;
   materialReturnId: string;
   returnNumber: string;
+  replacementId: string;
+  replacementNumber: string;
   openingBalanceId: string;
   confirmedBalanceId: string;
   materialReceiptId: string;
@@ -108,6 +111,12 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   // F013-T3 (#335 R14): the form of a Material Return without a Material Request, before `:id` takes "new".
   '/material-returns/new': { url: () => '/material-returns/new', heading: () => 'รับคืนวัสดุที่ไม่มีคำขอ' },
   '/material-returns/:id': { url: (f) => `/material-returns/${f.materialReturnId}`, heading: (f) => `รับคืนวัสดุ เลขที่รับคืน ${f.returnNumber}` },
+  // F013-T5 (#337 R13): the Replacement form of a Material Return, for the Supply Officer role, and a Replacement's page.
+  '/material-returns/:id/replacements/new': {
+    url: (f) => `/material-returns/${f.materialReturnId}/replacements/new`,
+    heading: (f) => `จ่ายทดแทน เลขที่รับคืน ${f.returnNumber}`,
+  },
+  '/replacements/:id': { url: (f) => `/replacements/${f.replacementId}`, heading: (f) => `จ่ายทดแทน เลขที่จ่ายทดแทน ${f.replacementNumber}` },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
   '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
@@ -287,15 +296,25 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       },
       { retryToken: crypto.randomUUID() }
     );
-    // F013-T2 (#334): a Material Return of that Material Issue's line, Usable, on the same day.
+    // F013-T2 (#334): a Material Return of that Material Issue's line on the same day; F013-T5 (#337) ใช้ต่อไม่ได้, so that
+    // a Replacement (จ่ายทดแทน) hands out 1 of the same Stock Material in its place.
     const issuedLineId = (await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1', [materialIssueId])).rows[0].id;
+    const issuedUnitId = (await pool.query('SELECT unit_id FROM material_issue_lines WHERE id = $1', [issuedLineId])).rows[0].unit_id;
     const { material_return_id: materialReturnId, return_number: returnNumber } = await new MaterialReturnService({ db: pool }).record(
       officerUserId,
       issuedRequestId,
+      { expected_version: 3, return_date: today, lines: [{ material_issue_line_id: issuedLineId, is_usable: false, quantity: '1', unit_id: issuedUnitId }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    const returnLineId = (await pool.query('SELECT id FROM material_return_lines WHERE material_return_id = $1', [materialReturnId])).rows[0].id;
+    const { replacement_id: replacementId, replacement_number: replacementNumber } = await new ReplacementService({ db: pool }).record(
+      officerUserId,
+      materialReturnId,
       {
-        expected_version: 3,
-        return_date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date()),
-        lines: [{ material_issue_line_id: issuedLineId, is_usable: true, quantity: '1', unit_id: (await pool.query('SELECT unit_id FROM material_issue_lines WHERE id = $1', [issuedLineId])).rows[0].unit_id }],
+        expected_version: 4,
+        replacement_date: today,
+        reason: 'ชำรุดจากการใช้งาน',
+        lines: [{ material_return_line_id: returnLineId, stock_material_id: stockMaterialId, quantity: '1', unit_id: issuedUnitId }],
       },
       { retryToken: crypto.randomUUID() }
     );
@@ -316,6 +335,8 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       issueNumber,
       materialReturnId,
       returnNumber,
+      replacementId,
+      replacementNumber,
       openingBalanceId,
       confirmedBalanceId,
       materialReceiptId,
