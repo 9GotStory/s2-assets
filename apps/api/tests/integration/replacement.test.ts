@@ -496,7 +496,8 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const box = await materials.unitNamed();
 
       for (const [label, res] of [
-        ['the Material Return', await replace(other.material_return_id, [[otherLine, stockMaterial, '0.5', ream]], options)],
+        // The lines alike: only the Material Return in the path differs.
+        ['the Material Return', await replace(other.material_return_id, lines, options)],
         ['the version', await replace(returnId, lines, { ...options, version: version + 1 })],
         ['the Replacement Date', await replace(returnId, lines, { ...options, replacementDate: returnDay() })],
         ['ผู้รับวัสดุ', await replace(returnId, lines, { ...options, extra: { ...options.extra, recipient_name: 'สมศรี' } })],
