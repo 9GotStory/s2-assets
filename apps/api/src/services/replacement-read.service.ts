@@ -161,7 +161,7 @@ const replacementLinesWhere = async (runner: pg.Pool | pg.PoolClient, condition:
      ORDER BY rp.replacement_number, l.position`,
     [param]
   );
-  const names = await requestableMaterialNamesOf(runner,[...new Set(lines.rows.map(({ requestable_material_id: id }: any) => id as string))]);
+  const names = await requestableMaterialNamesOf(runner, [...new Set(lines.rows.map(({ requestable_material_id: id }: any) => id as string))]);
   return lines.rows.map((line: any) => ({
     replacement_id: line.replacement_id,
     id: line.id,
