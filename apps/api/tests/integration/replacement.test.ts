@@ -373,6 +373,7 @@ describe('Replacement (Seam A - F013-T5)', () => {
 
       const missing = await replace(crypto.randomUUID(), [[returnLineId, stockMaterial, '1', ream]], { version: 1 });
       expect(missing.statusCode).toBe(404);
+      expect(missing.json()).toMatchObject({ code: 'NOT_FOUND', message: 'Material Return not found' });
       expect((await api.pool.query('SELECT count(*)::int AS n FROM replacements WHERE material_return_id = ANY($1::uuid[])', [[looseId, returnId]])).rows[0].n).toBe(0);
     });
   });
