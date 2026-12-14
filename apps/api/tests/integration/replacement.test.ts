@@ -774,7 +774,7 @@ describe('Replacement (Seam A - F013-T5)', () => {
       expect(page.history.at(-1)).toMatchObject({ kind: 'REPLACEMENT_VOIDED', requested_item_ids: [itemIds[1], itemIds[0]] });
     });
 
-    it('refuses in order, as a Material Return void does: 404, a stale version, a line not of it with 400, then a voided Replacement or line with VOIDED, writing nothing', async () => {
+    it('refuses in order, as a Material Return void does: 404, a stale version, a voided Replacement with VOIDED before its lines, then a line not of it with 400 before a voided line with VOIDED, writing nothing', async () => {
       const { id, stockMaterials, replacement_id: replacementId } = await replacedTwo();
       const other = await replacedTwo();
       const lines = (await replacementOf(replacementId)).lines.map(({ id: lineId }: any) => lineId as string);
@@ -814,7 +814,8 @@ describe('Replacement (Seam A - F013-T5)', () => {
       });
       expect((await voidReplacement(replacementId, { version: 2 })).statusCode).toBe(200);
       const voidedBefore = await voidSnapshotOf(replacementId, id, stockMaterials);
-      for (const lineIds of [undefined, [lines[1]]]) {
+      // A voided Replacement is refused before any line it names is read, a line of another Replacement too (R8, as T4).
+      for (const lineIds of [undefined, [lines[1]], [otherLine]]) {
         const res = await voidReplacement(replacementId, { lineIds, version: 3 });
         expect(res.statusCode).toBe(409);
         expect(res.json()).toMatchObject({ code: 'VOIDED', message: 'The Replacement is voided: it cannot be voided again', current_values: { version: 3 }, expected_values: { version: 3 } });

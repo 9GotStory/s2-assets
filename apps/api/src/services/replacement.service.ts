@@ -197,6 +197,28 @@ interface RecordedReplacementLine {
 
 const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
+// A Replacement Line as its history names it, with the Stock Material and Unit names read under their locks (#175 P6,
+// R6, R8): `stockMaterialNames` by Stock Material, `units` by Stock Material.
+const lineFacts = (
+  line: Omit<RecordedReplacementLine, 'is_voided' | 'stock_movement_id'>,
+  stockMaterialNames: Map<string, string>,
+  units: Map<string, StockMaterialUnit[]>
+): Record<string, unknown> => {
+  const unitOf = (unitId: string) => ({ id: unitId, name: units.get(line.stock_material_id)!.find(({ unit_id }) => unit_id === unitId)!.name });
+  return {
+    line_id: line.id,
+    position: line.position,
+    material_return_line_id: line.material_return_line_id,
+    stock_material: { id: line.stock_material_id, name: stockMaterialNames.get(line.stock_material_id)! },
+    quantity: line.quantity,
+    unit: unitOf(line.unit_id),
+    base_unit: unitOf(line.base_unit_id),
+    conversion_factor: line.conversion_factor,
+    base_quantity: line.base_quantity,
+    request_unit_quantity: line.request_unit_quantity,
+  };
+};
+
 const activeUnitsOf = (units: StockMaterialUnit[]): ReplacementContextUnit[] =>
   units
     .filter(({ is_active: active }) => active)
@@ -511,19 +533,9 @@ export class ReplacementService {
           recorded_by: actorId,
         });
         await client.query('UPDATE replacement_lines SET stock_movement_id = $2 WHERE id = $1', [lineId, movementId]);
-        const unitNameOf = (unitId: string) => units.get(line.stock_material_id)!.find(({ unit_id }) => unit_id === unitId)!.name;
         factLines.push({
-          line_id: lineId,
-          position: line.position,
-          material_return_line_id: line.returnLine.id,
+          ...lineFacts({ ...line, id: lineId, material_return_line_id: line.returnLine.id }, lockedStockMaterials, units),
           requested_item_id: line.returnLine.requested_item_id,
-          stock_material: { id: line.stock_material_id, name: lockedStockMaterials.get(line.stock_material_id)! },
-          quantity: line.quantity,
-          unit: { id: line.unit_id, name: unitNameOf(line.unit_id) },
-          base_unit: { id: line.base_unit_id, name: unitNameOf(line.base_unit_id) },
-          conversion_factor: line.conversion_factor,
-          base_quantity: line.base_quantity,
-          request_unit_quantity: line.request_unit_quantity,
           request_unit_conversion_factor: line.request_unit_conversion_factor,
         });
       }
@@ -630,22 +642,7 @@ export class ReplacementService {
       await client.query('UPDATE replacement_lines SET stock_movement_id = NULL, is_voided = true WHERE id = ANY($1::uuid[])', [voiding.map(({ id: lineId }) => lineId)]);
       const { version } = (await client.query('UPDATE replacements SET version = version + 1, is_voided = $2 WHERE id = $1 RETURNING version', [id, whole])).rows[0];
       // Each line it voids with the names as they are now, read under the Stock Material and Unit locks (#175 P6, R8).
-      const unitOf = (materialId: string, unitId: string) => ({ id: unitId, name: units.get(materialId)!.find(({ unit_id }) => unit_id === unitId)!.name });
-      const facts = {
-        replacement_number: locked.replacement_number,
-        lines: voiding.map((line) => ({
-          line_id: line.id,
-          position: line.position,
-          material_return_line_id: line.material_return_line_id,
-          stock_material: { id: line.stock_material_id, name: names.get(line.stock_material_id)! },
-          quantity: line.quantity,
-          unit: unitOf(line.stock_material_id, line.unit_id),
-          base_unit: unitOf(line.stock_material_id, line.base_unit_id),
-          conversion_factor: line.conversion_factor,
-          base_quantity: line.base_quantity,
-          request_unit_quantity: line.request_unit_quantity,
-        })),
-      };
+      const facts = { replacement_number: locked.replacement_number, lines: voiding.map((line) => lineFacts(line, names, units)) };
       await client.query(`INSERT INTO replacement_history (replacement_id, version, kind, facts, reason, recorded_by) VALUES ($1, $2, 'VOIDED', $3, $4, $5)`, [
         id,
         version,

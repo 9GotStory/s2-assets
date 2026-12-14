@@ -16,3 +16,7 @@ export const replacementLineInEffect = (line: string, replacement: string): stri
 export const replacedQuantity = (returnLineIds: string): string =>
   `(SELECT COALESCE(sum(rpl.request_unit_quantity), 0) FROM replacement_lines rpl JOIN replacements rpr ON rpr.id = rpl.replacement_id
     WHERE rpl.material_return_line_id IN ${returnLineIds} AND ${replacementLineInEffect('rpl', 'rpr')})`;
+
+// SQL giving the Replaceable of the Return Line joined as `line`: its Request Unit quantity less what was handed out in
+// its place (R2). NULL for a line of a Material Return without a Material Request, which has no Request Unit quantity.
+export const replaceable = (line: string): string => `(${line}.request_unit_quantity - ${replacedQuantity(`(${line}.id)`)})`;

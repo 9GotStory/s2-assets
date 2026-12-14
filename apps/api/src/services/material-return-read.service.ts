@@ -3,7 +3,7 @@ import { joinCatalogListEntry, joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
 import { leftJoinMaterialRequest, leftJoinRequestedItem } from './material-request-joins.ts';
 import { inEffect } from './material-return-returned.ts';
-import { replacedQuantity } from './replacement-replaced.ts';
+import { replaceable } from './replacement-replaced.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
@@ -349,7 +349,7 @@ export async function materialReturnForReplacement(
   const lines = await runner.query(
     `SELECT l.id, l.position, l.is_usable, l.is_voided, l.stock_material_id, sm.name AS stock_material_name, sm.is_active AS stock_material_is_active,
             trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name, trim_scale(l.request_unit_quantity)::text AS request_unit_quantity,
-            trim_scale(l.request_unit_quantity - ${replacedQuantity('(l.id)')})::text AS replaceable, il.requested_item_id, ri.requestable_material_id, ru.id AS request_unit_id, ru.name AS request_unit_name
+            trim_scale(${replaceable('l')})::text AS replaceable, il.requested_item_id, ri.requestable_material_id, ru.id AS request_unit_id, ru.name AS request_unit_name
      FROM material_return_lines l
      ${joinIssueLine('il', 'l.material_issue_line_id')}
      ${leftJoinRequestedItem('ri', 'il.requested_item_id')}
@@ -440,12 +440,12 @@ export class MaterialReturnReadService {
     try {
       await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       // F013-T5 (#337 R11): and whether an Unusable Return Line in effect has some of what came back not yet replaced,
-      // for "จ่ายทดแทน"; a line without a Material Request counts nothing in a Request Unit.
+      // for "จ่ายทดแทน"; a line without a Material Request has no Replaceable.
       const header = await client.query(
         `SELECT ${HEADER_COLUMNS}, r.note, r.recorded_at, r.version,
                 EXISTS (SELECT 1 FROM material_return_lines rl
-                        WHERE rl.material_return_id = r.id AND NOT rl.is_usable AND NOT rl.is_voided
-                          AND rl.request_unit_quantity > ${replacedQuantity('(rl.id)')}) AS has_replaceable_line
+                        WHERE rl.material_return_id = r.id AND NOT rl.is_usable AND ${inEffect('rl', 'r')}
+                          AND ${replaceable('rl')} > 0) AS has_replaceable_line
          FROM ${HEADER_TABLES}
          WHERE r.id = $1`,
         [id]
