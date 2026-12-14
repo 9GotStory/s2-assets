@@ -69,8 +69,11 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // entry, so a reload does not say it again.
   const [saved] = useState(() => (location.state as { saved?: boolean } | null)?.saved === true);
   useEffect(() => {
-    navigate(location.pathname, { replace: true, state: null });
-    // Once, when the page opens: what it read from the state is already in `saved`.
+    // Once, when the page opens with the state: what it read is already in `saved`. Opened without it, the page leaves
+    // the history alone: a "back" taken before this ran would have this page's path written over the page before.
+    if (saved) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
   }, []);
   // F013-T4 (#336 R12): whether the void (ยกเลิกรายการ) is open, whether it voids the whole Material Return or the lines
   // chosen, and the reason typed in it.

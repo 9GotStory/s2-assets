@@ -463,6 +463,10 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // F013-T5 (#337 SQ5): saved with only ใช้ต่อได้ lines, nothing to replace: no "จ่ายทดแทน".
     await expect(page.locator('#material-return-saved')).toHaveText('บันทึกการรับคืนวัสดุแล้ว');
     await expect(page.locator('#material-return-saved-replace, #material-return-replace-action')).toHaveCount(0);
+    // A reload does not say it again: the page drops the state from its history entry.
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'รับคืนวัสดุ เลขที่รับคืน 2' })).toBeVisible();
+    await expect(page.locator('#material-return-saved')).toHaveCount(0);
     await page.locator('#material-return-request-link').click();
     await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}\\?from=all$`));
     await expect(page.locator('[data-testid="requested-item-returned-0"]')).toHaveText('คืนแล้ว 2.5 รีม');
