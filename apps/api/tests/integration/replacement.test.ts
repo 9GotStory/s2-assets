@@ -788,6 +788,10 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const missing = await api.post(officer, `/replacements/${crypto.randomUUID()}/void`, { expected_version: 1, reason: 'บันทึกผิด' }, { 'x-retry-token': crypto.randomUUID() });
       expect(missing.statusCode).toBe(404);
       expect(missing.json()).toMatchObject({ code: 'NOT_FOUND', message: 'Replacement not found' });
+      await refused(await api.post(officer, '/replacements/not-a-uuid/void', { expected_version: 2, reason: 'บันทึกผิด' }, { 'x-retry-token': crypto.randomUUID() }), 400, {
+        code: 'INVALID_ID',
+        message: 'Replacement ID must be a valid UUID string',
+      });
       // Stale before VOIDED: the line it names is voided too.
       await refused(await voidReplacement(replacementId, { lineIds: [lines[0]], version: 1 }), 409, {
         code: 'STALE_BEFORE_CONFLICT',

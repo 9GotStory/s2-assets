@@ -299,8 +299,8 @@ const ReplacementDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 {detail.history.map((entry) => (
                   <li key={entry.version} data-testid={`replacement-history-${entry.version}`} style={{ marginBottom: '0.5rem' }}>
                     {REPLACEMENT_HISTORY_KIND_LABELS[entry.kind]} โดย {entry.recorded_by_username} เมื่อ {THAI_DATE_TIME.format(new Date(entry.recorded_at))}
-                    {/* A void's reason. */}
-                    {entry.kind === 'VOIDED' && entry.reason !== null && <div style={{ whiteSpace: 'pre-line' }}>เหตุผล: {entry.reason}</div>}
+                    {/* A void's reason: only a VOIDED entry has one. */}
+                    {entry.reason !== null && <div style={{ whiteSpace: 'pre-line' }}>เหตุผล: {entry.reason}</div>}
                   </li>
                 ))}
               </ol>

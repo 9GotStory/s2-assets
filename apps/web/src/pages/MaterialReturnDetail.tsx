@@ -47,7 +47,7 @@ const lineWords = (line: MaterialReturnPageLine): string =>
 
 // F013-T5 (#337 R9): a void refused as held by later records names each Replacement in effect with a link to its page.
 const heldRefusal = (body: any): React.ReactNode =>
-  body?.code === 'HELD_BY_LATER_RECORD' && Array.isArray(body.held_by) ? (
+  body?.code === 'HELD_BY_LATER_RECORD' ? (
     <>
       <p style={{ margin: '0 0 0.5rem 0' }}>ยกเลิกไม่ได้ เพราะมีการ{REPLACE_LABEL}จากรายการที่จะยกเลิก ต้องยกเลิกการ{REPLACE_LABEL}ต่อไปนี้ก่อน</p>
       <ul data-testid="material-return-void-held-by" style={{ margin: 0, paddingLeft: '1.25rem' }}>
@@ -155,7 +155,8 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </div>
             )}
 
-            {(mayVoid || detail.can_replace) && !voiding && (
+            {/* can_replace is offered only to whoever is offered the void (#337 R11). */}
+            {mayVoid && !voiding && (
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
                 {/* F013-T5 (#337 R11, R13): offered for a Material Return of a Material Request in effect with an Unusable line
                     still to replace. */}
@@ -164,7 +165,6 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                     {REPLACE_LABEL}
                   </Link>
                 )}
-                {mayVoid && (
                 <button
                   type="button"
                   id="material-return-void-action"
@@ -178,7 +178,6 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 >
                   {VOID_LINE_LABEL}
                 </button>
-                )}
               </div>
             )}
 

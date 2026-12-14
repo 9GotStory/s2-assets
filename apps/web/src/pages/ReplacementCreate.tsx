@@ -115,16 +115,16 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
 
   const date = replacementDate ?? context?.today;
   // A row per Unusable Return Line with something still to replace (R13).
-  const offered = (context?.lines ?? []).filter((line) => (scaled(line.replaceable) ?? 0n) > 0n);
+  const offered = (context?.lines ?? []).filter((line) => scaled(line.replaceable)! > 0n);
   // The Stock Material a row hands out: the one chosen while the read still offers it, the one that came back otherwise
   // (the read lists it first), as its choice shows (CODING_STANDARDS, "A form sends only what it shows").
   const stockMaterialOf = (line: ReplacementContextLine): ReplacementContextStockMaterial =>
     line.stock_materials.find(({ id: offeredId }) => offeredId === stockMaterials[line.id]) ?? line.stock_materials[0];
-  // The Unit of a row: the one chosen while its Stock Material offers it as active, the Unit it came back in while it is,
-  // the Base Unit otherwise.
+  // The Unit of a row: the one chosen while its Stock Material offers it as active, the first it offers otherwise, as its
+  // choice shows.
   const unitOf = (line: ReplacementContextLine): { unit_id: string; name: string } => {
     const offeredUnits = stockMaterialOf(line).units;
-    const chosen = offeredUnits.find(({ unit_id }) => unit_id === (units[line.id] ?? line.unit.unit_id));
+    const chosen = offeredUnits.find(({ unit_id }) => unit_id === units[line.id]);
     const { unit_id, name } = chosen ?? offeredUnits[0];
     return { unit_id, name };
   };
@@ -181,7 +181,8 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
       if (line === undefined) {
         others.push(problem);
       } else {
-        byLine[line.returnLine.id] = [...(byLine[line.returnLine.id] ?? []), problem];
+        // A line is refused for one problem: its first rule that fails, or its Replaceable passed (R2, R3).
+        byLine[line.returnLine.id] = [problem];
       }
     }
     setLineProblems(byLine);
