@@ -44,7 +44,10 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // stock, for T8. F013-T3.2 is the form's own refusals and an Opening Balance confirmation the Material Return holds;
 // F013-T2.1 gains the Administrator's view of both. F013-T3.3 walks the form's own states (decision 7577898372). F013-T4
 // (#336, start decision SQ3): F013-T4.1 voids a Material Return, refused below nothing, then a line, then the rest, and
-// reads ยกเลิกแล้ว on its page, the list and the Material Request page; J2 voids one from T6 on.
+// reads ยกเลิกแล้ว on its page, the list and the Material Request page; J2 voids one from T6 on. F013-T5 (#337, start
+// decision SQ7): J1 ends in F013-T5.1, a Replacement from the saved notice of a new Material Return; F013-T5.2 replaces
+// from Material Return 1 in a Compatible Stock Material, is held from voiding it and voids the Replacement; F013-T5.3
+// walks the form's and the page's own states.
 test.describe.serial('Material Return journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -1309,5 +1312,285 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="material-return-voided"]')).toHaveText('ยกเลิกแล้ว');
     await expect(page.locator('#material-return-void-form')).toHaveCount(0);
     await expect(voidAction).toHaveCount(0);
+  });
+
+  // F013-T5 (#337): คงเหลือ of a Stock Material in its Base Unit, as the database holds it.
+  const stockOf = async (stockMaterialId: string): Promise<string> =>
+    (await pool.query('SELECT trim_scale(coalesce(sum(base_quantity), 0))::text AS stock FROM stock_movements WHERE stock_material_id = $1', [stockMaterialId])).rows[0].stock;
+  const replacementIdOf = async (replacementNumber: string): Promise<string> =>
+    (await pool.query('SELECT id FROM replacements WHERE replacement_number = $1', [replacementNumber])).rows[0].id;
+
+  test('Journey F013-T5.1 (J1 ends): a Supply Officer records a Material Return with a ใช้ต่อไม่ได้ line, presses "จ่ายทดแทน" in its saved notice, is refused above what came back, records 1 รีม, and sees its page, ทดแทนแล้ว and the movement "จ่ายทดแทน" with its link', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    await loginAs(context, officerUserId);
+    // The second Material Issue's 1 รีม (2 ห่อ, ห่อ now Inactive) comes back ใช้ต่อไม่ได้.
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}?from=all`);
+    await page.locator('#material-request-return-action').click();
+    await expect(page.locator('[data-testid="return-issue-line-1"] h2')).toHaveText('เลขที่จ่าย 2: กระดาษ A4 (คลัง) (หยุดใช้)');
+    await page.locator('#return-quantity-1-unusable').fill('1');
+    await page.locator('#material-return-review').click();
+    await page.locator('#material-return-submit').click();
+
+    // SQ5: its page says it was saved and offers "จ่ายทดแทน", as the page's own action does.
+    await expect(page).toHaveURL(/\/material-returns\/[0-9a-f-]{36}$/);
+    const returnId = page.url().split('/').pop()!;
+    const returnNumber = (await pool.query('SELECT return_number::text AS n FROM material_returns WHERE id = $1', [returnId])).rows[0].n as string;
+    await expect(page.locator('#material-return-saved')).toContainText('บันทึกการรับคืนวัสดุแล้ว');
+    await expect(page.locator('#material-return-replace-action')).toHaveText('จ่ายทดแทน');
+    await page.locator('#material-return-saved-replace').click();
+    await expect(page).toHaveURL(new RegExp(`/material-returns/${returnId}/replacements/new$`));
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`จ่ายทดแทน เลขที่รับคืน ${returnNumber}`);
+    await expect(page.locator('[data-testid="replacement-return-line-0"] h2')).toHaveText('1. กระดาษ A4 (คลัง) (หยุดใช้) ใช้ต่อไม่ได้ 1 รีม');
+    await expect(page.locator('[data-testid="replacement-return-line-facts-0"]')).toHaveText('รายการที่ขอ กระดาษ A4 · คืนมา 1 รีม · ทดแทนได้อีก 1 รีม');
+    // The one that came back is offered first, Inactive as it is, with คงเหลือ.
+    await expect(page.locator('#replacement-stock-material-0 option:checked')).toHaveText('กระดาษ A4 (คลัง) (หยุดใช้)');
+    const stockBefore = await stockOf(storeId);
+    await expect(page.locator('[data-testid="replacement-current-stock-0"]')).toHaveText(`คงเหลือ ${stockBefore} รีม`);
+    await expect(page.locator('#replacement-date')).toHaveValue(bangkokToday());
+
+    // A reason is required; 2 รีม pass what came back, and the refusal names the line with ทดแทนได้อีก.
+    await page.locator('#replacement-quantity-0').fill('2');
+    await page.locator('#replacement-review').click();
+    await expect(page.locator('#replacement-entry-error')).toHaveText('กรุณากรอกเหตุผล');
+    await page.locator('#replacement-reason').fill('กระดาษเปียกใช้ไม่ได้');
+    await page.locator('#replacement-recipient').fill('สมชาย ฝ่ายธุรการ');
+    await page.locator('#replacement-review').click();
+    await expect(page.locator('[data-testid="replacement-summary-line-0"] td')).toHaveText(['1. กระดาษ A4 (คลัง)', 'กระดาษ A4 (คลัง) (หยุดใช้)', '2 รีม']);
+    await expect(page.locator('#replacement-submit')).toHaveText('ยืนยันการจ่ายทดแทน');
+    await page.locator('#replacement-submit').click();
+    await expect(page.locator('[data-testid="replacement-summary-problems-0"]')).toHaveText('เกินจำนวนที่ทดแทนได้อีก 1 รีม');
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('[data-testid="replacement-row-problems-0"]')).toHaveText('เกินจำนวนที่ทดแทนได้อีก 1 รีม');
+    await page.locator('#replacement-quantity-0').fill('1');
+    await page.locator('#replacement-review').click();
+    await page.locator('#replacement-submit').click();
+
+    // Saved, its page: วันที่จ่ายทดแทน, the Material Return and the Material Request linked, the reason and the line.
+    await expect(page).toHaveURL(/\/replacements\/[0-9a-f-]{36}$/);
+    expect(page.url()).toBe(`${targetBaseUrl}/replacements/${await replacementIdOf('1')}`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('จ่ายทดแทน เลขที่จ่ายทดแทน 1');
+    await expect(page.locator('#replacement-date-fact')).toHaveText(THAI_DATE);
+    await expect(page.locator('#replacement-return-link')).toHaveText(`เลขที่รับคืน ${returnNumber}`);
+    await expect(page.locator('#replacement-requester')).toHaveText('requester_return');
+    await expect(page.locator('#replacement-recipient-fact')).toHaveText('สมชาย ฝ่ายธุรการ');
+    await expect(page.locator('#replacement-reason-fact')).toHaveText('กระดาษเปียกใช้ไม่ได้');
+    await expect(page.locator('[data-testid="replacement-line-0"] td')).toHaveText(['1. กระดาษ A4 (คลัง)', 'กระดาษ A4', 'กระดาษ A4 (คลัง)', '1 รีม', '1 รีม', '1 รีม']);
+    await expect(page.locator('[data-testid="replacement-history-1"]')).toContainText('จ่ายทดแทน โดย officer_return');
+
+    // Its Material Request: ทดแทนแล้ว apart from คืนแล้ว, its section and its history line, each linked.
+    await page.locator('#replacement-request-link').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${requestId}\\?from=all$`));
+    await expect(page.locator('[data-testid="requested-item-replaced-0"]')).toHaveText('ทดแทนแล้ว 1 รีม');
+    await expect(page.locator('[data-testid="requested-item-returned-0"]')).toHaveText('คืนแล้ว 3.5 รีม');
+    await expect(page.locator('[data-testid="material-request-replacement-facts-1"]')).toHaveText(/^วันที่จ่ายทดแทน \d{1,2} \S+ \d{4} · ผู้รับวัสดุ สมชาย ฝ่ายธุรการ$/);
+    await expect(page.locator('[data-testid="material-request-replacement-line-1-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (คลัง)', '1 รีม']);
+    const replaced = page.locator('#material-request-history li', { hasText: 'เลขที่จ่ายทดแทน 1' });
+    await expect(replaced.locator('div').first()).toHaveText('จ่ายทดแทน');
+    await expect(replaced).toContainText('รายการที่ขอ: กระดาษ A4');
+    await replaced.getByRole('link', { name: 'จ่ายทดแทน เลขที่จ่ายทดแทน 1' }).click();
+    await expect(page).toHaveURL(new RegExp(`/replacements/${await replacementIdOf('1')}$`));
+
+    // คงเหลือ fell by 1 รีม, and the movement "จ่ายทดแทน" names the Replacement Number, which opens its page.
+    expect(await stockOf(storeId)).toBe(String(Number(stockBefore) - 1));
+    await page.goto(`${targetBaseUrl}/stock-materials/${storeId}`);
+    const movement = page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่ายทดแทน 1' });
+    await expect(movement).toContainText('จ่ายทดแทน');
+    await movement.getByRole('link', { name: 'เลขที่จ่ายทดแทน 1' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('จ่ายทดแทน เลขที่จ่ายทดแทน 1');
+  });
+
+  test('Journey F013-T5.2: a Supply Officer replaces from Material Return 1 in a Compatible Stock Material, the Requester sees ทดแทนแล้ว with no link, a void of Material Return 1 is refused with a link to the Replacement, which is voided; the Administrator is offered neither "จ่ายทดแทน" nor "ยกเลิกรายการ"', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    // กระดาษ A4 (สำรอง), a Compatible Stock Material of กระดาษ A4 with 5 รีม from an Opening Balance.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const { stock_material_id: spareId } = await new StockMaterialService({ db: pool }).create(
+      officerUserId,
+      { name: 'กระดาษ A4 (สำรอง)', base_unit: { unit_id: reamId, whole_number_only: false } },
+      retry()
+    );
+    const { requestable_material_id: paper, version } = (
+      await pool.query('SELECT r.id AS requestable_material_id, r.version FROM requested_items i JOIN requestable_materials r ON r.id = i.requestable_material_id WHERE i.id = $1', [itemId])
+    ).rows[0];
+    await new RequestableMaterialService({ db: pool }).addCompatibleStockMaterial(officerUserId, paper, { stock_material_id: spareId, expected_version: version }, retry());
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: spareBalance } = await balances.create(
+      officerUserId,
+      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: spareId, unit_id: reamId, quantity: '5' }] },
+      retry()
+    );
+    await balances.confirm(officerUserId, spareBalance, { expected_version: 1 }, retry());
+    const returnOne = `${targetBaseUrl}/material-returns/${await returnIdOf('1')}`;
+
+    // From Material Return 1's own "จ่ายทดแทน": its 0.5 รีม ใช้ต่อไม่ได้, replaced in กระดาษ A4 (สำรอง).
+    await loginAs(context, officerUserId);
+    await page.goto(returnOne);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('รับคืนวัสดุ เลขที่รับคืน 1');
+    // Opened on its own, it says nothing of a save.
+    await expect(page.locator('#material-return-saved')).toHaveCount(0);
+    await page.locator('#material-return-replace-action').click();
+    await expect(page.locator('#replacement-stock-material-0 option')).toHaveText(['กระดาษ A4 (คลัง) (หยุดใช้)', 'กระดาษ A4 (สำรอง)']);
+    await page.locator('#replacement-stock-material-0').selectOption({ label: 'กระดาษ A4 (สำรอง)' });
+    await expect(page.locator('[data-testid="replacement-current-stock-0"]')).toHaveText('คงเหลือ 5 รีม');
+    await page.locator('#replacement-quantity-0').fill('0.5');
+    await page.locator('#replacement-reason').fill('ชำรุด');
+    await page.locator('#replacement-review').click();
+    await page.locator('#replacement-submit').click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('จ่ายทดแทน เลขที่จ่ายทดแทน 2');
+    const replacementTwo = page.url();
+    expect(await stockOf(spareId)).toBe('4.5');
+
+    // The Requester: ทดแทนแล้ว and what was handed out, with no link, reason or Material Return.
+    await switchActor(page, context, requesterUserId);
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}`);
+    await expect(page.locator('[data-testid="requested-item-replaced-0"]')).toHaveText('ทดแทนแล้ว 1.5 รีม');
+    await expect(page.locator('[data-testid="material-request-replacement-line-2-0"] td')).toHaveText(['กระดาษ A4', 'กระดาษ A4 (สำรอง)', '0.5 รีม']);
+    await expect(page.locator('#material-request-replacements').getByRole('link')).toHaveCount(0);
+    await expect(page.locator('#material-request-replacements')).not.toContainText('เหตุผล');
+
+    // The Administrator reads both pages with nothing to press.
+    await switchActor(page, context, adminUserId);
+    await page.goto(returnOne);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('รับคืนวัสดุ เลขที่รับคืน 1');
+    await expect(page.locator('#material-return-replace-action')).toHaveCount(0);
+    await expect(page.locator('#material-return-void-action')).toHaveCount(0);
+    await page.goto(replacementTwo);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('จ่ายทดแทน เลขที่จ่ายทดแทน 2');
+    await expect(page.locator('#replacement-void-action')).toHaveCount(0);
+
+    // A void of Material Return 1 is held by Replacement 2, linked; voided, Replacement 2 gives its 0.5 รีม back.
+    await switchActor(page, context, officerUserId);
+    await page.goto(returnOne);
+    await page.locator('#material-return-void-action').click();
+    await page.locator('#material-return-void-reason').fill('บันทึกผิด');
+    await page.locator('#material-return-void-submit').click();
+    await expect(page.locator('[data-testid="material-return-void-held-by"] a')).toHaveText(['จ่ายทดแทน เลขที่จ่ายทดแทน 2']);
+    await page.locator('[data-testid="material-return-void-held-by"] a').click();
+    await expect(page).toHaveURL(replacementTwo);
+    await page.locator('#replacement-void-action').click();
+    await page.locator('#replacement-void-submit').click();
+    await expect(page.locator('[data-testid="replacement-void-form-error"]')).toHaveText('กรุณากรอกเหตุผลที่ยกเลิก');
+    await page.locator('#replacement-void-reason').fill('จ่ายผิดรายการ');
+    await page.locator('#replacement-void-submit').click();
+    await expect(page.locator('[data-testid="replacement-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('[data-testid="replacement-line-0"]')).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(page.locator('[data-testid="replacement-line-0-void-facts"]')).toHaveText(
+      /^ยกเลิกแล้ว: จ่ายผิดรายการ โดย officer_return เมื่อ \d{1,2} \S+ \d{4} เวลา \d{2}:\d{2}$/
+    );
+    await expect(page.locator('[data-testid="replacement-history-2"]')).toContainText('ยกเลิกรายการ โดย officer_return');
+    await expect(page.locator('[data-testid="replacement-history-2"]')).toContainText('เหตุผล: จ่ายผิดรายการ');
+    await expect(page.locator('#replacement-void-action')).toHaveCount(0);
+    expect(await stockOf(spareId)).toBe('5');
+    await page.goto(`${targetBaseUrl}/stock-materials/${spareId}`);
+    await expect(page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่จ่ายทดแทน 2' })).toHaveCount(2);
+    await expect(page.locator('#stock-movement-table tbody tr', { hasText: 'กลับรายการ' })).toContainText('เลขที่จ่ายทดแทน 2');
+
+    // Its Material Request: ทดแทนแล้ว back to 1 รีม, and the void on its history.
+    await page.goto(`${targetBaseUrl}/material-requests/${requestId}?from=all`);
+    await expect(page.locator('[data-testid="requested-item-replaced-0"]')).toHaveText('ทดแทนแล้ว 1 รีม');
+    await expect(page.locator('[data-testid="material-request-replacement-voided-2"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('#material-request-history li', { hasText: 'ยกเลิกรายการจ่ายทดแทน' })).toContainText('เลขที่จ่ายทดแทน 2');
+  });
+
+  test('Journey F013-T5.3: the Replacement form and page say they are loading, say when a read fails, wait for the session\'s token, fail closed when the grant goes, and ask for a sign-in when the session goes', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    await loginAs(context, officerUserId);
+    const returnOneId = await returnIdOf('1');
+    const formUrl = `${targetBaseUrl}/material-returns/${returnOneId}/replacements/new`;
+    const isContext = (url: URL) => url.pathname.endsWith(`/material-returns/${returnOneId}/replacement-context`);
+    const fillEntry = async () => {
+      await page.locator('#replacement-quantity-0').fill('0.1');
+      await page.locator('#replacement-reason').fill('ชำรุด');
+      await page.locator('#replacement-review').click();
+    };
+
+    // The form's read is slow, then fails.
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(isContext, async (route) => {
+      await answered;
+      await route.fulfill({ status: 500, body: '{}' });
+    });
+    await page.goto(formUrl);
+    await expect(page.getByRole('status')).toHaveText('กำลังโหลดข้อมูลรับคืนวัสดุ...');
+    answer();
+    await expect(page.locator('#replacement-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลรับคืนวัสดุ');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+    await page.unroute(isContext);
+
+    // The summary waits for the session's token (#135).
+    await delaySessionCheck(page);
+    await page.goto(formUrl);
+    await fillEntry();
+    await expect(page.locator('#replacement-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await expect(page.locator('#replacement-form')).toBeVisible();
+
+    // The grant goes while the summary is open: the save is refused, and the form, read again, fails closed.
+    await page.goto(formUrl);
+    await fillEntry();
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#replacement-submit').click();
+      await expect(page.locator('#replacement-error')).toHaveText('คุณไม่มีสิทธิ์จ่ายทดแทน (403 Forbidden)');
+      await expect(page.locator('#replacement-form')).toHaveCount(0);
+      await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
+    // The session goes while the summary is open: the save is refused, and the form asks for a sign-in.
+    await page.goto(formUrl);
+    await fillEntry();
+    await signOutAfterRead(page.locator('#replacement-submit'));
+    await page.locator('#replacement-submit').click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await pool.query('SELECT count(*)::int AS n FROM replacements')).rows[0].n).toBe(2);
+
+    // The page's read fails, and is offered again.
+    await loginAs(context, officerUserId);
+    const pageUrl = `${targetBaseUrl}/replacements/${await replacementIdOf('1')}`;
+    const isPage = (url: URL) => url.pathname === `/replacements/${pageUrl.split('/').pop()}`;
+    await page.route(isPage, (route) => (route.request().resourceType() === 'document' ? route.continue() : route.fulfill({ status: 500, body: '{}' })));
+    await page.goto(pageUrl);
+    await expect(page.locator('#replacement-page-error')).toContainText('เกิดข้อผิดพลาดในการโหลดข้อมูลจ่ายทดแทน');
+    await page.unroute(isPage);
+    await page.locator('#replacement-page-retry').click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('จ่ายทดแทน เลขที่จ่ายทดแทน 1');
+
+    // Its void waits for the token; the grant goes while it is open: refused, and the page, read again, fails closed.
+    await delaySessionCheck(page);
+    await page.reload();
+    await page.locator('#replacement-void-action').click();
+    await expect(page.locator('#replacement-void-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await page.locator('#replacement-void-reason').fill('บันทึกผิด');
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#replacement-void-submit').click();
+      await expect(page.locator('#replacement-void-form')).toHaveCount(0);
+      await expect(page.locator('#replacement-page-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงข้อมูลจ่ายทดแทน (403 Forbidden)');
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
+    // The session goes while the void is open: refused, and the page asks for a sign-in.
+    await page.reload();
+    await page.locator('#replacement-void-action').click();
+    await page.locator('#replacement-void-reason').fill('บันทึกผิด');
+    await signOutAfterRead(page.locator('#replacement-void-submit'));
+    await page.locator('#replacement-void-submit').click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await pool.query("SELECT count(*)::int AS n FROM replacements WHERE replacement_number = 1 AND NOT is_voided")).rows[0].n).toBe(1);
   });
 });
