@@ -19,6 +19,7 @@ import { StockMaterialService } from '../../../api/src/services/stock-material.s
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
 import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
+import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
 import { holdRead } from './support/held-read.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
@@ -1773,5 +1774,19 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#replacement-void-submit').click();
     await expect(page).toHaveURL(/\/login$/);
     expect((await pool.query("SELECT count(*)::int AS n FROM replacements WHERE replacement_number = 1 AND NOT is_voided")).rows[0].n).toBe(1);
+
+    // It is voided elsewhere while its void is open: the save is refused as stale, and the reload closes the void on
+    // it, now ยกเลิกแล้ว.
+    await loginAs(context, officerUserId);
+    await page.goto(pageUrl);
+    await page.locator('#replacement-void-action').click();
+    await page.locator('#replacement-void-reason').fill('บันทึกผิด');
+    const { id: replacementOne, version: versionOne } = (await pool.query('SELECT id, version FROM replacements WHERE replacement_number = 1')).rows[0];
+    await new ReplacementService({ db: pool }).void(officerUserId, replacementOne, { expected_version: versionOne, reason: 'บันทึกผิด' }, { retryToken: crypto.randomUUID() });
+    await page.locator('#replacement-void-submit').click();
+    await expect(page.locator('[data-testid="replacement-void-form-error"]')).toContainText('มีผู้แก้ไขจ่ายทดแทนนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#replacement-void-reload').click();
+    await expect(page.locator('[data-testid="replacement-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('#replacement-void-form, #replacement-void-action')).toHaveCount(0);
   });
 });
