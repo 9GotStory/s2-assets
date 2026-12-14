@@ -161,6 +161,8 @@ describe('Replacement reads and permissions (Seam A - F013-T5)', () => {
       const kept = await returned(requestable, stockMaterial, '3', '1', '1');
       expect((await voidReturn(kept.returnId, { lineIds: [kept.unusableLine] })).statusCode).toBe(200);
       expect(await replacementContextOf(kept.returnId)).toMatchObject({ is_voided: false, lines: [] });
+      // Its page offers no "จ่ายทดแทน" either (R11).
+      expect((await materialReturnOf(kept.returnId)).can_replace).toBe(false);
       const missing = await api.get(officer, `/material-returns/${crypto.randomUUID()}/replacement-context`);
       expect(missing.statusCode).toBe(404);
       expect(missing.json()).toMatchObject({ code: 'NOT_FOUND', message: 'Material Return not found' });
