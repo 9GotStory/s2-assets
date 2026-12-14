@@ -125,6 +125,30 @@ describe('Replacement reads and permissions (Seam A - F013-T5)', () => {
       });
     });
 
+    it('offers each line its own Stock Materials: one that came back in a Stock Material whose compatibility ended offers it on that line alone', async () => {
+      const requestable = await requestableIn(ream);
+      const came = await stocked(requestable, '10');
+      const ended = await stocked(requestable, '10');
+      const { material_request_id: id } = await created([item(requestable, '4')]);
+      const itemId = (await requestOf(id)).requested_items[0].id as string;
+      expect((await allow(id, itemId, [[came, '2'], [ended, '2']])).statusCode).toBe(200);
+      await issued(id, [
+        [itemId, came, '2'],
+        [itemId, ended, '2'],
+      ]);
+      const issueLines = (await returnContextOf(id)).issue_lines.map(({ id: lineId }: any) => lineId as string);
+      const { material_return_id: returnId } = await givenBack(
+        id,
+        issueLines.map((lineId: string) => [lineId, false, '1', ream] as [string, boolean, string, string])
+      );
+      expect((await end(requestable, ended)).statusCode).toBe(200);
+
+      const context = await replacementContextOf(returnId);
+
+      const offeredOn = Object.fromEntries(context.lines.map((line: any) => [line.returned_stock_material.id, line.stock_materials.map(({ id: offered }: any) => offered)]));
+      expect(offeredOn).toEqual({ [came]: [came], [ended]: [ended, came] });
+    });
+
     it('gives no line for a Material Return without a Material Request, or voided, or whose Unusable line alone is voided, and 404 for no Material Return', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');
