@@ -1,3 +1,5 @@
+import { VOID_LINE_LABEL } from './materialReceiptFacts';
+
 // F013-T5 (#337): what the API answers about Replacements (จ่ายทดแทน): the form of a Material Return, a Replacement's
 // page and the Replacements of a Material Request, and their labels from GLOSSARY.md (Replacement; R14).
 
@@ -140,6 +142,12 @@ export interface ReplacementHistoryEntry {
   recorded_by_username: string;
   recorded_at: string;
 }
+
+// A Replacement's history line by kind: its recording, then each void (R8).
+export const REPLACEMENT_HISTORY_KIND_LABELS: Record<ReplacementHistoryEntry['kind'], string> = {
+  RECORDED: REPLACE_LABEL,
+  VOIDED: VOID_LINE_LABEL,
+};
 
 // What GET /replacements/:id answers (R10).
 export interface ReplacementPage extends ReplacementDetail {

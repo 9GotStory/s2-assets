@@ -19,6 +19,7 @@ import {
   UNUSABLE_LABEL,
   USABLE_LABEL,
 } from '../components/materialReturnFacts';
+import { REPLACE_LABEL, REPLACED_QUANTITY_LABEL, REPLACEMENT_DATE_LABEL, REPLACEMENT_REASON_LABEL, replacementNumberLine } from '../components/replacementFacts';
 import {
   ISSUE_DATE_LABEL,
   ISSUE_MATERIAL_LABEL,
@@ -301,6 +302,87 @@ const MaterialReturns: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
   </section>
 );
 
+// F013-T5 (#337 R13): the Replacement Number, a link to its page when the reader is given its id, which only a holder of
+// material-request:view is; plain text for the Requester (SQ6).
+const ReplacementNumber: React.FC<{ replacement: RequestDetail['replacements'][number] }> = ({ replacement }) =>
+  'id' in replacement ? (
+    <Link to={`/replacements/${replacement.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+      {REPLACE_LABEL} {replacementNumberLine(replacement.replacement_number)}
+    </Link>
+  ) : (
+    <>
+      {REPLACE_LABEL} {replacementNumberLine(replacement.replacement_number)}
+    </>
+  );
+
+// F013-T5 (#337 R11, R13, SQ6): the Replacements of the Material Request, oldest first, each with its number (a link for a
+// reader given it), วันที่จ่ายทดแทน and ผู้รับวัสดุ, and each line's Requested Item, Stock Material, quantity and Unit,
+// struck through as ยกเลิกแล้ว when voided; the Material Return it replaces from, the reason, the note and a void's facts
+// only for a reader given them.
+const Replacements: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
+  <section aria-labelledby="material-request-replacements-heading" id="material-request-replacements">
+    <h2 id="material-request-replacements-heading" style={sectionHeadingStyle}>
+      {REPLACE_LABEL}
+    </h2>
+    {detail.replacements.map((replacement) => (
+      <div
+        key={replacement.replacement_number}
+        data-testid={`material-request-replacement-${replacement.replacement_number}`}
+        style={{ borderLeft: '3px solid #fcd34d', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.75rem' }}
+      >
+        <div style={{ fontWeight: 600, color: '#111827' }}>
+          <ReplacementNumber replacement={replacement} />
+          {replacement.is_voided && <VoidedTag testId={`material-request-replacement-voided-${replacement.replacement_number}`} />}
+        </div>
+        <div data-testid={`material-request-replacement-facts-${replacement.replacement_number}`} style={factStyle}>
+          {`${REPLACEMENT_DATE_LABEL} ${thaiDate(replacement.replacement_date)} · ${RECIPIENT_NAME_LABEL} ${replacement.recipient_name ?? '-'}`}
+        </div>
+        {'reason' in replacement && (
+          <div style={{ ...factStyle, whiteSpace: 'pre-line' }}>
+            <Link to={`/material-returns/${replacement.material_return_id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+              {RETURN_MATERIAL_LABEL} {returnNumberLine(replacement.return_number)}
+            </Link>
+            {` · ${REPLACEMENT_REASON_LABEL}: ${replacement.reason}`}
+            {replacement.note !== null && `\nหมายเหตุ: ${replacement.note}`}
+          </div>
+        )}
+        <table style={{ borderCollapse: 'collapse', marginTop: '0.25rem' }}>
+          <thead>
+            <tr>
+              <th style={headStyle}>{REQUESTED_ITEM_LABEL}</th>
+              <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
+              <th style={headStyle}>จำนวนที่{REPLACE_LABEL}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {replacement.lines.map((line, index) => (
+              <React.Fragment key={index}>
+                <tr data-testid={`material-request-replacement-line-${replacement.replacement_number}-${index}`} style={line.is_voided ? STRUCK_ROW : undefined}>
+                  <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
+                  <td style={cellStyle}>
+                    {line.stock_material_name}
+                    {line.is_voided && <VoidedTag testId={`material-request-replacement-line-${replacement.replacement_number}-${index}-voided`} />}
+                  </td>
+                  <td style={cellStyle}>
+                    {line.quantity} {line.unit.name}
+                  </td>
+                </tr>
+                {'voided' in line && line.voided !== null && (
+                  <tr data-testid={`material-request-replacement-line-${replacement.replacement_number}-${index}-void-facts`}>
+                    <td colSpan={3} style={{ ...cellStyle, fontSize: '0.8125rem', color: '#4b5563', paddingTop: 0 }}>
+                      {voidedFactsLine(line.voided)}
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ))}
+  </section>
+);
+
 // A history entry: its kind, the Requested Items a Cancel named under their names now, the Issue Number of a Material
 // Issue (F012-T1, #304 P9), linked to its page for a reader who may open it (F012-T2, #306 R10), its note, and who
 // recorded it when (#202 P4).
@@ -335,6 +417,12 @@ const HistoryEntry: React.FC<{ entry: MaterialRequestHistoryEntry; detail: Reque
     {entry.return_number !== null && (
       <div style={{ fontSize: '0.875rem', color: '#374151' }}>
         <ReturnNumber materialReturn={detail.material_returns.find((materialReturn) => materialReturn.return_number === entry.return_number)!} />
+      </div>
+    )}
+    {/* F013-T5 (#337 R13): a Replacement's number, linked as in its section, read in the same snapshot. */}
+    {entry.replacement_number !== null && (
+      <div style={{ fontSize: '0.875rem', color: '#374151' }}>
+        <ReplacementNumber replacement={detail.replacements.find((replacement) => replacement.replacement_number === entry.replacement_number)!} />
       </div>
     )}
     {entry.note !== null && <div style={{ fontSize: '0.875rem', color: '#374151', whiteSpace: 'pre-line' }}>หมายเหตุ: {entry.note}</div>}
@@ -498,6 +586,12 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
                             {`${RETURNED_QUANTITY_LABEL} ${item.returned_quantity} ${item.request_unit.name}`}
                           </div>
                         )}
+                        {/* F013-T5 (#337 R11, R13): ทดแทนแล้ว beside คืนแล้ว, for every reader (SQ6). */}
+                        {item.remaining_to_issue !== null && (
+                          <div data-testid={`requested-item-replaced-${item.position}`} style={factStyle}>
+                            {`${REPLACED_QUANTITY_LABEL} ${item.replaced_quantity} ${item.request_unit.name}`}
+                          </div>
+                        )}
                         {item.decision !== null && (
                           <DecisionFacts item={item} decision={item.decision} testId={`requested-item-decision-${item.position}`} planTestId={`requested-item-plan-${item.position}`} />
                         )}
@@ -629,6 +723,7 @@ const MaterialRequestDetailContent: React.FC<{ id: string }> = ({ id }) => {
 
             {detail.material_issues.length > 0 && <MaterialIssues detail={detail} />}
             {detail.material_returns.length > 0 && <MaterialReturns detail={detail} />}
+            {detail.replacements.length > 0 && <Replacements detail={detail} />}
 
             <h2 style={sectionHeadingStyle}>ประวัติ</h2>
             <ol id="material-request-history" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
