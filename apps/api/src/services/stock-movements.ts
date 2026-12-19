@@ -6,6 +6,7 @@ import { joinMaterialIssueOfLine } from './material-issue-joins.ts';
 import { joinMaterialReceiptOfLine } from './material-receipt-line-joins.ts';
 import { joinMaterialReturnOfLine } from './material-return-joins.ts';
 import { joinOpeningBalanceOfLine } from './opening-balance-line-joins.ts';
+import { joinReplacementOfLine } from './replacement-joins.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F010-T2 (#233), T3 (#234): the module that owns stock_movements, the one table of Stock Movements (รายการเคลื่อนไหว) that
@@ -26,6 +27,8 @@ export type NewStockMovement = NewStockMovementFacts &
     | { kind: 'MATERIAL_RECEIPT'; material_receipt_line_id: string }
     | { kind: 'MATERIAL_ISSUE'; material_issue_line_id: string }
     | { kind: 'MATERIAL_RETURN'; material_return_line_id: string }
+    // F013-T5 (#337 R4): a Replacement Line, with a negative Base Quantity.
+    | { kind: 'REPLACEMENT'; replacement_line_id: string }
   );
 
 interface NewStockMovementFacts {
@@ -43,8 +46,8 @@ interface NewStockMovementFacts {
 export async function recordStockMovement(client: pg.PoolClient, movement: NewStockMovement): Promise<string> {
   const res = await client.query(
     `INSERT INTO stock_movements (stock_material_id, kind, opening_balance_line_id, material_receipt_line_id, material_issue_line_id, material_return_line_id,
-                                  effective_date, original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                  replacement_line_id, effective_date, original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      RETURNING id`,
     [
       movement.stock_material_id,
@@ -53,6 +56,7 @@ export async function recordStockMovement(client: pg.PoolClient, movement: NewSt
       movement.kind === 'MATERIAL_RECEIPT' ? movement.material_receipt_line_id : null,
       movement.kind === 'MATERIAL_ISSUE' ? movement.material_issue_line_id : null,
       movement.kind === 'MATERIAL_RETURN' ? movement.material_return_line_id : null,
+      movement.kind === 'REPLACEMENT' ? movement.replacement_line_id : null,
       movement.effective_date,
       movement.original_quantity,
       movement.original_unit_id,
@@ -187,9 +191,9 @@ async function stockMovementsOfLines(
 // F010-T4 (#235): the record a Stock Movement's source line belongs to, by the line it names, so a Reversal (T6, T7)
 // shows the record whose Stock Movement it reverses. F012-T2 (#306 R5): a Material Issue's id only for a holder of
 // material-request:view, who may open its page; null for anyone else (#304 Q24). F013-T2 (#334 R4): a Material Return's
-// id too, read with the same capability (#332 Q17).
+// id too, read with the same capability (#332 Q17); F013-T5 (#337 R10): a Replacement's too.
 export interface StockMovementSource {
-  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN';
+  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN' | 'REPLACEMENT';
   id: string | null;
   // Its running number, a bigint as digits.
   number: string;
@@ -231,6 +235,9 @@ const sourceOf = (row: any, mayViewMaterialRequests: boolean): StockMovementSour
   if (row.material_return_id !== null) {
     return { kind: 'MATERIAL_RETURN', id: mayViewMaterialRequests ? row.material_return_id : null, number: row.return_number };
   }
+  if (row.replacement_id !== null) {
+    return { kind: 'REPLACEMENT', id: mayViewMaterialRequests ? row.replacement_id : null, number: row.replacement_number };
+  }
   return { kind: 'MATERIAL_ISSUE', id: mayViewMaterialRequests ? row.material_issue_id : null, number: row.issue_number };
 };
 
@@ -270,7 +277,7 @@ export class StockMovementReadService {
        SELECT c.total_count, y.fiscal_years, ${stockMovementColumns('p')}, trim_scale(p.balance)::text AS balance,
               ob.id AS opening_balance_id, ob.opening_balance_number::text AS opening_balance_number,
               mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number, mi.id AS material_issue_id, mi.issue_number::text AS issue_number,
-              mrt.id AS material_return_id, mrt.return_number::text AS return_number
+              mrt.id AS material_return_id, mrt.return_number::text AS return_number, rpl.id AS replacement_id, rpl.replacement_number::text AS replacement_number
        FROM asked
        CROSS JOIN counted c
        CROSS JOIN years y
@@ -280,6 +287,7 @@ export class StockMovementReadService {
        ${joinMaterialReceiptOfLine('mr', 'p.material_receipt_line_id')}
        ${joinMaterialIssueOfLine('mi', 'p.material_issue_line_id')}
        ${joinMaterialReturnOfLine('mrt', 'p.material_return_line_id')}
+       ${joinReplacementOfLine('rpl', 'p.replacement_line_id')}
        ORDER BY p.position`,
       values
     );

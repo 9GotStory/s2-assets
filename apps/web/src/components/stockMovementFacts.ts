@@ -4,14 +4,15 @@ import { ISSUE_MATERIAL_LABEL, ISSUE_NUMBER_LABEL } from './materialIssueFacts';
 import { RECEIPT_NUMBER_LABEL, RECEIVE_MATERIAL_LABEL } from './materialReceiptFacts';
 import { RETURN_MATERIAL_LABEL, RETURN_NUMBER_LABEL } from './materialReturnFacts';
 import { OPENING_BALANCE_LABEL, OPENING_BALANCE_NUMBER_LABEL } from './openingBalanceFacts';
+import { REPLACE_LABEL, REPLACEMENT_NUMBER_LABEL } from './replacementFacts';
 
-export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN' | 'REVERSAL';
+export type StockMovementKind = 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN' | 'REPLACEMENT' | 'REVERSAL';
 
 // The record whose line made the Stock Movement, or whose Stock Movement a Reversal takes back. F012-T1 (#305): a
 // Material Issue's id is null, so its row names the Issue Number with no link (#304 Web). F013-T2 (#334 R4): a Material
-// Return's id likewise, given only to a holder of material-request:view.
+// Return's id likewise, given only to a holder of material-request:view; F013-T5 (#337 R10) a Replacement's too.
 export interface StockMovementSource {
-  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN';
+  kind: 'OPENING_BALANCE' | 'MATERIAL_RECEIPT' | 'MATERIAL_ISSUE' | 'MATERIAL_RETURN' | 'REPLACEMENT';
   id: string | null;
   number: string;
 }
@@ -55,6 +56,7 @@ export const STOCK_MOVEMENT_KIND_LABELS: Record<StockMovementKind, string> = {
   MATERIAL_RECEIPT: RECEIVE_MATERIAL_LABEL,
   MATERIAL_ISSUE: ISSUE_MATERIAL_LABEL,
   MATERIAL_RETURN: RETURN_MATERIAL_LABEL,
+  REPLACEMENT: REPLACE_LABEL,
   REVERSAL: REVERSAL_LABEL,
 };
 
@@ -66,4 +68,6 @@ export const STOCK_MOVEMENT_SOURCES: Record<StockMovementSource['kind'], { path:
   MATERIAL_ISSUE: { path: '/material-issues', numberLabel: ISSUE_NUMBER_LABEL },
   // The Material Return page of `GET /material-returns/:id` (#334 R8); linked only when the id is given.
   MATERIAL_RETURN: { path: '/material-returns', numberLabel: RETURN_NUMBER_LABEL },
+  // The Replacement page of `GET /replacements/:id` (#337 R10); linked only when the id is given.
+  REPLACEMENT: { path: '/replacements', numberLabel: REPLACEMENT_NUMBER_LABEL },
 };

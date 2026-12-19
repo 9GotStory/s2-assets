@@ -198,6 +198,8 @@ export interface MaterialReturnPage extends Omit<MaterialReturnDetail, 'lines'> 
   // F013-T4 (#336 R11): the version a void expects, and whether the page offers "ยกเลิกรายการ".
   version: number;
   can_void: boolean;
+  // F013-T5 (#337 R11): whether the page offers "จ่ายทดแทน".
+  can_replace: boolean;
   lines: MaterialReturnPageLine[];
   history: MaterialReturnHistoryEntry[];
 }

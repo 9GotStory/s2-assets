@@ -24,3 +24,10 @@ export const returnedBaseQuantity = (issueLineId: string): string =>
 export const returnedQuantity = (issueLineIds: string): string =>
   `(SELECT COALESCE(sum(rql.request_unit_quantity), 0) FROM material_return_lines rql JOIN material_returns rqr ON rqr.id = rql.material_return_id
     WHERE rql.material_issue_line_id IN ${issueLineIds} AND ${inEffect('rql', 'rqr')})`;
+
+/**
+ * F013-T5 (#337 R11): an SQL subquery selecting the ids of the Return Lines naming the Issue Lines the SQL subquery
+ * `issueLineIds` selects, for the Replacement module's Replaced Quantity (`replacedQuantity` in replacement-replaced.ts).
+ */
+export const returnLineIdsOfIssueLines = (issueLineIds: string): string =>
+  `(SELECT rli.id FROM material_return_lines rli WHERE rli.material_issue_line_id IN ${issueLineIds})`;

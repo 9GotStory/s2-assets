@@ -125,6 +125,8 @@ describe('Material Return (Seam A - F013-T1)', () => {
         requested_item_ids: [itemId],
         issue_number: null,
         return_number: returnNumber,
+        // F013-T5 (#337 R6): a Replacement's Replacement Number, null for every other kind.
+        replacement_number: null,
         note: null,
         recorded_by: officer.id,
         recorded_by_username: 'officer_return',

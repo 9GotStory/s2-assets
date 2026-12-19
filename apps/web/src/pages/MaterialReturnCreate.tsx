@@ -387,9 +387,10 @@ const MaterialReturnCreateContent: React.FC<{ id: string }> = ({ id }) => {
                   setStep('entry');
                   return ok;
                 }}
-                // F013-T2 (#334 R9): saved, it lands on the new Material Return's page.
+                // F013-T2 (#334 R9): saved, it lands on the new Material Return's page; F013-T5 (#337 SQ5) with a notice
+                // that it was saved.
                 onSaved={async (body) => {
-                  navigate(`/material-returns/${body.material_return_id}`);
+                  navigate(`/material-returns/${body.material_return_id}`, { state: { saved: true } });
                 }}
                 // Back to the entry with a new read, so each line shows what may still come back now (#333 R12).
                 onCancel={() => {

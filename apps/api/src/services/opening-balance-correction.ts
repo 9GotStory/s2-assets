@@ -4,6 +4,7 @@ import type { DatedMaterialReturn, InEffectMaterialReturn } from './material-ret
 import { firstHolder, heldBy, holderLine } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import type { ConfirmProblem } from './opening-balance.service.ts';
+import type { DatedReplacement, NamedReplacement } from './replacement-read.service.ts';
 import {
   planStockLines,
   type AddedStockLine,
@@ -66,6 +67,12 @@ export interface BalanceCorrectionReads extends StockLineReads<RecordedStockLine
   // there is none: one is dated after the As-of Date of the Opening Balance in effect. A Material Return holds no "moved
   // off" rule: what came back stays counted whatever the Opening Balance says.
   returnsOnOrBefore: Map<string, DatedMaterialReturn>;
+  // F013-T5 (#337 R12): of each Stock Material a line sends: the Replacement of the lowest Replacement Number with a
+  // Replacement Line in effect naming it, and the earliest such Replacement dated on or before the As-of Date as sent.
+  // While the As-of Date stays, there is none: a Replacement is dated after the As-of Date of the Opening Balance in
+  // effect (SQ3).
+  replacements: Map<string, NamedReplacement>;
+  replacementsOnOrBefore: Map<string, DatedReplacement>;
   // Today in Asia/Bangkok.
   today: string;
 }
@@ -133,7 +140,8 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         openingBalance?.opening_balance_id === reads.id ? undefined : openingBalance,
         reads.receipts.get(line.stock_material_id),
         reads.issues.get(line.stock_material_id),
-        reads.returns.get(line.stock_material_id)
+        reads.returns.get(line.stock_material_id),
+        reads.replacements.get(line.stock_material_id)
       );
       if (holder !== undefined) {
         problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, ${heldBy(holder)}`, ...holder });
@@ -168,6 +176,16 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         field,
         message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Return ${number} of ${materialReturn.return_date} is in effect: as_of_date must be before it`,
         in_effect_material_return: { material_return_id: materialReturnId, return_number: number },
+      });
+    }
+    // F013-T5 (#337 R12): and before every Replacement in effect naming it (#332 Q29).
+    const replacement = reads.replacementsOnOrBefore.get(line.stock_material_id);
+    if (replacement !== undefined) {
+      const { replacement_id: replacementId, replacement_number: number } = replacement;
+      problems.push({
+        field,
+        message: `${field} names ${nameOf(line.stock_material_id)}, whose Replacement ${number} of ${replacement.replacement_date} is in effect: as_of_date must be before it`,
+        in_effect_replacement: { replacement_id: replacementId, replacement_number: number },
       });
     }
   });

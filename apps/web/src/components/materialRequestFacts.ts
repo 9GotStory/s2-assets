@@ -4,6 +4,7 @@ import { CURRENT_STOCK_LABEL, HISTORY_KIND_LABELS, INACTIVE_LABEL, NO_STOCK_MOVE
 import { ISSUE_COMPLETE_LABEL, ISSUE_MATERIAL_LABEL, PARTLY_ISSUED_LABEL, type MaterialIssueDetail, type RequesterMaterialIssue } from './materialIssueFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import { RETURN_MATERIAL_LABEL, type MaterialReturnDetail, type RequesterMaterialReturn } from './materialReturnFacts';
+import { REPLACE_LABEL, type ReplacementDetail, type RequesterReplacement } from './replacementFacts';
 import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL } from './requestableMaterialFacts';
 
 // The states of a Requested Item and a Material Request (#202 Q13): F011-T1 adds ไม่ให้จ่าย, F011-T2 ให้จ่าย for a
@@ -80,6 +81,8 @@ export interface RequestedItem {
   remaining_to_issue: string | null;
   // F013-T1 (#333 R9): คืนแล้ว in the Request Unit, "0" when nothing came back.
   returned_quantity: string;
+  // F013-T5 (#337 R11): ทดแทนแล้ว in the Request Unit, "0" when nothing was replaced.
+  replaced_quantity: string;
   // F012-T5 (#309 R2): whether its remainder was Cancelled: it is จ่ายเสร็จแล้ว and shows "ยกเลิกส่วนที่เหลือ".
   is_remainder_cancelled: boolean;
 }
@@ -163,7 +166,10 @@ export type MaterialRequestHistoryKind =
   | 'MATERIAL_ISSUED'
   | 'MATERIAL_RETURNED'
   // F013-T4 (#336 R8): a void of a Material Return, naming it and the Requested Items of the lines it voided.
-  | 'MATERIAL_RETURN_VOIDED';
+  | 'MATERIAL_RETURN_VOIDED'
+  // F013-T5 (#337 R6, R8): a Replacement and its void, naming it and the Requested Items of its lines.
+  | 'REPLACEMENT_ISSUED'
+  | 'REPLACEMENT_VOIDED';
 
 export interface MaterialRequestHistoryEntry {
   version: number;
@@ -172,6 +178,7 @@ export interface MaterialRequestHistoryEntry {
   note: string | null;
   issue_number: string | null;
   return_number: string | null;
+  replacement_number: string | null;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -202,6 +209,9 @@ export interface MaterialRequestDetail {
   // F013-T1 (#333 R9): its Material Returns, oldest first: in full for a holder of material-request:view, and only the
   // Requester's part for anyone else.
   material_returns: (MaterialReturnDetail | RequesterMaterialReturn)[];
+  // F013-T5 (#337 R11): its Replacements, oldest first: in full for a holder of material-request:view, and only the
+  // Requester's part for anyone else (SQ6).
+  replacements: (ReplacementDetail | RequesterReplacement)[];
 }
 
 export const MATERIAL_REQUEST_LABEL = 'คำขอเบิก';
@@ -300,6 +310,9 @@ export const MATERIAL_REQUEST_HISTORY_KIND_LABELS: Record<MaterialRequestHistory
   MATERIAL_RETURNED: RETURN_MATERIAL_LABEL,
   // ยกเลิกรายการรับคืนวัสดุ (#336 R12).
   MATERIAL_RETURN_VOIDED: `${VOID_LINE_LABEL}${RETURN_MATERIAL_LABEL}`,
+  // จ่ายทดแทน and ยกเลิกรายการจ่ายทดแทน (#337 R13).
+  REPLACEMENT_ISSUED: REPLACE_LABEL,
+  REPLACEMENT_VOIDED: `${VOID_LINE_LABEL}${REPLACE_LABEL}`,
 };
 
 // "รายการที่ขอที่ 2": the Requested Item at the zero-based `position`, as a refusal names it.

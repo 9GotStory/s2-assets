@@ -5,7 +5,7 @@ import { invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialReturnReadService } from '../services/material-return-read.service.ts';
-import { MaterialReturnNotReturnableError, MaterialReturnVoidedError, type MaterialReturnService } from '../services/material-return.service.ts';
+import { HeldByLaterRecordError, MaterialReturnNotReturnableError, MaterialReturnVoidedError, type MaterialReturnService } from '../services/material-return.service.ts';
 import { InsufficientStockError } from '../services/negative-stock.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
@@ -81,6 +81,10 @@ const refusalOf = (err: unknown) => {
   // Every problem at once, each naming its line and field, in the shape of NOT_ISSUABLE (#333 SQ2).
   if (err instanceof MaterialReturnNotReturnableError) {
     return { ...errorBody(err.statusCode, err.code, err.message), problems: err.problems };
+  }
+  // F013-T5 (#337 R9): each Replacement in effect that replaces a line it would void.
+  if (err instanceof HeldByLaterRecordError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), held_by: err.held_by };
   }
   if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
     return errorBody(err.statusCode, err.code, err.message);
@@ -205,8 +209,12 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
     }
     // F013-T4 (#336 R11): whether the page offers "ยกเลิกรายการ": while it is not voided, to a holder of
     // material-issue:record; a failed lookup fails closed.
-    const canVoid = !materialReturn.is_voided && (await capabilityService.hasCapability(request.user!.id, 'material-issue:record'));
-    return reply.status(200).send({ ...materialReturn, can_void: canVoid });
+    const { has_replaceable_line: hasReplaceableLine, ...page } = materialReturn;
+    const mayRecord = !page.is_voided && (await capabilityService.hasCapability(request.user!.id, 'material-issue:record'));
+    // F013-T5 (#337 R11): whether it offers "จ่ายทดแทน": as "ยกเลิกรายการ", with an Unusable line in effect not yet
+    // replaced in full, which only a Material Return of a Material Request has (a line of none has no Request Unit).
+    const canReplace = mayRecord && hasReplaceableLine;
+    return reply.status(200).send({ ...page, can_void: mayRecord, can_replace: canReplace });
   });
 
   /**

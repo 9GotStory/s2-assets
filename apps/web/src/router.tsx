@@ -37,6 +37,8 @@ import { MaterialReturnCreate } from './pages/MaterialReturnCreate';
 import { MaterialReturnDetail } from './pages/MaterialReturnDetail';
 import { MaterialReturnList } from './pages/MaterialReturnList';
 import { MaterialReturnWithoutRequest } from './pages/MaterialReturnWithoutRequest';
+import { ReplacementCreate } from './pages/ReplacementCreate';
+import { ReplacementDetail } from './pages/ReplacementDetail';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
 
@@ -507,6 +509,15 @@ export const routes: RouteObject[] = [
   {
     path: '/material-returns/:id',
     element: <MaterialReturnDetail />,
+  },
+  // F013-T5 (#337 R13): "จ่ายทดแทน" from a Material Return, and each Replacement's page
+  {
+    path: '/material-returns/:id/replacements/new',
+    element: <ReplacementCreate />,
+  },
+  {
+    path: '/replacements/:id',
+    element: <ReplacementDetail />,
   },
 ];
 

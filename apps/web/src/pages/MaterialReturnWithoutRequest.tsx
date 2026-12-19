@@ -435,9 +435,10 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
             refusedMessage={`ไม่สามารถบันทึกการ${RETURN_MATERIAL_LABEL}นี้ได้`}
             submitLabel={CONFIRM_RETURN_LABEL}
             dismissLabel="แก้ไข"
-            // Saved, it lands on the new Material Return's page (#335 R14).
+            // Saved, it lands on the new Material Return's page (#335 R14), with a notice that it was saved (#337 decision
+            // 7694250851 on SQ5).
             onSaved={async (body) => {
-              navigate(`/material-returns/${body.material_return_id}`);
+              navigate(`/material-returns/${body.material_return_id}`, { state: { saved: true } });
             }}
             onCancel={() => setStep('entry')}
             onPermissionRevoked={() => void grant.refetch()}
