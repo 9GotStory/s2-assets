@@ -189,6 +189,8 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
       <div key={issue.issue_number} data-testid={`material-request-issue-${issue.issue_number}`} style={{ borderLeft: '3px solid #93c5fd', padding: '0.25rem 0 0.75rem 0.75rem', marginBottom: '0.75rem' }}>
         <div style={{ fontWeight: 600, color: '#111827' }}>
           <IssueNumber issue={issue} />
+          {/* F013-T6 (#338 R11, SQ2): voided as a whole, for every reader. */}
+          {issue.is_voided && <VoidedTag testId={`material-request-issue-voided-${issue.issue_number}`} />}
         </div>
         <div data-testid={`material-request-issue-facts-${issue.issue_number}`} style={factStyle}>
           {`${ISSUE_DATE_LABEL} ${thaiDate(issue.issue_date)} · ${RECIPIENT_NAME_LABEL} ${issue.recipient_name ?? '-'}`}
@@ -203,17 +205,29 @@ const MaterialIssues: React.FC<{ detail: RequestDetail }> = ({ detail }) => (
           </thead>
           <tbody>
             {issue.lines.map((line, index) => (
-              <tr key={index} data-testid={`material-request-issue-line-${issue.issue_number}-${index}`}>
-                <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
-                <td style={cellStyle}>
-                  {line.stock_material_name}
-                  {/* F012-T3 (#307 R14): "จ่ายต่างจากแผน" for a reader given it, the office alone (#304 Q21). */}
-                  {line.is_off_plan && <OffPlanTag testId={`material-request-issue-line-off-plan-${issue.issue_number}-${index}`} />}
-                </td>
-                <td style={cellStyle}>
-                  {line.quantity} {line.unit.name}
-                </td>
-              </tr>
+              <React.Fragment key={index}>
+                {/* F013-T6 (#338 R11): a voided line stays shown, struck through, as ยกเลิกแล้ว. */}
+                <tr data-testid={`material-request-issue-line-${issue.issue_number}-${index}`} style={line.is_voided ? STRUCK_ROW : undefined}>
+                  <td style={cellStyle}>{detail.requested_items.find((requested) => requested.id === line.requested_item_id)!.requestable_material_name}</td>
+                  <td style={cellStyle}>
+                    {line.stock_material_name}
+                    {/* F012-T3 (#307 R14): "จ่ายต่างจากแผน" for a reader given it, the office alone (#304 Q21). */}
+                    {line.is_off_plan && <OffPlanTag testId={`material-request-issue-line-off-plan-${issue.issue_number}-${index}`} />}
+                    {line.is_voided && <VoidedTag testId={`material-request-issue-line-${issue.issue_number}-${index}-voided`} />}
+                  </td>
+                  <td style={cellStyle}>
+                    {line.quantity} {line.unit.name}
+                  </td>
+                </tr>
+                {/* The reason, who voided it and when, for a reader given them; the Requester sees the mark alone (SQ2). */}
+                {'voided' in line && line.voided !== null && (
+                  <tr data-testid={`material-request-issue-line-${issue.issue_number}-${index}-void-facts`}>
+                    <td colSpan={3} style={{ ...cellStyle, fontSize: '0.8125rem', color: '#4b5563', paddingTop: 0 }}>
+                      {voidedFactsLine(line.voided)}
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
             ))}
           </tbody>
         </table>

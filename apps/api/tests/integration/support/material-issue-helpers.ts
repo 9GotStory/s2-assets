@@ -53,5 +53,25 @@ export function materialIssueHelpers(context: () => { api: ApiHarness; officer: 
     return res.json();
   };
 
-  return { issue, issued, issueContextOf };
+  // F013-T6 (#338): a Material Issue's page as the Supply Officer reads it.
+  const materialIssueOf = async (id: string, actor: Actor = context().officer) => {
+    const res = await context().api.get(actor, `/material-issues/${id}`);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json();
+  };
+
+  // F013-T6 (#338 R1): voids the Issue Lines `lineIds` of the Material Issue `id`, or the whole Material Issue when
+  // `lineIds` is left out, with `reason`, at `version` (its current one when left out).
+  const voidIssue = async (
+    id: string,
+    { lineIds, reason = 'บันทึกผิด', version, extra = {}, token = crypto.randomUUID(), actor = context().officer }: { lineIds?: string[]; reason?: string; version?: number; extra?: Record<string, unknown>; token?: string; actor?: Actor } = {}
+  ) =>
+    context().api.post(
+      actor,
+      `/material-issues/${id}/void`,
+      { expected_version: version ?? (await materialIssueOf(id)).version, reason, ...(lineIds === undefined ? {} : { line_ids: lineIds }), ...extra },
+      { 'x-retry-token': token }
+    );
+
+  return { issue, issued, issueContextOf, materialIssueOf, voidIssue };
 }

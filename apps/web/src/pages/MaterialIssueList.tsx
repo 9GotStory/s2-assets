@@ -5,6 +5,7 @@ import { thaiDate } from '../components/assignmentFacts';
 import { readJson } from '../components/materialQueries';
 import { ISSUE_DATE_LABEL, ISSUE_NUMBER_LABEL, MATERIAL_ISSUE_LABEL, RECIPIENT_NAME_LABEL, type MaterialIssueList as IssueList } from '../components/materialIssueFacts';
 import { REQUEST_NUMBER_LABEL, REQUESTER_LABEL } from '../components/materialRequestFacts';
+import { VoidedTag } from '../components/VoidedTag';
 
 const PAGE_SIZE = 25;
 
@@ -98,6 +99,8 @@ const MaterialIssueListContent: React.FC = () => {
                           <Link to={`/material-issues/${issue.id}`} style={linkStyle}>
                             {issue.issue_number}
                           </Link>
+                          {/* F013-T6 (#338 R11): voided as a whole. */}
+                          {issue.is_voided && <VoidedTag testId={`material-issue-row-voided-${issue.id}`} />}
                         </td>
                         <td style={cellStyle}>{thaiDate(issue.issue_date)}</td>
                         <td style={cellStyle}>

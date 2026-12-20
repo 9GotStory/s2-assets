@@ -5,7 +5,7 @@ import { invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialIssueReadService } from '../services/material-issue-read.service.ts';
-import { MaterialIssueNotIssuableError, type MaterialIssueService } from '../services/material-issue.service.ts';
+import { MaterialIssueHeldError, MaterialIssueNotIssuableError, MaterialIssueVoidedError, type MaterialIssueService } from '../services/material-issue.service.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
@@ -35,14 +35,30 @@ const RecordIssueSchema = z
   })
   .strict();
 
+// F013-T6 (#338 R1): the void of a Material Issue: the version it read, a reason and the Issue Lines it voids, none for
+// the whole Material Issue.
+const VoidIssueSchema = z
+  .object({
+    expected_version: z.number().int().positive(),
+    reason: z.string(),
+    line_ids: z.array(z.string()).max(MAX_ISSUE_LINES).optional(),
+    retry_token: z.string().optional(),
+  })
+  .strict();
+
 // F012-T2 (#306 R1): a page of the "จ่ายวัสดุ" list, which takes no filter.
 const MaterialIssueListQuerySchema = z.object(pageQueryFields).strict();
 
 // The answer to a refused Material Issue, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
-  // Refused with the current state and the version it expected, as a decide is (#304 P6).
-  if (err instanceof StaleBeforeConflictError) {
+  // Refused with the current state and the version it expected, as a decide is (#304 P6); F013-T6 (#338 R4): a void of
+  // what is voided too.
+  if (err instanceof StaleBeforeConflictError || err instanceof MaterialIssueVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
+  }
+  // F013-T6 (#338 R4): each Material Return in effect that names a line it would void.
+  if (err instanceof MaterialIssueHeldError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), held_by: err.held_by };
   }
   // Every problem at once, each naming its line and field, in the shape of NOT_DECIDABLE (P6).
   if (err instanceof MaterialIssueNotIssuableError) {
@@ -143,7 +159,35 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
     if (!materialIssue) {
       return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Issue not found'));
     }
-    const canReturn = await capabilityService.hasCapability(request.user!.id, 'material-issue:record');
-    return reply.status(200).send({ ...materialIssue, can_return: canReturn });
+    // F013-T6 (#338 R11, SQ6): "ยกเลิกรายการ" and "รับคืนวัสดุ" while it is not voided: nothing of a voided one can come back.
+    const mayRecord = !materialIssue.is_voided && (await capabilityService.hasCapability(request.user!.id, 'material-issue:record'));
+    return reply.status(200).send({ ...materialIssue, can_return: mayRecord, can_void: mayRecord });
+  });
+
+  /**
+   * POST /material-issues/:id/void
+   * F013-T6 (#338 R1): voids ("ยกเลิกรายการ") the Issue Lines it names, or the whole Material Issue when it names none,
+   * with a reason, at the version the request read, and answers 200 with the version it leaves (#332 Q13, P7).
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.post('/material-issues/:id/void', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Issue ID must be a valid UUID string'));
+    }
+    const parsed = parseWrite(VoidIssueSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    try {
+      return reply.status(200).send(await materialIssueService.void(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
   });
 };

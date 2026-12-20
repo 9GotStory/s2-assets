@@ -105,9 +105,11 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
         requested_by_username: byName,
         recorded_by: officer.id,
         recorded_by_username: 'officer_issue_read',
+        // F013-T6 (#338 R11): in effect.
+        is_voided: false,
       });
 
-      const top = await api.get(officer, '/material-issues?limit=2');
+      const top =await api.get(officer, '/material-issues?limit=2');
       const next = await api.get(officer, '/material-issues?limit=2&offset=2');
 
       expect(top.statusCode).toBe(200);
@@ -139,19 +141,27 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
   });
 
   describe('The Material Issues of a Material Request (Q19, Q21, P7; #306 R3, SQ1)', () => {
-    // A Material Issue's page as the Material Request's page gives it: all but `can_return`, which is the Material Issue
-    // page's own (F013-T2, #334 R5).
+    // A Material Issue's page as the Material Request's page gives it: all but `can_return` (F013-T2, #334 R5) and its
+    // version, history and `can_void` (F013-T6, #338 R11), which are the Material Issue page's own.
     const issuePageOf = async (issueId: string) => {
-      const { can_return: _canReturn, ...page } = (await api.get(officer, `/material-issues/${issueId}`)).json();
+      const { can_return: _canReturn, can_void: _canVoid, version: _version, history: _history, ...page } = (await api.get(officer, `/material-issues/${issueId}`)).json();
       return page;
     };
 
-    // The Requester's part of a Material Issue as the office reads it: what Q21 lists, and nothing else.
+    // The Requester's part of a Material Issue as the office reads it: what Q21 lists, and nothing else; F013-T6 (#338
+    // SQ2): whether it and each line are voided.
     const requesterPartOf = (issue: any) => ({
       issue_number: issue.issue_number,
       issue_date: issue.issue_date,
       recipient_name: issue.recipient_name,
-      lines: issue.lines.map((line: any) => ({ requested_item_id: line.requested_item_id, stock_material_name: line.stock_material_name, quantity: line.quantity, unit: line.unit })),
+      is_voided: issue.is_voided,
+      lines: issue.lines.map((line: any) => ({
+        requested_item_id: line.requested_item_id,
+        stock_material_name: line.stock_material_name,
+        quantity: line.quantity,
+        unit: line.unit,
+        is_voided: line.is_voided,
+      })),
     });
 
     it('gives a holder of material-request:view each Material Issue as its page does, oldest first, and the Requester only the Issue Number, Issue Date, ผู้รับวัสดุ and per line the Requested Item, the Stock Material\'s name, the quantity and the Unit', async () => {
@@ -184,9 +194,10 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
         issue_number: first.issue_number,
         issue_date: today(),
         recipient_name: 'ผู้รับแทนฝ่ายธุรการ',
+        is_voided: false,
         lines: [
-          { requested_item_id: itemId, stock_material_name: pages[0].lines[0].stock_material_name, quantity: '1.5', unit: { unit_id: ream, name: 'รีม' } },
-          { requested_item_id: itemId, stock_material_name: pages[0].lines[1].stock_material_name, quantity: '1', unit: { unit_id: ream, name: 'รีม' } },
+          { requested_item_id: itemId, stock_material_name: pages[0].lines[0].stock_material_name, quantity: '1.5', unit: { unit_id: ream, name: 'รีม' }, is_voided: false },
+          { requested_item_id: itemId, stock_material_name: pages[0].lines[1].stock_material_name, quantity: '1', unit: { unit_id: ream, name: 'รีม' }, is_voided: false },
         ],
       });
       // Nowhere in the Requester's page: the Material Issues' ids, the note, the Base Quantity or a stock figure. The
@@ -314,10 +325,18 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
             base_unit: { unit_id: sheet, name: 'แผ่น' },
             // F012-T3 (#307 R11): planned, so not "จ่ายต่างจากแผน".
             is_off_plan: false,
+            // F013-T6 (#338 R11): in effect.
+            is_voided: false,
+            voided: null,
           },
         ],
-        // F013-T2 (#334 R5): the Supply Officer is offered "รับคืนวัสดุ" on it.
+        // F013-T6 (#338 R11): in effect at its first version, with its RECORDED entry.
+        is_voided: false,
+        version: 1,
+        history: [{ version: 1, kind: 'RECORDED', reason: null, recorded_by: officer.id, recorded_by_username: 'officer_issue_read', recorded_at: res.json().recorded_at }],
+        // F013-T2 (#334 R5): the Supply Officer is offered "รับคืนวัสดุ" on it; F013-T6 (#338 R11): and "ยกเลิกรายการ".
         can_return: true,
+        can_void: true,
       });
       expect(Date.parse(res.json().recorded_at)).toBeGreaterThanOrEqual(recordedAfter - 1000);
       expect(new Date(res.json().recorded_at).toISOString()).toBe(res.json().recorded_at);

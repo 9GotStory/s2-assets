@@ -2,9 +2,11 @@ import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { issueLineInEffect } from './material-issue-joins.ts';
 import { joinMaterialRequest, joinRequestedItem } from './material-request-joins.ts';
+import type { VoidedFacts } from './material-return-read.service.ts';
 import { returnedBaseQuantity } from './material-return-returned.ts';
 import { plannedIn } from './material-request-plan.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
+import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
 
 // F012-T2 (#306): the reads of the Material Issues (การจ่ายวัสดุ): a Material Issue's page, and the Material Issues of a
@@ -28,10 +30,16 @@ export interface MaterialIssueLine {
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
+  // F013-T6 (#338 SQ4): false on a voided line: "จ่ายต่างจากแผน" counts lines in effect only (#332 P3).
   is_off_plan: boolean;
+  // F013-T6 (#338 R11): voided (ยกเลิกแล้ว), and then the reason, who voided it and when, from its VOIDED entry; null
+  // while it is in effect.
+  is_voided: boolean;
+  voided: VoidedFacts | null;
 }
 
-// A Material Issue's page (#306 R2).
+// A Material Issue as its Material Request's page shows it to the office (#306 R2). F013-T6 (#338 R11): with whether it
+// is voided as a whole.
 export interface MaterialIssueDetail {
   id: string;
   // A bigint as a string of digits.
@@ -46,8 +54,28 @@ export interface MaterialIssueDetail {
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
+  // F013-T6 (#338 R11): voided as a whole (ยกเลิกแล้ว).
+  is_voided: boolean;
   // In their order.
   lines: MaterialIssueLine[];
+}
+
+// F013-T6 (#338 R11): an entry of a Material Issue's history, oldest first: RECORDED, and each void, VOIDED with its
+// reason (null on RECORDED). T7 adds its correction.
+export interface MaterialIssueHistoryEntry {
+  version: number;
+  kind: 'RECORDED' | 'VOIDED';
+  reason: string | null;
+  recorded_by: string;
+  recorded_by_username: string;
+  recorded_at: string;
+}
+
+// F013-T6 (#338 R11): a Material Issue's page: what its Material Request's page shows of it, with the version a void
+// expects and its history.
+export interface MaterialIssuePage extends MaterialIssueDetail {
+  version: number;
+  history: MaterialIssueHistoryEntry[];
 }
 
 // One row of the "จ่ายวัสดุ" list (#306 R1).
@@ -63,6 +91,8 @@ export interface MaterialIssueRow {
   line_count: number;
   recorded_by: string;
   recorded_by_username: string;
+  // F013-T6 (#338 R11): voided as a whole (ยกเลิกแล้ว).
+  is_voided: boolean;
 }
 
 export interface MaterialIssueList {
@@ -76,7 +106,7 @@ export interface MaterialIssueList {
 // What the "จ่ายวัสดุ" list and a Material Issue's page both show of a Material Issue `mi`: its Issue Number, Issue Date,
 // Material Request and Requester, ผู้รับวัสดุ and who recorded it, from the tables they are read from.
 const HEADER_COLUMNS = `mi.id, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date, mi.material_request_id, mr.request_number::text AS request_number,
-            mr.requested_by, mr.requested_by_username, mi.recipient_name, mi.recorded_by, rb.username AS recorded_by_username`;
+            mr.requested_by, mr.requested_by_username, mi.recipient_name, mi.recorded_by, rb.username AS recorded_by_username, mi.is_voided`;
 const HEADER_TABLES = `material_issues mi
      ${joinMaterialRequest('mr', 'mi.material_request_id')}
      JOIN users rb ON rb.id = mi.recorded_by`;
@@ -94,9 +124,14 @@ const materialIssuesWhere = async (runner: pg.Pool | pg.PoolClient, condition: s
     `SELECT l.material_issue_id, l.id, l.position, l.requested_item_id, ri.requestable_material_id, ru.id AS request_unit_id, ru.name AS request_unit_name,
             l.stock_material_id, sm.name AS stock_material_name, trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name,
             trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name,
-            NOT ${plannedIn('l.decision_id', 'l.stock_material_id')} AS is_off_plan
+            ${issueLineInEffect('l', 'mi')} AND NOT ${plannedIn('l.decision_id', 'l.stock_material_id')} AS is_off_plan,
+            l.is_voided, v.reason AS voided_reason, v.recorded_by AS voided_by, vu.username AS voided_by_username, v.recorded_at AS voided_at
      FROM material_issue_lines l
      JOIN material_issues mi ON mi.id = l.material_issue_id
+     -- F013-T6 (#338 R11): the VOIDED entry naming a voided line, which one void records once; only a void names a line.
+     LEFT JOIN material_issue_history v ON v.material_issue_id = l.material_issue_id AND v.kind = 'VOIDED'
+                                          AND v.facts->'lines' @> jsonb_build_array(jsonb_build_object('line_id', l.id))
+     LEFT JOIN users vu ON vu.id = v.recorded_by
      ${joinRequestedItem('ri', 'l.requested_item_id')}
      ${joinUnitEntry('ru', 'ri.request_unit_id')}
      ${joinStockMaterial('sm', 'l.stock_material_id')}
@@ -126,6 +161,10 @@ const materialIssuesWhere = async (runner: pg.Pool | pg.PoolClient, condition: s
         base_quantity: line.base_quantity,
         base_unit: { unit_id: line.base_unit_id, name: line.base_unit_name },
         is_off_plan: line.is_off_plan,
+        is_voided: line.is_voided,
+        voided: line.is_voided
+          ? { reason: line.voided_reason, voided_by: line.voided_by, voided_by_username: line.voided_by_username, voided_at: new Date(line.voided_at).toISOString() }
+          : null,
       })),
   }));
 };
@@ -138,12 +177,16 @@ export interface RequesterIssueLine {
   stock_material_name: string;
   quantity: string;
   unit: { unit_id: string; name: string };
+  // F013-T6 (#338 SQ2): ยกเลิกแล้ว, with no reason, voider or time.
+  is_voided: boolean;
 }
 
 export interface RequesterMaterialIssue {
   issue_number: string;
   issue_date: string;
   recipient_name: string | null;
+  // F013-T6 (#338 SQ2): ยกเลิกแล้ว as a whole.
+  is_voided: boolean;
   lines: RequesterIssueLine[];
 }
 
@@ -151,7 +194,14 @@ const requesterPartOf = (issue: MaterialIssueDetail): RequesterMaterialIssue => 
   issue_number: issue.issue_number,
   issue_date: issue.issue_date,
   recipient_name: issue.recipient_name,
-  lines: issue.lines.map((line) => ({ requested_item_id: line.requested_item_id, stock_material_name: line.stock_material_name, quantity: line.quantity, unit: line.unit })),
+  is_voided: issue.is_voided,
+  lines: issue.lines.map((line) => ({
+    requested_item_id: line.requested_item_id,
+    stock_material_name: line.stock_material_name,
+    quantity: line.quantity,
+    unit: line.unit,
+    is_voided: line.is_voided,
+  })),
 });
 
 /**
@@ -187,7 +237,8 @@ export class MaterialIssueReadService {
       `WITH counted AS (SELECT count(*)::int AS total_count FROM material_issues),
             paged AS (
               SELECT ${HEADER_COLUMNS}, mi.issue_number AS issue_order,
-                     (SELECT count(*)::int FROM material_issue_lines cl WHERE cl.material_issue_id = mi.id) AS line_count
+                     -- F013-T6 (#338 SQ3): the Issue Lines in effect (#332 P3), none on a voided Material Issue.
+                     (SELECT count(*)::int FROM material_issue_lines cl WHERE cl.material_issue_id = mi.id AND ${issueLineInEffect('cl', 'mi')}) AS line_count
               FROM ${HEADER_TABLES}
               ORDER BY mi.issue_number DESC
               LIMIT $1 OFFSET $2
@@ -214,25 +265,47 @@ export class MaterialIssueReadService {
         line_count: row.line_count,
         recorded_by: row.recorded_by,
         recorded_by_username: row.recorded_by_username,
+        is_voided: row.is_voided,
       }));
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
   }
 
   /**
-   * The Material Issue `id` with its lines, or undefined when there is none. A Material Issue and its lines are written
-   * once and never changed (#304 Q10), so its reads need no shared snapshot.
+   * The Material Issue `id` with its lines, version and history, or undefined when there is none. F013-T6 (#338 R11): a
+   * void changes it, so its reads share one snapshot.
    */
-  async read(id: string): Promise<MaterialIssueDetail | undefined> {
-    const [detail] = await materialIssuesWhere(this.db, 'mi.id = $1', id);
-    return detail;
+  async read(id: string): Promise<MaterialIssuePage | undefined> {
+    const client: pg.PoolClient = await this.db.connect();
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const [detail] = await materialIssuesWhere(client, 'mi.id = $1', id);
+      let page: MaterialIssuePage | undefined;
+      if (detail !== undefined) {
+        const version: number = (await client.query('SELECT version FROM material_issues WHERE id = $1', [id])).rows[0].version;
+        const history = await client.query(
+          `SELECT h.version, h.kind, h.reason, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
+           FROM material_issue_history h
+           JOIN users u ON u.id = h.recorded_by
+           WHERE h.material_issue_id = $1
+           ORDER BY h.version`,
+          [id]
+        );
+        page = { ...detail, version, history: history.rows.map((row: any) => ({ ...row, recorded_at: new Date(row.recorded_at).toISOString() })) };
+      }
+      await client.query('COMMIT');
+      return page;
+    } catch (err) {
+      await rollbackQuietly(client);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }
 
 // F012-T8 (#312): a Material Issue holding a Stock Material's Stock Movement in effect, the third holder an Opening
-// Balance confirm or correction names (#255 Q28; #304 Q13, Q14). Every Issue Line's Stock Movement is in effect: no
-// Material Issue is voided or corrected until Feature 013 (Q10), and `stock_movements_sign_check` refuses a Reversal of
-// one, so the reads below take every Issue Line (decision 7503946411). Feature 013, which brings that Reversal, adds
-// "in effect" to them (current-stock.ts, stockMovementInEffect); until then a reversed one would refuse more, not less.
+// Balance confirm or correction names (#255 Q28; #304 Q13, Q14). F013-T6 (#338 R6, #332 P3): the reads below take the
+// Issue Lines in effect only: a voided line's Stock Movement is reversed, and holds nothing.
 export interface InEffectMaterialIssue {
   material_issue_id: string;
   issue_number: string;
@@ -248,7 +321,7 @@ export async function materialIssuesInEffectOf(runner: pg.Pool | pg.PoolClient, 
     `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, mi.id AS material_issue_id, mi.issue_number::text AS issue_number
      FROM material_issue_lines l
      JOIN material_issues mi ON mi.id = l.material_issue_id
-     WHERE l.stock_material_id = ANY($1::uuid[])
+     WHERE l.stock_material_id = ANY($1::uuid[]) AND ${issueLineInEffect('l', 'mi')}
      ORDER BY l.stock_material_id, mi.issue_number`,
     [ids]
   );
@@ -270,7 +343,7 @@ export async function materialIssuesInEffectOnOrBefore(runner: pg.Pool | pg.Pool
     `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, mi.id AS material_issue_id, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date
      FROM material_issue_lines l
      JOIN material_issues mi ON mi.id = l.material_issue_id
-     WHERE l.stock_material_id = ANY($1::uuid[]) AND mi.issue_date <= $2::date
+     WHERE l.stock_material_id = ANY($1::uuid[]) AND mi.issue_date <= $2::date AND ${issueLineInEffect('l', 'mi')}
      ORDER BY l.stock_material_id, mi.issue_date, mi.issue_number`,
     [ids, date]
   );

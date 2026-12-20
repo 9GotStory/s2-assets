@@ -7,9 +7,10 @@ import { ISSUABLE_STATES } from './material-request-state.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { requestableMaterialForDecision, type RequestableMaterialForDecision } from './requestable-material-for-decision.ts';
+import { materialReturnsHoldingIssueLines, type InEffectMaterialReturn } from './material-return-read.service.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
-import { NotFoundError } from './service-errors.ts';
-import { recordStockMovement } from './stock-movements.ts';
+import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
+import { recordStockMovement, reverseStockMovement } from './stock-movements.ts';
 import { lockedStockMaterialsForStock, stockFiguresOfStockMaterials, stockMaterialSummariesOf, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { fingerprintQuantity, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
@@ -72,6 +73,70 @@ export class MaterialIssueNotIssuableError extends Error {
     this.name = 'MaterialIssueNotIssuableError';
     this.problems = problems;
   }
+}
+
+// F013-T6 (#338 R1): the void of a Material Issue: the version the request read, a reason and the Issue Lines it voids,
+// or none for the whole Material Issue.
+export interface VoidIssueInput {
+  expected_version: number;
+  reason: string;
+  line_ids?: string[];
+}
+
+// P8: a void's reason is at most 2000 characters.
+export const VOID_REASON_MAX_LENGTH = 2000;
+
+// What a void answers: the Material Issue and the version a later write expects.
+export interface VoidedMaterialIssue {
+  material_issue_id: string;
+  version: number;
+}
+
+// F013-T6 (#338 R4): a void of a Material Issue voided as a whole, or naming an Issue Line already voided, at the version
+// it has (#332 P6).
+export class MaterialIssueVoidedError extends Error {
+  statusCode = 409;
+  code = 'VOIDED';
+  current_values: { version: number };
+  expected_values: { version: number };
+
+  constructor(message: string, version: number) {
+    super(message);
+    this.name = 'MaterialIssueVoidedError';
+    this.current_values = { version };
+    this.expected_values = { version };
+  }
+}
+
+// F013-T6 (#338 R4, #332 Q14, P6): a void of Issue Lines that a Material Return in effect names, naming each, lowest
+// Return Number first; nothing is written.
+export class MaterialIssueHeldError extends Error {
+  statusCode = 409;
+  code = 'HELD_BY_LATER_RECORD';
+  held_by: InEffectMaterialReturn[];
+
+  constructor(heldBy: InEffectMaterialReturn[]) {
+    super(`The Material Issue is held by later records: ${heldBy.map(({ return_number: number }) => `Material Return ${number}`).join(', ')}`);
+    this.name = 'MaterialIssueHeldError';
+    this.held_by = heldBy;
+  }
+}
+
+// An Issue Line as a void reads it.
+interface RecordedIssueLine {
+  id: string;
+  position: number;
+  requested_item_id: string;
+  stock_material_id: string;
+  quantity: string;
+  unit_id: string;
+  base_unit_id: string;
+  conversion_factor: string;
+  base_quantity: string;
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+  is_voided: boolean;
+  stock_movement_id: string | null;
 }
 
 // An active Unit of a Stock Material as the issue form offers it for a line (#307 R9).
@@ -511,6 +576,123 @@ export class MaterialIssueService {
       // The Requested Items it handed out for, in the order they first appear in its lines (R7).
       await recordHistory(client, actorId, requestId, 'MATERIAL_ISSUED', [...new Set(issuable.map(({ item }) => item.id))], null, issueId);
       return { material_issue_id: issueId, issue_number: issueNumber };
+    });
+  }
+
+  /**
+   * F013-T6 (#338): voids (ยกเลิกรายการ) the Issue Lines `input.line_ids` of the Material Issue `id`, or every line in
+   * effect when it names none, by `actorId` with a reason (R1, R2, Q13). Naming every line in effect voids the Material
+   * Issue as a whole (SQ1). It locks the Material Issue FOR UPDATE and checks its version, then its Material Request, under
+   * which it reads the Material Returns holding the lines (R4), then the Stock Materials of the lines it voids FOR UPDATE
+   * in id order, and reads their Units in statements after those locks (P5). Each voided line gets a Reversal of its
+   * Stock Movement, which gives its stock back, so nothing can go below nothing (R3). Both histories record the void (R5).
+   */
+  async void(actorId: string, id: string, input: VoidIssueInput, { retryToken }: { retryToken: string }): Promise<VoidedMaterialIssue> {
+    const reason = normalizeText(input.reason, 'reason', VOID_REASON_MAX_LENGTH, '');
+    if (reason === null) {
+      throw new ValidationError('reason must not be blank');
+    }
+    const named = new Map<string, number>();
+    const lineIds = (input.line_ids ?? []).map((value, index) => {
+      const lineId = uuidOf(value, `line_ids[${index}]`);
+      if (named.has(lineId)) {
+        throw new ValidationError(`line_ids[${index}] repeats line_ids[${named.get(lineId)}]`);
+      }
+      named.set(lineId, index);
+      return lineId;
+    });
+    const payload = { material_issue_id: id, expected_version: input.expected_version, reason, line_ids: lineIds };
+    return commitOnce(this.db, { actorId, operation: 'material-issue:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+      const locked = (await client.query('SELECT version, is_voided, material_request_id, issue_number::text AS issue_number FROM material_issues WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (locked === undefined) {
+        throw new NotFoundError('Material Issue not found');
+      }
+      if (locked.version !== input.expected_version) {
+        throw new StaleBeforeConflictError('The Material Issue changed since it was read', { version: locked.version }, { version: input.expected_version });
+      }
+      if (locked.is_voided) {
+        throw new MaterialIssueVoidedError('The Material Issue is voided: it cannot be voided again', locked.version);
+      }
+      const requestId: string = locked.material_request_id;
+      await lockedMaterialRequest(client, requestId);
+      const lines: RecordedIssueLine[] = (
+        await client.query(
+          `SELECT l.id, l.position, l.requested_item_id, l.stock_material_id, trim_scale(l.quantity)::text AS quantity, l.unit_id, l.base_unit_id,
+                  trim_scale(l.conversion_factor)::text AS conversion_factor, trim_scale(l.base_quantity)::text AS base_quantity,
+                  trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.request_unit_conversion_factor)::text AS request_unit_conversion_factor,
+                  l.is_voided, l.stock_movement_id
+           FROM material_issue_lines l
+           WHERE l.material_issue_id = $1
+           ORDER BY l.position`,
+          [id]
+        )
+      ).rows;
+      const inEffect = lines.filter(({ is_voided: voided }) => !voided);
+      const byId = new Map(lines.map((line) => [line.id, line]));
+      lineIds.forEach((lineId, index) => {
+        if (!byId.has(lineId)) {
+          throw new ValidationError(`line_ids[${index}] is not an Issue Line of this Material Issue`);
+        }
+      });
+      lineIds.forEach((lineId, index) => {
+        if (byId.get(lineId)!.is_voided) {
+          throw new MaterialIssueVoidedError(`line_ids[${index}] is a voided Issue Line: it cannot be voided again`, locked.version);
+        }
+      });
+      const voiding = lineIds.length === 0 ? inEffect : inEffect.filter(({ id: lineId }) => named.has(lineId));
+      const whole = voiding.length === inEffect.length;
+      // A Material Return in effect stands on a line it would void (Q14); read under the Material Request lock a Material
+      // Return and its void take too (P5).
+      const heldBy = await materialReturnsHoldingIssueLines(
+        client,
+        voiding.map(({ id: lineId }) => lineId)
+      );
+      if (heldBy.length > 0) {
+        throw new MaterialIssueHeldError(heldBy);
+      }
+
+      // The Stock Materials of the lines it voids, locked before anything they decide is read (P5).
+      const stockMaterialIds = [...new Set(voiding.map(({ stock_material_id: materialId }) => materialId))].sort();
+      const names = await lockedStockMaterialsForStock(client, stockMaterialIds);
+      const units = new Map<string, StockMaterialUnit[]>();
+      for (const materialId of names.keys()) {
+        units.set(materialId, await stockMaterialUnitsOf(client, materialId, { locked: true }));
+      }
+      for (const { stock_movement_id: movementId } of voiding) {
+        await reverseStockMovement(client, movementId!, actorId);
+      }
+      await client.query('UPDATE material_issue_lines SET stock_movement_id = NULL, is_voided = true WHERE id = ANY($1::uuid[])', [voiding.map(({ id: lineId }) => lineId)]);
+      const { version } = (await client.query('UPDATE material_issues SET version = version + 1, is_voided = $2 WHERE id = $1 RETURNING version', [id, whole])).rows[0];
+      // Each line it voids with the names as they are now, read under the Stock Material and Unit locks (#175 P6, R5).
+      const unitOf = (materialId: string, unitId: string) => ({ id: unitId, name: units.get(materialId)!.find(({ unit_id }) => unit_id === unitId)!.name });
+      const facts = {
+        issue_number: locked.issue_number,
+        lines: voiding.map(
+          (line): IssueLineFacts => ({
+            line_id: line.id,
+            position: line.position,
+            requested_item_id: line.requested_item_id,
+            stock_material: { id: line.stock_material_id, name: names.get(line.stock_material_id)! },
+            quantity: line.quantity,
+            unit: unitOf(line.stock_material_id, line.unit_id),
+            base_unit: unitOf(line.stock_material_id, line.base_unit_id),
+            conversion_factor: line.conversion_factor,
+            base_quantity: line.base_quantity,
+            request_unit_quantity: line.request_unit_quantity,
+            request_unit_conversion_factor: line.request_unit_conversion_factor,
+          })
+        ),
+      };
+      await client.query(`INSERT INTO material_issue_history (material_issue_id, version, kind, facts, reason, recorded_by) VALUES ($1, $2, 'VOIDED', $3, $4, $5)`, [
+        id,
+        version,
+        JSON.stringify(facts),
+        reason,
+        actorId,
+      ]);
+      // The Requested Items of the lines it voids, in the order they first appear in them (R5, P9).
+      await recordHistory(client, actorId, requestId, 'MATERIAL_ISSUE_VOIDED', [...new Set(voiding.map(({ requested_item_id: itemId }) => itemId))], null, id);
+      return { material_issue_id: id, version };
     });
   }
 }
