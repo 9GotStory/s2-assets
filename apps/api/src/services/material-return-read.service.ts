@@ -493,3 +493,20 @@ export class MaterialReturnReadService {
     }
   }
 }
+
+/**
+ * F013-T6 (#338 R4, #332 Q14): the Material Returns in effect with a Return Line in effect naming one of the Issue Lines
+ * `issueLineIds`, lowest Return Number first: what holds those lines against a void of their Material Issue. A void reads
+ * it under the Material Request lock, which a Material Return and its void take too (P5).
+ */
+export async function materialReturnsHoldingIssueLines(runner: pg.Pool | pg.PoolClient, issueLineIds: string[]): Promise<InEffectMaterialReturn[]> {
+  const res = await runner.query(
+    `SELECT DISTINCT r.id AS material_return_id, r.return_number::text AS return_number, r.return_number AS return_order
+     FROM material_return_lines l
+     JOIN material_returns r ON r.id = l.material_return_id
+     WHERE l.material_issue_line_id = ANY($1::uuid[]) AND ${inEffect('l', 'r')}
+     ORDER BY r.return_number`,
+    [issueLineIds]
+  );
+  return res.rows.map(({ material_return_id, return_number }: any) => ({ material_return_id, return_number }));
+}
