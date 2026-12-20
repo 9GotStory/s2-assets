@@ -134,36 +134,21 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
               {detail.is_voided && <VoidedTag testId="material-issue-voided" />}
             </h1>
 
-            {/* F013-T2 (#334 R10): the return form of its Material Request, for a holder of material-issue:record; it
-                leads back to that Material Request page, which leads back to "คำขอเบิก". F013-T6 (#338 R11): beside the
-                void, neither offered once the Material Issue is voided (SQ6). */}
-            {(detail.can_return || mayVoid) && !voiding && (
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
-                {detail.can_return && (
-                  <Link
-                    to={`/material-requests/${encodeURIComponent(detail.material_request_id)}/return?from=all`}
-                    id="material-issue-return-action"
-                    style={{ ...actionStyle, backgroundColor: '#ffffff', color: '#1e40af', border: '1px solid #93c5fd' }}
-                  >
-                    {RETURN_MATERIAL_LABEL}
-                  </Link>
-                )}
-                {mayVoid && (
-                  <button
-                    type="button"
-                    id="material-issue-void-action"
-                    onClick={() => {
-                      setWhole(true);
-                      setChosen([]);
-                      setReason('');
-                      setVoiding(true);
-                    }}
-                    style={{ ...actionStyle, border: 'none', backgroundColor: '#fee2e2', color: '#991b1b' }}
-                  >
-                    {VOID_LINE_LABEL}
-                  </button>
-                )}
-              </div>
+            {/* F013-T6 (#338 R11): offered while it is not voided, to whoever may record Material Issues. */}
+            {mayVoid && !voiding && (
+              <button
+                type="button"
+                id="material-issue-void-action"
+                onClick={() => {
+                  setWhole(true);
+                  setChosen([]);
+                  setReason('');
+                  setVoiding(true);
+                }}
+                style={{ ...actionStyle, border: 'none', marginBottom: '1.5rem', backgroundColor: '#fee2e2', color: '#991b1b' }}
+              >
+                {VOID_LINE_LABEL}
+              </button>
             )}
 
             {/* F013-T6 (#338 R11): the void of the whole Material Issue or of the lines chosen, with a reason. */}
@@ -308,6 +293,30 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 </tbody>
               </table>
             </div>
+
+            {/* F013-T2 (#334 R10): the return form of its Material Request, for a holder of material-issue:record; it
+                leads back to that Material Request page, which leads back to "คำขอเบิก". F013-T6 (#338 SQ6): not offered
+                once the Material Issue is voided. */}
+            {detail.can_return && (
+              <Link
+                to={`/material-requests/${encodeURIComponent(detail.material_request_id)}/return?from=all`}
+                id="material-issue-return-action"
+                style={{
+                  display: 'inline-block',
+                  marginTop: '1rem',
+                  padding: '0.375rem 0.75rem',
+                  backgroundColor: '#ffffff',
+                  color: '#1e40af',
+                  border: '1px solid #93c5fd',
+                  textDecoration: 'none',
+                  borderRadius: '6px',
+                  fontSize: '0.8125rem',
+                  fontWeight: 500,
+                }}
+              >
+                {RETURN_MATERIAL_LABEL}
+              </Link>
+            )}
 
             <section aria-labelledby="material-issue-history-heading" style={{ marginTop: '1.5rem' }}>
               <h2 id="material-issue-history-heading" style={{ fontSize: '1.125rem', fontWeight: 600, color: '#111827', margin: '0 0 0.75rem 0' }}>

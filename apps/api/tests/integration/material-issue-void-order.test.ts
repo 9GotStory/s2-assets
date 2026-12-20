@@ -244,15 +244,19 @@ describe('Material Issue void order (Seam A - F013-T6)', () => {
       expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'ALLOWED', remaining_to_issue: '2' });
     });
 
-    it('L11: a Cancel of the Requested Item waits for a void and then Cancels it with nothing issued', async () => {
-      const { id, itemId, issueId } = await handedOver('10', '5', '3');
+    it('L11: a Cancel of a Requested Item issued in full waits for a void of part of it and then Cancels the remainder the void gave back', async () => {
+      const { stockMaterial, id, itemId } = await handedOver('10', '5', '3');
+      const { material_issue_id: issueId } = await issued(id, [[itemId, stockMaterial, '2']]);
       const version = await versionOf(id);
+      const refused = await cancelItem(id, itemId, { version });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ code: 'NOT_CANCELLABLE', message: 'The Requested Item is ISSUE_COMPLETE and cannot be Cancelled' });
 
       const [first, res] = await inTurn('material_requests', id, () => voidIssue(issueId, { version: 1 }), () => cancelItem(id, itemId, { version: version + 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
       expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
-      expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'CANCELLED', is_remainder_cancelled: false, issued_quantity: '0' });
+      expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', is_remainder_cancelled: true, issued_quantity: '3', remaining_to_issue: '0' });
     });
 
     it('L11b: a Cancel of the Material Request waits for a void that gives back a Requested Item issued in full and then Cancels it', async () => {

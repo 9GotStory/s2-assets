@@ -1894,8 +1894,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // The first line, refused: Material Return `first` names it, with a link to its page.
     await voidAction.click();
     await expect(voidAction).toHaveCount(0);
-    await expect(page.locator('#material-issue-return-action')).toHaveCount(0);
     await expect(page.locator('#material-issue-void-whole')).toBeChecked();
+    await expect(page.locator('#material-issue-void-lines')).toHaveCount(0);
     await page.locator('#material-issue-void-some').check();
     await expect(page.locator('#material-issue-void-lines li')).toHaveText([
       `1. แฟ้มเอกสาร ${suffix} แฟ้มเอกสาร ${suffix} (คลัง) 2 แฟ้ม`,
@@ -1904,6 +1904,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-issue-void-reason').fill('จ่ายผิดคลัง');
     await page.locator('#material-issue-void-submit').click();
     await expect(page.locator('[data-testid="material-issue-void-form-error"]')).toHaveText('กรุณาเลือกรายการที่จะยกเลิก');
+    // The second line, chosen and then left out, is not sent: only Material Return `first` is named.
+    await page.locator('[data-testid="material-issue-void-line-1"]').check();
+    await page.locator('[data-testid="material-issue-void-line-1"]').uncheck();
     await page.locator('[data-testid="material-issue-void-line-0"]').check();
     await page.locator('#material-issue-void-submit').click();
     await expect(page.locator('[data-testid="material-issue-void-held-by"] a')).toHaveText([`รับคืนวัสดุ เลขที่รับคืน ${first.return_number}`]);
@@ -1949,7 +1952,13 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(voidEntry).toContainText(`รายการที่ขอ: แฟ้มเอกสาร ${suffix}`);
     // J2 goes on from here: the second line in effect, named by Material Return `second` in effect.
     await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-1"]`)).toHaveCSS('text-decoration-line', 'none');
+    await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-1-voided"], [data-testid="material-request-issue-line-${issueNumber}-1-void-facts"]`)).toHaveCount(0);
     await expect(page.locator(`[data-testid="material-request-return-voided-${second.return_number}"]`)).toHaveCount(0);
+
+    // The list: the Material Issue is in effect, with no mark.
+    await page.goto(`${targetBaseUrl}/material-issues`);
+    await expect(page.locator(`[data-testid="material-issue-row-${issueId}"]`)).toBeVisible();
+    await expect(page.locator(`[data-testid="material-issue-row-voided-${issueId}"]`)).toHaveCount(0);
 
     // "กลับรายการ" of the Material Issue among the movements of the Stock Material the voided line handed out.
     await page.goto(`${targetBaseUrl}/stock-materials/${store}`);
@@ -1961,7 +1970,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(reversed).toContainText('2 แฟ้ม');
   });
 
-  test('Journey F013-T6.2: a Supply Officer voids a whole Material Issue past a stale save, and sees ยกเลิกแล้ว on its page, the list and the Material Request page, which reads พิจารณาแล้ว again; the Requester sees the marks alone and the Administrator no "ยกเลิกรายการ"', async ({
+  test('Journey F013-T6.2: a Supply Officer voids a whole Material Issue past a stale save, and sees ยกเลิกแล้ว on its page, the list and the Material Request page, which reads พิจารณาแล้ว again; the Requester sees the marks alone and the Administrator no "ยกเลิกรายการ"; a void left open on a Material Issue voided elsewhere closes once read again', async ({
     page,
     context,
   }) => {
@@ -1979,9 +1988,13 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
 
     // The Supply Officer: a reason is asked for; the second line is voided elsewhere meanwhile, so the save is refused as
     // stale until the page is read again, and then voids what is left, the Material Issue as a whole.
+    // The void waits for the session's token (#135).
     await switchActor(page, context, officerUserId);
+    await delaySessionCheck(page);
     await page.goto(issuePage);
     await voidAction.click();
+    await expect(page.locator('#material-issue-void-form')).toHaveCount(0);
+    await endSessionDelay(page);
     await page.locator('#material-issue-void-submit').click();
     await expect(page.locator('[data-testid="material-issue-void-form-error"]')).toHaveText('กรุณากรอกเหตุผลที่ยกเลิก');
     await page.locator('#material-issue-void-reason').fill('จ่ายซ้ำ');
@@ -2021,5 +2034,18 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-0"]`)).toHaveCSS('text-decoration-line', 'line-through');
     await expect(page.locator(`[data-testid^="material-request-issue-line-${issueNumber}-"][data-testid$="-void-facts"]`)).toHaveCount(0);
     await expect(page.getByText('จ่ายซ้ำ')).toHaveCount(0);
+
+    // Another Material Issue, voided as a whole elsewhere while its void is open: read again, the form closes.
+    const other = await foldersHandedOut('2');
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-issues/${other.issueId}`);
+    await voidAction.click();
+    await page.locator('#material-issue-void-reason').fill('จ่ายซ้ำ');
+    await new MaterialIssueService({ db: pool }).void(officerUserId, other.issueId, { expected_version: 1, reason: 'นับผิด' }, retry());
+    await page.locator('#material-issue-void-submit').click();
+    await expect(page.locator('[data-testid="material-issue-void-form-error"]')).toContainText('มีผู้แก้ไขการจ่ายวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#material-issue-void-reload').click();
+    await expect(page.locator('[data-testid="material-issue-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('#material-issue-void-form, #material-issue-void-action, #material-issue-return-action')).toHaveCount(0);
   });
 });
