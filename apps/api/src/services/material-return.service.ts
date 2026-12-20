@@ -7,6 +7,7 @@ import { issueLinesForReturn, type IssueLineForReturn } from './material-issue-r
 import { materialRequestForIssue } from './material-request-issuable.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import { replacementsHoldingReturnLines, type NamedReplacement } from './replacement-read.service.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
@@ -126,6 +127,20 @@ export class MaterialReturnVoidedError extends Error {
     this.name = 'MaterialReturnVoidedError';
     this.current_values = { version };
     this.expected_values = { version };
+  }
+}
+
+// F013-T5 (#337 R9, #332 P6): a void of Return Lines a later Replacement in effect replaces, naming each, lowest
+// Replacement Number first; nothing is written.
+export class HeldByLaterRecordError extends Error {
+  statusCode = 409;
+  code = 'HELD_BY_LATER_RECORD';
+  held_by: NamedReplacement[];
+
+  constructor(heldBy: NamedReplacement[]) {
+    super(`The Material Return is held by later records: ${heldBy.map(({ replacement_number: number }) => `Replacement ${number}`).join(', ')}`);
+    this.name = 'HeldByLaterRecordError';
+    this.held_by = heldBy;
   }
 }
 
@@ -716,6 +731,15 @@ export class MaterialReturnService {
       });
       const voiding = lineIds.length === 0 ? inEffect : inEffect.filter(({ id: lineId }) => named.has(lineId));
       const whole = voiding.length === inEffect.length;
+      // F013-T5 (#337 R9): a Replacement in effect stands on an Unusable line it would void; read under the Material
+      // Request lock a Replacement takes too (P5).
+      const heldBy = await replacementsHoldingReturnLines(
+        client,
+        voiding.map(({ id: lineId }) => lineId)
+      );
+      if (heldBy.length > 0) {
+        throw new HeldByLaterRecordError(heldBy);
+      }
 
       // The Stock Materials of the lines it voids, Usable or not, locked before anything they decide is read (P5).
       const stockMaterialIds = [...new Set(voiding.map(({ stock_material_id: materialId }) => materialId))].sort();

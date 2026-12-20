@@ -146,6 +146,8 @@ describe('Material Request (Seam A - F009-T4)', () => {
           remaining_to_issue: null,
           // F013-T1 (#333 R9): nothing came back.
           returned_quantity: '0',
+          // F013-T5 (#337 R11): nothing was replaced.
+          replaced_quantity: '0',
           is_remainder_cancelled: false,
         },
         {
@@ -170,6 +172,8 @@ describe('Material Request (Seam A - F009-T4)', () => {
           remaining_to_issue: null,
           // F013-T1 (#333 R9): nothing came back.
           returned_quantity: '0',
+          // F013-T5 (#337 R11): nothing was replaced.
+          replaced_quantity: '0',
           is_remainder_cancelled: false,
         },
       ]);
@@ -182,6 +186,8 @@ describe('Material Request (Seam A - F009-T4)', () => {
           issue_number: null,
           // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
           return_number: null,
+          // F013-T5 (#337 R6): a Replacement's Replacement Number, null for every other kind.
+          replacement_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_request',
           recorded_at: page.recorded_at,

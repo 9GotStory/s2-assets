@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { LoanSaveForm } from '../components/LoanSaveForm';
@@ -11,6 +11,7 @@ import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContext
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { STRUCK_ROW, VoidedTag, voidedFactsLine } from '../components/VoidedTag';
 import { MATERIAL_REQUEST_LABEL, REQUESTER_LABEL, requestNumberLine } from '../components/materialRequestFacts';
+import { REPLACE_LABEL, replacementNumberLine, type NamedReplacement } from '../components/replacementFacts';
 import { REQUEST_UNIT_LABEL } from '../components/requestableMaterialFacts';
 import {
   MATERIAL_RETURN_HISTORY_KIND_LABELS,
@@ -44,8 +45,36 @@ const actionStyle: React.CSSProperties = { padding: '0.5rem 1rem', borderRadius:
 const lineWords = (line: MaterialReturnPageLine): string =>
   `${line.position + 1}. ${line.stock_material_name} ${line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL} ${line.quantity} ${line.unit.name}`;
 
+// F013-T5 (#337 R9): a void refused as held by later records names each Replacement in effect with a link to its page.
+const heldRefusal = (body: any): React.ReactNode =>
+  body?.code === 'HELD_BY_LATER_RECORD' ? (
+    <>
+      <p style={{ margin: '0 0 0.5rem 0' }}>ยกเลิกไม่ได้ เพราะมีการ{REPLACE_LABEL}จากรายการที่จะยกเลิก ต้องยกเลิกการ{REPLACE_LABEL}ต่อไปนี้ก่อน</p>
+      <ul data-testid="material-return-void-held-by" style={{ margin: 0, paddingLeft: '1.25rem' }}>
+        {(body.held_by as NamedReplacement[]).map(({ replacement_id: replacementId, replacement_number: number }) => (
+          <li key={replacementId}>
+            <Link to={`/replacements/${replacementId}`} style={linkStyle}>
+              {REPLACE_LABEL} {replacementNumberLine(number)}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </>
+  ) : null;
+
 const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
+  const location = useLocation();
+  // F013-T5 (#337 SQ5): opened by "ยืนยันการรับคืน", it says it was saved. The page drops the state from its history
+  // entry, so a reload does not say it again.
+  const [saved] = useState(() => (location.state as { saved?: boolean } | null)?.saved === true);
+  useEffect(() => {
+    // Once, when the page opens with the state: what it read is already in `saved`. Opened without it, the page leaves
+    // the history alone: a "back" taken before this ran would have this page's path written over the page before.
+    if (saved) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, []);
   // F013-T4 (#336 R12): whether the void (ยกเลิกรายการ) is open, whether it voids the whole Material Return or the lines
   // chosen, and the reason typed in it.
   const [voiding, setVoiding] = useState(false);
@@ -112,8 +141,33 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
               {detail.is_voided && <VoidedTag testId="material-return-voided" />}
             </h1>
 
+            {/* F013-T5 (#337 SQ5): saved by the return form, with "จ่ายทดแทน" while an Unusable line still has something to
+                replace. */}
+            {saved && (
+              <div
+                role="status"
+                id="material-return-saved"
+                style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '6px', backgroundColor: '#dcfce7', color: '#166534', fontSize: '0.875rem' }}
+              >
+                <span>บันทึกการ{RETURN_MATERIAL_LABEL}แล้ว</span>
+                {detail.can_replace && (
+                  <Link id="material-return-saved-replace" to={`/material-returns/${encodeURIComponent(id)}/replacements/new`} style={{ ...actionStyle, backgroundColor: '#2563eb', color: '#ffffff' }}>
+                    {REPLACE_LABEL}
+                  </Link>
+                )}
+              </div>
+            )}
+
+            {/* can_replace is offered only to whoever is offered the void (#337 R11). */}
             {mayVoid && !voiding && (
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
+                {/* F013-T5 (#337 R11, R13): offered for a Material Return of a Material Request in effect with an Unusable line
+                    still to replace. */}
+                {detail.can_replace && (
+                  <Link id="material-return-replace-action" to={`/material-returns/${encodeURIComponent(id)}/replacements/new`} style={{ ...actionStyle, backgroundColor: '#2563eb', color: '#ffffff' }}>
+                    {REPLACE_LABEL}
+                  </Link>
+                )}
                 <button
                   type="button"
                   id="material-return-void-action"
@@ -144,7 +198,7 @@ const MaterialReturnDetailContent: React.FC<{ id: string }> = ({ id }) => {
                   return reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null;
                 }}
                 requestBody={() => ({ expected_version: detail.version, reason, ...(whole ? {} : { line_ids: chosenInEffect }) })}
-                refusedList={(body) => stockShortfallRefusal(body, 'material-return-void-shortfalls')}
+                refusedList={(body) => heldRefusal(body) ?? stockShortfallRefusal(body, 'material-return-void-shortfalls')}
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${RETURN_MATERIAL_LABEL}`}
                 refusedMessage={`ไม่สามารถ${VOID_LINE_LABEL}ได้`}
                 staleMessage={`มีผู้แก้ไข${RETURN_MATERIAL_LABEL}นี้ไปแล้ว กรุณาโหลดใหม่`}

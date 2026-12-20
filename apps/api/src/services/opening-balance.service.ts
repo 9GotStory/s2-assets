@@ -8,6 +8,7 @@ import { materialReceiptsInEffectOf, materialReceiptsInEffectOnOrBefore, type In
 import { balanceLineFactsOf, planBalanceCorrection, type BalanceCorrectionFacts } from './opening-balance-correction.ts';
 import { materialReturnsInEffectOf, materialReturnsInEffectOnOrBefore, type InEffectMaterialReturn } from './material-return-read.service.ts';
 import { firstHolder, heldBy, type InEffectHolder } from './opening-balance-holders.ts';
+import { replacementsInEffectOf, replacementsInEffectOnOrBefore, type NamedReplacement } from './replacement-read.service.ts';
 import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import { openingBalanceState, type OpeningBalanceState } from './opening-balance-state.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -123,6 +124,9 @@ export interface ConfirmProblem {
   // F013-T3 (#335 R8, SQ1): or, when none of those holds one, the Material Return without a Material Request of the
   // lowest Return Number that names it in a Return Line in effect, Usable or not (#332 Q29).
   in_effect_material_return?: InEffectMaterialReturn;
+  // F013-T5 (#337 R12): or, when none of those holds one, the Replacement of the lowest Replacement Number with a
+  // Replacement Line in effect naming it (#332 Q29).
+  in_effect_replacement?: NamedReplacement;
 }
 
 /** F010-T7 (#238): a correction or a void of an Opening Balance that is still a Draft, at the version it has. */
@@ -647,6 +651,8 @@ export class OpeningBalanceService {
           receiptsOnOrBefore: await materialReceiptsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           issuesOnOrBefore: await materialIssuesInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           returnsOnOrBefore: await materialReturnsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
+          replacements: await replacementsInEffectOf(client, sentIds),
+          replacementsOnOrBefore: await replacementsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           today: bangkokDate(this.clock()),
         },
         Array.from({ length: added }, () => crypto.randomUUID())
@@ -809,10 +815,12 @@ export class OpeningBalanceService {
       client,
       lines.map(({ stock_material_id: materialId }) => materialId)
     );
+    // F013-T5 (#337 R12): or else the Replacement of the lowest Replacement Number naming it in a line in effect.
+    const replacements = await replacementsInEffectOf(client, ids);
     const holderOf = (id: string): InEffectHolder => {
-      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id), returns.get(id));
+      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id), returns.get(id), replacements.get(id));
       if (holder === undefined) {
-        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line, Issue Line or Return Line points at`);
+        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line, Issue Line, Return Line or Replacement Line points at`);
       }
       return holder;
     };

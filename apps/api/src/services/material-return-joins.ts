@@ -18,3 +18,10 @@ export const joinMaterialReturnOfLine = (alias: string, lineIdExpression: string
  */
 export const joinMaterialReturn = (alias: string, idExpression: string): string =>
   `LEFT JOIN (SELECT mr.id, mr.return_number FROM material_returns mr) ${alias} ON ${alias}.id = ${idExpression}`;
+
+/**
+ * F013-T5 (#337 R10): JOINs, as `alias`, the Return Line whose id is the SQL expression `lineIdExpression`, for
+ * `alias.position`, `alias.material_issue_line_id` and `alias.stock_material_id`: what a Replacement Line replaces.
+ */
+export const joinReturnLine = (alias: string, lineIdExpression: string): string =>
+  `JOIN (SELECT jrl.id, jrl.position, jrl.material_issue_line_id, jrl.stock_material_id FROM material_return_lines jrl) ${alias} ON ${alias}.id = ${lineIdExpression}`;

@@ -285,6 +285,8 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
         version: 1,
         is_voided: false,
         can_void: true,
+        // F013-T5 (#337 R11): its ใช้ต่อไม่ได้ line is not yet replaced, so "จ่ายทดแทน" is offered.
+        can_replace: true,
         lines: [
           {
             id: expect.stringMatching(UUID),
@@ -331,10 +333,10 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
       expect(Date.parse(page.recorded_at)).toBeGreaterThanOrEqual(recordedAfter - 1000);
       expect(new Date(page.recorded_at).toISOString()).toBe(page.recorded_at);
       expect(page.history[0].recorded_at).toBe(page.recorded_at);
-      // The Administrator reads the same page, with no "ยกเลิกรายการ" (F013-T4, #336 R11).
-      expect((await api.get(admin, `/material-returns/${returnId}`)).json()).toEqual({ ...page, can_void: false });
+      // The Administrator reads the same page, with no "ยกเลิกรายการ" (F013-T4, #336 R11) and no "จ่ายทดแทน" (F013-T5, #337 R11).
+      expect((await api.get(admin, `/material-returns/${returnId}`)).json()).toEqual({ ...page, can_void: false, can_replace: false });
       // The Material Request's page gives the same Material Return, its lines as on its page.
-      const { lines: pageLines, material_request_id: _r, request_number: _n, requested_by: _b, requested_by_username: _u, source_note: _s, history: _h, version: _v, can_void: _c, ...header } = page;
+      const { lines: pageLines, material_request_id: _r, request_number: _n, requested_by: _b, requested_by_username: _u, source_note: _s, history: _h, version: _v, can_void: _c, can_replace: _p, ...header } = page;
       const { material_returns: returns } = await requestOf(id, officer);
       expect(returns.map(({ id: found }: { id: string }) => found)).toEqual([returnId, laterId]);
       expect(returns[0]).toEqual({ ...header, lines: pageLines });

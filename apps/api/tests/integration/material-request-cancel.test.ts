@@ -121,6 +121,8 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
           issue_number: null,
           // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
           return_number: null,
+          // F013-T5 (#337 R6): a Replacement's Replacement Number, null for every other kind.
+          replacement_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_cancel',
           recorded_at: page.requested_items[0].cancelled_at,
@@ -253,6 +255,8 @@ describe('Material Request Cancel (Seam A - F009-T5)', () => {
           issue_number: null,
           // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
           return_number: null,
+          // F013-T5 (#337 R6): a Replacement's Replacement Number, null for every other kind.
+          replacement_number: null,
           recorded_by: requester.id,
           recorded_by_username: 'requester_cancel',
           recorded_at: cancelledAt,

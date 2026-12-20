@@ -696,9 +696,11 @@ neither it nor the Remaining-to-Issue.
 
 **Replacement** (จ่ายทดแทน):
 A record of material handed out in place of what came back Unusable on Return Lines, as the Supply
-Officer decides with a reason, known by its running number (เลขที่จ่ายทดแทน) and dated no earlier
-than the Material Return Date. Each of its lines is the same Stock Material or another Compatible
-Stock Material of the Requested Item, never more than came back Unusable and was not yet replaced.
+Officer decides with a reason, known by its running number (เลขที่จ่ายทดแทน) and dated
+(วันที่จ่ายทดแทน) no earlier than the Material Return Date. Each of its lines is the same Stock
+Material or another Compatible Stock Material of the Requested Item, never more than came back
+Unusable and was not yet replaced (ทดแทนได้อีก). It has no Draft: it is saved from a summary of every
+line with ยืนยันการจ่ายทดแทน, and may name who took the material (ผู้รับวัสดุ).
 It takes stock out but is counted apart (ทดแทนแล้ว), never in the Issued Quantity, and leaves the
 Allowed Quantity as it was. Material that came back Usable is never replaced. A wrong Replacement is
 voided (ยกเลิกรายการ).
