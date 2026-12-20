@@ -43,8 +43,9 @@ export const currentDecision = (item: string): string =>
 
 /**
  * SQL holding when the Requested Item joined as `item` had its remainder Cancelled (ยกเลิกส่วนที่เหลือ, #304 Q15, Q17;
- * #309 R1): it has a Cancel and Issue Lines. Every Issue Line counts above 0 in the Request Unit (0037's CHECK), so
- * having Issue Lines is an Issued Quantity above 0.
+ * #309 R1): it has a Cancel and Issue Lines in effect. Every Issue Line counts above 0 in the Request Unit (0037's
+ * CHECK), so having Issue Lines in effect is an Issued Quantity above 0. F013-T6 (#338 R8, #332 Q15): once every one is
+ * voided it has none, and reads ยกเลิกแล้ว (#309 S6: derived).
  */
 export const remainderCancelled = (item: string): string => `(${item}.cancelled_at IS NOT NULL AND ${issuedQuantity(item)} > 0)`;
 

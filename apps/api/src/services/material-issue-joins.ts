@@ -20,7 +20,7 @@ export const joinMaterialIssue = (alias: string, idExpression: string): string =
 
 /**
  * F013-T1 (#333 SQ4, #332 P3): SQL holding when the Issue Line joined as `line`, of the Material Issue joined as
- * `issue`, is in effect: it and its Material Issue not voided. T6 voids them; until then every Issue Line is in effect.
+ * `issue`, is in effect: it and its Material Issue not voided. F013-T6 (#338) voids them.
  */
 export const issueLineInEffect = (line: string, issue: string): string => `NOT ${line}.is_voided AND NOT ${issue}.is_voided`;
 

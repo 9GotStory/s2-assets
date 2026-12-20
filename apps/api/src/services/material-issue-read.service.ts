@@ -311,10 +311,8 @@ export class MaterialIssueReadService {
 }
 
 // F012-T8 (#312): a Material Issue holding a Stock Material's Stock Movement in effect, the third holder an Opening
-// Balance confirm or correction names (#255 Q28; #304 Q13, Q14). Every Issue Line's Stock Movement is in effect: no
-// Material Issue is voided or corrected until Feature 013 (Q10), and `stock_movements_sign_check` refuses a Reversal of
-// one, so the reads below take every Issue Line (decision 7503946411). Feature 013, which brings that Reversal, adds
-// "in effect" to them (current-stock.ts, stockMovementInEffect); until then a reversed one would refuse more, not less.
+// Balance confirm or correction names (#255 Q28; #304 Q13, Q14). F013-T6 (#338 R6, #332 P3): the reads below take the
+// Issue Lines in effect only: a voided line's Stock Movement is reversed, and holds nothing.
 export interface InEffectMaterialIssue {
   material_issue_id: string;
   issue_number: string;
@@ -330,7 +328,7 @@ export async function materialIssuesInEffectOf(runner: pg.Pool | pg.PoolClient, 
     `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, mi.id AS material_issue_id, mi.issue_number::text AS issue_number
      FROM material_issue_lines l
      JOIN material_issues mi ON mi.id = l.material_issue_id
-     WHERE l.stock_material_id = ANY($1::uuid[])
+     WHERE l.stock_material_id = ANY($1::uuid[]) AND ${issueLineInEffect('l', 'mi')}
      ORDER BY l.stock_material_id, mi.issue_number`,
     [ids]
   );
@@ -352,7 +350,7 @@ export async function materialIssuesInEffectOnOrBefore(runner: pg.Pool | pg.Pool
     `SELECT DISTINCT ON (l.stock_material_id) l.stock_material_id, mi.id AS material_issue_id, mi.issue_number::text AS issue_number, mi.issue_date::text AS issue_date
      FROM material_issue_lines l
      JOIN material_issues mi ON mi.id = l.material_issue_id
-     WHERE l.stock_material_id = ANY($1::uuid[]) AND mi.issue_date <= $2::date
+     WHERE l.stock_material_id = ANY($1::uuid[]) AND mi.issue_date <= $2::date AND ${issueLineInEffect('l', 'mi')}
      ORDER BY l.stock_material_id, mi.issue_date, mi.issue_number`,
     [ids, date]
   );

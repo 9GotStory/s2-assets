@@ -6,6 +6,7 @@ import { materialHelpers } from './support/material-helpers.ts';
 import { materialIssueHelpers } from './support/material-issue-helpers.ts';
 import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
 import { materialRequestHelpers } from './support/material-request-helpers.ts';
+import { materialReturnHelpers } from './support/material-return-helpers.ts';
 import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
 import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
 
@@ -32,7 +33,8 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
   const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
-  const { issued } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
+  const { issued, voidIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
+  const { takenBack } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
 
   const tableCount = async (table: string): Promise<number> => (await api.pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
   const counts = async () => ({
@@ -400,6 +402,62 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
       await handedOver(paper.id);
 
       await expectRefused(openingBalance.id, (payload) => (payload.lines[0].stock_material_id = paper.id), [heldByBalance('lines[0].stock_material_id', paper, holder)]);
+    });
+  });
+
+  // F013-T6 (#338 R6, #332 P3): a voided Material Issue, whose Stock Movements are reversed, holds nothing.
+  describe('a voided Material Issue holds nothing (F013-T6 R6)', () => {
+    it('accepts a changed line once the Material Issue that held its Stock Material is voided', async () => {
+      const paper = await stockMaterial();
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
+      const issue = await handedOver(paper.id);
+      await expectRefused(openingBalance.id, (payload) => (payload.lines[0].quantity = '12'), [heldByIssue('lines[0].stock_material_id', paper, issue)]);
+
+      expect((await voidIssue(issue.id, { version: 1 })).statusCode).toBe(200);
+
+      const res = await correction(openingBalance.id, (payload) => (payload.lines[0].quantity = '12'));
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await materials.materialOf(paper.id)).current_stock).toBe('12');
+    });
+
+    it('accepts the As-of Date moved onto the Issue Date of a voided Material Issue', async () => {
+      const paper = await stockMaterial();
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
+      const issue = await handedOver(paper.id);
+
+      expect((await voidIssue(issue.id, { version: 1 })).statusCode).toBe(200);
+
+      const res = await correction(openingBalance.id, (payload) => (payload.as_of_date = today()));
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await openingBalances.openingBalanceOf(openingBalance.id)).as_of_date).toBe(today());
+    });
+
+    // Reached through the API, with no planted state: the Opening Balance that held the stock is voided once a Material
+    // Return without a Material Request brings back what was handed over, so the Material Issue is the first holder.
+    it('names on a confirmation the holder after a voided Material Issue', async () => {
+      const paper = await stockMaterial();
+      const holder = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
+      const issue = await handedOver(paper.id, '3');
+      const { material_return_id: returnId, return_number: returnNumber } = await takenBack('คืนจากงานก่อนใช้ระบบ', [[paper.id, true, '3', ream]]);
+      const voided = await openingBalances.voidOpeningBalance(holder.id, (await openingBalances.openingBalanceOf(holder.id)).version);
+      expect(voided.statusCode, voided.body).toBe(200);
+      expect((await materials.materialOf(paper.id)).current_stock).toBe('0');
+      const draft = await openingBalances.draft(openingBalances.complete([openingBalances.line(paper.id, ream, '1')]));
+      const held = await openingBalances.confirm(draft, 1);
+      expect(held.statusCode).toBe(409);
+      expect(held.json().problems).toEqual([heldByIssue('lines[0].stock_material_id', paper, issue)]);
+
+      expect((await voidIssue(issue.id, { version: 1 })).statusCode).toBe(200);
+
+      const next = await openingBalances.confirm(draft, 1);
+      expect(next.statusCode).toBe(409);
+      expect(next.json().problems).toEqual([
+        {
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id names ${paper.name}, a Stock Material named by Material Return ${returnNumber} in effect`,
+          in_effect_material_return: { material_return_id: returnId, return_number: returnNumber },
+        },
+      ]);
     });
   });
 });
