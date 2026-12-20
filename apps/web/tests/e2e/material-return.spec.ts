@@ -1910,8 +1910,15 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('[data-testid="material-issue-void-line-0"]').check();
     await page.locator('#material-issue-void-submit').click();
     await expect(page.locator('[data-testid="material-issue-void-held-by"] a')).toHaveText([`รับคืนวัสดุ เลขที่รับคืน ${first.return_number}`]);
+    // Back to the whole Material Issue, the line chosen is not sent: both Material Returns are named.
+    await page.locator('#material-issue-void-whole').check();
+    await page.locator('#material-issue-void-submit').click();
+    await expect(page.locator('[data-testid="material-issue-void-held-by"] a')).toHaveText([
+      `รับคืนวัสดุ เลขที่รับคืน ${first.return_number}`,
+      `รับคืนวัสดุ เลขที่รับคืน ${second.return_number}`,
+    ]);
     await expect(page.locator('[data-testid="material-issue-line-0-voided"]')).toHaveCount(0);
-    await page.locator('[data-testid="material-issue-void-held-by"] a').click();
+    await page.locator('[data-testid="material-issue-void-held-by"] a').first().click();
     await expect(page).toHaveURL(`${targetBaseUrl}/material-returns/${first.material_return_id}`);
 
     // Material Return `first` is voided (F013-T4), and the void of the first line goes through.
