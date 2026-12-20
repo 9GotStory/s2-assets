@@ -548,9 +548,10 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
           issue_number: issueNumber,
           issue_date: today(),
           recipient_name: null,
+          is_voided: false,
           lines: [
-            { requested_item_id: itemId, stock_material_name: `A ${tag}`, quantity: '1', unit: { unit_id: ream, name: 'รีม' } },
-            { requested_item_id: itemId, stock_material_name: `B ${tag}`, quantity: '3', unit: { unit_id: pack, name: 'ห่อ' } },
+            { requested_item_id: itemId, stock_material_name: `A ${tag}`, quantity: '1', unit: { unit_id: ream, name: 'รีม' }, is_voided: false },
+            { requested_item_id: itemId, stock_material_name: `B ${tag}`, quantity: '3', unit: { unit_id: pack, name: 'ห่อ' }, is_voided: false },
           ],
         },
       ]);
