@@ -1,7 +1,10 @@
 // F012-T1 (#305): what the API answers to the issue form of a Material Request, and the labels of Material Issues from
 // GLOSSARY.md (Material Issues; #304 P14). F012-T2 (#306): what it answers to the "จ่ายวัสดุ" list, a Material Issue's
 // page and a Material Request's Material Issues. F012-T3 (#307): the Units a line may be handed over in, the
-// unplanned Compatible Stock Materials and "จ่ายต่างจากแผน". A leaf: it imports nothing.
+// unplanned Compatible Stock Materials and "จ่ายต่างจากแผน". F013-T6 (#338): a void of a Material Issue or its Issue
+// Lines, and its history. A leaf: it imports a type alone.
+
+import type { VoidedFacts } from './materialReturnFacts';
 
 export const ISSUE_MATERIAL_LABEL = 'จ่ายวัสดุ';
 // F012-T2 (#306 R8, R9): the Material Issue itself, which heads its list and its page.
@@ -112,8 +115,11 @@ export interface MaterialIssueLine {
   request_unit_quantity: string;
   base_quantity: string;
   base_unit: { unit_id: string; name: string };
-  // F012-T3 (#307 R11): "จ่ายต่างจากแผน".
+  // F012-T3 (#307 R11): "จ่ายต่างจากแผน", false on a voided line (#338 SQ4).
   is_off_plan: boolean;
+  // F013-T6 (#338 R11): voided, with the reason, who voided it and when.
+  is_voided: boolean;
+  voided: VoidedFacts | null;
 }
 
 // A Material Issue's page, which a holder of material-request:view reads, also on its Material Request's page (#306 R2,
@@ -131,22 +137,47 @@ export interface MaterialIssueDetail {
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
+  // F013-T6 (#338 R11): voided as a whole.
+  is_voided: boolean;
   lines: MaterialIssueLine[];
 }
 
+// F013-T6 (#338 R5, R11): an entry of a Material Issue's history, oldest first; each void is VOIDED with its reason,
+// null on RECORDED. T7 adds CORRECTED.
+export interface MaterialIssueHistoryEntry {
+  version: number;
+  kind: 'RECORDED' | 'VOIDED';
+  reason: string | null;
+  recorded_by: string;
+  recorded_by_username: string;
+  recorded_at: string;
+}
+
 // GET /material-issues/:id: the page, and whether the caller may record a Material Return of it, holding
-// material-issue:record (#334 R5).
+// material-issue:record (#334 R5). F013-T6 (#338 R11): its version and history, and whether the caller may void it,
+// which neither is offered once it is voided (SQ6).
 export interface MaterialIssuePage extends MaterialIssueDetail {
+  version: number;
+  history: MaterialIssueHistoryEntry[];
   can_return: boolean;
+  can_void: boolean;
+}
+
+// F013-T6 (#338 R4): a Material Return as a refusal names it: a void held by it.
+export interface NamedMaterialReturn {
+  material_return_id: string;
+  return_number: string;
 }
 
 // What the Requester reads of a Material Issue on their own Material Request: no id, so no link (#304 Q21; #306 R3).
+// F013-T6 (#338 SQ2): ยกเลิกแล้ว with no reason, voider or time.
 export interface RequesterMaterialIssue {
   issue_number: string;
   issue_date: string;
   recipient_name: string | null;
+  is_voided: boolean;
   // No "จ่ายต่างจากแผน" for the Requester (#307 R11).
-  lines: { requested_item_id: string; stock_material_name: string; quantity: string; unit: { unit_id: string; name: string }; is_off_plan?: never }[];
+  lines: { requested_item_id: string; stock_material_name: string; quantity: string; unit: { unit_id: string; name: string }; is_voided: boolean; is_off_plan?: never }[];
 }
 
 // One row of the "จ่ายวัสดุ" list, newest first (#306 R1, SQ2).
@@ -159,9 +190,12 @@ export interface MaterialIssueRow {
   requested_by: string;
   requested_by_username: string;
   recipient_name: string | null;
+  // F013-T6 (#338 SQ3): the Issue Lines in effect, 0 once it is voided.
   line_count: number;
   recorded_by: string;
   recorded_by_username: string;
+  // F013-T6 (#338 R11): voided as a whole.
+  is_voided: boolean;
 }
 
 export interface MaterialIssueList {
