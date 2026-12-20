@@ -169,6 +169,19 @@ describe('Material Issue void (Seam A - F013-T6)', () => {
         recorded_at: expect.any(String),
       });
     });
+
+    it('voids the whole Material Issue when line_ids names no line', async () => {
+      const { issueId, planned, other } = await twoLines();
+
+      const res = await voidIssue(issueId, { lineIds: [], version: 1 });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toEqual({ material_issue_id: issueId, version: 2 });
+      const after = await materialIssueOf(issueId);
+      expect(after).toMatchObject({ is_voided: true });
+      expect(after.lines.map(({ is_voided: voided }: any) => voided)).toEqual([true, true]);
+      expect([(await stockOf(planned)).material.current_stock, (await stockOf(other)).material.current_stock]).toEqual(['10', '10']);
+    });
   });
 
   describe('Voiding some lines (R2, SQ1, SQ4, R5)', () => {

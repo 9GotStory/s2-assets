@@ -8,11 +8,10 @@ import { readJson, useCsrfToken } from '../components/materialQueries';
 import { OffPlanTag } from '../components/OffPlanTag';
 import {
   ISSUE_DATE_LABEL,
-  ISSUE_MATERIAL_LABEL,
+  MATERIAL_ISSUE_HISTORY_KIND_LABELS,
   MATERIAL_ISSUE_LABEL,
   RECIPIENT_NAME_LABEL,
   issueNumberLine,
-  type MaterialIssueHistoryEntry,
   type MaterialIssueLine,
   type MaterialIssuePage,
   type NamedMaterialReturn,
@@ -37,12 +36,6 @@ const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.5rem 0.7
 const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
 const linkStyle: React.CSSProperties = { color: '#2563eb', textDecoration: 'underline' };
 const actionStyle: React.CSSProperties = { padding: '0.375rem 0.75rem', borderRadius: '6px', fontSize: '0.8125rem', fontWeight: 500, cursor: 'pointer', textDecoration: 'none' };
-
-// F013-T6 (#338 R11): what each entry of a Material Issue's history is called.
-const HISTORY_KIND_LABELS: Record<MaterialIssueHistoryEntry['kind'], string> = {
-  RECORDED: ISSUE_MATERIAL_LABEL,
-  VOIDED: VOID_LINE_LABEL,
-};
 
 // F013-T6 (#338 R11): an Issue Line as the void names it: its position, Requested Item, Stock Material and quantity.
 const lineWords = (line: MaterialIssueLine): string =>
@@ -325,7 +318,7 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
               <ol id="material-issue-history" style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: '#374151' }}>
                 {detail.history.map((entry) => (
                   <li key={entry.version} data-testid={`material-issue-history-${entry.version}`} style={{ marginBottom: '0.5rem' }}>
-                    {HISTORY_KIND_LABELS[entry.kind]} โดย {entry.recorded_by_username} เมื่อ {THAI_DATE_TIME.format(new Date(entry.recorded_at))}
+                    {MATERIAL_ISSUE_HISTORY_KIND_LABELS[entry.kind]} โดย {entry.recorded_by_username} เมื่อ {THAI_DATE_TIME.format(new Date(entry.recorded_at))}
                     {/* F013-T6 (#338 R5): a void's reason. */}
                     {entry.reason !== null && <div style={{ whiteSpace: 'pre-line' }}>เหตุผล: {entry.reason}</div>}
                   </li>

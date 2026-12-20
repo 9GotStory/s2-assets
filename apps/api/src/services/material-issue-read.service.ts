@@ -2,6 +2,7 @@ import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
 import { issueLineInEffect } from './material-issue-joins.ts';
 import { joinMaterialRequest, joinRequestedItem } from './material-request-joins.ts';
+import type { VoidedFacts } from './material-return-read.service.ts';
 import { returnedBaseQuantity } from './material-return-returned.ts';
 import { plannedIn } from './material-request-plan.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
@@ -37,14 +38,6 @@ export interface MaterialIssueLine {
   voided: VoidedFacts | null;
 }
 
-// F013-T6 (#338 R11): the void of an Issue Line: the reason, who voided it and when.
-export interface VoidedFacts {
-  reason: string;
-  voided_by: string;
-  voided_by_username: string;
-  voided_at: string;
-}
-
 // A Material Issue as its Material Request's page shows it to the office (#306 R2). F013-T6 (#338 R11): with whether it
 // is voided as a whole.
 export interface MaterialIssueDetail {
@@ -68,10 +61,10 @@ export interface MaterialIssueDetail {
 }
 
 // F013-T6 (#338 R11): an entry of a Material Issue's history, oldest first: RECORDED, and each void, VOIDED with its
-// reason (null on RECORDED). T7 adds CORRECTED.
+// reason (null on RECORDED). T7 adds its correction.
 export interface MaterialIssueHistoryEntry {
   version: number;
-  kind: 'RECORDED' | 'CORRECTED' | 'VOIDED';
+  kind: 'RECORDED' | 'VOIDED';
   reason: string | null;
   recorded_by: string;
   recorded_by_username: string;

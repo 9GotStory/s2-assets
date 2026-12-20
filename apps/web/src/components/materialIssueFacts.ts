@@ -2,8 +2,9 @@
 // GLOSSARY.md (Material Issues; #304 P14). F012-T2 (#306): what it answers to the "จ่ายวัสดุ" list, a Material Issue's
 // page and a Material Request's Material Issues. F012-T3 (#307): the Units a line may be handed over in, the
 // unplanned Compatible Stock Materials and "จ่ายต่างจากแผน". F013-T6 (#338): a void of a Material Issue or its Issue
-// Lines, and its history. A leaf: it imports a type alone.
+// Lines, and its history, named as the other voids are.
 
+import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import type { VoidedFacts } from './materialReturnFacts';
 
 export const ISSUE_MATERIAL_LABEL = 'จ่ายวัสดุ';
@@ -143,7 +144,7 @@ export interface MaterialIssueDetail {
 }
 
 // F013-T6 (#338 R5, R11): an entry of a Material Issue's history, oldest first; each void is VOIDED with its reason,
-// null on RECORDED. T7 adds CORRECTED.
+// null on RECORDED. T7 adds its correction.
 export interface MaterialIssueHistoryEntry {
   version: number;
   kind: 'RECORDED' | 'VOIDED';
@@ -152,6 +153,12 @@ export interface MaterialIssueHistoryEntry {
   recorded_by_username: string;
   recorded_at: string;
 }
+
+// F013-T6 (#338 R11): what each entry of a Material Issue's history is called.
+export const MATERIAL_ISSUE_HISTORY_KIND_LABELS: Record<MaterialIssueHistoryEntry['kind'], string> = {
+  RECORDED: ISSUE_MATERIAL_LABEL,
+  VOIDED: VOID_LINE_LABEL,
+};
 
 // GET /material-issues/:id: the page, and whether the caller may record a Material Return of it, holding
 // material-issue:record (#334 R5). F013-T6 (#338 R11): its version and history, and whether the caller may void it,
