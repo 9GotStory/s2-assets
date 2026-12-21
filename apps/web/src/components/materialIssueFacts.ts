@@ -152,7 +152,7 @@ export interface MaterialIssueDetail {
 // F013-T7 (#339 R14, R16; GLOSSARY.md, Issue Correction): the Supply Officer's fix of a Material Issue recorded wrongly,
 // and the recalculation of a line kept in its Stock Material and Unit, named as a Material Receipt's are.
 export const ISSUE_CORRECTION_LABEL = 'แก้ไขรายการที่บันทึกผิด';
-// glossary: no entry — the summary's submit that saves a แก้ไขรายการที่บันทึกผิด (Issue Correction), #339 R14
+// #339 R14: the summary's submit; nothing is saved before it.
 export const CONFIRM_ISSUE_CORRECTION_LABEL = 'ยืนยันการแก้ไข';
 
 // F013-T7 (#339 R10): one value an Issue Correction changed, as it was and as it became: a date or a quantity as text,
