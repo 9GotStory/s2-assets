@@ -816,6 +816,27 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', issued_quantity: '5', remaining_to_issue: '0' });
     });
 
+    it('counts the lines of a Requested Item together against its Allowed Quantity, naming only the line it changes', async () => {
+      const { id, issueId, planned, other, lines } = await twoLines();
+      const before = await snapshotOf(issueId, id, [planned, other]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lines[0], planned, ream, '5']], version: 1 }),
+        409,
+        notCorrectable({
+          field: 'lines[0].quantity',
+          message: "lines[0].quantity takes its Requested Item's Issued Quantity to 6 รีม, beyond its Allowed Quantity of 5 รีม",
+          allowed_quantity: '5',
+          issued_quantity: '6',
+        }),
+        issueId,
+        id,
+        [planned, other],
+        before
+      );
+      expect((await correctIssue(issueId, { lines: [[lines[0], planned, ream, '4']], version: 1 })).statusCode).toBe(200);
+    });
+
     it('takes a raise and an added line after a Cancelled remainder within the Allowed Quantity, leaving nothing Remaining-to-Issue, and refuses one beyond it', async () => {
       const { requestable, id, itemId, issueId, planned, other, lines } = await twoLines();
       const third = await stocked(requestable, '10');
