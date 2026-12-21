@@ -1,10 +1,9 @@
-import { normalizeQuantity } from './base-quantity.ts';
-import { formatDecimal, isWhole, parseDecimal, SCALE } from './exact-decimal.ts';
+import { formatDecimal, parseDecimal } from './exact-decimal.ts';
+import { issueLineQuantityOf, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
 import type { IssueProblem } from './material-issue.service.ts';
 import type { RequestedItemForIssue } from './material-request-issuable.ts';
 import type { InEffectMaterialReturn, IssueLineReturns } from './material-return-read.service.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
-import { QUANTITY_REFUSALS } from './stock-line-input.ts';
 import type { StockMaterialUnit } from './stock-material-read.service.ts';
 
 // F013-T7 (#339): what an Issue Correction (แก้ไขรายการที่บันทึกผิด) does, worked out from the Material Issue as the request
@@ -16,23 +15,6 @@ import type { StockMaterialUnit } from './stock-material-read.service.ts';
 // It works as a Receipt Correction does (stock-line-correction.ts), but an Issue Line keeps a second snapshot, the
 // Request Unit's factor that counts it against its Requested Item (ADR 0005): a quantity-only fix keeps both, and a
 // Unit or Stock Material change or a recalculation takes both of today's (R3), so the lines are planned here.
-
-// An Issue Line as the correction reads it under the lock. Quantities are decimal strings without trailing zeros.
-export interface CorrectionRecordedLine {
-  id: string;
-  position: number;
-  requested_item_id: string;
-  stock_material_id: string;
-  quantity: string;
-  unit_id: string;
-  base_unit_id: string;
-  conversion_factor: string;
-  base_quantity: string;
-  request_unit_quantity: string;
-  request_unit_conversion_factor: string;
-  is_voided: boolean;
-  stock_movement_id: string | null;
-}
 
 // A line the correction changes, once its shape is checked (R2).
 export interface ChangedIssueLine {
@@ -62,8 +44,6 @@ export interface IssueCorrectionFacts {
   reason: string;
 }
 
-type HoldingMaterialReturn = IssueLineReturns['holders'][number];
-
 // A Requestable Material as the correction reads it under its FOR SHARE lock.
 export interface CorrectionRequestable {
   whole_number_only: boolean;
@@ -76,7 +56,7 @@ export interface IssueCorrectionReads {
   requestDate: string;
   today: string;
   // Every Issue Line, voided ones included, by position.
-  recorded: CorrectionRecordedLine[];
+  recorded: RecordedIssueLine[];
   // Every Requested Item of the Material Request.
   items: Map<string, RequestedItemForIssue>;
   // Of the Requested Item of each line it changes or adds: its Requestable Material.
@@ -89,22 +69,10 @@ export interface IssueCorrectionReads {
   returns: Map<string, IssueLineReturns>;
 }
 
-// What an Issue Line holds: its Stock Material, Unit and quantity, and the factors and quantities it is counted by.
-export interface IssueLineValues {
-  stock_material_id: string;
-  unit_id: string;
-  quantity: string;
-  base_unit_id: string;
-  conversion_factor: string;
-  base_quantity: string;
-  request_unit_quantity: string;
-  request_unit_conversion_factor: string;
-}
-
 // A recorded line the correction changes, by its own facts or by the Issue Date, and what it holds after: its Stock
 // Movement is reversed and recorded again (R4).
 export interface PlannedChangedLine {
-  recorded: CorrectionRecordedLine;
+  recorded: RecordedIssueLine;
   after: IssueLineValues;
 }
 
@@ -139,6 +107,10 @@ const sameQuantity = (sent: string, stored: string): boolean => scaledOf(sent) =
 const named = ({ material_return_id: id, return_number: number }: InEffectMaterialReturn): InEffectMaterialReturn => ({ material_return_id: id, return_number: number });
 const returnNumbers = (returns: InEffectMaterialReturn[]): string => returns.map(({ return_number: number }) => `Material Return ${number}`).join(', ');
 
+/** Each of the Material Returns `returns` once, lowest Return Number first (R6). */
+export const eachReturnOnce = <T extends InEffectMaterialReturn>(returns: T[]): T[] =>
+  [...new Map(returns.map((held) => [held.material_return_id, held])).values()].sort((a, b) => Number(BigInt(a.return_number) - BigInt(b.return_number)));
+
 /**
  * The Issue Correction of the Material Issue read as `reads`, sending `facts`: added lines take the ids `newLineIds`.
  */
@@ -169,13 +141,9 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     let units = reads.units.get(stockMaterialId)!;
     let requestFactor: string;
     if (snapshot === null) {
-      const handedOver = units.find(({ unit_id: id }) => id === unitId);
-      if (handedOver === undefined) {
-        refuse(`${field}.unit_id`, 'names a Unit its Stock Material does not have');
-        return null;
-      }
-      if (!handedOver.is_active) {
-        refuse(`${field}.unit_id`, 'names a Unit that is not active on its Stock Material');
+      const refusal = unitRefusal(units, unitId);
+      if (refusal !== null) {
+        refuse(`${field}.unit_id`, refusal);
         return null;
       }
       // The Request Unit an active Unit of it, whose Conversion Factor counts the line in the Request Unit; an active
@@ -187,36 +155,16 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       }
       requestFactor = requestUnit.conversion_factor!;
     } else {
-      // normalizeQuantity reads the factor of the Unit handed over alone.
+      // The converter reads the factor of the Unit handed over alone.
       units = units.map((unit) => ({ ...unit, conversion_factor: snapshot.conversion_factor }));
       requestFactor = snapshot.request_unit_conversion_factor;
     }
-    const normalized = normalizeQuantity(units, unitId, quantity);
-    if (!normalized.ok) {
-      refuse(`${field}.quantity`, QUANTITY_REFUSALS[normalized.reason]);
+    const counted = issueLineQuantityOf(units, unitId, quantity, item.request_unit, requestFactor, reads.requestables.get(item.id)!.whole_number_only);
+    if (!counted.ok) {
+      refuse(`${field}.quantity`, counted.refusal);
       return null;
     }
-    const baseScaled = scaledOf(normalized.base_quantity);
-    const factor = scaledOf(requestFactor);
-    if ((baseScaled * SCALE) % factor !== 0n) {
-      refuse(`${field}.quantity`, `does not come out in the Request Unit (${item.request_unit.name}) within four decimal places`);
-      return null;
-    }
-    const scaled = (baseScaled * SCALE) / factor;
-    if (reads.requestables.get(item.id)!.whole_number_only && !isWhole(scaled)) {
-      refuse(`${field}.quantity`, `comes to ${formatDecimal(scaled)} ${item.request_unit.name} in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers`);
-      return null;
-    }
-    return {
-      stock_material_id: stockMaterialId,
-      unit_id: unitId,
-      quantity: normalized.original_quantity,
-      base_unit_id: normalized.conversion_snapshot.base_unit_id,
-      conversion_factor: normalized.conversion_snapshot.conversion_factor,
-      base_quantity: normalized.base_quantity,
-      request_unit_quantity: formatDecimal(scaled),
-      request_unit_conversion_factor: formatDecimal(factor),
-    };
+    return { stock_material_id: stockMaterialId, ...counted.held };
   };
 
   // A changed or added line's Stock Material: the line's own, or a current Compatible Stock Material of its Requested
@@ -303,7 +251,8 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       return;
     }
     if (item.allowed_quantity === null) {
-      refuse(`${field}.requested_item_id`, 'has no Allowed Quantity: its Requested Item is not decided');
+      // Not decided, or ไม่ให้จ่าย (SQ6).
+      refuse(`${field}.requested_item_id`, `is ${item.state}, with no Allowed Quantity`);
       return;
     }
     if (!compatible(field, item, line.stock_material_id)) {
@@ -359,12 +308,8 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     }
   }
   if (dateChanged) {
-    const later = new Map<string, HoldingMaterialReturn>();
-    for (const { holders } of reads.returns.values()) {
-      holders.filter(({ return_date: date }) => date < facts.issue_date).forEach((holder) => later.set(holder.material_return_id, holder));
-    }
-    if (later.size > 0) {
-      const heldBy = [...later.values()].sort((a, b) => Number(BigInt(a.return_number) - BigInt(b.return_number)));
+    const heldBy = eachReturnOnce([...reads.returns.values()].flatMap(({ holders }) => holders.filter(({ return_date: date }) => date < facts.issue_date)));
+    if (heldBy.length > 0) {
       held.push({
         field: 'issue_date',
         message: `issue_date would come after the Material Return Date of ${returnNumbers(heldBy)}`,

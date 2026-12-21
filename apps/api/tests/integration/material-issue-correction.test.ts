@@ -527,23 +527,46 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const pens = await requestableIn(ream, `ปากกา ${suffix}`, { wholeNumberOnly: false });
       const ink = await requestableIn(ream, `หมึก ${suffix}`);
       const names = { planned: `ก กระดาษ ${suffix}`, other: `ข กระดาษ ${suffix}`, empty: `ค กระดาษ ${suffix}`, pen: `ปากกาน้ำเงิน ${suffix}` };
-      const planned = await stockedNamed(paper, names.planned, '10');
+      // 1 รีม of 400 แผ่น and 1 ห่อ of 100: 12 ห่อ is 1200 แผ่น, which is 3 รีม.
+      const planned = await materials.created({
+        name: names.planned,
+        base_unit: { unit_id: sheet, whole_number_only: false },
+        alternate_units: [
+          { unit_id: ream, conversion_factor: '400', whole_number_only: false },
+          { unit_id: pack, conversion_factor: '100', whole_number_only: true },
+        ],
+      });
+      expect((await add(paper, planned)).statusCode).toBe(200);
+      await receipts.received([receipts.line(planned, sheet, '6000')]);
       const other = await stockedNamed(paper, names.other, '10');
       const empty = await stockedNamed(paper, names.empty, null);
       const pen = await stockedNamed(pens, names.pen, '10');
       await stocked(ink, '10');
-      const { material_request_id: id } = await created([item(paper, '5'), item(pens, '3'), item(ink, '1')]);
+      const { material_request_id: id } = await created([item(paper, '7'), item(pens, '3'), item(ink, '1')]);
       const request = await requestOf(id);
       const [paperItem, pensItem, inkItem] = request.requested_items.map(({ id: found }: any) => found as string);
-      expect((await allow(id, paperItem, [[planned, '5']])).statusCode).toBe(200);
+      expect((await allow(id, paperItem, [[planned, '4'], [other, '1']], { reason: 'ให้ตามที่มี' })).statusCode).toBe(200);
       expect((await allow(id, pensItem, [[pen, '3']])).statusCode).toBe(200);
       expect((await decide(id, inkItem)).statusCode).toBe(200);
-      const { material_issue_id: issueId, issue_number: issueNumber } = await issued(id, [[paperItem, planned, '2'], [paperItem, other, '1']], { extra: { recipient_name: 'สมชาย', note: 'จ่ายหน้าห้อง' } });
+      const { material_issue_id: issueId, issue_number: issueNumber } = await issued(id, [[paperItem, planned, '12', pack], [paperItem, other, '1']], { extra: { recipient_name: 'สมชาย', note: 'จ่ายหน้าห้อง' } });
       const lines = (await materialIssueOf(issueId)).lines.map(({ id: found }: any) => found as string) as string[];
       expect((await voidIssue(issueId, { lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
       const returnDay = daysBefore(today(), 4);
-      const held = ref(await givenBack(id, [[lines[0], true, '1', ream]], { returnDate: returnDay }));
-      const paperRows = [row(planned, names.planned, '9', '5'), row(other, names.other, '10'), row(empty, names.empty, null)];
+      const held = ref(await givenBack(id, [[lines[0], true, '8', pack]], { returnDate: returnDay }));
+      const paperRows = [
+        {
+          ...row(planned, names.planned, '5600', '4'),
+          base_unit: { unit_id: sheet, name: 'แผ่น' },
+          request_unit: { conversion_factor: '400', whole_number_only: false, is_active: true },
+          units: [
+            { unit_id: sheet, name: 'แผ่น', conversion_factor: '1', whole_number_only: false, is_base: true },
+            { unit_id: ream, name: 'รีม', conversion_factor: '400', whole_number_only: false, is_base: false },
+            { unit_id: pack, name: 'ห่อ', conversion_factor: '100', whole_number_only: true, is_base: false },
+          ],
+        },
+        row(other, names.other, '10', '1'),
+        row(empty, names.empty, null),
+      ];
 
       expect(await correctionContextOf(issueId)).toEqual({
         material_issue_id: issueId,
@@ -563,14 +586,14 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
             requested_item_id: paperItem,
             is_voided: false,
             stock_material: { id: planned, name: names.planned },
-            unit: { id: ream, name: 'รีม' },
-            quantity: '2',
-            base_unit: { id: ream, name: 'รีม' },
-            conversion_factor: '1',
-            base_quantity: '2',
-            request_unit_quantity: '2',
-            request_unit_conversion_factor: '1',
-            returned: '1',
+            unit: { id: pack, name: 'ห่อ' },
+            quantity: '12',
+            base_unit: { id: sheet, name: 'แผ่น' },
+            conversion_factor: '100',
+            base_quantity: '1200',
+            request_unit_quantity: '3',
+            request_unit_conversion_factor: '400',
+            returned: '800',
             held_by: [{ ...held, return_date: returnDay }],
             choices: paperRows,
           },
@@ -598,10 +621,10 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
             position: 0,
             requestable_material: { name: `กระดาษ ${suffix}`, whole_number_only: true },
             request_unit: { unit_id: ream, name: 'รีม' },
-            requested_quantity: '5',
+            requested_quantity: '7',
             allowed_quantity: '5',
-            issued_quantity: '2',
-            remaining_to_issue: '3',
+            issued_quantity: '3',
+            remaining_to_issue: '2',
             state: 'PARTLY_ISSUED',
             stock_materials: paperRows,
           },
@@ -879,6 +902,34 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         before
       );
     });
+
+    it('takes an added line of a Requested Item ยกเลิกแล้ว with nothing handed over, within its Allowed Quantity, and refuses one of a Requested Item ไม่ให้จ่าย', async () => {
+      const [paper, pens, ink] = [await requestableIn(ream), await requestableIn(ream), await requestableIn(ream)];
+      const [planned, pen, bottle] = [await stocked(paper, '10'), await stocked(pens, '10'), await stocked(ink, '10')];
+      const { material_request_id: id } = await created([item(paper, '5'), item(pens, '2'), item(ink, '1')]);
+      const [paperItem, pensItem, inkItem] = (await requestOf(id)).requested_items.map(({ id: found }: any) => found as string);
+      expect((await allow(id, paperItem, [[planned, '5']])).statusCode).toBe(200);
+      expect((await allow(id, pensItem, [[pen, '2']])).statusCode).toBe(200);
+      expect((await decide(id, inkItem)).statusCode).toBe(200);
+      const { material_issue_id: issueId } = await issued(id, [[paperItem, planned, '1']]);
+      expect((await cancelItem(id, pensItem, { note: 'ไม่ต้องการแล้ว' })).statusCode).toBe(200);
+      expect((await requestOf(id, officer)).requested_items[1]).toMatchObject({ state: 'CANCELLED', issued_quantity: '0' });
+
+      const before = await snapshotOf(issueId, id, [planned, pen, bottle]);
+      await expectRefused(
+        await correctIssue(issueId, { addedLines: [[pensItem, pen, ream, '1'], [inkItem, bottle, ream, '1']], version: 1 }),
+        409,
+        notCorrectable({ field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id is DENIED, with no Allowed Quantity' }),
+        issueId,
+        id,
+        [planned, pen, bottle],
+        before
+      );
+      const res = await correctIssue(issueId, { addedLines: [[pensItem, pen, ream, '1']], version: 1 });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await requestOf(id, officer)).requested_items[1]).toMatchObject({ state: 'ISSUE_COMPLETE', issued_quantity: '1', remaining_to_issue: '0', is_remainder_cancelled: true });
+    });
   });
 
   describe('Stock (P6, R7)', () => {
@@ -993,11 +1044,11 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
           { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
           { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit its Stock Material does not have' },
           { field: 'added_lines[0].requested_item_id', message: 'added_lines[0].requested_item_id is not a Requested Item of this Material Request' },
-          { field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id has no Allowed Quantity: its Requested Item is not decided' },
+          { field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id is PENDING, with no Allowed Quantity' },
           { field: 'added_lines[2].stock_material_id', message: 'added_lines[2].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
           {
             field: 'added_lines[3].quantity',
-            message: 'added_lines[3].quantity comes to 0.5 รีม in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers',
+            message: 'added_lines[3].quantity must be a whole number, as its Requestable Material counts in whole numbers',
           }
         ),
         issueId,
@@ -1168,6 +1219,8 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const page = await materialIssueOf(issueId);
       const send = (body: Record<string, unknown>, headers: Record<string, string> = { 'x-retry-token': crypto.randomUUID() }) =>
         api.post(officer, `/material-issues/${issueId}/correct`, { expected_version: 1, reason: 'บันทึกผิด', issue_date: page.issue_date, ...body }, headers);
+      // Distinct added lines beside the two the Material Issue has.
+      const addedPositions = (length: number) => Array.from({ length }, () => ({ requested_item_id: crypto.randomUUID(), stock_material_id: planned, unit_id: ream, quantity: '1' }));
 
       for (const [reason, message] of [
         [' \n ', 'reason must not be blank'],
@@ -1216,7 +1269,7 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         ],
         [
           'more than 200 positions',
-          { added_lines: Array.from({ length: 199 }, () => ({ requested_item_id: itemId, stock_material_id: planned, unit_id: ream, quantity: '1' })) },
+          { added_lines: addedPositions(199) },
           'added_lines must leave the Material Issue at most 200 Issue Lines, voided ones included',
         ],
         ['nothing changed', {}, 'This Issue Correction changes nothing'],
@@ -1225,6 +1278,9 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         expect(res.statusCode, label).toBe(400);
         expect(res.json(), label).toEqual({ statusCode: 400, error: 'VALIDATION_FAILED', ...validation(message) });
       }
+      // 200 positions pass the cap and are read as lines.
+      const atCap = await send({ added_lines: addedPositions(198) });
+      expect(atCap.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: expect.stringContaining('added_lines[197].requested_item_id is not a Requested Item of this Material Request') });
       const untokened = await send({ note: 'ตรวจแล้ว' }, {});
       await expectRefused(untokened, 400, validation(expect.stringContaining('retry token')), issueId, id, [planned, other], before);
     });

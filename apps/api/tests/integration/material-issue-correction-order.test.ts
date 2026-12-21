@@ -29,7 +29,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
   const { item, created, requestOf, allow, reviseAllow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
-  const { requestableIn, add, end } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
+  const { requestableIn, add, end, changeDetails } =requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
   const { issue, issued, materialIssueOf, correctIssue, voidIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: issueDay() }));
@@ -295,8 +295,10 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
     });
   });
 
-  describe('a correction behind a write of a Stock Material it moves (L11–L14)', () => {
-    it('L11a: "คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน" waits for a Units write and then takes the factor it leaves', async () => {
+  describe('a correction behind a write of a Stock Material it moves (L11–L14, L23–L25)', () => {
+    // A Material Issue of 2 รีม of a Stock Material counted in a Base Unit, 500 to a รีม: the ids, and its Units write
+    // as read, for a test to change.
+    const inSheets = async () => {
       const sheet = await materials.unitNamed();
       const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
       const stockMaterial = await materials.created({ base_unit: { unit_id: sheet, whole_number_only: false }, alternate_units: [{ unit_id: ream, conversion_factor: '500', whole_number_only: false }] });
@@ -307,7 +309,11 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       expect((await allow(id, itemId, [[stockMaterial, '5']])).statusCode).toBe(200);
       const { material_issue_id: issueId } = await issued(id, [[itemId, stockMaterial, '2', ream]]);
       const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
-      const units = materials.unitsAsRead(await materials.materialOf(stockMaterial));
+      return { issueId, lineId, stockMaterial, units: materials.unitsAsRead(await materials.materialOf(stockMaterial)) };
+    };
+
+    it('L11a: "คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน" waits for a Units write and then takes the factor it leaves', async () => {
+      const { issueId, lineId, stockMaterial, units } = await inSheets();
       const write = { ...units, alternate_units: units.alternate_units.map((unit: any) => ({ ...unit, conversion_factor: '400' })) };
 
       const [first, res] = await inTurn('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), () => correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '2', true]], version: 1 }));
@@ -344,6 +350,38 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
       expect(res.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: 'The Material Issue cannot be corrected: lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' });
+    });
+
+    it('L23: a quantity change waits for the Requestable Material turning whole-number only and then is refused the fraction', async () => {
+      const { requestable, planned, issueId, lineId } = await handedOver('5', '3');
+
+      const [first, res] = await inTurn('requestable_materials', requestable, () => changeDetails(requestable, { whole_number_only: true }), () => correctIssue(issueId, { lines: [[lineId, planned, ream, '2.5']], version: 1 }), 'FOR SHARE');
+
+      expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: 'The Material Issue cannot be corrected: lines[0].quantity must be a whole number, as its Requestable Material counts in whole numbers' });
+    });
+
+    it('L24: a quantity change waits for a Units write turning its Unit whole-number only and then is refused the fraction', async () => {
+      const { issueId, lineId, stockMaterial, units } = await inSheets();
+      const write = { ...units, alternate_units: units.alternate_units.map((unit: any) => ({ ...unit, whole_number_only: true })) };
+
+      const [first, res] = await inTurn('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), () => correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '1.5']], version: 1 }));
+
+      expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: 'The Material Issue cannot be corrected: lines[0].quantity must be a whole number in its Unit' });
+    });
+
+    it('L25: a quantity change waits for a Units write turning the Base Unit whole-number only and then is refused a Base Quantity that is not whole', async () => {
+      const { issueId, lineId, stockMaterial, units } = await inSheets();
+      const write = { ...units, base_unit: { ...units.base_unit, whole_number_only: true } };
+
+      const [first, res] = await inTurn('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), () => correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '0.001']], version: 1 }));
+
+      expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.json()).toMatchObject({
+        code: 'NOT_CORRECTABLE',
+        message: 'The Material Issue cannot be corrected: lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers',
+      });
     });
 
     it('L13: a raise waits for a Material Issue of another Material Request taking the same Stock Material and then is refused INSUFFICIENT_STOCK', async () => {
