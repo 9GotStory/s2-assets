@@ -234,13 +234,13 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
   const inEffect = reads.recorded.filter(({ is_voided: voided }) => !voided);
   const changed: PlannedChangedLine[] = [];
   // Each line in effect after the correction with the field that names it, for the pair and Allowed Quantity rules.
-  const after: { field: string; item: RequestedItemForIssue; values: IssueLineValues; before: string }[] = [];
+  const after: { field: string; item: RequestedItemForIssue; values: IssueLineValues; before: string; sent: boolean }[] = [];
   // Each line that takes a new Stock Movement, with the field a problem of its date names.
   const stocked: { field: string; values: IssueLineValues }[] = [];
   for (const recorded of inEffect) {
     const sent = sentOf.get(recorded.id);
     const item = reads.items.get(recorded.requested_item_id)!;
-    const field = sent?.field ?? `lines at position ${recorded.position}`;
+    const field = sent?.field ?? `the Issue Line at position ${recorded.position}`;
     const line = sent?.line ?? { line_id: recorded.id, stock_material_id: recorded.stock_material_id, unit_id: recorded.unit_id, quantity: recorded.quantity, recalculate: false };
     const materialChanged = line.stock_material_id !== recorded.stock_material_id;
     const pairChanged = materialChanged || line.unit_id !== recorded.unit_id;
@@ -260,7 +260,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     if (values === null) {
       continue;
     }
-    after.push({ field, item, values, before: recorded.request_unit_quantity });
+    after.push({ field, item, values, before: recorded.request_unit_quantity, sent: sent !== undefined });
     if (ownChange || dateChanged) {
       changed.push({ recorded, after: values });
       // A line the request leaves out moves only with the Issue Date, which the problem names.
@@ -310,14 +310,15 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     if (values === null) {
       return;
     }
-    after.push({ field, item, values, before: '0' });
+    after.push({ field, item, values, before: '0', sent: true });
     stocked.push({ field: `${field}.stock_material_id`, values });
     added.push({ id: newLineIds[added.length], position: reads.recorded.length + added.length, item, after: values });
   });
 
   // A Requested Item and Stock Material pair once among the lines in effect.
   const seen = new Map<string, string>();
-  for (const { field, item, values } of after) {
+  // The lines it leaves out first: two of them never share a pair, so the problem names a line the request sends.
+  for (const { field, item, values } of [...after.filter(({ sent }) => !sent), ...after.filter(({ sent }) => sent)]) {
     const pair = `${item.id} ${values.stock_material_id}`;
     const earlier = seen.get(pair);
     if (earlier !== undefined) {

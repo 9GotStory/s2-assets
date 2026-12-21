@@ -836,4 +836,341 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect(afterAsOf.statusCode, afterAsOf.body).toBe(200);
     });
   });
+
+  describe('The lines (R5, MC-14)', () => {
+    it('names every problem at once: the Issue Date, then each line and added line at its first problem', async () => {
+      const paper = await requestableIn(ream);
+      const pens = await requestableIn(ream);
+      const planned = await stocked(paper, '10');
+      const other = await stocked(paper, '10');
+      const pen = await stocked(pens, '10');
+      const stranger = await stocked(await requestableIn(ream), '10');
+      const { material_request_id: id } = await created([item(paper, '5'), item(pens, '2')]);
+      const [paperItem, pensItem] = (await requestOf(id)).requested_items.map(({ id: found }: any) => found as string);
+      expect((await allow(id, paperItem, [[planned, '5']])).statusCode).toBe(200);
+      const { material_issue_id: issueId } = await issued(id, [[paperItem, planned, '2'], [paperItem, other, '1']]);
+      const lines = (await materialIssueOf(issueId)).lines.map(({ id: found }: any) => found as string) as string[];
+      const foreign = await issuedFor(paper, planned, '1', '1');
+      const before = await snapshotOf(issueId, id, [planned, other, pen, stranger]);
+
+      await expectRefused(
+        await correctIssue(issueId, {
+          header: { issue_date: daysBefore(today(), -1) },
+          lines: [
+            [lines[0], stranger, ream, '2'],
+            [lines[1], other, sheet, '1'],
+          ],
+          addedLines: [
+            [foreign.itemId, planned, ream, '1'],
+            [pensItem, pen, ream, '1'],
+            [paperItem, pen, ream, '1'],
+            [paperItem, planned, ream, '0.5'],
+          ],
+          version: 1,
+        }),
+        409,
+        notCorrectable(
+          { field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` },
+          { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit its Stock Material does not have' },
+          { field: 'added_lines[0].requested_item_id', message: 'added_lines[0].requested_item_id is not a Requested Item of this Material Request' },
+          { field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id has no Allowed Quantity: its Requested Item is not decided' },
+          { field: 'added_lines[2].stock_material_id', message: 'added_lines[2].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+          {
+            field: 'added_lines[3].quantity',
+            message: 'added_lines[3].quantity comes to 0.5 รีม in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers',
+          }
+        ),
+        issueId,
+        id,
+        [planned, other, pen, stranger],
+        before
+      );
+    });
+
+    it('takes a line\'s Requested Item and Stock Material once among the lines in effect, naming the line the request sends', async () => {
+      const { id, itemId, issueId, planned, other, lines } = await twoLines();
+      const before = await snapshotOf(issueId, id, [planned, other]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lines[0], other, ream, '2']], version: 1 }),
+        409,
+        notCorrectable({ field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id names the Requested Item and Stock Material of the Issue Line at position 1 again' }),
+        issueId,
+        id,
+        [planned, other],
+        before
+      );
+      await expectRefused(
+        await correctIssue(issueId, { addedLines: [[itemId, planned, ream, '1']], version: 1 }),
+        409,
+        notCorrectable({ field: 'added_lines[0].stock_material_id', message: 'added_lines[0].stock_material_id names the Requested Item and Stock Material of the Issue Line at position 0 again' }),
+        issueId,
+        id,
+        [planned, other],
+        before
+      );
+    });
+
+    it('keeps a quantity-only fix on a Unit no longer active, and refuses "คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน" on it with NOT_CORRECTABLE before "changes nothing"', async () => {
+      const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
+      const paper = await stockedInSheets(requestable, '5000');
+      const { material_request_id: id } = await created([item(requestable, '5')]);
+      const itemId = (await requestOf(id)).requested_items[0].id as string;
+      expect((await allow(id, itemId, [[paper, '5']])).statusCode).toBe(200);
+      const { material_issue_id: issueId } = await issued(id, [[itemId, paper, '10', pack]]);
+      const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
+      const recalculated = await correctIssue(issueId, { lines: [[lineId, paper, pack, '10', true]], version: 1 });
+      expect(recalculated.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message: 'This Issue Correction changes nothing' });
+      await unitChanged(paper, pack, { is_active: false });
+      const before = await snapshotOf(issueId, id, [paper]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lineId, paper, pack, '10', true]], version: 1 }),
+        409,
+        notCorrectable({ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }),
+        issueId,
+        id,
+        [paper],
+        before
+      );
+      const kept = await correctIssue(issueId, { lines: [[lineId, paper, pack, '5']], version: 1 });
+      expect(kept.statusCode, kept.body).toBe(200);
+      expect((await materialIssueOf(issueId)).lines[0]).toMatchObject({ quantity: '5', base_quantity: '500', request_unit_quantity: '1' });
+    });
+  });
+
+  describe('Refusals (R1, R2, R8, SQ5)', () => {
+    it('refuses a stale version with the current one before VOIDED, writing nothing', async () => {
+      const { id, issueId, planned, other } = await twoLines();
+      const before = await snapshotOf(issueId, id, [planned, other]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [], header: { note: 'ตรวจแล้ว' }, version: 2 }),
+        409,
+        { code: 'STALE_BEFORE_CONFLICT', message: 'The Material Issue changed since it was read', current_values: { version: 1 }, expected_values: { version: 2 } },
+        issueId,
+        id,
+        [planned, other],
+        before
+      );
+      expect((await voidIssue(issueId, { version: 1 })).statusCode).toBe(200);
+      const stale = await correctIssue(issueId, { header: { note: 'ตรวจแล้ว' }, version: 1 });
+      expect(stale.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Material Issue changed since it was read', current_values: { version: 2 }, expected_values: { version: 1 } });
+    });
+
+    it('refuses a correction of a voided Material Issue, then one naming a voided line before a line of another Material Issue, with VOIDED', async () => {
+      const { id, issueId, planned, other, lines } = await twoLines();
+      const another = await twoLines();
+      expect((await voidIssue(issueId, { lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
+      let before = await snapshotOf(issueId, id, [planned, other]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[another.lines[0], planned, ream, '1'], [lines[1], other, ream, '2']], version: 2 }),
+        409,
+        { code: 'VOIDED', message: 'lines[1].line_id is a voided Issue Line: it cannot be corrected', current_values: { version: 2 }, expected_values: { version: 2 } },
+        issueId,
+        id,
+        [planned, other],
+        before
+      );
+      expect((await voidIssue(issueId, { version: 2 })).statusCode).toBe(200);
+      before = await snapshotOf(issueId, id, [planned, other]);
+      await expectRefused(
+        await correctIssue(issueId, { header: { note: 'ตรวจแล้ว' }, version: 3 }),
+        409,
+        { code: 'VOIDED', message: 'The Material Issue is voided: it cannot be corrected', current_values: { version: 3 }, expected_values: { version: 3 } },
+        issueId,
+        id,
+        [planned, other],
+        before
+      );
+    });
+
+    it('answers 404 for no Material Issue and 400 for an id that is not one', async () => {
+      const body = { expected_version: 1, reason: 'บันทึกผิด', issue_date: issueDay() };
+      const missing = await api.post(officer, `/material-issues/${crypto.randomUUID()}/correct`, body, { 'x-retry-token': crypto.randomUUID() });
+      expect(missing.json()).toEqual({ statusCode: 404, code: 'NOT_FOUND', error: 'NOT_FOUND', message: 'Material Issue not found' });
+      const notUuid = await api.post(officer, '/material-issues/not-a-uuid/correct', body, { 'x-retry-token': crypto.randomUUID() });
+      expect(notUuid.json()).toEqual({ statusCode: 400, code: 'INVALID_ID', error: 'INVALID_ID', message: 'Material Issue ID must be a valid UUID string' });
+    });
+
+    it('answers 400 for a request of the wrong shape, writing nothing', async () => {
+      const { id, itemId, issueId, planned, other, lines } = await twoLines();
+      const another = await twoLines();
+      const before = await snapshotOf(issueId, id, [planned, other]);
+      const validation = (message: unknown) => ({ code: 'VALIDATION_FAILED', message });
+      const page = await materialIssueOf(issueId);
+      const send = (body: Record<string, unknown>, headers: Record<string, string> = { 'x-retry-token': crypto.randomUUID() }) =>
+        api.post(officer, `/material-issues/${issueId}/correct`, { expected_version: 1, reason: 'บันทึกผิด', issue_date: page.issue_date, ...body }, headers);
+
+      for (const [reason, message] of [
+        [' \n ', 'reason must not be blank'],
+        ['', 'reason must not be blank'],
+        ['ก'.repeat(2001), 'reason must be at most 2000 characters'],
+      ] as const) {
+        await expectRefused(await correctIssue(issueId, { reason, header: { note: 'ตรวจแล้ว' }, version: 1 }), 400, validation(message), issueId, id, [planned, other], before);
+      }
+      for (const [label, body, message] of [
+        ['no reason', { reason: undefined }, expect.stringMatching(/^Invalid request payload: reason: /)],
+        ['no version', { expected_version: undefined }, expect.stringMatching(/^Invalid request payload: expected_version: /)],
+        ['no Issue Date', { issue_date: undefined }, expect.stringMatching(/^Invalid request payload: issue_date: /)],
+        ['an Issue Date that is no date', { issue_date: '2026-02-30' }, 'issue_date must be a date (YYYY-MM-DD)'],
+        ['a long ผู้รับวัสดุ', { recipient_name: 'ก'.repeat(201) }, 'recipient_name must be at most 200 characters'],
+        ['a long note', { note: 'ก'.repeat(2001) }, 'note must be at most 2000 characters'],
+        ['a field it does not take', { voided_line_ids: [] }, expect.stringMatching(/^Invalid request payload: .*voided_line_ids/)],
+        ['recalculate not a boolean', { lines: [{ line_id: lines[0], stock_material_id: planned, unit_id: ream, quantity: '1', recalculate: 'yes' }] }, expect.stringMatching(/^Invalid request payload: lines\.0\.recalculate: /)],
+        ['more than 200 lines', { lines: Array.from({ length: 201 }, () => ({ line_id: crypto.randomUUID(), stock_material_id: planned, unit_id: ream, quantity: '1' })) }, expect.stringMatching(/^Invalid request payload: lines: /)],
+        ['a line_id that is no UUID', { lines: [{ line_id: 'not-a-uuid', stock_material_id: planned, unit_id: ream, quantity: '1' }] }, 'lines[0].line_id must be a valid UUID'],
+        ['a stock_material_id that is no UUID', { lines: [{ line_id: lines[0], stock_material_id: 'x', unit_id: ream, quantity: '1' }] }, 'lines[0].stock_material_id must be a valid UUID'],
+        ['a unit_id that is no UUID', { lines: [{ line_id: lines[0], stock_material_id: planned, unit_id: 'x', quantity: '1' }] }, 'lines[0].unit_id must be a valid UUID'],
+        ['a requested_item_id that is no UUID', { added_lines: [{ requested_item_id: 'x', stock_material_id: planned, unit_id: ream, quantity: '1' }] }, 'added_lines[0].requested_item_id must be a valid UUID'],
+        [
+          'a line named twice',
+          { lines: [lines[1], lines[0], lines[0].toUpperCase()].map((lineId) => ({ line_id: lineId, stock_material_id: planned, unit_id: ream, quantity: '1' })) },
+          'lines[2].line_id repeats lines[1]',
+        ],
+        ['a line of another Material Issue', { lines: [{ line_id: another.lines[0], stock_material_id: planned, unit_id: ream, quantity: '1' }] }, 'lines[0].line_id is not an Issue Line of this Material Issue'],
+        ['a Stock Material that is none', { lines: [{ line_id: lines[0], stock_material_id: crypto.randomUUID(), unit_id: ream, quantity: '1' }] }, 'lines[0].stock_material_id must name a Stock Material'],
+        ['an added Stock Material that is none', { added_lines: [{ requested_item_id: itemId, stock_material_id: crypto.randomUUID(), unit_id: ream, quantity: '1' }] }, 'added_lines[0].stock_material_id must name a Stock Material'],
+        [
+          'more than 200 positions',
+          { added_lines: Array.from({ length: 199 }, () => ({ requested_item_id: itemId, stock_material_id: planned, unit_id: ream, quantity: '1' })) },
+          'added_lines must leave the Material Issue at most 200 Issue Lines, voided ones included',
+        ],
+        ['nothing changed', {}, 'This Issue Correction changes nothing'],
+      ] as const) {
+        const res = await send(body as Record<string, unknown>);
+        expect(res.statusCode, label).toBe(400);
+        expect(res.json(), label).toEqual({ statusCode: 400, error: 'VALIDATION_FAILED', ...validation(message) });
+      }
+      const untokened = await send({ note: 'ตรวจแล้ว' }, {});
+      await expectRefused(untokened, 400, validation(expect.stringContaining('retry token')), issueId, id, [planned, other], before);
+    });
+  });
+
+  describe('The retry token (fingerprint plan)', () => {
+    it('answers a repeated correction with the first answer and corrects once', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { issueId, lineId } = await issuedFor(requestable, stockMaterial, '5', '4');
+      const token = crypto.randomUUID();
+
+      const first = await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '3']], version: 1, token });
+      const again = await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '3']], version: 1, token });
+
+      expect(first.statusCode).toBe(200);
+      expect(again.json()).toEqual(first.json());
+      expect((await stockOf(stockMaterial)).movements.filter(({ kind }: any) => kind === 'REVERSAL')).toHaveLength(1);
+      expect((await materialIssueOf(issueId)).history).toHaveLength(2);
+    });
+
+    it('refuses the same token with any field of the request changed, writing nothing', async () => {
+      const { requestable, id, itemId, issueId, planned, other, lines } = await twoLines();
+      const third = await stocked(requestable, '10');
+      const another = await twoLines();
+      const token = crypto.randomUUID();
+      const header = { issue_date: issueDay(), recipient_name: null, note: null };
+      const line = [lines[0], planned, ream, '1', false] as [string, string, string, string, boolean];
+      const added = [itemId, third, ream, '1'] as [string, string, string, string];
+      const options = { lines: [line], addedLines: [added], reason: 'บันทึกผิด', header, version: 1, token };
+      expect((await correctIssue(issueId, options)).statusCode).toBe(200);
+      const before = await snapshotOf(issueId, id, [planned, other, third]);
+      const anotherBefore = await snapshotOf(another.issueId, another.id, [another.planned, another.other]);
+      const withLine = (index: number, value: unknown) => ({ ...options, lines: [line.map((field, at) => (at === index ? value : field)) as typeof line] });
+      const withAdded = (index: number, value: unknown) => ({ ...options, addedLines: [added.map((field, at) => (at === index ? value : field)) as typeof added] });
+
+      for (const [label, target, changed] of [
+        ['the Material Issue', another.issueId, options],
+        ['the version', issueId, { ...options, version: 2 }],
+        ['the reason', issueId, { ...options, reason: 'บันทึกซ้ำ' }],
+        ['the Issue Date', issueId, { ...options, header: { ...header, issue_date: daysBefore(issueDay(), 1) } }],
+        ['ผู้รับวัสดุ', issueId, { ...options, header: { ...header, recipient_name: 'สมหญิง' } }],
+        ['the note', issueId, { ...options, header: { ...header, note: 'ตรวจแล้ว' } }],
+        ["a line's line_id", issueId, withLine(0, lines[1])],
+        ["a line's Stock Material", issueId, withLine(1, other)],
+        ["a line's Unit", issueId, withLine(2, crypto.randomUUID())],
+        ["a line's quantity", issueId, withLine(3, '2')],
+        ["a line's recalculate", issueId, withLine(4, true)],
+        ["an added line's Requested Item", issueId, withAdded(0, crypto.randomUUID())],
+        ["an added line's Stock Material", issueId, withAdded(1, other)],
+        ["an added line's Unit", issueId, withAdded(2, crypto.randomUUID())],
+        ["an added line's quantity", issueId, withAdded(3, '2')],
+      ] as const) {
+        const res = await correctIssue(target, changed as typeof options);
+        expect(res.json(), label).toEqual({ statusCode: 409, code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', error: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
+      }
+      expect(await snapshotOf(issueId, id, [planned, other, third])).toEqual(before);
+      expect(await snapshotOf(another.issueId, another.id, [another.planned, another.other])).toEqual(anotherBefore);
+    });
+
+    it('takes a quantity written another way as the same request', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { issueId, lineId } = await issuedFor(requestable, stockMaterial, '5', '4');
+      const token = crypto.randomUUID();
+
+      const first = await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '3']], version: 1, token });
+      const again = await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '3.000']], version: 1, token });
+
+      expect(again.json()).toEqual(first.json());
+    });
+  });
+
+  describe('Permissions (R15, Q17)', () => {
+    it('corrects and reads the form only for the holder of material-issue:record with the CSRF token, refusing the six other roles and anyone without a session, and fails closed when the lookup fails, writing nothing', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { id, issueId, lineId } = await issuedFor(requestable, stockMaterial, '5', '2');
+      const before = await snapshotOf(issueId, id, [stockMaterial]);
+      const others = await Promise.all(
+        (['ADMINISTRATOR', 'READ_ONLY', 'ASSET_CUSTODIAN', 'VERIFICATION_STAFF', 'SYSTEM_MAINTAINER', 'REQUESTER'] as const).map((role) => api.actor(`issue_correct_${role.toLowerCase()}`, role))
+      );
+      const options = { lines: [[lineId, stockMaterial, ream, '1']] as [string, string, string, string][], version: 1 };
+      const forbidden = (res: { statusCode: number; json: () => any }) => {
+        expect(res.statusCode).toBe(403);
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
+      };
+
+      for (const other of [...others, requester]) {
+        forbidden(await correctIssue(issueId, { ...options, actor: other }));
+        forbidden(await api.get(other, `/material-issues/${issueId}/correction-context`));
+      }
+      const body = { expected_version: 1, reason: 'บันทึกผิด', issue_date: issueDay(), lines: [{ line_id: lineId, stock_material_id: stockMaterial, unit_id: ream, quantity: '1' }] };
+      const anonymous = await api.app.inject({ method: 'POST', url: `/material-issues/${issueId}/correct`, headers: { 'content-type': 'application/json', 'x-retry-token': crypto.randomUUID() }, payload: body });
+      expect([401, 403]).toContain(anonymous.statusCode);
+      const anonymousRead = await api.app.inject({ method: 'GET', url: `/material-issues/${issueId}/correction-context` });
+      expect([401, 403]).toContain(anonymousRead.statusCode);
+      const withoutCsrf = await api.app.inject({
+        method: 'POST',
+        url: `/material-issues/${issueId}/correct`,
+        headers: { 'content-type': 'application/json', 'x-retry-token': crypto.randomUUID(), cookie: officer.cookie },
+        payload: body,
+      });
+      expect(withoutCsrf.statusCode).toBe(403);
+      forbidden(await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => correctIssue(issueId, options)));
+      forbidden(await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => api.get(officer, `/material-issues/${issueId}/correction-context`)));
+      // The POST sent as it is: correctIssue reads the page first, whose own lookup would fail.
+      for (const call of [() => api.post(officer, `/material-issues/${issueId}/correct`, body, { 'x-retry-token': crypto.randomUUID() }), () => api.get(officer, `/material-issues/${issueId}/correction-context`)]) {
+        const failed = await withCapabilityAnswer(api.app, 'material-issue:record', async () => { throw new Error('lookup failed'); }, call);
+        expect(failed.statusCode).toBe(500);
+        expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
+      }
+      expect(await snapshotOf(issueId, id, [stockMaterial])).toEqual(before);
+      expect((await correctIssue(issueId, options)).statusCode).toBe(200);
+    });
+
+    it('offers "แก้ไขรายการที่บันทึกผิด" on the page only to a holder of material-issue:record while the Material Issue is not voided, failing closed', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { issueId } = await issuedFor(requestable, stockMaterial, '5', '2');
+      const admin = await api.actor('admin_issue_correct_page', 'ADMINISTRATOR');
+
+      expect(await materialIssueOf(issueId)).toMatchObject({ can_correct: true });
+      expect(await materialIssueOf(issueId, admin)).toMatchObject({ can_correct: false });
+      expect(await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => materialIssueOf(issueId))).toMatchObject({ can_correct: false });
+      expect((await voidIssue(issueId, { version: 1 })).statusCode).toBe(200);
+      expect(await materialIssueOf(issueId)).toMatchObject({ can_correct: false });
+    });
+  });
 });
