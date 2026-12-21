@@ -319,6 +319,23 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       ]);
     });
 
+    it('takes an Inactive Compatible Stock Material that holds stock, for a line it moves and a line it adds', async () => {
+      const { requestable, itemId, issueId, planned, other, lines } = await twoLines();
+      const [moved, added] = [await stocked(requestable, '10'), await stocked(requestable, '10')];
+      for (const stockMaterial of [moved, added]) {
+        expect((await materials.inactivate(stockMaterial, { expected_version: (await materials.materialOf(stockMaterial)).version })).statusCode).toBe(200);
+      }
+      const [line] = (await api.get(officer, `/material-issues/${issueId}/correction-context`)).json().lines;
+      expect(line.choices.filter(({ is_active: active }: any) => !active).map(({ stock_material_id: found }: any) => found).sort()).toEqual([moved, added].sort());
+
+      const res = await correctIssue(issueId, { lines: [[lines[0], moved, ream, '2']], addedLines: [[itemId, added, ream, '1']], version: 1 });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await materialIssueOf(issueId)).lines.map(({ stock_material_id: found, quantity }: any) => [found, quantity])).toEqual([[moved, '2'], [other, '1'], [added, '1']]);
+      const stocks = await Promise.all([planned, moved, added].map(async (stockMaterial) => (await stockOf(stockMaterial)).material.current_stock));
+      expect(stocks).toEqual(['10', '8', '9']);
+    });
+
     it('lets two lines of one Requested Item trade their Stock Materials', async () => {
       const requestable = await requestableIn(ream);
       const planned = await stocked(requestable, '10');
