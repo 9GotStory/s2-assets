@@ -101,6 +101,12 @@ export interface IssueCorrectionPlan {
   requestedItemIds: string[];
 }
 
+// What a line holds, with its count in the Request Unit in ten-thousandths, which may pass what a quantity may be.
+interface CountedValues {
+  values: IssueLineValues;
+  scaled: bigint;
+}
+
 const scaledOf = (decimal: string): bigint => (parseDecimal(decimal) as { scaled: bigint }).scaled;
 // A sent quantity that is no decimal has no `scaled`, so it is a change, which its line's quantity rules refuse.
 const sameQuantity = (sent: string, stored: string): boolean => scaledOf(sent) === scaledOf(stored);
@@ -136,7 +142,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     unitId: string,
     quantity: string,
     snapshot: { conversion_factor: string; request_unit_conversion_factor: string } | null
-  ): IssueLineValues | null => {
+  ): CountedValues | null => {
     const name = reads.names.get(stockMaterialId)!;
     let units = reads.units.get(stockMaterialId)!;
     let requestFactor: string;
@@ -159,12 +165,16 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       units = units.map((unit) => ({ ...unit, conversion_factor: snapshot.conversion_factor }));
       requestFactor = snapshot.request_unit_conversion_factor;
     }
-    const counted = issueLineQuantityOf(units, unitId, quantity, item.request_unit, requestFactor, reads.requestables.get(item.id)!.whole_number_only);
+    const counted = issueLineQuantityOf(units, unitId, quantity, {
+      unit: item.request_unit,
+      conversion_factor: requestFactor,
+      whole_number_only: reads.requestables.get(item.id)!.whole_number_only,
+    });
     if (!counted.ok) {
       refuse(`${field}.quantity`, counted.refusal);
       return null;
     }
-    return { stock_material_id: stockMaterialId, ...counted.held };
+    return { values: { stock_material_id: stockMaterialId, ...counted.amounts }, scaled: counted.scaled };
   };
 
   // A changed or added line's Stock Material: the line's own, or a current Compatible Stock Material of its Requested
@@ -181,7 +191,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
   const inEffect = reads.recorded.filter(({ is_voided: voided }) => !voided);
   const changed: PlannedChangedLine[] = [];
   // Each line in effect after the correction with the field that names it, for the pair and Allowed Quantity rules.
-  const after: { field: string; item: RequestedItemForIssue; values: IssueLineValues; before: string; sent: boolean }[] = [];
+  const after: (CountedValues & { field: string; item: RequestedItemForIssue; before: string; sent: boolean })[] = [];
   // Each line that takes a new Stock Movement, with the field a problem of its date names.
   const stocked: { field: string; values: IssueLineValues }[] = [];
   for (const recorded of inEffect) {
@@ -192,25 +202,26 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     const materialChanged = line.stock_material_id !== recorded.stock_material_id;
     const pairChanged = materialChanged || line.unit_id !== recorded.unit_id;
     const quantityChanged = !sameQuantity(line.quantity, recorded.quantity);
-    let values: IssueLineValues | null = recorded;
+    let counted: CountedValues | null = { values: recorded, scaled: scaledOf(recorded.request_unit_quantity) };
     if (pairChanged || line.recalculate) {
       if (materialChanged && !compatible(field, item, line.stock_material_id)) {
         continue;
       }
-      values = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, null);
+      counted = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, null);
     } else if (quantityChanged) {
-      values = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, recorded);
+      counted = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, recorded);
     }
-    if (values === null) {
+    if (counted === null) {
       continue;
     }
+    const { values } = counted;
     // A recalculation that finds the factors recorded then changes nothing by itself (SQ5).
     const ownChange =
       pairChanged ||
       quantityChanged ||
       values.conversion_factor !== recorded.conversion_factor ||
       values.request_unit_conversion_factor !== recorded.request_unit_conversion_factor;
-    after.push({ field, item, values, before: recorded.request_unit_quantity, sent: sent !== undefined });
+    after.push({ field, item, ...counted, before: recorded.request_unit_quantity, sent: sent !== undefined });
     if (ownChange || dateChanged) {
       changed.push({ recorded, after: values });
       // A line the request leaves out moves only with the Issue Date, which the problem names.
@@ -258,11 +269,12 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     if (!compatible(field, item, line.stock_material_id)) {
       return;
     }
-    const values = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, null);
-    if (values === null) {
+    const counted = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, null);
+    if (counted === null) {
       return;
     }
-    after.push({ field, item, values, before: '0', sent: true });
+    const { values } = counted;
+    after.push({ field, item, ...counted, before: '0', sent: true });
     stocked.push({ field: `${field}.stock_material_id`, values });
     added.push({ id: newLineIds[added.length], position: reads.recorded.length + added.length, item, after: values });
   });
@@ -282,8 +294,8 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
   // The Issued Quantity of each Requested Item it changes, every Material Issue in effect counted as corrected, at most
   // its Allowed Quantity, a Cancelled remainder included (Q15, SQ6).
   const changes = new Map<string, bigint>();
-  for (const { item, values, before } of after) {
-    changes.set(item.id, (changes.get(item.id) ?? 0n) + scaledOf(values.request_unit_quantity) - scaledOf(before));
+  for (const { item, scaled, before } of after) {
+    changes.set(item.id, (changes.get(item.id) ?? 0n) + scaled - scaledOf(before));
   }
   for (const { field, item, values, before } of after) {
     const issued = scaledOf(item.issued_quantity) + changes.get(item.id)!;

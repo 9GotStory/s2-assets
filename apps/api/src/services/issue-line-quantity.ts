@@ -43,41 +43,49 @@ export const unitRefusal = (units: StockMaterialUnit[], unitId: string): string 
   return unit.is_active ? null : 'names a Unit that is not active on its Stock Material';
 };
 
+// What an Issue Line is counted against: the Request Unit, its Conversion Factor on the Stock Material, and whether the
+// Requestable Material counts in whole numbers.
+interface RequestCount {
+  unit: { unit_id: string; name: string };
+  conversion_factor: string;
+  whole_number_only: boolean;
+}
+
 /**
- * What `quantity` of the Unit `unitId` holds, by the factors of `units` and `requestFactor`: every rule of the converter
+ * What `quantity` of the Unit `unitId` comes to, by the factors of `units` and `request`: every rule of the converter
  * (#305 SQ2), then its count in the Request Unit, exact, and whole while the Requestable Material counts in whole numbers
- * (MC-07, ADR 0005). Refused, it answers why.
+ * (MC-07, ADR 0005). Refused, it answers why. `scaled` is that count in ten-thousandths: a Request Unit smaller than the
+ * Base Unit may take it past what a quantity may be, where `parseDecimal` refuses it, and the caller's cap answers it.
  */
 export const issueLineQuantityOf = (
   units: StockMaterialUnit[],
   unitId: string,
   quantity: string,
-  requestUnit: { unit_id: string; name: string },
-  requestFactor: string,
-  wholeNumberOnly: boolean
-): { ok: true; held: IssueLineQuantity } | { ok: false; refusal: string } => {
+  request: RequestCount
+): { ok: true; amounts: IssueLineQuantity; scaled: bigint } | { ok: false; refusal: string } => {
   const normalized = normalizeQuantity(units, unitId, quantity);
   if (!normalized.ok) {
     return { ok: false, refusal: QUANTITY_REFUSALS[normalized.reason] };
   }
   const baseScaled = scaledOf(normalized.base_quantity);
-  const factor = scaledOf(requestFactor);
+  const factor = scaledOf(request.conversion_factor);
   if ((baseScaled * SCALE) % factor !== 0n) {
-    return { ok: false, refusal: `does not come out in the Request Unit (${requestUnit.name}) within four decimal places` };
+    return { ok: false, refusal: `does not come out in the Request Unit (${request.unit.name}) within four decimal places` };
   }
   const scaled = (baseScaled * SCALE) / factor;
-  if (wholeNumberOnly && !isWhole(scaled)) {
+  if (request.whole_number_only && !isWhole(scaled)) {
     return {
       ok: false,
       refusal:
-        unitId === requestUnit.unit_id
+        unitId === request.unit.unit_id
           ? 'must be a whole number, as its Requestable Material counts in whole numbers'
-          : `comes to ${formatDecimal(scaled)} ${requestUnit.name} in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers`,
+          : `comes to ${formatDecimal(scaled)} ${request.unit.name} in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers`,
     };
   }
   return {
     ok: true,
-    held: {
+    scaled,
+    amounts: {
       quantity: normalized.original_quantity,
       unit_id: unitId,
       base_unit_id: normalized.conversion_snapshot.base_unit_id,

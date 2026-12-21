@@ -276,6 +276,25 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       ]);
     });
 
+    it('names the Remaining-to-Issue and Current Stock for a quantity that comes to more of the Request Unit than a stored quantity may', async () => {
+      const requestable = await requestableIn(ream);
+      // Half a แผ่น to the รีม: 60000000000000 แผ่น, within what a quantity may be, is 120000000000000 รีม, which is not.
+      const halves = await stocked(requestable, '5000', inSheets({ ream: { conversion_factor: '0.5' } }));
+      const { id, itemId } = await allowedFor(requestable, '2', [[halves, '2']]);
+      const before = await snapshotOf(id, [halves]);
+
+      await expectNotIssuable(await issue(id, [[itemId, halves, '60000000000000', sheet]]), id, [halves], before, [
+        { field: 'lines[0].quantity', message: 'lines[0].quantity takes its Requested Item beyond its Remaining-to-Issue of 2 รีม', remaining_to_issue: '2' },
+        {
+          field: 'lines[0].quantity',
+          message: 'lines[0].quantity takes more than the Current Stock of 5000 แผ่น, short by 59999999995000 แผ่น',
+          current_stock: '5000',
+          shortfall: '59999999995000',
+          base_unit: { unit_id: sheet, name: 'แผ่น' },
+        },
+      ]);
+    });
+
     it('refuses a line in another Unit that comes to a fraction of the Request Unit where the Requestable Material counts in whole numbers (R5, ADR 0005)', async () => {
       const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: true });
       const stockMaterial = await stocked(requestable, '5000');

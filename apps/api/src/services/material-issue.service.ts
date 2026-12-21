@@ -455,7 +455,11 @@ export class MaterialIssueService {
           refuse('unit_id', refusal);
           continue;
         }
-        const counted = issueLineQuantityOf(materialUnits, unitId, line.quantity, item.request_unit, requestUnit.conversion_factor!, requestable.whole_number_only);
+        const counted = issueLineQuantityOf(materialUnits, unitId, line.quantity, {
+          unit: item.request_unit,
+          conversion_factor: requestUnit.conversion_factor!,
+          whole_number_only: requestable.whole_number_only,
+        });
         if (!counted.ok) {
           refuse('quantity', counted.refusal);
           continue;
@@ -464,9 +468,9 @@ export class MaterialIssueService {
           position: line.position,
           item,
           stock_material_id: line.stock_material_id,
-          ...counted.held,
-          base_scaled: scaledOf(counted.held.base_quantity),
-          scaled: scaledOf(counted.held.request_unit_quantity),
+          ...counted.amounts,
+          base_scaled: scaledOf(counted.amounts.base_quantity),
+          scaled: counted.scaled,
         });
       }
       problems.push(...beyondRemaining(issuable), ...beyondStock(issuable, figures, units));

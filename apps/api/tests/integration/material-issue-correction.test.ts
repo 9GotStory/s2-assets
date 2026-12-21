@@ -878,6 +878,31 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect((await correctIssue(issueId, { lines: [[lines[0], planned, ream, '4']], version: 1 })).statusCode).toBe(200);
     });
 
+    it('names the Allowed Quantity for a line that comes to more of the Request Unit than a stored quantity may', async () => {
+      const requestable = await requestableIn(ream);
+      // Half a แผ่น to the รีม: 60000000000000 แผ่น, within what a quantity may be, is 120000000000000 รีม, which is not.
+      const halves = await materials.created({ base_unit: { unit_id: sheet, whole_number_only: false }, alternate_units: [{ unit_id: ream, conversion_factor: '0.5', whole_number_only: false }] });
+      expect((await add(requestable, halves)).statusCode).toBe(200);
+      await receipts.received([receipts.line(halves, sheet, '10')]);
+      const { id, issueId, lineId } = await issuedFor(requestable, halves, '5', '2');
+      const before = await snapshotOf(issueId, id, [halves]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lineId, halves, sheet, '60000000000000']], version: 1 }),
+        409,
+        notCorrectable({
+          field: 'lines[0].quantity',
+          message: "lines[0].quantity takes its Requested Item's Issued Quantity to 120000000000000 รีม, beyond its Allowed Quantity of 5 รีม",
+          allowed_quantity: '5',
+          issued_quantity: '120000000000000',
+        }),
+        issueId,
+        id,
+        [halves],
+        before
+      );
+    });
+
     it('takes a raise and an added line after a Cancelled remainder within the Allowed Quantity, leaving nothing Remaining-to-Issue, and refuses one beyond it', async () => {
       const { requestable, id, itemId, issueId, planned, other, lines } = await twoLines();
       const third = await stocked(requestable, '10');
@@ -1281,6 +1306,7 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       }
       // 200 positions pass the cap and are read as lines.
       const atCap = await send({ added_lines: addedPositions(198) });
+      expect(atCap.statusCode).toBe(409);
       expect(atCap.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: expect.stringContaining('added_lines[197].requested_item_id is not a Requested Item of this Material Request') });
       const untokened = await send({ note: 'ตรวจแล้ว' }, {});
       await expectRefused(untokened, 400, validation(expect.stringContaining('retry token')), issueId, id, [planned, other], before);

@@ -29,7 +29,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
   const { item, created, requestOf, allow, reviseAllow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
-  const { requestableIn, add, end, changeDetails } =requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
+  const { requestableIn, add, end, changeDetails } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
   const { issue, issued, materialIssueOf, correctIssue, voidIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: issueDay() }));
@@ -120,6 +120,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       );
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(second.statusCode).toBe(409);
       expect(second.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Material Issue changed since it was read', current_values: { version: 2 } });
     });
 
@@ -134,6 +135,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       );
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(second.statusCode).toBe(409);
       expect(second.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Material Issue changed since it was read', current_values: { version: 2 } });
     });
 
@@ -143,6 +145,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, second] = await inTurn('material_issues', issueId, () => voidIssue(issueId, { version: 1 }), () => correctIssue(issueId, { lines: [[lines[0], planned, ream, '1']], version: 2 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(second.statusCode).toBe(409);
       expect(second.json()).toMatchObject({ code: 'VOIDED', message: 'The Material Issue is voided: it cannot be corrected', current_values: { version: 2 } });
     });
 
@@ -152,6 +155,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, second] = await inTurn('material_issues', issueId, () => voidIssue(issueId, { lineIds: [lines[1]], version: 1 }), () => correctIssue(issueId, { lines: [[lines[1], other, ream, '2']], version: 2 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(second.statusCode).toBe(409);
       expect(second.json()).toMatchObject({ code: 'VOIDED', message: 'lines[0].line_id is a voided Issue Line: it cannot be corrected', current_values: { version: 2 } });
     });
   });
@@ -165,6 +169,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
       const held = { material_return_id: first.json().material_return_id, return_number: first.json().return_number };
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'HELD_BY_LATER_RECORD',
         message: `The Material Issue is held by later records: Material Return ${held.return_number}`,
@@ -181,6 +186,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
       const held = { material_return_id: first.json().material_return_id, return_number: first.json().return_number };
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'HELD_BY_LATER_RECORD',
         message: `The Material Issue is held by later records: Material Return ${held.return_number}`,
@@ -202,6 +208,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
       const held = { material_return_id: first.json().material_return_id, return_number: first.json().return_number };
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'HELD_BY_LATER_RECORD',
         message: `The Material Issue is held by later records: Material Return ${held.return_number}`,
@@ -228,6 +235,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
       const issueNumber = (await materialIssueOf(issueId)).issue_number as string;
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'NOT_RETURNABLE',
         message: `The Material Return cannot be saved: lines[0].quantity takes its Issue Line of Material Issue ${issueNumber} beyond its returnable of 1 รีม`,
@@ -243,6 +251,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('material_requests', id, () => issue(id, [[itemId, planned, '2']], { version }), () => correctIssue(issueId, { lines: [[lineId, planned, ream, '4']], version: 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'NOT_CORRECTABLE',
         message: "The Material Issue cannot be corrected: lines[0].quantity takes its Requested Item's Issued Quantity to 6 รีม, beyond its Allowed Quantity of 5 รีม",
@@ -256,6 +265,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('material_requests', id, () => reviseAllow(id, itemId, [[planned, '3']], { version }), () => correctIssue(issueId, { lines: [[lineId, planned, ream, '4']], version: 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'NOT_CORRECTABLE',
         message: "The Material Issue cannot be corrected: lines[0].quantity takes its Requested Item's Issued Quantity to 4 รีม, beyond its Allowed Quantity of 3 รีม",
@@ -291,6 +301,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
 
       const res = await issue(id, [[itemId, planned, '1']], { version });
 
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Material Request changed since it was read', current_values: { version: version + 1 } });
     });
   });
@@ -340,6 +351,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), () => correctIssue(issueId, { lines: [[lineId, stockMaterial, pack, '2']], version: 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: 'The Material Issue cannot be corrected: lines[0].unit_id names a Unit that is not active on its Stock Material' });
     });
 
@@ -349,6 +361,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('requestable_materials', requestable, () => end(requestable, other), () => correctIssue(issueId, { lines: [[lineId, other, ream, '3']], version: 1 }), 'FOR SHARE');
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: 'The Material Issue cannot be corrected: lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' });
     });
 
@@ -358,6 +371,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('requestable_materials', requestable, () => changeDetails(requestable, { whole_number_only: true }), () => correctIssue(issueId, { lines: [[lineId, planned, ream, '2.5']], version: 1 }), 'FOR SHARE');
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: 'The Material Issue cannot be corrected: lines[0].quantity must be a whole number, as its Requestable Material counts in whole numbers' });
     });
 
@@ -368,6 +382,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), () => correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '1.5']], version: 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: 'NOT_CORRECTABLE', message: 'The Material Issue cannot be corrected: lines[0].quantity must be a whole number in its Unit' });
     });
 
@@ -378,6 +393,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), () => correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '0.001']], version: 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'NOT_CORRECTABLE',
         message: 'The Material Issue cannot be corrected: lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers',
@@ -395,6 +411,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('stock_materials', planned, () => issue(otherId, [[otherItem, planned, '7']], { version }), () => correctIssue(issueId, { lines: [[lineId, planned, ream, '4']], version: 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: 'INSUFFICIENT_STOCK', message: `The write would leave Current Stock below nothing: ${name} short by 1 รีม` });
     });
 
@@ -409,6 +426,7 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       const [first, res] = await inTurn('stock_materials', opened, () => openingBalances.correct(balance.id, correction), () => correctIssue(issueId, { lines: [[lineId, opened, ream, '3']], version: 1 }));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({
         code: 'NOT_CORRECTABLE',
         message: `The Material Issue cannot be corrected: lines[0].stock_material_id names ${name}, whose Opening Balance ${balance.number} is as of ${issueDay()}: issue_date must be after it`,
