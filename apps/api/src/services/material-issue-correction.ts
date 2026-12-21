@@ -187,7 +187,8 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       }
       requestFactor = requestUnit.conversion_factor!;
     } else {
-      units = units.map((unit) => (unit.unit_id === unitId ? { ...unit, conversion_factor: snapshot.conversion_factor } : unit));
+      // normalizeQuantity reads the factor of the Unit handed over alone.
+      units = units.map((unit) => ({ ...unit, conversion_factor: snapshot.conversion_factor }));
       requestFactor = snapshot.request_unit_conversion_factor;
     }
     const normalized = normalizeQuantity(units, unitId, quantity);
