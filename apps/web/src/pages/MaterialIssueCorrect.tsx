@@ -155,6 +155,9 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
     const own = { unit_id: line.unit.id, name: line.unit.name };
     return entry.stockMaterialId === line.stock_material.id && !units.some(({ unit_id }) => unit_id === own.unit_id) ? [own, ...units] : units;
   };
+  // The Unit a line takes with the Stock Material chosen: the one it was handed over in when that is its own again.
+  const firstUnitOf = (line: IssueCorrectionContextLine, stockMaterialId: string): string =>
+    stockMaterialId === line.stock_material.id ? line.unit.id : unitChoices(choiceOf(line.choices, stockMaterialId))[0].unit_id;
   // A line the form changes: another Stock Material, Unit or quantity, or recalculated. Only those are sent.
   const changedLines = inEffect.filter((line) => !keepsPair(line, entries[line.id]) || !sameQuantity(entries[line.id].quantity, line.quantity) || entries[line.id].recalculate);
   // Each header field changed, as it was and as it becomes, and how the summary shows a value: "-" for none.
@@ -309,7 +312,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                             id={`correct-line-stock-material-${line.position}`}
                             aria-label={`${STOCK_MATERIAL_LABEL} รายการที่ ${line.position + 1}`}
                             value={entry.stockMaterialId}
-                            onChange={(e) => setEntry(line.id, { stockMaterialId: e.target.value, unitId: unitChoices(choiceOf(line.choices, e.target.value))[0].unit_id, recalculate: false })}
+                            onChange={(e) => setEntry(line.id, { stockMaterialId: e.target.value, unitId: firstUnitOf(line, e.target.value), recalculate: false })}
                             style={{ ...fieldInputStyle, width: 'auto', maxWidth: '100%' }}
                           >
                             {line.choices.map((choice) => (
