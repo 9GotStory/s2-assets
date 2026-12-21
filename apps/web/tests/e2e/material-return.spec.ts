@@ -2193,6 +2193,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="correct-line-1"]').locator('select, input')).toHaveCount(0);
     await expect(page.locator('[data-testid="correct-line-returned-0"]')).toHaveCount(0);
     await expect(page.locator('#correct-line-unit-0 option')).toHaveText(['แฟ้ม']);
+    await expect(page.locator('#material-issue-correct-entry-error, #material-issue-correct-form')).toHaveCount(0);
     const issueDate = page.locator('#material-issue-correct-date');
     await expect(issueDate).toHaveValue(bangkokToday());
     // No date, and then nothing changed: nothing is sent.
@@ -2228,6 +2229,12 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await review.click();
     await expect(page.locator('#material-issue-correct-entry-error')).toHaveText(unfinished);
     await page.locator('#correct-added-quantity-0').fill('7');
+    // A second added line is its own, and goes when taken out.
+    await page.locator('#correct-add-line').click();
+    await page.locator('#correct-added-quantity-1').fill('1');
+    await expect(page.locator('#correct-added-quantity-0')).toHaveValue('7');
+    await page.locator('#correct-added-remove-1').click();
+    await expect(page.locator('[data-testid="correct-added-1"]')).toHaveCount(0);
     await review.click();
     await expect(page.locator('#material-issue-correct-entry-error')).toHaveText('กรุณากรอกเหตุผลที่แก้ไข');
 
@@ -2237,6 +2244,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await reason.fill('บันทึกตกหล่น');
     await review.click();
     await expect(summary).toHaveText([/^วันที่จ่าย \d{1,2} \S+ \d{4} → \d{1,2} \S+ \d{4}$/, `เพิ่มรายการ (รายการที่ขอที่ 1): ${spareName} 7 แฟ้ม`, 'เหตุผล: บันทึกตกหล่น']);
+    await expect(page.locator('#material-issue-correct-entry')).toHaveCount(0);
     await submit.click();
     const dateProblem = `issue_date must not be before the day the Material Request was made (${daysAgo(3)}, Asia/Bangkok)`;
     await expect(page.locator('[data-testid="correct-summary-added-problems-0"]')).toHaveText('ทำให้จ่ายแล้ว 21 แฟ้ม เกินจำนวนที่ให้จ่าย 20 แฟ้ม');
@@ -2374,6 +2382,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // The summary waits for the session's token (#135).
     await delaySessionCheck(page);
     await page.goto(formUrl);
+    await expect(page.locator('#correct-line-quantity-0')).toBeVisible();
+    await expect(page.getByRole('status')).toHaveCount(0);
     await fillEntry();
     await expect(saveForm).toHaveCount(0);
     await endSessionDelay(page);

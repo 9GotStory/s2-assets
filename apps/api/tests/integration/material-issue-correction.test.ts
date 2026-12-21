@@ -964,6 +964,28 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect(kept.statusCode, kept.body).toBe(200);
       expect((await materialIssueOf(issueId)).lines[0]).toMatchObject({ quantity: '5', base_quantity: '500', request_unit_quantity: '1' });
     });
+
+    it('refuses a quantity that is not a decimal, one that does not come out in the Request Unit within four decimal places, and a Unit change on its own Stock Material once that no longer counts the Request Unit as an active Unit', async () => {
+      const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
+      const paper = await stockedInSheets(requestable, '5000');
+      const { material_request_id: id } = await created([item(requestable, '5')]);
+      const itemId = (await requestOf(id)).requested_items[0].id as string;
+      expect((await allow(id, itemId, [[paper, '5']])).statusCode).toBe(200);
+      const { material_issue_id: issueId } = await issued(id, [[itemId, paper, '1']]);
+      const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
+      const refused = async (line: [string, string, string, string], problem: Record<string, unknown>) => {
+        const before = await snapshotOf(issueId, id, [paper]);
+        await expectRefused(await correctIssue(issueId, { lines: [line], version: 1 }), 409, notCorrectable(problem), issueId, id, [paper], before);
+      };
+
+      await refused([lineId, paper, ream, 'abc'], { field: 'lines[0].quantity', message: 'lines[0].quantity must be a decimal number' });
+      await refused([lineId, paper, sheet, '0.0001'], { field: 'lines[0].quantity', message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places' });
+      // Its compatibility ended, รีม may go Inactive on it: the line keeps its Stock Material, but takes no other Unit.
+      expect((await end(requestable, paper)).statusCode).toBe(200);
+      await unitChanged(paper, ream, { is_active: false });
+      const { name } = await materials.materialOf(paper);
+      await refused([lineId, paper, sheet, '500'], { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id names ${name}, which does not count the Request Unit as an active Unit` });
+    });
   });
 
   describe('Refusals (R1, R2, R8, SQ5)', () => {
