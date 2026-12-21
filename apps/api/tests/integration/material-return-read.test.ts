@@ -209,10 +209,10 @@ describe('Material Return reads (Seam A - F013-T2)', () => {
       const officerPage = await pageOf(officer);
       expect(officerPage).toMatchObject({ id: issueId, material_request_id: id, can_return: true });
       expect(officerPage.lines.map(({ id: line }: { id: string }) => line)).toEqual([lineId]);
-      // F013-T6 (#338 R11): "ยกเลิกรายการ" goes with it.
-      expect(await pageOf(admin)).toEqual({ ...officerPage, can_return: false, can_void: false });
+      // F013-T6 (#338 R11): "ยกเลิกรายการ" goes with it; F013-T7 (#339 R13): and "แก้ไขรายการที่บันทึกผิด".
+      expect(await pageOf(admin)).toEqual({ ...officerPage, can_return: false, can_void: false, can_correct: false });
       const denied = await withCapabilityAnswer(api.app, 'material-issue:record', async () => false, () => pageOf(officer));
-      expect(denied).toEqual({ ...officerPage, can_return: false, can_void: false });
+      expect(denied).toEqual({ ...officerPage, can_return: false, can_void: false, can_correct: false });
       // Offered whatever is left to take back: everything handed over has come back.
       await givenBack(id, [[lineId, true, '2', ream]]);
       expect((await pageOf(officer)).can_return).toBe(true);

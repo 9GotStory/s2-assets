@@ -142,9 +142,10 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
 
   describe('The Material Issues of a Material Request (Q19, Q21, P7; #306 R3, SQ1)', () => {
     // A Material Issue's page as the Material Request's page gives it: all but `can_return` (F013-T2, #334 R5) and its
-    // version, history and `can_void` (F013-T6, #338 R11), which are the Material Issue page's own.
+    // version, history, `can_void` (F013-T6, #338 R11) and `can_correct` (F013-T7, #339 R13), which are the Material Issue
+    // page's own.
     const issuePageOf = async (issueId: string) => {
-      const { can_return: _canReturn, can_void: _canVoid, version: _version, history: _history, ...page } = (await api.get(officer, `/material-issues/${issueId}`)).json();
+      const { can_return: _canReturn, can_void: _canVoid, can_correct: _canCorrect, version: _version, history: _history, ...page } = (await api.get(officer, `/material-issues/${issueId}`)).json();
       return page;
     };
 
@@ -334,9 +335,11 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
         is_voided: false,
         version: 1,
         history: [{ version: 1, kind: 'RECORDED', reason: null, recorded_by: officer.id, recorded_by_username: 'officer_issue_read', recorded_at: res.json().recorded_at }],
-        // F013-T2 (#334 R5): the Supply Officer is offered "รับคืนวัสดุ" on it; F013-T6 (#338 R11): and "ยกเลิกรายการ".
+        // F013-T2 (#334 R5): the Supply Officer is offered "รับคืนวัสดุ" on it; F013-T6 (#338 R11): and "ยกเลิกรายการ";
+        // F013-T7 (#339 R13): and "แก้ไขรายการที่บันทึกผิด".
         can_return: true,
         can_void: true,
+        can_correct: true,
       });
       expect(Date.parse(res.json().recorded_at)).toBeGreaterThanOrEqual(recordedAfter - 1000);
       expect(new Date(res.json().recorded_at).toISOString()).toBe(res.json().recorded_at);
