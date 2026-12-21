@@ -70,6 +70,7 @@ const CORRECTION_FIELD_LABELS: Record<string, string> = {
   stock_material: STOCK_MATERIAL_LABEL,
   unit: UNIT_LABEL,
   quantity: 'จำนวนที่จ่าย',
+  base_unit: BASE_UNIT_LABEL,
   conversion_factor: CONVERSION_FACTOR_LABEL,
   base_quantity: `จำนวน (${BASE_UNIT_LABEL})`,
   request_unit_quantity: `จำนวน (${REQUEST_UNIT_LABEL})`,

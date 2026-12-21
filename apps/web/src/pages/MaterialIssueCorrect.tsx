@@ -270,14 +270,15 @@ const MaterialIssueCorrectContent: React.FC<{ id: string }> = ({ id }) => {
       return;
     }
     setEntryError(null);
-    setStep('summary');
-  };
-
-  // Called once per send: it also clears the problems and remembers which line went where.
-  const requestBody = (): Record<string, unknown> => {
+    // A refusal's problems name what was sent then: the summary shows what will be sent now.
     setLineProblems({});
     setAddedProblems({});
     setOtherProblems([]);
+    setStep('summary');
+  };
+
+  // Called once per send: it remembers which line went where.
+  const requestBody = (): Record<string, unknown> => {
     sentRef.current = { lines: changedLines.map(({ id: lineId }) => lineId), added: addedLines.map(({ key }) => key) };
     return {
       expected_version: context!.version,
@@ -691,7 +692,7 @@ const MaterialIssueCorrectContent: React.FC<{ id: string }> = ({ id }) => {
                         <li key={line.id} data-testid={`correct-summary-line-${line.position}`}>
                           รายการที่ {line.position + 1}: {lineWords(line.stock_material.name, line.quantity, line.unit.name)} →{' '}
                           {lineWords(choice?.name ?? line.stock_material.name, entry.quantity.trim(), unitName(lineUnits(line, entry), entry.unitId))}
-                          {requestUnit !== undefined && typeof converted === 'bigint' && ` (= ${formatScaled(converted)} ${requestUnit.name})`}
+                          {requestUnit !== undefined && entry.unitId !== requestUnit.unit_id && typeof converted === 'bigint' && ` (= ${formatScaled(converted)} ${requestUnit.name})`}
                           {keepsPair(line, entry) && entry.recalculate && ` — ${RECALCULATE_LABEL}`}
                           <Problems problems={lineProblems[line.id]} requestUnit={requestUnit} testId={`correct-summary-problems-${line.position}`} />
                         </li>
@@ -702,7 +703,7 @@ const MaterialIssueCorrectContent: React.FC<{ id: string }> = ({ id }) => {
                       const choice = item === undefined ? undefined : choiceOf(item.stock_materials, entry.stockMaterialId);
                       return (
                         <li key={entry.key} data-testid={`correct-summary-added-${index}`}>
-                          เพิ่มรายการ: {item === undefined ? '' : `${requestedItemAt(item.position)} `}
+                          เพิ่มรายการ{item === undefined ? '' : ` (${requestedItemAt(item.position)})`}:{' '}
                           {lineWords(choice?.name ?? '', entry.quantity.trim(), item === undefined ? '' : unitName(unitChoices(item.request_unit, choice), entry.unitId))}
                           <Problems problems={addedProblems[entry.key]} requestUnit={item?.request_unit} testId={`correct-summary-added-problems-${index}`} />
                         </li>
