@@ -1173,4 +1173,137 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect(await materialIssueOf(issueId)).toMatchObject({ can_correct: false });
     });
   });
+
+  describe('Reads after a correction, derived and nothing stored (R11, Q15)', () => {
+    // What the Material Request page, its Requested Items and both lists' state filters say of the Material Request `id`.
+    const FILTERS = ['pending', 'decided', 'partly_issued', 'issue_complete', 'denied', 'cancelled'];
+    const statesOf = async (id: string) => {
+      const page = await requestOf(id, officer);
+      const filtered: Record<string, string[]> = {};
+      for (const [url, actor] of [
+        ['/material-requests', officer],
+        ['/my-material-requests', requester],
+      ] as [string, Actor][]) {
+        for (const filter of FILTERS) {
+          const rows = (await api.get(actor, `${url}?state=${filter}&limit=100`)).json().items.filter((found: any) => found.id === id);
+          if (rows.length > 0) {
+            (filtered[url] ??= []).push(filter);
+          }
+        }
+      }
+      return {
+        state: page.state,
+        own_state: (await requestOf(id, requester)).state,
+        items: page.requested_items.map(({ state, issued_quantity, remaining_to_issue }: any) => ({ state, issued_quantity, remaining_to_issue })),
+        filtered,
+      };
+    };
+    const filteredAs = (filter: string) => ({ '/material-requests': [filter], '/my-material-requests': [filter] });
+
+    it('moves the Requested Items and the Material Request between จ่ายบางส่วน and จ่ายเสร็จแล้ว on the page and in both lists\' filters, and not back after a Cancelled remainder', async () => {
+      const paper = await requestableIn(ream);
+      const pens = await requestableIn(ream);
+      const sheets = await stocked(paper, '10');
+      const pen = await stocked(pens, '10');
+      const { material_request_id: id } = await created([item(paper, '5'), item(pens, '2')]);
+      const [paperItem, pensItem] = (await requestOf(id)).requested_items.map(({ id: found }: any) => found as string);
+      expect((await allow(id, paperItem, [[sheets, '5']])).statusCode).toBe(200);
+      expect((await allow(id, pensItem, [[pen, '2']])).statusCode).toBe(200);
+      const { material_issue_id: issueId } = await issued(id, [[paperItem, sheets, '5']]);
+      const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
+      expect(await statesOf(id)).toEqual({
+        state: 'PARTLY_ISSUED',
+        own_state: 'PARTLY_ISSUED',
+        items: [
+          { state: 'ISSUE_COMPLETE', issued_quantity: '5', remaining_to_issue: '0' },
+          { state: 'ALLOWED', issued_quantity: '0', remaining_to_issue: '2' },
+        ],
+        filtered: filteredAs('partly_issued'),
+      });
+
+      expect((await correctIssue(issueId, { addedLines: [[pensItem, pen, ream, '2']], version: 1 })).statusCode).toBe(200);
+      expect(await statesOf(id)).toEqual({
+        state: 'ISSUE_COMPLETE',
+        own_state: 'ISSUE_COMPLETE',
+        items: [
+          { state: 'ISSUE_COMPLETE', issued_quantity: '5', remaining_to_issue: '0' },
+          { state: 'ISSUE_COMPLETE', issued_quantity: '2', remaining_to_issue: '0' },
+        ],
+        filtered: filteredAs('issue_complete'),
+      });
+      const listed = (await api.get(officer, '/material-issues?limit=100')).json().items.find(({ id: found }: any) => found === issueId);
+      expect(listed).toMatchObject({ is_voided: false, line_count: 2 });
+
+      expect((await correctIssue(issueId, { lines: [[lineId, sheets, ream, '3']], version: 2 })).statusCode).toBe(200);
+      expect(await statesOf(id)).toEqual({
+        state: 'PARTLY_ISSUED',
+        own_state: 'PARTLY_ISSUED',
+        items: [
+          { state: 'PARTLY_ISSUED', issued_quantity: '3', remaining_to_issue: '2' },
+          { state: 'ISSUE_COMPLETE', issued_quantity: '2', remaining_to_issue: '0' },
+        ],
+        filtered: filteredAs('partly_issued'),
+      });
+
+      expect((await cancelItem(id, paperItem, { note: 'ไม่ต้องการแล้ว' })).statusCode).toBe(200);
+      expect((await correctIssue(issueId, { lines: [[lineId, sheets, ream, '2']], version: 3 })).statusCode).toBe(200);
+      expect(await statesOf(id)).toEqual({
+        state: 'ISSUE_COMPLETE',
+        own_state: 'ISSUE_COMPLETE',
+        items: [
+          { state: 'ISSUE_COMPLETE', issued_quantity: '2', remaining_to_issue: '0' },
+          { state: 'ISSUE_COMPLETE', issued_quantity: '2', remaining_to_issue: '0' },
+        ],
+        filtered: filteredAs('issue_complete'),
+      });
+    });
+
+    it('counts Awaiting Issue by what each Stock Material hands over as corrected', async () => {
+      const requestable = await requestableIn(ream);
+      const planned = await stocked(requestable, '10');
+      const other = await stocked(requestable, '10');
+      const { material_request_id: id } = await created([item(requestable, '10')]);
+      const itemId = (await requestOf(id)).requested_items[0].id as string;
+      expect((await allow(id, itemId, [[planned, '5'], [other, '5']])).statusCode).toBe(200);
+      const { material_request_id: pendingId } = await created([item(requestable, '1')]);
+      const pendingItem = (await requestOf(pendingId)).requested_items[0].id as string;
+      const awaiting = async () => {
+        const res = await api.get(officer, `/material-requests/${pendingId}/requested-items/${pendingItem}/decision-context`);
+        expect(res.statusCode, res.body).toBe(200);
+        const of = (stockMaterial: string) => res.json().compatible_stock_materials.find(({ stock_material_id: found }: any) => found === stockMaterial).awaiting_issue;
+        return { planned: of(planned), other: of(other) };
+      };
+      const { material_issue_id: issueId } = await issued(id, [[itemId, planned, '5']]);
+      const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
+      expect(await awaiting()).toEqual({ planned: '0', other: '5' });
+
+      expect((await correctIssue(issueId, { lines: [[lineId, planned, ream, '3']], version: 1 })).statusCode).toBe(200);
+      expect(await awaiting()).toEqual({ planned: '2', other: '5' });
+
+      expect((await correctIssue(issueId, { lines: [[lineId, other, ream, '3']], version: 2 })).statusCode).toBe(200);
+      expect(await awaiting()).toEqual({ planned: '5', other: '2' });
+    });
+
+    it('shows the Requester the Material Issue as corrected and the entry naming it, without the reason', async () => {
+      const requestable = await requestableIn(ream);
+      const planned = await stocked(requestable, '10');
+      const other = await stocked(requestable, '10');
+      const { id, itemId, issueId, issueNumber, lineId } = await issuedFor(requestable, planned, '5', '3');
+      expect((await correctIssue(issueId, { lines: [[lineId, other, ream, '2']], reason: 'จ่ายผิดยี่ห้อ', header: { recipient_name: 'สมหญิง' }, version: 1 })).statusCode).toBe(200);
+
+      const own = await requestOf(id, requester);
+
+      expect(own.material_issues).toEqual([
+        {
+          issue_number: issueNumber,
+          issue_date: issueDay(),
+          recipient_name: 'สมหญิง',
+          is_voided: false,
+          lines: [{ requested_item_id: itemId, stock_material_name: (await materials.materialOf(other)).name, quantity: '2', unit: { unit_id: ream, name: 'รีม' }, is_voided: false }],
+        },
+      ]);
+      expect(own.history.at(-1)).toMatchObject({ kind: 'MATERIAL_ISSUE_CORRECTED', requested_item_ids: [itemId], issue_number: issueNumber, note: null });
+      expect(JSON.stringify(own)).not.toContain('จ่ายผิดยี่ห้อ');
+    });
+  });
 });
