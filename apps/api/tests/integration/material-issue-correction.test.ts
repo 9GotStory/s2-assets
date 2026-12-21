@@ -778,7 +778,8 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
     it('refuses an Issue Date after the Material Return Date of the Material Returns in effect naming any line, lowest number first, and takes one on that day', async () => {
       const { id, issueId, planned, other, lines } = await twoLines();
       const returnDay = daysBefore(today(), 4);
-      const first = ref(await givenBack(id, [[lines[1], true, '1', ream]], { returnDate: returnDay }));
+      // The first holds both lines, and is named once.
+      const first = ref(await givenBack(id, [[lines[0], true, '1', ream], [lines[1], true, '1', ream]], { returnDate: returnDay }));
       const second = ref(await givenBack(id, [[lines[0], true, '1', ream]], { returnDate: returnDay }));
       const before = await snapshotOf(issueId, id, [planned, other]);
 
