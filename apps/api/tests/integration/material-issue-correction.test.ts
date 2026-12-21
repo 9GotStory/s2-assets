@@ -1,10 +1,14 @@
+import * as crypto from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { bangkokDate } from '../../src/services/assignment.service.ts';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
+import { withCapabilityAnswer } from './support/capability-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { materialIssueHelpers } from './support/material-issue-helpers.ts';
 import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
 import { materialRequestHelpers } from './support/material-request-helpers.ts';
+import { materialReturnHelpers } from './support/material-return-helpers.ts';
+import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
 import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
 
 const DAY = 86_400_000;
@@ -28,8 +32,12 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
   const issueDay = () => daysBefore(today(), 8);
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { item, created, requestOf, allow, reviseAllow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { item, created, requestOf, allow, reviseAllow, cancelItem } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
+  const { givenBack, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
+  const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
+  // The day the Material Requests here are made: the real today, ten days before the application's (Q4).
+  const requestDay = () => bangkokDate(new Date());
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const { issued, materialIssueOf, correctIssue, voidIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: issueDay() }));
 
@@ -81,6 +89,49 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
     const res = await materials.replaceUnits(stockMaterial, { ...units, alternate_units: units.alternate_units.map((unit: any) => (unit.unit_id === unitId ? { ...unit, ...change } : unit)) });
     expect(res.statusCode, res.body).toBe(200);
   };
+
+  // A Material Issue of two lines of one Requested Item asking for 5 รีม, 2 รีม of the planned Stock Material and 1 รีม
+  // of another Compatible one, each with 10 รีม received: their ids, the Material Request's and the Requested Item's.
+  const twoLines = async () => {
+    const requestable = await requestableIn(ream);
+    const planned = await stocked(requestable, '10');
+    const other = await stocked(requestable, '10');
+    const { material_request_id: id } = await created([item(requestable, '5')]);
+    const itemId = (await requestOf(id)).requested_items[0].id as string;
+    expect((await allow(id, itemId, [[planned, '5']])).statusCode).toBe(200);
+    const { material_issue_id: issueId } = await issued(id, [[itemId, planned, '2'], [itemId, other, '1']]);
+    const lines = (await materialIssueOf(issueId)).lines.map(({ id: found }: any) => found as string) as string[];
+    return { requestable, id, itemId, issueId, planned, other, lines };
+  };
+
+  // What a refused correction must leave as it was: the Material Issue's page, its Material Request's page and each
+  // Stock Material's stock.
+  const snapshotOf = async (issueId: string, requestId: string, stockMaterials: string[]) => ({
+    issue: await materialIssueOf(issueId),
+    request: await requestOf(requestId, officer),
+    stock: await Promise.all(stockMaterials.map(stockOf)),
+  });
+
+  // A refusal answered with exactly `body` and its status, leaving what `before` read as it was.
+  const expectRefused = async (res: { statusCode: number; json: () => any }, statusCode: number, body: Record<string, unknown> & { code: string }, issueId: string, requestId: string, stockMaterials: string[], before: unknown) => {
+    expect(res.json()).toEqual({ statusCode, error: body.code, ...body });
+    expect(await snapshotOf(issueId, requestId, stockMaterials)).toEqual(before);
+  };
+
+  // NOT_CORRECTABLE with exactly `problems`, every one at once (R5).
+  const notCorrectable = (...problems: Record<string, unknown>[]) => ({
+    code: 'NOT_CORRECTABLE',
+    message: `The Material Issue cannot be corrected: ${problems.map(({ message }) => message).join('; ')}`,
+    problems,
+  });
+
+  // HELD_BY_LATER_RECORD naming `holders` and, per field, the rule each breaks (R6).
+  const heldBy = (holders: { material_return_id: string; return_number: string }[], ...problems: Record<string, unknown>[]) => ({
+    code: 'HELD_BY_LATER_RECORD',
+    message: `The Material Issue is held by later records: ${holders.map(({ return_number: number }) => `Material Return ${number}`).join(', ')}`,
+    held_by: holders,
+    problems,
+  });
 
   beforeAll(async () => {
     api = await startApiHarness({ clock });
@@ -397,6 +448,236 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         },
       ]);
       expect(request.history.at(-1)).toMatchObject({ kind: 'MATERIAL_ISSUE_CORRECTED', requested_item_ids: [secondItem] });
+    });
+  });
+
+  // A Material Return as `held_by` and `voided_material_returns` name it.
+  const ref = ({ material_return_id, return_number }: { material_return_id: string; return_number: string }) => ({ material_return_id, return_number });
+
+  describe('Held by a Material Return (HELD_BY_LATER_RECORD, Q14, R6)', () => {
+    it('refuses taking a line below what its Material Returns in effect took back, naming them lowest number first, and takes it down to that and lower once they are voided', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { id, issueId, lineId } = await issuedFor(requestable, stockMaterial, '5', '3');
+      const first = ref(await givenBack(id, [[lineId, true, '1', ream]]));
+      const second = ref(await givenBack(id, [[lineId, false, '1', ream]]));
+      const before = await snapshotOf(issueId, id, [stockMaterial]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '1']], version: 1 }),
+        409,
+        heldBy([first, second], {
+          field: 'lines[0].quantity',
+          message: `lines[0].quantity would take the line below the 2 its Material Returns took back (Material Return ${first.return_number}, Material Return ${second.return_number})`,
+          held_by: [first, second],
+        }),
+        issueId,
+        id,
+        [stockMaterial],
+        before
+      );
+
+      expect((await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '2']], version: 1 })).statusCode).toBe(200);
+      expect((await voidReturn(second.material_return_id)).statusCode).toBe(200);
+      const lowered = await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '1']], version: 2 });
+      expect(lowered.statusCode, lowered.body).toBe(200);
+      expect((await materialIssueOf(issueId)).lines[0]).toMatchObject({ quantity: '1', base_quantity: '1' });
+    });
+
+    it('refuses moving a line a Material Return in effect names to another Stock Material', async () => {
+      const { requestable, id, issueId, planned, other, lines } = await twoLines();
+      const third = await stocked(requestable, '10');
+      const held = ref(await givenBack(id, [[lines[1], true, '1', ream]]));
+      const before = await snapshotOf(issueId, id, [planned, other, third]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lines[1], third, ream, '1']], version: 1 }),
+        409,
+        heldBy([held], { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`, held_by: [held] }),
+        issueId,
+        id,
+        [planned, other, third],
+        before
+      );
+      // The other line, which no Material Return names, moves.
+      expect((await correctIssue(issueId, { lines: [[lines[0], third, ream, '2']], version: 1 })).statusCode).toBe(200);
+    });
+
+    it('refuses an Issue Date after the Material Return Date of a Material Return in effect naming any line, and takes one on that day', async () => {
+      const { id, issueId, planned, other, lines } = await twoLines();
+      const returnDay = daysBefore(today(), 4);
+      const held = ref(await givenBack(id, [[lines[0], true, '1', ream]], { returnDate: returnDay }));
+      const before = await snapshotOf(issueId, id, [planned, other]);
+
+      await expectRefused(
+        await correctIssue(issueId, { header: { issue_date: daysBefore(today(), 3) }, version: 1 }),
+        409,
+        heldBy([held], { field: 'issue_date', message: `issue_date would come after the Material Return Date of Material Return ${held.return_number}`, held_by: [held] }),
+        issueId,
+        id,
+        [planned, other],
+        before
+      );
+
+      const res = await correctIssue(issueId, { header: { issue_date: returnDay }, version: 1 });
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await materialIssueOf(issueId)).issue_date).toBe(returnDay);
+    });
+  });
+
+  describe('A line named by voided Material Returns (SQ1)', () => {
+    it('refuses moving it to another Stock Material with NOT_CORRECTABLE naming those Material Returns, and still takes its quantity', async () => {
+      const { requestable, id, issueId, planned, other, lines } = await twoLines();
+      const third = await stocked(requestable, '10');
+      const voided = ref(await givenBack(id, [[lines[0], true, '1', ream]]));
+      expect((await voidReturn(voided.material_return_id)).statusCode).toBe(200);
+      const before = await snapshotOf(issueId, id, [planned, other, third]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lines[0], third, ream, '2']], version: 1 }),
+        409,
+        notCorrectable({
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id cannot change: Material Return ${voided.return_number}, voided, named the line; void the Issue Line and add a line in the Stock Material instead`,
+          voided_material_returns: [voided],
+        }),
+        issueId,
+        id,
+        [planned, other, third],
+        before
+      );
+
+      const res = await correctIssue(issueId, { lines: [[lines[0], planned, ream, '1']], version: 1 });
+      expect(res.statusCode, res.body).toBe(200);
+    });
+  });
+
+  describe('The Allowed Quantity (Q15, SQ6)', () => {
+    it('refuses raising a line beyond its Requested Item\'s Allowed Quantity, every Material Issue in effect counted, and takes it up to that', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { id, itemId, issueId, lineId } = await issuedFor(requestable, stockMaterial, '5', '2');
+      await issued(id, [[itemId, stockMaterial, '2']]);
+      const before = await snapshotOf(issueId, id, [stockMaterial]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '4']], version: 1 }),
+        409,
+        notCorrectable({
+          field: 'lines[0].quantity',
+          message: "lines[0].quantity takes its Requested Item's Issued Quantity to 6 รีม, beyond its Allowed Quantity of 5 รีม",
+          allowed_quantity: '5',
+          issued_quantity: '6',
+        }),
+        issueId,
+        id,
+        [stockMaterial],
+        before
+      );
+
+      expect((await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '3']], version: 1 })).statusCode).toBe(200);
+      expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', issued_quantity: '5', remaining_to_issue: '0' });
+    });
+
+    it('takes a raise and an added line after a Cancelled remainder within the Allowed Quantity, leaving nothing Remaining-to-Issue, and refuses one beyond it', async () => {
+      const { requestable, id, itemId, issueId, planned, other, lines } = await twoLines();
+      const third = await stocked(requestable, '10');
+      expect((await cancelItem(id, itemId, { note: 'ไม่ต้องการแล้ว' })).statusCode).toBe(200);
+
+      const res = await correctIssue(issueId, { lines: [[lines[0], planned, ream, '3']], addedLines: [[itemId, third, ream, '1']], version: 1 });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await requestOf(id, officer)).requested_items[0]).toMatchObject({ state: 'ISSUE_COMPLETE', issued_quantity: '5', remaining_to_issue: '0', is_remainder_cancelled: true });
+      const before = await snapshotOf(issueId, id, [planned, other, third]);
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lines[1], other, ream, '2']], version: 2 }),
+        409,
+        notCorrectable({
+          field: 'lines[0].quantity',
+          message: "lines[0].quantity takes its Requested Item's Issued Quantity to 6 รีม, beyond its Allowed Quantity of 5 รีม",
+          allowed_quantity: '5',
+          issued_quantity: '6',
+        }),
+        issueId,
+        id,
+        [planned, other, third],
+        before
+      );
+    });
+  });
+
+  describe('Stock (P6, R7)', () => {
+    it('refuses a fix that would leave a Stock Material below nothing with INSUFFICIENT_STOCK, and takes one that leaves exactly nothing', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '5');
+      const name = (await materials.materialOf(stockMaterial)).name as string;
+      const { id, issueId, lineId } = await issuedFor(requestable, stockMaterial, '10', '3');
+      const before = await snapshotOf(issueId, id, [stockMaterial]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '6']], version: 1 }),
+        409,
+        {
+          code: 'INSUFFICIENT_STOCK',
+          message: `The write would leave Current Stock below nothing: ${name} short by 1 รีม`,
+          shortfalls: [{ stock_material_id: stockMaterial, name, current_stock: '2', taken: '3', shortfall: '1', base_unit: { unit_id: ream, name: 'รีม' } }],
+        },
+        issueId,
+        id,
+        [stockMaterial],
+        before
+      );
+
+      expect((await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '5']], version: 1 })).statusCode).toBe(200);
+      expect((await stockOf(stockMaterial)).material.current_stock).toBe('0');
+    });
+  });
+
+  describe('The Issue Date (R4, Q4, MSL-04)', () => {
+    it('keeps it not after today, not before the day the Material Request was made, and after the As-of Date of the Opening Balance in effect of each Stock Material a new Stock Movement takes, each at its edge', async () => {
+      const requestable = await requestableIn(ream);
+      const received = await stocked(requestable, '10');
+      const opened = await materials.created({ base_unit: { unit_id: ream, whole_number_only: false } });
+      expect((await add(requestable, opened)).statusCode).toBe(200);
+      const openedName = (await materials.materialOf(opened)).name;
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(opened, ream, '10')], { as_of_date: requestDay() });
+      const { material_request_id: id } = await created([item(requestable, '5')]);
+      const itemId = (await requestOf(id)).requested_items[0].id as string;
+      expect((await allow(id, itemId, [[received, '5']])).statusCode).toBe(200);
+      const { material_issue_id: issueId } = await issued(id, [[itemId, received, '2'], [itemId, opened, '1']]);
+      const lines = (await materialIssueOf(issueId)).lines.map(({ id: found }: any) => found as string) as string[];
+      expect((await stockOf(opened)).material.current_stock).toBe('9');
+      const inEffect = { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number, as_of_date: requestDay() };
+      const before = await snapshotOf(issueId, id, [received, opened]);
+
+      // A line the request leaves out moves with the Issue Date, which its problem names.
+      const asOf = {
+        field: 'issue_date',
+        message: `issue_date names ${openedName}, whose Opening Balance ${openingBalance.number} is as of ${requestDay()}: issue_date must be after it`,
+        in_effect_opening_balance: inEffect,
+      };
+      for (const [issueDate, problems] of [
+        [daysBefore(today(), -1), [{ field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` }]],
+        [daysBefore(requestDay(), 1), [{ field: 'issue_date', message: `issue_date must not be before the day the Material Request was made (${requestDay()}, Asia/Bangkok)` }, asOf]],
+        [requestDay(), [asOf]],
+      ] as const) {
+        await expectRefused(await correctIssue(issueId, { header: { issue_date: issueDate }, version: 1 }), 409, notCorrectable(...problems), issueId, id, [received, opened], before);
+      }
+      const atEdge = await correctIssue(issueId, { header: { issue_date: today() }, version: 1 });
+      expect(atEdge.statusCode, atEdge.body).toBe(200);
+      // A line the request names, on a day not after its Stock Material's As-of Date, names its Stock Material.
+      const onRequestDay = await correctIssue(issueId, { header: { issue_date: requestDay() }, lines: [[lines[1], opened, ream, '1']], version: 2 });
+      expect(onRequestDay.json()).toEqual({
+        statusCode: 409,
+        error: 'NOT_CORRECTABLE',
+        ...notCorrectable({
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id names ${openedName}, whose Opening Balance ${openingBalance.number} is as of ${requestDay()}: issue_date must be after it`,
+          in_effect_opening_balance: inEffect,
+        }),
+      });
+      const afterAsOf = await correctIssue(issueId, { header: { issue_date: daysBefore(requestDay(), -1) }, version: 2 });
+      expect(afterAsOf.statusCode, afterAsOf.body).toBe(200);
     });
   });
 });
