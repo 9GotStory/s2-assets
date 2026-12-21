@@ -648,9 +648,10 @@ _Avoid_: จ่ายครบแล้ว
 **Issue Correction** (แก้ไขรายการที่บันทึกผิด):
 A traceable fix, with a reason, to a Material Issue that was wrong as recorded: changing an Issue
 Line or the Issue Date, adding an Issue Line left out, or voiding (ยกเลิกรายการ) an Issue Line or the
-whole Material Issue that never happened, which stays shown as ยกเลิกแล้ว. A fix that changes stock
-adds a Reversal and, where something was handed over, a new Stock Movement; a fix to who took the
-material or the note moves no stock. It never takes an Issue Line below what Material Returns name
+whole Material Issue that never happened, which stays shown as ยกเลิกแล้ว. A change is saved from a
+summary of what changes with ยืนยันการแก้ไข. A fix that changes stock adds a Reversal and, where
+something was handed over, a new Stock Movement; a fix to who took the material or the note moves no
+stock. It never takes an Issue Line below what Material Returns name
 of it. What a fix takes off the Issued Quantity is Remaining-to-Issue again, unless the rest of the
 Requested Item was Cancelled. It is not a Material Return.
 

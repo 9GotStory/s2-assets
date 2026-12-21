@@ -61,11 +61,13 @@ export interface MaterialIssueDetail {
 }
 
 // F013-T6 (#338 R11): an entry of a Material Issue's history, oldest first: RECORDED, and each void, VOIDED with its
-// reason (null on RECORDED). T7 adds its correction.
+// reason (null on RECORDED). F013-T7 (#339 R10, SQ4): each Issue Correction, CORRECTED with its reason and what it
+// changed, each value before and after, as its page lists them; no other entry carries `facts`.
 export interface MaterialIssueHistoryEntry {
   version: number;
-  kind: 'RECORDED' | 'VOIDED';
+  kind: 'RECORDED' | 'CORRECTED' | 'VOIDED';
   reason: string | null;
+  facts?: Record<string, unknown>;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -283,14 +285,18 @@ export class MaterialIssueReadService {
       if (detail !== undefined) {
         const version: number = (await client.query('SELECT version FROM material_issues WHERE id = $1', [id])).rows[0].version;
         const history = await client.query(
-          `SELECT h.version, h.kind, h.reason, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
+          `SELECT h.version, h.kind, h.reason, h.facts, h.recorded_by, u.username AS recorded_by_username, h.recorded_at
            FROM material_issue_history h
            JOIN users u ON u.id = h.recorded_by
            WHERE h.material_issue_id = $1
            ORDER BY h.version`,
           [id]
         );
-        page = { ...detail, version, history: history.rows.map((row: any) => ({ ...row, recorded_at: new Date(row.recorded_at).toISOString() })) };
+        page = {
+          ...detail,
+          version,
+          history: history.rows.map(({ facts, ...row }: any) => ({ ...row, ...(row.kind === 'CORRECTED' ? { facts } : {}), recorded_at: new Date(row.recorded_at).toISOString() })),
+        };
       }
       await client.query('COMMIT');
       return page;

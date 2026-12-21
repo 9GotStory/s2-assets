@@ -953,8 +953,11 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-issue-page-error')).toHaveText('ไม่พบการจ่ายวัสดุที่ระบุ');
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
 
-    // The session goes: the list and the page ask for a sign-in.
+    // The session goes: the list and the page ask for a sign-in. The page asks for the session once its heading shows,
+    // and that answer renews the cookie, so the sign-out waits for it too (#339).
+    const sessionChecked = page.waitForResponse((res) => res.url().includes('/auth/session-check'));
     await page.goto(`${targetBaseUrl}/material-issues/${notedId}`);
+    await (await sessionChecked).finished();
     await signOutAfterRead(heading);
     for (const url of ['/material-issues', `/material-issues/${notedId}`]) {
       await page.goto(`${targetBaseUrl}${url}`);

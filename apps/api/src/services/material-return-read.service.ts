@@ -2,7 +2,7 @@ import pg from 'pg';
 import { joinCatalogListEntry, joinUnitEntry } from './catalog-list-entries.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
 import { leftJoinMaterialRequest, leftJoinRequestedItem } from './material-request-joins.ts';
-import { inEffect } from './material-return-returned.ts';
+import { inEffect, returnedBaseQuantity } from './material-return-returned.ts';
 import { replaceable } from './replacement-replaced.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
@@ -509,4 +509,45 @@ export async function materialReturnsHoldingIssueLines(runner: pg.Pool | pg.Pool
     [issueLineIds]
   );
   return res.rows.map(({ material_return_id, return_number }: any) => ({ material_return_id, return_number }));
+}
+
+// F013-T7 (#339 R6, SQ1): what came back of an Issue Line: the Base Quantity its Return Lines in effect name, Usable and
+// Unusable together (`returnedBaseQuantity`), each Material Return in effect holding it with its Material Return Date,
+// lowest Return Number first, and each Material Return naming it, by Return Lines voided since too, which still keep the
+// line on its Stock Material (0038's material_return_lines_issue_line_fkey).
+export interface IssueLineReturns {
+  returned: string;
+  holders: (InEffectMaterialReturn & { return_date: string })[];
+  naming: InEffectMaterialReturn[];
+}
+
+/**
+ * F013-T7 (#339): of each of the Issue Lines `issueLineIds`, what came back of it. An Issue Correction reads it under the
+ * Material Request lock, which a Material Return and its void take too (P5).
+ */
+export async function returnsOfIssueLines(runner: pg.Pool | pg.PoolClient, issueLineIds: string[]): Promise<Map<string, IssueLineReturns>> {
+  const returned = await runner.query(`SELECT il.id, trim_scale(${returnedBaseQuantity('il.id')})::text AS returned FROM unnest($1::uuid[]) AS il(id)`, [issueLineIds]);
+  const naming = await runner.query(
+    `SELECT l.material_issue_line_id, r.id AS material_return_id, r.return_number::text AS return_number, r.return_date::text AS return_date,
+            bool_or(${inEffect('l', 'r')}) AS in_effect
+     FROM material_return_lines l
+     JOIN material_returns r ON r.id = l.material_return_id
+     WHERE l.material_issue_line_id = ANY($1::uuid[])
+     GROUP BY l.material_issue_line_id, r.id
+     ORDER BY r.return_number`,
+    [issueLineIds]
+  );
+  return new Map(
+    returned.rows.map(({ id, returned: base }: any) => {
+      const rows = naming.rows.filter(({ material_issue_line_id: lineId }: any) => lineId === id);
+      return [
+        id,
+        {
+          returned: base,
+          holders: rows.filter(({ in_effect: held }: any) => held).map(({ material_return_id, return_number, return_date }: any) => ({ material_return_id, return_number, return_date })),
+          naming: rows.map(({ material_return_id, return_number }: any) => ({ material_return_id, return_number })),
+        },
+      ];
+    })
+  );
 }

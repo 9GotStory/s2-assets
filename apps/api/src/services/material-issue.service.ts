@@ -1,18 +1,23 @@
+import * as crypto from 'node:crypto';
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
-import { normalizeQuantity } from './base-quantity.ts';
-import { formatDecimal, isWhole, parseDecimal, SCALE } from './exact-decimal.ts';
+import { formatDecimal, parseDecimal } from './exact-decimal.ts';
+import { issueLineQuantityOf, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
 import { materialRequestForIssue, requestedItemsForIssue, type RequestedItemForIssue } from './material-request-issuable.ts';
 import { ISSUABLE_STATES } from './material-request-state.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { requestableMaterialForDecision, type RequestableMaterialForDecision } from './requestable-material-for-decision.ts';
-import { materialReturnsHoldingIssueLines, type InEffectMaterialReturn } from './material-return-read.service.ts';
+import { materialReturnsHoldingIssueLines, returnsOfIssueLines, type InEffectMaterialReturn } from './material-return-read.service.ts';
+import { eachReturnOnce, planIssueCorrection, type HeldProblem, type IssueCorrectionFacts } from './material-issue-correction.ts';
+import { refuseNegativeStock } from './negative-stock.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { recordStockMovement, reverseStockMovement } from './stock-movements.ts';
-import { lockedStockMaterialsForStock, stockFiguresOfStockMaterials, stockMaterialSummariesOf, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
-import { fingerprintQuantity, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
+import { issueCorrectionContextIn, type IssueCorrectionContext } from './material-issue-correction-context.ts';
+import { issueFormRowsOf, type IssueContextStockMaterial } from './material-issue-form-rows.ts';
+import { lockedStockMaterialsForStock, stockFiguresOfStockMaterials, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
+import { fingerprintQuantity, uuidOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
 
 // F012-T1 (#305): the Material Issue (การจ่ายวัสดุ), the hand-over of Stock Materials against the Allowed Quantity of a
@@ -59,6 +64,12 @@ export interface IssueProblem {
   base_unit?: { unit_id: string; name: string };
   // The Opening Balance in effect whose As-of Date the Issue Date must follow.
   in_effect_opening_balance?: InEffectOpeningBalance;
+  // F013-T7 (#339 R5): on an Issue Correction's line taking its Requested Item beyond its Allowed Quantity, both figures
+  // in the Request Unit, the Issued Quantity as corrected.
+  allowed_quantity?: string;
+  issued_quantity?: string;
+  // F013-T7 (#339 SQ1): the voided Material Returns that keep a line on its Stock Material.
+  voided_material_returns?: InEffectMaterialReturn[];
 }
 
 // A Material Issue that breaks rules read under its locks, every problem at once, in the shape of NOT_DECIDABLE (P6);
@@ -109,62 +120,53 @@ export class MaterialIssueVoidedError extends Error {
 }
 
 // F013-T6 (#338 R4, #332 Q14, P6): a void of Issue Lines that a Material Return in effect names, naming each, lowest
-// Return Number first; nothing is written.
+// Return Number first; nothing is written. F013-T7 (#339 R6): an Issue Correction's also names each rule it breaks on
+// its field, with the Material Returns that hold it.
 export class MaterialIssueHeldError extends Error {
   statusCode = 409;
   code = 'HELD_BY_LATER_RECORD';
   held_by: InEffectMaterialReturn[];
+  problems: HeldProblem[] | undefined;
 
-  constructor(heldBy: InEffectMaterialReturn[]) {
+  constructor(heldBy: InEffectMaterialReturn[], problems?: HeldProblem[]) {
     super(`The Material Issue is held by later records: ${heldBy.map(({ return_number: number }) => `Material Return ${number}`).join(', ')}`);
     this.name = 'MaterialIssueHeldError';
     this.held_by = heldBy;
+    this.problems = problems;
   }
 }
 
-// An Issue Line as a void reads it.
-interface RecordedIssueLine {
-  id: string;
-  position: number;
-  requested_item_id: string;
-  stock_material_id: string;
-  quantity: string;
-  unit_id: string;
-  base_unit_id: string;
-  conversion_factor: string;
-  base_quantity: string;
-  request_unit_quantity: string;
-  request_unit_conversion_factor: string;
-  is_voided: boolean;
-  stock_movement_id: string | null;
+// F013-T7 (#339 R2): an Issue Correction: the version the request read, a reason, the Material Issue's header as it
+// should be, the Issue Lines it changes and the lines it adds.
+export interface CorrectIssueInput {
+  expected_version: number;
+  reason: string;
+  issue_date: string;
+  recipient_name?: string | null;
+  note?: string | null;
+  lines?: { line_id: string; stock_material_id: string; unit_id: string; quantity: string; recalculate?: boolean }[];
+  added_lines?: { requested_item_id: string; stock_material_id: string; unit_id: string; quantity: string }[];
 }
 
-// An active Unit of a Stock Material as the issue form offers it for a line (#307 R9).
-export interface IssueContextUnit {
-  unit_id: string;
-  name: string;
-  conversion_factor: string;
-  whole_number_only: boolean;
-  is_base: boolean;
-}
+// What an Issue Correction answers: the Material Issue and the version a later write expects (R1).
+export type CorrectedMaterialIssue = VoidedMaterialIssue;
 
-// A Stock Material as the issue form offers it (#305 R11): its name and status now, whether it is still a current
-// Compatible Stock Material, the planned quantity (null when the Decision did not plan it, #307 R9), its stock, its
-// Base Unit, how it counts the Request Unit, its active Units, and the Opening Balance in effect whose As-of Date the
-// Issue Date must follow.
-export interface IssueContextStockMaterial {
-  stock_material_id: string;
-  name: string;
-  is_active: boolean;
-  is_compatible: boolean;
-  planned_quantity: string | null;
-  // In the Base Unit, null while it has no Stock Movement (#270 Q20).
-  current_stock: string | null;
-  base_unit: { unit_id: string; name: string };
-  request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
-  // The Base Unit first, then by name (#307 R9).
-  units: IssueContextUnit[];
-  in_effect_opening_balance: InEffectOpeningBalance | null;
+// P8: a correction's reason is at most 2000 characters, and a Material Issue holds at most 200 Issue Lines, voided ones
+// included.
+export const CORRECTION_REASON_MAX_LENGTH = 2000;
+export const MAX_ISSUE_LINES = 200;
+
+// F013-T7 (#339 R5, #332 P6): an Issue Correction outside the issue rules, every problem at once; nothing is written.
+export class MaterialIssueNotCorrectableError extends Error {
+  statusCode = 409;
+  code = 'NOT_CORRECTABLE';
+  problems: IssueProblem[];
+
+  constructor(problems: IssueProblem[]) {
+    super(`The Material Issue cannot be corrected: ${problems.map(({ message }) => message).join('; ')}`);
+    this.name = 'MaterialIssueNotCorrectableError';
+    this.problems = problems;
+  }
 }
 
 // A Requested Item with Remaining-to-Issue as the issue form lists it (R11), quantities in its Request Unit.
@@ -195,18 +197,10 @@ export interface IssueContext {
 
 // A line once its own rules pass: what it stores and the Stock Movement it adds. `scaled` is what it counts in the
 // Request Unit (ADR 0005).
-interface IssuableLine {
+interface IssuableLine extends IssueLineValues {
   position: number;
   item: RequestedItemForIssue;
-  stock_material_id: string;
-  quantity: string;
-  unit_id: string;
-  base_unit_id: string;
-  conversion_factor: string;
-  base_quantity: string;
   base_scaled: bigint;
-  request_unit_quantity: string;
-  request_unit_conversion_factor: string;
   scaled: bigint;
 }
 
@@ -238,7 +232,7 @@ const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled
 
 // The header once read: the Issue Date a calendar date, ผู้รับวัสดุ one line and the note free text, each optional and
 // stored as absent when blank (P11); a wrong one answers 400 (#305 SQ1).
-const headerOf = (input: RecordIssueInput) => {
+const headerOf = (input: Pick<RecordIssueInput, 'issue_date' | 'recipient_name' | 'note'>) => {
   if (!isCalendarDate(input.issue_date)) {
     throw new ValidationError('issue_date must be a date (YYYY-MM-DD)');
   }
@@ -278,6 +272,32 @@ export class MaterialIssueService {
     }
   }
 
+  /**
+   * F013-T7 (#339 R12): the Issue Correction form of the Material Issue `id`, its reads in one snapshot; a voided one
+   * answers VOIDED with its version.
+   */
+  async correctionContext(id: string): Promise<IssueCorrectionContext> {
+    const client: pg.PoolClient = await this.db.connect();
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const found = (await client.query('SELECT version, is_voided, material_request_id FROM material_issues WHERE id = $1', [id])).rows[0];
+      if (found === undefined) {
+        throw new NotFoundError('Material Issue not found');
+      }
+      if (found.is_voided) {
+        throw new MaterialIssueVoidedError('The Material Issue is voided: it cannot be corrected', found.version);
+      }
+      const context = await issueCorrectionContextIn(client, id, found.version, found.material_request_id, bangkokDate(this.clock()));
+      await client.query('COMMIT');
+      return context;
+    } catch (err) {
+      await rollbackQuietly(client);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   private async contextIn(client: pg.PoolClient, requestId: string): Promise<IssueContext> {
     const request = await materialRequestForIssue(client, requestId);
     if (request === null) {
@@ -294,36 +314,9 @@ export class MaterialIssueService {
         ...[...requestables.values()].flatMap(({ compatible_stock_material_ids }) => compatible_stock_material_ids),
       ]),
     ];
-    // By name, as the Planned Allocations are read.
-    const summaries = await stockMaterialSummariesOf(client, shownIds);
-    const summaryOf = new Map(summaries.map((summary) => [summary.stock_material_id, summary]));
-    const figures = await stockFiguresOfStockMaterials(client, shownIds);
-    const openingBalances = await openingBalancesInEffectOf(client, shownIds);
-    const rowOf = (item: RequestedItemForIssue, requestable: RequestableMaterialForDecision, stockMaterialId: string, plannedQuantity: string | null): IssueContextStockMaterial => {
-      const { name, is_active, units } = summaryOf.get(stockMaterialId)!;
-      const base = units.find(({ is_base }) => is_base)!;
-      const unit = units.find(({ unit_id }) => unit_id === item.request_unit.unit_id);
-      return {
-        stock_material_id: stockMaterialId,
-        name,
-        is_active,
-        is_compatible: requestable.compatible_stock_material_ids.includes(stockMaterialId),
-        planned_quantity: plannedQuantity,
-        current_stock: figures.get(stockMaterialId)!.current_stock,
-        base_unit: { unit_id: base.unit_id, name: base.name },
-        request_unit: unit ? { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active } : null,
-        // An active Unit always has its Conversion Factor (0026).
-        units: units
-          .filter(({ is_active: active }) => active)
-          .map(({ unit_id, name: unitName, conversion_factor, whole_number_only, is_base }) => ({ unit_id, name: unitName, conversion_factor: conversion_factor!, whole_number_only, is_base })),
-        in_effect_opening_balance: openingBalances.get(stockMaterialId) ?? null,
-      };
-    };
-    // Above nothing: a Stock Material with no Stock Movement, or at 0, is left out (#304 Q20).
-    const holdsStock = (stockMaterialId: string): boolean => {
-      const currentStock = figures.get(stockMaterialId)!.current_stock;
-      return currentStock !== null && scaledOf(currentStock) > 0n;
-    };
+    const rows = await issueFormRowsOf(client, shownIds);
+    const rowOf = (item: RequestedItemForIssue, requestable: RequestableMaterialForDecision, stockMaterialId: string, plannedQuantity: string | null): IssueContextStockMaterial =>
+      rows.rowOf(item.request_unit.unit_id, requestable.compatible_stock_material_ids, stockMaterialId, plannedQuantity);
     const requestedItems: IssueContextRequestedItem[] = [];
     for (const item of items) {
       const requestable = requestables.get(item.requestable_material_id)!;
@@ -338,9 +331,10 @@ export class MaterialIssueService {
         issued_quantity: item.issued_quantity,
         remaining_to_issue: item.remaining_to_issue!,
         planned_stock_materials: item.planned_allocations.map(({ stock_material_id, quantity }) => rowOf(item, requestable, stock_material_id, quantity)),
-        unplanned_stock_materials: summaries
-          .filter(({ stock_material_id: id }) => requestable.compatible_stock_material_ids.includes(id) && !planned.has(id) && holdsStock(id))
-          .map(({ stock_material_id: id }) => rowOf(item, requestable, id, null)),
+        // Above nothing: a Stock Material with no Stock Movement, or at 0, is left out (#304 Q20).
+        unplanned_stock_materials: rows.ids
+          .filter((id) => requestable.compatible_stock_material_ids.includes(id) && !planned.has(id) && rows.holdsStock(id))
+          .map((id) => rowOf(item, requestable, id, null)),
       });
     }
     return {
@@ -453,53 +447,30 @@ export class MaterialIssueService {
           });
           continue;
         }
-        // The Unit handed over, an active Unit of the Stock Material (#307 R2), then every rule of the converter in it
-        // (#305 SQ2), then the quantity it counts in the Request Unit: exact, and whole while the Requestable Material
-        // counts in whole numbers (MC-07, ADR 0005), in the order R6 names them.
+        // The Unit handed over, an active Unit of the Stock Material (#307 R2), then the quantity rules, in the order R6
+        // names them.
         const unitId = line.unit_id ?? item.request_unit.unit_id;
-        const handedOver = materialUnits.find(({ unit_id }) => unit_id === unitId);
-        if (handedOver === undefined) {
-          refuse('unit_id', 'names a Unit its Stock Material does not have');
+        const refusal = unitRefusal(materialUnits, unitId);
+        if (refusal !== null) {
+          refuse('unit_id', refusal);
           continue;
         }
-        if (!handedOver.is_active) {
-          refuse('unit_id', 'names a Unit that is not active on its Stock Material');
-          continue;
-        }
-        const normalized = normalizeQuantity(materialUnits, unitId, line.quantity);
-        if (!normalized.ok) {
-          refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
-          continue;
-        }
-        const baseScaled = scaledOf(normalized.base_quantity);
-        const requestFactor = scaledOf(requestUnit.conversion_factor!);
-        if ((baseScaled * SCALE) % requestFactor !== 0n) {
-          refuse('quantity', `does not come out in the Request Unit (${item.request_unit.name}) within four decimal places`);
-          continue;
-        }
-        const scaled = (baseScaled * SCALE) / requestFactor;
-        if (requestable.whole_number_only && !isWhole(scaled)) {
-          refuse(
-            'quantity',
-            unitId === item.request_unit.unit_id
-              ? 'must be a whole number, as its Requestable Material counts in whole numbers'
-              : `comes to ${formatDecimal(scaled)} ${item.request_unit.name} in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers`
-          );
+        const counted = issueLineQuantityOf(materialUnits, unitId, line.quantity, {
+          unit: item.request_unit,
+          conversion_factor: requestUnit.conversion_factor!,
+          whole_number_only: requestable.whole_number_only,
+        });
+        if (!counted.ok) {
+          refuse('quantity', counted.refusal);
           continue;
         }
         issuable.push({
           position: line.position,
           item,
           stock_material_id: line.stock_material_id,
-          quantity: normalized.original_quantity,
-          unit_id: unitId,
-          base_unit_id: normalized.conversion_snapshot.base_unit_id,
-          conversion_factor: normalized.conversion_snapshot.conversion_factor,
-          base_quantity: normalized.base_quantity,
-          base_scaled: baseScaled,
-          request_unit_quantity: formatDecimal(scaled),
-          request_unit_conversion_factor: formatDecimal(requestFactor),
-          scaled,
+          ...counted.amounts,
+          base_scaled: scaledOf(counted.amounts.base_quantity),
+          scaled: counted.scaled,
         });
       }
       problems.push(...beyondRemaining(issuable), ...beyondStock(issuable, figures, units));
@@ -515,41 +486,9 @@ export class MaterialIssueService {
       const { id: issueId, issue_number: issueNumber } = issue.rows[0];
       const factLines: IssueLineFacts[] = [];
       for (const line of issuable) {
-        const insertedLine = await client.query(
-          `INSERT INTO material_issue_lines (material_issue_id, material_request_id, position, requested_item_id, stock_material_id, decision_id, quantity, unit_id,
-                                             base_unit_id, conversion_factor, base_quantity, request_unit_quantity, request_unit_conversion_factor)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-           RETURNING id`,
-          [
-            issueId,
-            requestId,
-            line.position,
-            line.item.id,
-            line.stock_material_id,
-            line.item.decision_id,
-            line.quantity,
-            line.unit_id,
-            line.base_unit_id,
-            line.conversion_factor,
-            line.base_quantity,
-            line.request_unit_quantity,
-            line.request_unit_conversion_factor,
-          ]
-        );
-        const lineId: string = insertedLine.rows[0].id;
-        const movementId = await recordStockMovement(client, {
-          stock_material_id: line.stock_material_id,
-          kind: 'MATERIAL_ISSUE',
-          material_issue_line_id: lineId,
-          effective_date: header.issue_date,
-          original_quantity: line.quantity,
-          original_unit_id: line.unit_id,
-          conversion_snapshot: { unit_id: line.unit_id, base_unit_id: line.base_unit_id, conversion_factor: line.conversion_factor },
-          base_quantity: `-${line.base_quantity}`,
-          recorded_by: actorId,
-        });
-        // F013-T1 (#333 R2): its Stock Movement in effect, as a Receipt Line keeps one.
-        await client.query('UPDATE material_issue_lines SET stock_movement_id = $2 WHERE id = $1', [lineId, movementId]);
+        const lineId = crypto.randomUUID();
+        await insertIssueLine(client, { id: lineId, material_issue_id: issueId, material_request_id: requestId, position: line.position }, line.item, line);
+        await handOverIssueLine(client, lineId, line, header.issue_date, actorId);
         const unitNameOf = (unitId: string) => units.get(line.stock_material_id)!.find(({ unit_id }) => unit_id === unitId)!.name;
         factLines.push({
           line_id: lineId,
@@ -615,18 +554,7 @@ export class MaterialIssueService {
       }
       const requestId: string = locked.material_request_id;
       await lockedMaterialRequest(client, requestId);
-      const lines: RecordedIssueLine[] = (
-        await client.query(
-          `SELECT l.id, l.position, l.requested_item_id, l.stock_material_id, trim_scale(l.quantity)::text AS quantity, l.unit_id, l.base_unit_id,
-                  trim_scale(l.conversion_factor)::text AS conversion_factor, trim_scale(l.base_quantity)::text AS base_quantity,
-                  trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.request_unit_conversion_factor)::text AS request_unit_conversion_factor,
-                  l.is_voided, l.stock_movement_id
-           FROM material_issue_lines l
-           WHERE l.material_issue_id = $1
-           ORDER BY l.position`,
-          [id]
-        )
-      ).rows;
+      const lines = await recordedIssueLinesOf(client, id);
       const inEffect = lines.filter(({ is_voided: voided }) => !voided);
       const byId = new Map(lines.map((line) => [line.id, line]));
       lineIds.forEach((lineId, index) => {
@@ -695,7 +623,267 @@ export class MaterialIssueService {
       return { material_issue_id: id, version };
     });
   }
+
+  /**
+   * F013-T7 (#339): the Issue Correction (แก้ไขรายการที่บันทึกผิด) of the Material Issue `id` by `actorId` with a reason
+   * (R1–R10, Q13–Q15). It locks the Material Issue FOR UPDATE and checks its version, then its Material Request, under
+   * which it reads the Requested Items and the Material Returns holding its lines; then the Requestable Materials of the
+   * lines it changes or adds FOR SHARE and the Stock Materials of the lines that move FOR UPDATE, each in id order, and
+   * reads their Units and Opening Balances in statements after those locks (R17, P5). The plan is worked out in
+   * material-issue-correction.ts; today's Current Stock is checked once its own rules pass (R7, R8).
+   */
+  async correct(actorId: string, id: string, input: CorrectIssueInput, { retryToken }: { retryToken: string }): Promise<CorrectedMaterialIssue> {
+    const facts = correctionFactsOf(input);
+    const payload = {
+      material_issue_id: id,
+      expected_version: input.expected_version,
+      ...facts,
+      lines: facts.lines.map((line) => ({ ...line, quantity: fingerprintQuantity(line.quantity) })),
+      added_lines: facts.added_lines.map((line) => ({ ...line, quantity: fingerprintQuantity(line.quantity) })),
+    };
+    return commitOnce(this.db, { actorId, operation: 'material-issue:correct', retryToken, payload, explicitContinuation: false }, async (client) => {
+      const locked = (await client.query('SELECT version, is_voided, material_request_id FROM material_issues WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (locked === undefined) {
+        throw new NotFoundError('Material Issue not found');
+      }
+      if (locked.version !== input.expected_version) {
+        throw new StaleBeforeConflictError('The Material Issue changed since it was read', { version: locked.version }, { version: input.expected_version });
+      }
+      if (locked.is_voided) {
+        throw new MaterialIssueVoidedError('The Material Issue is voided: it cannot be corrected', locked.version);
+      }
+      const requestId: string = locked.material_request_id;
+      await lockedMaterialRequest(client, requestId);
+      const header = (
+        await client.query('SELECT issue_number::text AS issue_number, issue_date::text AS issue_date, recipient_name, note FROM material_issues WHERE id = $1', [id])
+      ).rows[0];
+      const recorded = await recordedIssueLinesOf(client, id);
+      const byId = new Map(recorded.map((line) => [line.id, line]));
+      // A voided line named, then a line of another Material Issue (R8).
+      facts.lines.forEach(({ line_id: lineId }, index) => {
+        if (byId.get(lineId)?.is_voided === true) {
+          throw new MaterialIssueVoidedError(`lines[${index}].line_id is a voided Issue Line: it cannot be corrected`, locked.version);
+        }
+      });
+      facts.lines.forEach(({ line_id: lineId }, index) => {
+        if (!byId.has(lineId)) {
+          throw new ValidationError(`lines[${index}].line_id is not an Issue Line of this Material Issue`);
+        }
+      });
+      if (recorded.length + facts.added_lines.length > MAX_ISSUE_LINES) {
+        throw new ValidationError(`added_lines must leave the Material Issue at most ${MAX_ISSUE_LINES} Issue Lines, voided ones included`);
+      }
+      const inEffect = recorded.filter(({ is_voided: voided }) => !voided);
+      const items = new Map((await requestedItemsForIssue(client, requestId)).map((item) => [item.id, item]));
+      const returns = await returnsOfIssueLines(
+        client,
+        inEffect.map(({ id: lineId }) => lineId)
+      );
+
+      // The Requestable Materials of the lines it names or adds FOR SHARE, in id order (R17).
+      const namedItems = [...facts.lines.map(({ line_id: lineId }) => byId.get(lineId)!.requested_item_id), ...facts.added_lines.map(({ requested_item_id: itemId }) => itemId)];
+      const requestableIds = [...new Set(namedItems.filter((itemId) => items.has(itemId)).map((itemId) => items.get(itemId)!.requestable_material_id))].sort();
+      const requestableOf = new Map<string, RequestableMaterialForDecision>();
+      for (const requestableId of requestableIds) {
+        requestableOf.set(requestableId, await requestableMaterialForDecision(client, requestableId, { locked: true }));
+      }
+      const requestables = new Map(
+        [...items.values()].filter(({ requestable_material_id: requestableId }) => requestableOf.has(requestableId)).map((item) => [item.id, requestableOf.get(item.requestable_material_id)!])
+      );
+
+      // The Stock Materials of the lines that may move, before and after, and of the lines it adds, FOR UPDATE in id
+      // order: every line in effect when the Issue Date changes (R4, R17).
+      const moving = facts.issue_date === header.issue_date ? facts.lines.map(({ line_id: lineId }) => byId.get(lineId)!) : inEffect;
+      const stockMaterialIds = [
+        ...new Set([...moving.map(({ stock_material_id: materialId }) => materialId), ...facts.lines.map(({ stock_material_id: materialId }) => materialId), ...facts.added_lines.map(({ stock_material_id: materialId }) => materialId)]),
+      ].sort();
+      const names = await lockedStockMaterialsForStock(client, stockMaterialIds);
+      for (const [field, sent] of [
+        ['lines', facts.lines],
+        ['added_lines', facts.added_lines],
+      ] as const) {
+        sent.forEach(({ stock_material_id: materialId }, index) => {
+          if (!names.has(materialId)) {
+            throw new ValidationError(`${field}[${index}].stock_material_id must name a Stock Material`);
+          }
+        });
+      }
+      const units = new Map<string, StockMaterialUnit[]>();
+      for (const materialId of names.keys()) {
+        units.set(materialId, await stockMaterialUnitsOf(client, materialId, { locked: true }));
+      }
+      const openingBalances = await openingBalancesInEffectOf(client, [...names.keys()]);
+      const { request_date: requestDate } = (await materialRequestForIssue(client, requestId))!;
+
+      const plan = planIssueCorrection(
+        facts,
+        { header, requestDate, today: bangkokDate(this.clock()), recorded, items, requestables, names, units, openingBalances, returns },
+        facts.added_lines.map(() => crypto.randomUUID())
+      );
+      if (plan.problems.length > 0) {
+        throw new MaterialIssueNotCorrectableError(plan.problems);
+      }
+      if (plan.held.length > 0) {
+        throw new MaterialIssueHeldError(eachReturnOnce(plan.held.flatMap(({ held_by: holders }) => holders)), plan.held);
+      }
+      if (plan.history === null) {
+        throw new ValidationError('This Issue Correction changes nothing');
+      }
+      // Its net effect per Stock Material must not leave today's Current Stock below nothing (R7): each Reversal gives
+      // back what its line took, and each new Stock Movement takes.
+      await refuseNegativeStock(
+        client,
+        {
+          reversed: plan.changed.map(({ recorded: line }) => ({ stock_material_id: line.stock_material_id, base_quantity: `-${line.base_quantity}` })),
+          recorded: [...plan.changed, ...plan.added].map(({ after }) => ({ stock_material_id: after.stock_material_id, base_quantity: `-${after.base_quantity}` })),
+        },
+        units
+      );
+
+      const { version } = (
+        await client.query('UPDATE material_issues SET issue_date = $2, recipient_name = $3, note = $4, version = version + 1 WHERE id = $1 RETURNING version', [
+          id,
+          facts.issue_date,
+          facts.recipient_name,
+          facts.note,
+        ])
+      ).rows[0];
+      for (const { recorded: line } of plan.changed) {
+        await reverseStockMovement(client, line.stock_movement_id!, actorId);
+      }
+      // A line that moves lets go of its Stock Movement, and of its Requested Item and Stock Material pair while it is
+      // marked voided, so that two lines may trade Stock Materials (material_issue_lines_pair_once is not deferrable).
+      await client.query('UPDATE material_issue_lines SET stock_movement_id = NULL, is_voided = true WHERE id = ANY($1::uuid[])', [plan.changed.map(({ recorded: line }) => line.id)]);
+      await client.query(
+        `UPDATE material_issue_lines l
+         SET stock_material_id = c.stock_material_id, quantity = c.quantity, unit_id = c.unit_id, base_unit_id = c.base_unit_id, conversion_factor = c.conversion_factor,
+             base_quantity = c.base_quantity, request_unit_quantity = c.request_unit_quantity, request_unit_conversion_factor = c.request_unit_conversion_factor, is_voided = false
+         FROM unnest($1::uuid[], $2::uuid[], $3::numeric[], $4::uuid[], $5::uuid[], $6::numeric[], $7::numeric[], $8::numeric[], $9::numeric[])
+              AS c(id, stock_material_id, quantity, unit_id, base_unit_id, conversion_factor, base_quantity, request_unit_quantity, request_unit_conversion_factor)
+         WHERE l.id = c.id`,
+        [
+          plan.changed.map(({ recorded: line }) => line.id),
+          ...(['stock_material_id', 'quantity', 'unit_id', 'base_unit_id', 'conversion_factor', 'base_quantity', 'request_unit_quantity', 'request_unit_conversion_factor'] as const).map((column) =>
+            plan.changed.map(({ after }) => after[column])
+          ),
+        ]
+      );
+      for (const { id: lineId, position, item, after } of plan.added) {
+        await insertIssueLine(client, { id: lineId, material_issue_id: id, material_request_id: requestId, position }, item, after);
+      }
+      // The new Stock Movements, on the Issue Date as corrected (R4).
+      for (const { lineId, after } of [...plan.changed.map(({ recorded: line, after: values }) => ({ lineId: line.id, after: values })), ...plan.added.map(({ id: lineId, after }) => ({ lineId, after }))]) {
+        await handOverIssueLine(client, lineId, after, facts.issue_date, actorId);
+      }
+      await client.query(`INSERT INTO material_issue_history (material_issue_id, version, kind, facts, reason, recorded_by) VALUES ($1, $2, 'CORRECTED', $3, $4, $5)`, [
+        id,
+        version,
+        JSON.stringify(plan.history),
+        facts.reason,
+        actorId,
+      ]);
+      await recordHistory(client, actorId, requestId, 'MATERIAL_ISSUE_CORRECTED', plan.requestedItemIds, null, id);
+      return { material_issue_id: id, version };
+    });
+  }
 }
+
+// Every Issue Line of the Material Issue `id`, voided ones included, by position.
+const recordedIssueLinesOf = async (client: pg.PoolClient, id: string): Promise<RecordedIssueLine[]> =>
+  (
+    await client.query(
+      `SELECT l.id, l.position, l.requested_item_id, l.stock_material_id, trim_scale(l.quantity)::text AS quantity, l.unit_id, l.base_unit_id,
+              trim_scale(l.conversion_factor)::text AS conversion_factor, trim_scale(l.base_quantity)::text AS base_quantity,
+              trim_scale(l.request_unit_quantity)::text AS request_unit_quantity, trim_scale(l.request_unit_conversion_factor)::text AS request_unit_conversion_factor,
+              l.is_voided, l.stock_movement_id
+       FROM material_issue_lines l
+       WHERE l.material_issue_id = $1
+       ORDER BY l.position`,
+      [id]
+    )
+  ).rows;
+
+// Adds an Issue Line for `item`, by its current Decision, holding `values`.
+const insertIssueLine = async (
+  client: pg.PoolClient,
+  line: { id: string; material_issue_id: string; material_request_id: string; position: number },
+  item: RequestedItemForIssue,
+  values: IssueLineValues
+): Promise<void> => {
+  await client.query(
+    `INSERT INTO material_issue_lines (id, material_issue_id, material_request_id, position, requested_item_id, stock_material_id, decision_id, quantity, unit_id,
+                                       base_unit_id, conversion_factor, base_quantity, request_unit_quantity, request_unit_conversion_factor)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [
+      line.id,
+      line.material_issue_id,
+      line.material_request_id,
+      line.position,
+      item.id,
+      values.stock_material_id,
+      item.decision_id,
+      values.quantity,
+      values.unit_id,
+      values.base_unit_id,
+      values.conversion_factor,
+      values.base_quantity,
+      values.request_unit_quantity,
+      values.request_unit_conversion_factor,
+    ]
+  );
+};
+
+// Adds the Stock Movement that takes what the Issue Line `lineId` holds on `issueDate`, which the line keeps as its Stock
+// Movement in effect, as a Receipt Line keeps one (F013-T1, #333 R2).
+const handOverIssueLine = async (client: pg.PoolClient, lineId: string, values: IssueLineValues, issueDate: string, actorId: string): Promise<void> => {
+  const movementId = await recordStockMovement(client, {
+    stock_material_id: values.stock_material_id,
+    kind: 'MATERIAL_ISSUE',
+    material_issue_line_id: lineId,
+    effective_date: issueDate,
+    original_quantity: values.quantity,
+    original_unit_id: values.unit_id,
+    conversion_snapshot: { unit_id: values.unit_id, base_unit_id: values.base_unit_id, conversion_factor: values.conversion_factor },
+    base_quantity: `-${values.base_quantity}`,
+    recorded_by: actorId,
+  });
+  await client.query('UPDATE material_issue_lines SET stock_movement_id = $2 WHERE id = $1', [lineId, movementId]);
+};
+
+// F013-T7 (#339 R2): an Issue Correction's request once its shape is checked, a wrong one answering 400: the reason
+// free text and required, the header as a Material Issue's, each line's ids UUIDs and a line named once.
+const correctionFactsOf = (input: CorrectIssueInput): IssueCorrectionFacts => {
+  const reason = normalizeText(input.reason, 'reason', CORRECTION_REASON_MAX_LENGTH, '');
+  if (reason === null) {
+    throw new ValidationError('reason must not be blank');
+  }
+  const named = new Map<string, number>();
+  const lines = (input.lines ?? []).map((line, index) => {
+    const field = `lines[${index}]`;
+    const lineId = uuidOf(line.line_id, `${field}.line_id`);
+    if (named.has(lineId)) {
+      throw new ValidationError(`${field}.line_id repeats lines[${named.get(lineId)}]`);
+    }
+    named.set(lineId, index);
+    return {
+      line_id: lineId,
+      stock_material_id: uuidOf(line.stock_material_id, `${field}.stock_material_id`),
+      unit_id: uuidOf(line.unit_id, `${field}.unit_id`),
+      quantity: line.quantity,
+      recalculate: line.recalculate === true,
+    };
+  });
+  const addedLines = (input.added_lines ?? []).map((line, index) => {
+    const field = `added_lines[${index}]`;
+    return {
+      requested_item_id: uuidOf(line.requested_item_id, `${field}.requested_item_id`),
+      stock_material_id: uuidOf(line.stock_material_id, `${field}.stock_material_id`),
+      unit_id: uuidOf(line.unit_id, `${field}.unit_id`),
+      quantity: line.quantity,
+    };
+  });
+  return { ...headerOf(input), lines, added_lines: addedLines, reason };
+};
 
 // Per Requested Item, its lines together above its Remaining-to-Issue: a problem on each of them, carrying it (Q8).
 const beyondRemaining = (lines: IssuableLine[]): IssueProblem[] => {
