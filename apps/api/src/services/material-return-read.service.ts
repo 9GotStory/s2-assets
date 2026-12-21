@@ -513,12 +513,12 @@ export async function materialReturnsHoldingIssueLines(runner: pg.Pool | pg.Pool
 
 // F013-T7 (#339 R6, SQ1): what came back of an Issue Line: the Base Quantity its Return Lines in effect name, Usable and
 // Unusable together (`returnedBaseQuantity`), each Material Return in effect holding it with its Material Return Date,
-// lowest Return Number first, and each Material Return that named it only by Return Lines voided since, which still
-// keep the line on its Stock Material (0038's material_return_lines_issue_line_fkey).
+// lowest Return Number first, and each Material Return naming it, by Return Lines voided since too, which still keep the
+// line on its Stock Material (0038's material_return_lines_issue_line_fkey).
 export interface IssueLineReturns {
   returned: string;
   holders: (InEffectMaterialReturn & { return_date: string })[];
-  voided: InEffectMaterialReturn[];
+  naming: InEffectMaterialReturn[];
 }
 
 /**
@@ -545,7 +545,7 @@ export async function returnsOfIssueLines(runner: pg.Pool | pg.PoolClient, issue
         {
           returned: base,
           holders: rows.filter(({ in_effect: held }: any) => held).map(({ material_return_id, return_number, return_date }: any) => ({ material_return_id, return_number, return_date })),
-          voided: rows.filter(({ in_effect: held }: any) => !held).map(({ material_return_id, return_number }: any) => ({ material_return_id, return_number })),
+          naming: rows.map(({ material_return_id, return_number }: any) => ({ material_return_id, return_number })),
         },
       ];
     })

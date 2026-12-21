@@ -277,9 +277,10 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
           message: `${field}.stock_material_id would move the line from the Stock Material that ${returnNumbers(returns.holders)} took back`,
           held_by: returns.holders.map(named),
         });
-      } else if (returns.voided.length > 0) {
-        refuse(`${field}.stock_material_id`, `cannot change: ${returnNumbers(returns.voided)}, voided, named the line; void the Issue Line and add a line in the Stock Material instead`, {
-          voided_material_returns: returns.voided,
+      } else if (returns.naming.length > 0) {
+        // None of them in effect.
+        refuse(`${field}.stock_material_id`, `cannot change: ${returnNumbers(returns.naming)}, voided, named the line; void the Issue Line and add a line in the Stock Material instead`, {
+          voided_material_returns: returns.naming,
         });
       }
     } else if (scaledOf(values.base_quantity) < scaledOf(returns.returned)) {

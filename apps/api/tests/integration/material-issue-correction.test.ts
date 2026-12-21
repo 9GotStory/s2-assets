@@ -173,6 +173,9 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       ]);
       const after = await requestOf(id, officer);
       expect(after.requested_items[0]).toMatchObject({ state: 'PARTLY_ISSUED', issued_quantity: '2', remaining_to_issue: '3' });
+      // The RECORDED entry's facts stay in the table (R11).
+      expect(page.history[0]).toMatchObject({ kind: 'RECORDED' });
+      expect(page.history[0]).not.toHaveProperty('facts');
       expect(page.history.at(-1)).toEqual({
         version: 2,
         kind: 'CORRECTED',
@@ -708,16 +711,45 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect((await correctIssue(issueId, { lines: [[lines[0], third, ream, '2']], version: 1 })).statusCode).toBe(200);
     });
 
-    it('refuses an Issue Date after the Material Return Date of a Material Return in effect naming any line, and takes one on that day', async () => {
+    it('names each held line on its own field and the Material Returns holding them all lowest number first', async () => {
+      const { requestable, id, issueId, planned, other, lines } = await twoLines();
+      const third = await stocked(requestable, '10');
+      const fourth = await stocked(requestable, '10');
+      const first = ref(await givenBack(id, [[lines[1], true, '1', ream]]));
+      const second = ref(await givenBack(id, [[lines[0], true, '1', ream]]));
+      const before = await snapshotOf(issueId, id, [planned, other, third, fourth]);
+      const moved = (index: number, { material_return_id, return_number }: typeof first) => ({
+        field: `lines[${index}].stock_material_id`,
+        message: `lines[${index}].stock_material_id would move the line from the Stock Material that Material Return ${return_number} took back`,
+        held_by: [{ material_return_id, return_number }],
+      });
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lines[0], third, ream, '2'], [lines[1], fourth, ream, '1']], version: 1 }),
+        409,
+        heldBy([first, second], moved(0, second), moved(1, first)),
+        issueId,
+        id,
+        [planned, other, third, fourth],
+        before
+      );
+    });
+
+    it('refuses an Issue Date after the Material Return Date of the Material Returns in effect naming any line, lowest number first, and takes one on that day', async () => {
       const { id, issueId, planned, other, lines } = await twoLines();
       const returnDay = daysBefore(today(), 4);
-      const held = ref(await givenBack(id, [[lines[0], true, '1', ream]], { returnDate: returnDay }));
+      const first = ref(await givenBack(id, [[lines[1], true, '1', ream]], { returnDate: returnDay }));
+      const second = ref(await givenBack(id, [[lines[0], true, '1', ream]], { returnDate: returnDay }));
       const before = await snapshotOf(issueId, id, [planned, other]);
 
       await expectRefused(
         await correctIssue(issueId, { header: { issue_date: daysBefore(today(), 3) }, version: 1 }),
         409,
-        heldBy([held], { field: 'issue_date', message: `issue_date would come after the Material Return Date of Material Return ${held.return_number}`, held_by: [held] }),
+        heldBy([first, second], {
+          field: 'issue_date',
+          message: `issue_date would come after the Material Return Date of Material Return ${first.return_number}, Material Return ${second.return_number}`,
+          held_by: [first, second],
+        }),
         issueId,
         id,
         [planned, other],
