@@ -1095,15 +1095,31 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         ['a line_id that is no UUID', { lines: [{ line_id: 'not-a-uuid', stock_material_id: planned, unit_id: ream, quantity: '1' }] }, 'lines[0].line_id must be a valid UUID'],
         ['a stock_material_id that is no UUID', { lines: [{ line_id: lines[0], stock_material_id: 'x', unit_id: ream, quantity: '1' }] }, 'lines[0].stock_material_id must be a valid UUID'],
         ['a unit_id that is no UUID', { lines: [{ line_id: lines[0], stock_material_id: planned, unit_id: 'x', quantity: '1' }] }, 'lines[0].unit_id must be a valid UUID'],
-        ['a requested_item_id that is no UUID', { added_lines: [{ requested_item_id: 'x', stock_material_id: planned, unit_id: ream, quantity: '1' }] }, 'added_lines[0].requested_item_id must be a valid UUID'],
+        [
+          'a requested_item_id that is no UUID',
+          { added_lines: [itemId, 'x'].map((requestedItemId) => ({ requested_item_id: requestedItemId, stock_material_id: planned, unit_id: ream, quantity: '1' })) },
+          'added_lines[1].requested_item_id must be a valid UUID',
+        ],
         [
           'a line named twice',
           { lines: [lines[1], lines[0], lines[0].toUpperCase()].map((lineId) => ({ line_id: lineId, stock_material_id: planned, unit_id: ream, quantity: '1' })) },
           'lines[2].line_id repeats lines[1]',
         ],
-        ['a line of another Material Issue', { lines: [{ line_id: another.lines[0], stock_material_id: planned, unit_id: ream, quantity: '1' }] }, 'lines[0].line_id is not an Issue Line of this Material Issue'],
-        ['a Stock Material that is none', { lines: [{ line_id: lines[0], stock_material_id: crypto.randomUUID(), unit_id: ream, quantity: '1' }] }, 'lines[0].stock_material_id must name a Stock Material'],
-        ['an added Stock Material that is none', { added_lines: [{ requested_item_id: itemId, stock_material_id: crypto.randomUUID(), unit_id: ream, quantity: '1' }] }, 'added_lines[0].stock_material_id must name a Stock Material'],
+        [
+          'a line of another Material Issue',
+          { lines: [lines[0], another.lines[0]].map((lineId) => ({ line_id: lineId, stock_material_id: planned, unit_id: ream, quantity: '1' })) },
+          'lines[1].line_id is not an Issue Line of this Material Issue',
+        ],
+        [
+          'a Stock Material that is none',
+          { lines: [planned, crypto.randomUUID()].map((stockMaterialId, index) => ({ line_id: lines[index], stock_material_id: stockMaterialId, unit_id: ream, quantity: '1' })) },
+          'lines[1].stock_material_id must name a Stock Material',
+        ],
+        [
+          'an added Stock Material that is none',
+          { added_lines: [planned, crypto.randomUUID()].map((stockMaterialId) => ({ requested_item_id: itemId, stock_material_id: stockMaterialId, unit_id: ream, quantity: '1' })) },
+          'added_lines[1].stock_material_id must name a Stock Material',
+        ],
         [
           'more than 200 positions',
           { added_lines: Array.from({ length: 199 }, () => ({ requested_item_id: itemId, stock_material_id: planned, unit_id: ream, quantity: '1' })) },

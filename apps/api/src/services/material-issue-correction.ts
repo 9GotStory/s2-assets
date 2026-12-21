@@ -134,10 +134,8 @@ export interface IssueCorrectionPlan {
 }
 
 const scaledOf = (decimal: string): bigint => (parseDecimal(decimal) as { scaled: bigint }).scaled;
-const sameQuantity = (sent: string, stored: string): boolean => {
-  const parsed = parseDecimal(sent);
-  return parsed.ok && parsed.scaled === scaledOf(stored);
-};
+// A sent quantity that is no decimal has no `scaled`, so it is a change, which its line's quantity rules refuse.
+const sameQuantity = (sent: string, stored: string): boolean => scaledOf(sent) === scaledOf(stored);
 const named = ({ material_return_id: id, return_number: number }: InEffectMaterialReturn): InEffectMaterialReturn => ({ material_return_id: id, return_number: number });
 const returnNumbers = (returns: InEffectMaterialReturn[]): string => returns.map(({ return_number: number }) => `Material Return ${number}`).join(', ');
 
