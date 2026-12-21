@@ -1111,6 +1111,30 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       );
     });
 
+    it('names what is NOT_CORRECTABLE before what a Material Return holds, and that before the stock it is short of', async () => {
+      const { requestable, id, issueId, planned, other, lines } = await twoLines();
+      const scarce = await stocked(requestable, '1');
+      const held = ref(await givenBack(id, [[lines[0], true, '1', ream]]));
+      const before = await snapshotOf(issueId, id, [planned, other, scarce]);
+      const refusedWith = async (header: Record<string, string>, body: { code: string; message: unknown }) =>
+        expectRefused(await correctIssue(issueId, { header, lines: [[lines[0], scarce, ream, '2']], version: 1 }), 409, body, issueId, id, [planned, other, scarce], before);
+
+      await refusedWith(
+        { issue_date: daysBefore(today(), -1) },
+        notCorrectable({ field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` })
+      );
+      await refusedWith(
+        {},
+        heldBy([held], { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`, held_by: [held] })
+      );
+      const short = await correctIssue(issueId, { lines: [[lines[1], scarce, ream, '2']], version: 1 });
+      expect(short.json()).toMatchObject({
+        code: 'INSUFFICIENT_STOCK',
+        message: expect.stringMatching(/^The write would leave Current Stock below nothing: .* short by 1 รีม$/),
+        shortfalls: [{ stock_material_id: scarce, shortfall: '1' }],
+      });
+    });
+
     it('answers 404 for no Material Issue and 400 for an id that is not one', async () => {
       const body = { expected_version: 1, reason: 'บันทึกผิด', issue_date: issueDay() };
       const missing = await api.post(officer, `/material-issues/${crypto.randomUUID()}/correct`, body, { 'x-retry-token': crypto.randomUUID() });
