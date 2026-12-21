@@ -85,9 +85,9 @@ const refusalOf = (err: unknown) => {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
   // F013-T6 (#338 R4): each Material Return in effect that names a line it would void; F013-T7 (#339 R6): a correction's
-  // also each rule it breaks on its field.
+  // also each rule it breaks on its field, which a void's answer leaves out.
   if (err instanceof MaterialIssueHeldError) {
-    return { ...errorBody(err.statusCode, err.code, err.message), held_by: err.held_by, ...(err.problems === undefined ? {} : { problems: err.problems }) };
+    return { ...errorBody(err.statusCode, err.code, err.message), held_by: err.held_by, problems: err.problems };
   }
   // Every problem at once, each naming its line and field, in the shape of NOT_DECIDABLE (P6); F013-T7 (#339 R5): a
   // correction's too.

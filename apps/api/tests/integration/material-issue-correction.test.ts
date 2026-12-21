@@ -116,6 +116,7 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
 
   // A refusal answered with exactly `body` and its status, leaving what `before` read as it was.
   const expectRefused = async (res: { statusCode: number; json: () => any }, statusCode: number, body: Record<string, unknown> & { code: string }, issueId: string, requestId: string, stockMaterials: string[], before: unknown) => {
+    expect(res.statusCode).toBe(statusCode);
     expect(res.json()).toEqual({ statusCode, error: body.code, ...body });
     expect(await snapshotOf(issueId, requestId, stockMaterials)).toEqual(before);
   };
@@ -238,6 +239,28 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         { field: 'request_unit_quantity', before: '2', after: '2' },
         { field: 'request_unit_conversion_factor', before: '500', after: '400' },
       ]);
+    });
+
+    it('takes "คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน" as a change when either factor alone differs from the one recorded', async () => {
+      const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
+      const paper = await stockedInSheets(requestable, '5000');
+      const { material_request_id: id } = await created([item(requestable, '5')]);
+      const itemId = (await requestOf(id)).requested_items[0].id as string;
+      expect((await allow(id, itemId, [[paper, '5']])).statusCode).toBe(200);
+      const { material_issue_id: issueId } = await issued(id, [[itemId, paper, '5', pack]]);
+      const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
+      const recalculate = async (version: number) => {
+        const res = await correctIssue(issueId, { lines: [[lineId, paper, pack, '5', true]], version });
+        expect(res.statusCode, res.body).toBe(200);
+        return (await materialIssueOf(issueId)).lines[0];
+      };
+
+      // The Request Unit's alone: รีม from 500 to 400 แผ่น.
+      await unitChanged(paper, ream, { conversion_factor: '400' });
+      expect(await recalculate(1)).toMatchObject({ quantity: '5', base_quantity: '500', request_unit_quantity: '1.25' });
+      // The line's own Unit's alone: ห่อ from 100 to 80 แผ่น.
+      await unitChanged(paper, pack, { conversion_factor: '80' });
+      expect(await recalculate(2)).toMatchObject({ quantity: '5', base_quantity: '400', request_unit_quantity: '1' });
     });
 
     it('takes today\'s factors for a Unit change, counted in the Request Unit', async () => {

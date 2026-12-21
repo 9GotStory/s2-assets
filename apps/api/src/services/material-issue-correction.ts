@@ -246,20 +246,23 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     const pairChanged = materialChanged || line.unit_id !== recorded.unit_id;
     const quantityChanged = !sameQuantity(line.quantity, recorded.quantity);
     let values: IssueLineValues | null = recorded;
-    let ownChange = pairChanged || quantityChanged;
     if (pairChanged || line.recalculate) {
       if (materialChanged && !compatible(field, item, line.stock_material_id)) {
         continue;
       }
       values = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, null);
-      // A recalculation that finds the factors recorded then changes nothing by itself (SQ5).
-      ownChange ||= values !== null && (values.conversion_factor !== recorded.conversion_factor || values.request_unit_conversion_factor !== recorded.request_unit_conversion_factor);
     } else if (quantityChanged) {
       values = valuesOf(field, item, line.stock_material_id, line.unit_id, line.quantity, recorded);
     }
     if (values === null) {
       continue;
     }
+    // A recalculation that finds the factors recorded then changes nothing by itself (SQ5).
+    const ownChange =
+      pairChanged ||
+      quantityChanged ||
+      values.conversion_factor !== recorded.conversion_factor ||
+      values.request_unit_conversion_factor !== recorded.request_unit_conversion_factor;
     after.push({ field, item, values, before: recorded.request_unit_quantity, sent: sent !== undefined });
     if (ownChange || dateChanged) {
       changed.push({ recorded, after: values });
@@ -335,9 +338,11 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
   }
   for (const { field, item, values, before } of after) {
     const issued = scaledOf(item.issued_quantity) + changes.get(item.id)!;
-    if (values.request_unit_quantity !== before && item.allowed_quantity !== null && issued > scaledOf(item.allowed_quantity)) {
-      refuse(`${field}.quantity`, `takes its Requested Item's Issued Quantity to ${formatDecimal(issued)} ${item.request_unit.name}, beyond its Allowed Quantity of ${item.allowed_quantity} ${item.request_unit.name}`, {
-        allowed_quantity: item.allowed_quantity,
+    // A line in effect or added is of a Requested Item with an Allowed Quantity (SQ6).
+    const allowed = item.allowed_quantity!;
+    if (values.request_unit_quantity !== before && issued > scaledOf(allowed)) {
+      refuse(`${field}.quantity`, `takes its Requested Item's Issued Quantity to ${formatDecimal(issued)} ${item.request_unit.name}, beyond its Allowed Quantity of ${allowed} ${item.request_unit.name}`, {
+        allowed_quantity: allowed,
         issued_quantity: formatDecimal(issued),
       });
     }
