@@ -2213,6 +2213,13 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await recalculate.check();
     await review.click();
     await expect(page.locator('#material-issue-correct-entry-error')).toHaveText('กรุณากรอกเหตุผลที่แก้ไข');
+    // Today's factors are the ones recorded: the server says that nothing changes.
+    await reason.fill('ตรวจอัตราแปลง');
+    await review.click();
+    await submit.click();
+    await expect(page.locator('[data-testid="material-issue-correct-form-error"]')).toHaveText('This Issue Correction changes nothing');
+    await page.locator('#material-issue-correct-cancel').click();
+    await reason.fill('');
     await recalculate.uncheck();
     await issueDate.fill(daysAgo(1));
     await review.click();
