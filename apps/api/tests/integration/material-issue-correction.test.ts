@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { bangkokDate } from '../../src/services/assignment.service.ts';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { withCapabilityAnswer } from './support/capability-helpers.ts';
+import { lockHelpers } from './support/lock-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { materialIssueHelpers } from './support/material-issue-helpers.ts';
 import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
@@ -36,6 +37,7 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
   const { requestableIn, add, end } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const { givenBack, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
+  const { whileWriting, untilWaitingOnTable } = lockHelpers(() => ({ api }));
   // The day the Material Requests here are made: the real today, ten days before the application's (Q4).
   const requestDay = () => bangkokDate(new Date());
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
@@ -574,6 +576,30 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
           },
         ],
       });
+    });
+
+    // R12: the form reads the Material Issue, its lines, their returns and choices in one snapshot. The write that
+    // commits while the form waits is a Material Correction of a line's Stock Material name.
+    it('reads in one snapshot: a rename that commits while the form is being read shows nowhere on it', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { issueId } = await issuedFor(requestable, stockMaterial, '5', '2');
+      const before = await correctionContextOf(issueId);
+
+      // The form waits at its lines, which name their Units, after it has read the Material Issue; the rename touches
+      // no Unit.
+      const [form] = await whileWriting(
+        { sql: 'LOCK TABLE units IN ACCESS EXCLUSIVE MODE', params: [] },
+        () => [api.get(officer, `/material-issues/${issueId}/correction-context`)],
+        async () => {
+          await untilWaitingOnTable('units');
+          await api.pool.query('UPDATE stock_materials SET name = $2, version = version + 1 WHERE id = $1', [stockMaterial, `${before.lines[0].stock_material.name} ใหม่`]);
+        }
+      );
+
+      expect(form.statusCode, form.body).toBe(200);
+      expect(form.json()).toEqual(before);
+      expect((await correctionContextOf(issueId)).lines[0].choices[0].name).toBe(`${before.lines[0].stock_material.name} ใหม่`);
     });
 
     it('offers a line its own Stock Material once it is no longer a Compatible Stock Material', async () => {
