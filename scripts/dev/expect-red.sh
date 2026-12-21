@@ -133,7 +133,10 @@
 # each test added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or through a helper
 # of its file, an order test, when no
 # break names it in "red": a break that moves a read ahead of its lock turns it red, and no branch line marks that read
-# (#271 retro). It also lists each break whose old text, its edits applied in order, does not occur
+# (#271 retro). It lists each line added under apps/*/src or packages/*/src that sorts (an SQL `ORDER BY` or Kysely's
+# `.orderBy(`) when no break covers it: a stated order ("lowest Return Number first") goes red only under a break that
+# reverses it, and no branch line marks it. In #338 `ORDER BY r.return_number` had no break, and only the Spec review
+# found it (#338 retro, decision 7898938880). It also lists each break whose old text, its edits applied in order, does not occur
 # exactly once, which --batch would answer with ERROR. A JSX line added under apps/web/src that renders on a
 # condition (`{<condition> && (` or `{<condition> && <`) also needs a break whose new text opens `{true &&`, which
 # renders it always, besides the breaks that drop each operand: it then goes red only in a journey that looks for it
@@ -295,6 +298,8 @@ CONDITIONAL_RENDER = re.compile(r'^\{.*&&\s*[(<]')
 INDEXED = re.compile(r'\[\$\{')
 # A capability a line of the API names: a route's gate, a check of one, or a reader's flag (#333 retro).
 CAPABILITY = re.compile(r'\b(?:requireCapability|requireAnyCapability|hasCapability)\(|\bviewer\.may[A-Z]\w*')
+# A line that sorts: an SQL ORDER BY or Kysely's orderBy (#338 retro).
+ORDER = re.compile(r'\bORDER BY\b|\.orderBy\(')
 path, line, uncovered, added_lines = None, 0, [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
@@ -322,6 +327,8 @@ for raw in diff.splitlines():
         if path.startswith('apps/api/src/') and CAPABILITY.search(stripped) and not COMMENT.match(stripped) \
                 and not covered and not branch:
             uncovered.append(f'{path}:{line}: a capability no break swaps: {stripped[:120]}')
+        if '/src/' in path and ORDER.search(stripped) and not COMMENT.match(stripped) and not covered:
+            uncovered.append(f'{path}:{line}: an order no break reverses: {stripped[:120]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead

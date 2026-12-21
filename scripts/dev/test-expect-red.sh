@@ -13,7 +13,8 @@
 #   - the Runs column: how many of the runs Playwright's or Vitest's summary counts failed, and an empty cell when the
 #     test printed no summary (#293 retro);
 #   - a web break green under its -g run over its whole spec, RED BEYOND -g; a break --changed-since keeps for a
-#     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro).
+#     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro);
+#   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -559,12 +560,35 @@ check '--uncovered lists a capability no break swaps' 1 \
   "apps/api/src/gate.ts:1: a capability no break swaps: export const routes" \
   'apps/api/src/gate.ts:2: a capability no break swaps: export const partOf' \
   'apps/api/src/gate.ts:4: export const shown' '!gate.ts:4: a capability' '!gate.ts:3' '!apps/web/src/gate.ts'
-breaks gated "[$zeroed,
+gates="$zeroed,
   {\"name\": \"G-route\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"requireCapability('a:read')\", \"new\": \"requireCapability('b:read')\", \"test\": [\"true\"]},
   {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayIssue }\", \"test\": [\"true\"]},
-  {\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}]"
+  {\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}"
+breaks gated "[$gates]"
 run --uncovered "$base" "$tmp/gated.json"
 check '--uncovered takes a break that swaps the capability as cover' 0 'every added branch line has a break'
+
+# --uncovered lists a line under apps/*/src that sorts, an SQL ORDER BY or Kysely's orderBy, until a break covers it,
+# one that reverses the order: in #338 `ORDER BY r.return_number` ("lowest Return Number first") had no break, and only
+# the Spec review found it (#338 retro, decision 7898938880). A comment is left out.
+cat >apps/api/src/sorted.ts <<'TS'
+export const held = `SELECT r.id FROM material_returns r
+     ORDER BY r.return_number`;
+export const named = (db: any) => db.selectFrom('units').orderBy('name');
+// rows come back ORDER BY their number
+TS
+git add apps/api/src/sorted.ts
+git commit -q -m 'orders'
+breaks unsorted "[$gates]"
+run --uncovered "$base" "$tmp/unsorted.json"
+check '--uncovered lists an order no break reverses' 1 \
+  'apps/api/src/sorted.ts:2: an order no break reverses: ORDER BY r.return_number`;' \
+  "apps/api/src/sorted.ts:3: an order no break reverses: export const named" '!sorted.ts:4'
+breaks sorted "[$gates,
+  {\"name\": \"O-held\", \"file\": \"apps/api/src/sorted.ts\", \"old\": \"ORDER BY r.return_number\`\", \"new\": \"ORDER BY r.return_number DESC\`\", \"test\": [\"true\"]},
+  {\"name\": \"O-named\", \"file\": \"apps/api/src/sorted.ts\", \"old\": \".orderBy('name');\", \"new\": \".orderBy('name', 'desc');\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/sorted.json"
+check '--uncovered takes a break that reverses the order as cover' 0 'every added branch line has a break'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
