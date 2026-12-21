@@ -106,6 +106,8 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   // F012-T2 (#306): the Material Issues and a Material Issue's page, for material-request:view.
   '/material-issues': { url: () => '/material-issues', heading: () => 'การจ่ายวัสดุ' },
   '/material-issues/:id': { url: (f) => `/material-issues/${f.materialIssueId}`, heading: (f) => `การจ่ายวัสดุ เลขที่จ่าย ${f.issueNumber}` },
+  // F013-T7 (#339 R14): the Issue Correction form, for the Supply Officer role.
+  '/material-issues/:id/correct': { url: (f) => `/material-issues/${f.materialIssueId}/correct`, heading: (f) => `แก้ไขรายการที่บันทึกผิด การจ่ายวัสดุ เลขที่จ่าย ${f.issueNumber}` },
   // F013-T2 (#334): the Material Returns and a Material Return's page, for material-request:view.
   '/material-returns': { url: () => '/material-returns', heading: () => 'รับคืนวัสดุ' },
   // F013-T3 (#335 R14): the form of a Material Return without a Material Request, before `:id` takes "new".

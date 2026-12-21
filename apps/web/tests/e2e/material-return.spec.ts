@@ -1859,13 +1859,13 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
   };
   const voidedByOfficer = (reason: string) => new RegExp(`^ยกเลิกแล้ว: ${reason} โดย officer_return เมื่อ \\d{1,2} \\S+ \\d{4} เวลา \\d{2}:\\d{2}$`);
 
-  test('Journey F013-T6.1 (J2 starts): a Supply Officer\'s void of one Issue Line is refused with a link to the Material Return naming it, which is voided; the line is then voided with its reason, struck through as ยกเลิกแล้ว, ค้างจ่าย comes back on the Material Request page and "กลับรายการ" among the movements, the other line staying in effect under its Material Return', async ({
+  test('Journey F013-T6.1 (J2): a Supply Officer lowers Issue Line 2 to the 1 แฟ้ม that came back of it with a reason, and sees the correction in its history, ค้างจ่าย 1 แฟ้ม on the Material Request page and "กลับรายการ" among its movements; a void of one Issue Line is then refused with a link to the Material Return naming it, which is voided; the line is then voided with its reason, struck through as ยกเลิกแล้ว, ค้างจ่าย comes back on the Material Request page and "กลับรายการ" among the movements, the other line staying in effect under its Material Return', async ({
     page,
     context,
   }) => {
     test.setTimeout(120_000);
     const retry = () => ({ retryToken: crypto.randomUUID() });
-    const { id, issueId, issueNumber, lines, store, suffix } = await foldersHandedOut('4');
+    const { id, issueId, issueNumber, lines, store, spare, suffix } = await foldersHandedOut('4');
     // 1 แฟ้ม of each line comes back ใช้ต่อได้, each in its own Material Return.
     const returns = new MaterialReturnService({ db: pool });
     const first = await returns.record(
@@ -1890,6 +1890,51 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="material-issue-history-1"]')).toContainText('จ่ายวัสดุ โดย officer_return');
     await expect(page.locator('[data-testid="material-issue-history-1"]')).not.toContainText('เหตุผล');
     await expect(page.locator('#material-issue-return-action')).toBeVisible();
+    await expect(page.locator('#material-issue-corrected')).toHaveCount(0);
+
+    // J2's last step (F013-T7, #339 SQ2): line 2 handed out 2 แฟ้ม where 1 went, the one Material Return `second` took
+    // back; the Supply Officer lowers it to 1 แฟ้ม with a reason.
+    await page.locator('#material-issue-correct-action').click();
+    await expect(page).toHaveURL(`${issuePage}/correct`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`แก้ไขรายการที่บันทึกผิด การจ่ายวัสดุ เลขที่จ่าย ${issueNumber}`);
+    await expect(page.locator('#correct-line-quantity-1')).toHaveValue('2');
+    await expect(page.locator('[data-testid="correct-line-returned-1"]')).toHaveText(`รับคืนแล้ว 1 แฟ้ม: เลขที่รับคืน ${second.return_number}`);
+    await page.locator('#correct-line-quantity-1').fill('1');
+    await page.locator('#material-issue-correct-reason').fill('จ่ายจริง 1 แฟ้ม');
+    await page.locator('#material-issue-correct-review').click();
+    await expect(page.locator('#material-issue-correct-summary > li')).toHaveText([
+      `รายการที่ 2: แฟ้มเอกสาร ${suffix} (สำรอง) 2 แฟ้ม → แฟ้มเอกสาร ${suffix} (สำรอง) 1 แฟ้ม`,
+      'เหตุผล: จ่ายจริง 1 แฟ้ม',
+    ]);
+    await page.locator('#material-issue-correct-submit').click();
+    await expect(page).toHaveURL(issuePage);
+    await expect(page.locator('#material-issue-corrected')).toHaveText('บันทึกการแก้ไขรายการที่บันทึกผิดแล้ว');
+    await expect(row(1)).toContainText('1 แฟ้ม');
+    await expect(page.locator('[data-testid="material-issue-history-2"]')).toContainText('แก้ไขรายการที่บันทึกผิด โดย officer_return');
+    await expect(page.locator('[data-testid="material-issue-history-2"]')).toContainText('เหตุผล: จ่ายจริง 1 แฟ้ม');
+    await expect(page.locator('[data-testid="material-issue-history-2-changes"] li')).toHaveText([
+      'รายการที่ 2: จำนวนที่จ่าย 2 → 1, อัตราแปลง 1 → 1, จำนวน (หน่วยนับหลัก) 2 → 1, จำนวน (หน่วยที่ขอ) 2 → 1, อัตราแปลงหน่วยที่ขอ 1 → 1',
+    ]);
+    // The notice is said once: read again, the page does not say it.
+    await page.reload();
+    await expect(page.locator('[data-testid="material-issue-history-2"]')).toBeVisible();
+    await expect(page.locator('#material-issue-corrected')).toHaveCount(0);
+    // ค้างจ่าย 1 แฟ้ม on the Material Request page, with the correction in its history.
+    await page.goto(`${targetBaseUrl}/material-requests/${id}?from=all`);
+    await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 3 แฟ้ม\nค้างจ่าย 1 แฟ้ม');
+    const correctionEntry = page.locator('#material-request-history li', { hasText: 'แก้ไขรายการจ่ายวัสดุที่บันทึกผิด' });
+    await expect(correctionEntry).toHaveCount(1);
+    await expect(correctionEntry).toContainText(`เลขที่จ่าย ${issueNumber}`);
+    // "กลับรายการ" of the 2 แฟ้ม handed out, and the 1 แฟ้ม as corrected, among the movements of สำรอง: 10 less 2, 1 back,
+    // the 2 given back and the 1 handed out again.
+    await page.goto(`${targetBaseUrl}/stock-materials/${spare}`);
+    const issueCell = page.getByRole('cell', { name: `เลขที่จ่าย ${issueNumber}`, exact: true });
+    const correctedReversal = page.locator('#stock-movement-table tbody tr').filter({ hasText: 'กลับรายการ' }).filter({ has: issueCell });
+    await expect(correctedReversal).toHaveCount(1);
+    await expect(correctedReversal).toContainText('2 แฟ้ม');
+    expect(await stockOf(spare)).toBe('10');
+    await page.goto(issuePage);
 
     // The first line, refused: Material Return `first` names it, with a link to its page.
     await voidAction.click();
@@ -1899,7 +1944,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-issue-void-some').check();
     await expect(page.locator('#material-issue-void-lines li')).toHaveText([
       `1. แฟ้มเอกสาร ${suffix} แฟ้มเอกสาร ${suffix} (คลัง) 2 แฟ้ม`,
-      `2. แฟ้มเอกสาร ${suffix} แฟ้มเอกสาร ${suffix} (สำรอง) 2 แฟ้ม`,
+      `2. แฟ้มเอกสาร ${suffix} แฟ้มเอกสาร ${suffix} (สำรอง) 1 แฟ้ม`,
     ]);
     await page.locator('#material-issue-void-reason').fill('จ่ายผิดคลัง');
     await page.locator('#material-issue-void-submit').click();
@@ -1938,17 +1983,17 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="material-issue-line-0-void-facts"]')).toHaveText(voidedByOfficer('จ่ายผิดคลัง'));
     await expect(row(1)).toHaveCSS('text-decoration-line', 'none');
     await expect(page.locator('[data-testid="material-issue-line-1-voided"], [data-testid="material-issue-line-1-void-facts"], [data-testid="material-issue-voided"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="material-issue-history-2"]')).toContainText('ยกเลิกรายการ โดย officer_return');
-    await expect(page.locator('[data-testid="material-issue-history-2"]')).toContainText('เหตุผล: จ่ายผิดคลัง');
+    await expect(page.locator('[data-testid="material-issue-history-3"]')).toContainText('ยกเลิกรายการ โดย officer_return');
+    await expect(page.locator('[data-testid="material-issue-history-3"]')).toContainText('เหตุผล: จ่ายผิดคลัง');
     await expect(voidAction).toBeVisible();
     await expect(page.locator('#material-issue-return-action')).toBeVisible();
     // 10 แฟ้ม less 2 handed out, 1 back and its void, and the 2 the void gives back.
     expect(await stockOf(store)).toBe('10');
 
-    // The Material Request page: ค้างจ่าย 2 แฟ้ม again, the line struck through with its reason, and the void in its history.
+    // The Material Request page: ค้างจ่าย 3 แฟ้ม, the line struck through with its reason, and the void in its history.
     await page.goto(`${targetBaseUrl}/material-requests/${id}?from=all`);
     await expect(page.locator('#material-request-state')).toHaveText('จ่ายบางส่วน');
-    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 2 แฟ้ม\nค้างจ่าย 2 แฟ้ม');
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 1 แฟ้ม\nค้างจ่าย 3 แฟ้ม');
     await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-0"]`)).toHaveCSS('text-decoration-line', 'line-through');
     await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-0-voided"]`)).toHaveText('ยกเลิกแล้ว');
     await expect(page.locator(`[data-testid="material-request-issue-line-${issueNumber}-0-void-facts"]`)).toHaveText(voidedByOfficer('จ่ายผิดคลัง'));
@@ -2054,5 +2099,167 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-issue-void-reload').click();
     await expect(page.locator('[data-testid="material-issue-voided"]')).toHaveText('ยกเลิกแล้ว');
     await expect(page.locator('#material-issue-void-form, #material-issue-void-action, #material-issue-return-action')).toHaveCount(0);
+  });
+
+  test('Journey F013-T7.1: a Supply Officer\'s Issue Correction past a stale save is refused on a line below what its Material Return took back, with a link to it; on a Material Issue with a voided line it is stopped with nothing changed and with no reason, refused on its places past the Allowed Quantity and before the Material Request was made, then short of คงเหลือ with a recalculation, and saved moving a line to a Compatible Stock Material, adding a line and naming ผู้รับวัสดุ and the note; no "แก้ไขรายการที่บันทึกผิด" for the Administrator, while voiding or once voided', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(180_000);
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    // 20 แฟ้ม ให้จ่าย, 10 handed out from each Stock Material, which leaves both with none. The second line is voided,
+    // giving its 10 back to สำรอง; a later Material Issue hands out 4 of them, and 2 come back: คลัง 0, สำรอง 8.
+    const { id, issueId, issueNumber, lines, store, spare, suffix } = await foldersHandedOut('20');
+    const issues = new MaterialIssueService({ db: pool });
+    await issues.void(officerUserId, issueId, { expected_version: 1, reason: 'จ่ายซ้ำ', line_ids: [lines[1]] }, retry());
+    const item = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [id])).rows[0].id as string;
+    const versionOf = async () => (await pool.query('SELECT version FROM material_requests WHERE id = $1', [id])).rows[0].version as number;
+    const later = await issues.record(
+      officerUserId,
+      id,
+      { expected_version: await versionOf(), issue_date: bangkokToday(), lines: [{ requested_item_id: item, stock_material_id: spare, quantity: '4' }] },
+      retry()
+    );
+    const laterLine = (await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1', [later.material_issue_id])).rows[0].id as string;
+    const back = await new MaterialReturnService({ db: pool }).record(
+      officerUserId,
+      id,
+      { expected_version: await versionOf(), return_date: bangkokToday(), lines: [{ material_issue_line_id: laterLine, is_usable: true, quantity: '2', unit_id: folderUnit.id }] },
+      retry()
+    );
+    const yesterday = new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const issuePage = `${targetBaseUrl}/material-issues/${issueId}`;
+    const correctAction = page.locator('#material-issue-correct-action');
+    const review = page.locator('#material-issue-correct-review');
+    const submit = page.locator('#material-issue-correct-submit');
+    const reason = page.locator('#material-issue-correct-reason');
+    const summary = page.locator('#material-issue-correct-summary > li');
+    const [storeName, spareName] = [`แฟ้มเอกสาร ${suffix} (คลัง)`, `แฟ้มเอกสาร ${suffix} (สำรอง)`];
+
+    // The Administrator reads the page with no "แก้ไขรายการที่บันทึกผิด".
+    await loginAs(context, adminUserId);
+    await page.goto(issuePage);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`การจ่ายวัสดุ เลขที่จ่าย ${issueNumber}`);
+    await expect(correctAction).toHaveCount(0);
+
+    // The later Material Issue: a save after a correction made elsewhere is stale until the form is read again, and its
+    // line, lowered below the 2 แฟ้ม that came back, is refused with a link to the Material Return.
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/material-issues/${later.material_issue_id}`);
+    await correctAction.click();
+    await expect(page.locator('[data-testid="correct-line-returned-0"]')).toHaveText(`รับคืนแล้ว 2 แฟ้ม: เลขที่รับคืน ${back.return_number}`);
+    await page.locator('#correct-line-quantity-0').fill('1');
+    await reason.fill('นับผิด');
+    await review.click();
+    await issues.correct(officerUserId, later.material_issue_id, { expected_version: 1, reason: 'เพิ่มหมายเหตุ', issue_date: bangkokToday(), note: 'ส่งแทน' }, retry());
+    await submit.click();
+    await expect(page.locator('[data-testid="material-issue-correct-form-error"]')).toContainText('มีผู้แก้ไขการจ่ายวัสดุนี้ไปแล้ว กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง');
+    await page.locator('#material-issue-correct-reload').click();
+    await expect(page.locator('#material-issue-correct-note')).toHaveValue('ส่งแทน');
+    await expect(page.locator('#correct-line-quantity-0')).toHaveValue('4');
+    await page.locator('#correct-line-quantity-0').fill('1');
+    await review.click();
+    await submit.click();
+    const held = page.locator('[data-testid="correct-summary-problems-0"]');
+    await expect(held).toHaveText(`จำนวนน้อยกว่าที่รับคืนไปแล้ว ต้องยกเลิกการรับคืนวัสดุต่อไปนี้ก่อน รับคืนวัสดุ เลขที่รับคืน ${back.return_number}`);
+    await held.getByRole('link').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/material-returns/${back.material_return_id}`);
+
+    // The Material Issue with a voided line, which stays shown as ยกเลิกแล้ว with no field.
+    await page.goto(issuePage);
+    await correctAction.click();
+    await expect(page).toHaveURL(`${issuePage}/correct`);
+    await expect(page.locator('[data-testid="correct-line-1-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('[data-testid="correct-line-1"]')).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(page.locator('[data-testid="correct-line-1"]').locator('select, input')).toHaveCount(0);
+    await expect(page.locator('#material-issue-correct-date')).toHaveValue(bangkokToday());
+    // Nothing changed, nothing is sent; the recalculation is offered while the line keeps its Stock Material and Unit,
+    // and a reason is asked for.
+    await review.click();
+    await expect(page.locator('#material-issue-correct-entry-error')).toHaveText('ยังไม่มีสิ่งที่แก้ไข');
+    const recalculate = page.locator('#correct-line-recalculate-0');
+    await expect(recalculate).not.toBeChecked();
+    await page.locator('#correct-line-stock-material-0').selectOption(spare);
+    await expect(recalculate).toHaveCount(0);
+    await page.locator('#correct-line-stock-material-0').selectOption(store);
+    await recalculate.check();
+    await review.click();
+    await expect(page.locator('#material-issue-correct-entry-error')).toHaveText('กรุณากรอกเหตุผลที่แก้ไข');
+
+    // A line added past the Allowed Quantity and an Issue Date before the Material Request was made: refused at once,
+    // each on its place, in the summary and back on the entry.
+    await recalculate.uncheck();
+    await page.locator('#correct-add-line').click();
+    await expect(page.locator('[data-testid="correct-added-facts-0"]')).toHaveText('จำนวนที่ให้จ่าย 20 · จ่ายแล้ว 14 · ค้างจ่าย 6 แฟ้ม');
+    await page.locator('#correct-added-stock-material-0').selectOption(spare);
+    await page.locator('#correct-added-quantity-0').fill('7');
+    await page.locator('#material-issue-correct-date').fill(yesterday);
+    await reason.fill('บันทึกตกหล่น');
+    await review.click();
+    await expect(summary).toHaveText([/^วันที่จ่าย \d{1,2} \S+ \d{4} → \d{1,2} \S+ \d{4}$/, `เพิ่มรายการ (รายการที่ขอที่ 1): ${spareName} 7 แฟ้ม`, 'เหตุผล: บันทึกตกหล่น']);
+    await submit.click();
+    const dateProblem = `issue_date must not be before the day the Material Request was made (${bangkokToday()}, Asia/Bangkok)`;
+    await expect(page.locator('[data-testid="correct-summary-added-problems-0"]')).toHaveText('ทำให้จ่ายแล้ว 21 แฟ้ม เกินจำนวนที่ให้จ่าย 20 แฟ้ม');
+    await expect(page.locator('[data-testid="material-issue-correct-problems"]')).toHaveText(dateProblem);
+    await page.locator('#material-issue-correct-cancel').click();
+    await expect(page.locator('[data-testid="correct-added-problems-0"]')).toHaveText('ทำให้จ่ายแล้ว 21 แฟ้ม เกินจำนวนที่ให้จ่าย 20 แฟ้ม');
+    await expect(page.locator('[data-testid="material-issue-correct-entry-problems"]')).toHaveText(dateProblem);
+
+    // Within it, the first line raised to 12 แฟ้ม and recalculated takes คลัง below nothing.
+    await page.locator('#material-issue-correct-date').fill(bangkokToday());
+    await page.locator('#correct-added-quantity-0').fill('4');
+    await page.locator('#correct-line-quantity-0').fill('12');
+    await recalculate.check();
+    await review.click();
+    await expect(summary).toHaveText([
+      `รายการที่ 1: ${storeName} 10 แฟ้ม → ${storeName} 12 แฟ้ม — คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน`,
+      `เพิ่มรายการ (รายการที่ขอที่ 1): ${spareName} 4 แฟ้ม`,
+      'เหตุผล: บันทึกตกหล่น',
+    ]);
+    await submit.click();
+    await expect(page.locator('[data-testid="material-issue-correct-shortfalls"] li')).toHaveText([`${storeName}: คงเหลือ 0 แฟ้ม (ขาดอีก 2 แฟ้ม)`]);
+    await expect(page.locator('[data-testid="correct-summary-problems-0"], [data-testid="correct-summary-added-problems-0"]')).toHaveCount(0);
+
+    // Saved: the first line moved to สำรอง at 4 แฟ้ม, คลัง added at 6 แฟ้ม, and ผู้รับวัสดุ and the note named.
+    await page.locator('#material-issue-correct-cancel').click();
+    await page.locator('#correct-line-stock-material-0').selectOption(spare);
+    await page.locator('#correct-line-quantity-0').fill('4');
+    await page.locator('#correct-added-stock-material-0').selectOption(store);
+    await page.locator('#correct-added-quantity-0').fill('6');
+    await page.locator('#material-issue-correct-recipient').fill('คุณสมศรี');
+    await page.locator('#material-issue-correct-note').fill('ส่งที่ห้องประชุม');
+    await review.click();
+    await expect(summary).toHaveText([
+      'ผู้รับวัสดุ - → คุณสมศรี',
+      'หมายเหตุ - → ส่งที่ห้องประชุม',
+      `รายการที่ 1: ${storeName} 10 แฟ้ม → ${spareName} 4 แฟ้ม`,
+      `เพิ่มรายการ (รายการที่ขอที่ 1): ${storeName} 6 แฟ้ม`,
+      'เหตุผล: บันทึกตกหล่น',
+    ]);
+    await submit.click();
+    await expect(page).toHaveURL(issuePage);
+    await expect(page.locator('#material-issue-corrected')).toHaveText('บันทึกการแก้ไขรายการที่บันทึกผิดแล้ว');
+    await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText([`แฟ้มเอกสาร ${suffix}`, spareName, '4 แฟ้ม', '4 แฟ้ม', '4 แฟ้ม']);
+    await expect(page.locator('[data-testid="material-issue-line-2"] td')).toHaveText([`แฟ้มเอกสาร ${suffix}`, storeName, '6 แฟ้ม', '6 แฟ้ม', '6 แฟ้ม']);
+    await expect(page.locator('[data-testid="material-issue-history-3"]')).toContainText('แก้ไขรายการที่บันทึกผิด โดย officer_return');
+    await expect(page.locator('[data-testid="material-issue-history-3-changes"] li')).toHaveText([
+      'ผู้รับวัสดุ - → คุณสมศรี',
+      'หมายเหตุ - → ส่งที่ห้องประชุม',
+      `รายการที่ 1: วัสดุ ${storeName} → ${spareName}, จำนวนที่จ่าย 10 → 4, อัตราแปลง 1 → 1, จำนวน (หน่วยนับหลัก) 10 → 4, จำนวน (หน่วยที่ขอ) 10 → 4, อัตราแปลงหน่วยที่ขอ 1 → 1`,
+      `เพิ่มรายการที่ 3: ${storeName} 6 แฟ้ม`,
+    ]);
+    expect(await stockOf(store)).toBe('4');
+    expect(await stockOf(spare)).toBe('4');
+
+    // While its void is open, and once it is voided, no "แก้ไขรายการที่บันทึกผิด"; the form says it cannot be corrected.
+    await page.locator('#material-issue-void-action').click();
+    await expect(page.locator('#material-issue-void-reason')).toBeVisible();
+    await expect(correctAction).toHaveCount(0);
+    await issues.void(officerUserId, issueId, { expected_version: 3, reason: 'จ่ายซ้ำ' }, retry());
+    await page.goto(issuePage);
+    await expect(page.locator('[data-testid="material-issue-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(correctAction).toHaveCount(0);
+    await page.goto(`${issuePage}/correct`);
+    await expect(page.locator('#material-issue-correct-error')).toHaveText('การจ่ายวัสดุนี้ถูกยกเลิกแล้ว จึงแก้ไขรายการที่บันทึกผิดไม่ได้');
   });
 });
