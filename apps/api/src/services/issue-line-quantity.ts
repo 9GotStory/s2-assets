@@ -45,7 +45,7 @@ export const unitRefusal = (units: StockMaterialUnit[], unitId: string): string 
 
 // What an Issue Line is counted against: the Request Unit, its Conversion Factor on the Stock Material, and whether the
 // Requestable Material counts in whole numbers.
-interface RequestCount {
+interface RequestUnitRule {
   unit: { unit_id: string; name: string };
   conversion_factor: string;
   whole_number_only: boolean;
@@ -61,7 +61,7 @@ export const issueLineQuantityOf = (
   units: StockMaterialUnit[],
   unitId: string,
   quantity: string,
-  request: RequestCount
+  request: RequestUnitRule
 ): { ok: true; amounts: IssueLineQuantity; scaled: bigint } | { ok: false; refusal: string } => {
   const normalized = normalizeQuantity(units, unitId, quantity);
   if (!normalized.ok) {

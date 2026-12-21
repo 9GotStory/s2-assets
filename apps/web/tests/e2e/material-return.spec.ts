@@ -2417,15 +2417,28 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page).toHaveURL(/\/login$/);
 
     // The line in กล่อง, now Inactive, keeps it beside แฟ้ม, and may be recalculated while it keeps both; another
-    // Stock Material offers its own active Units alone. Each Stock Material shows its state and what it holds: the first
-    // of 10 แฟ้ม gave 2, the second gave 2, got them back and gave 1 กล่อง of 2.
+    // Stock Material offers its own active Units alone. Each Stock Material shows its state and what it holds: คลัง, now
+    // Inactive, gave 2 of its 10 แฟ้ม and got 1 back; สำรอง, no longer a Compatible Stock Material, gave 2, got them back
+    // and gave 1 กล่อง of 2. An added line is offered คลัง alone.
+    await new MaterialReturnService({ db: pool }).record(
+      officerUserId,
+      id,
+      {
+        expected_version: (await pool.query('SELECT version FROM material_requests WHERE id = $1', [id])).rows[0].version,
+        return_date: bangkokToday(),
+        lines: [{ material_issue_line_id: lines[0], is_usable: true, quantity: '1', unit_id: folderUnit.id }],
+      },
+      retry()
+    );
     await stockMaterials.inactivate(officerUserId, store, { expected_version: 1 }, retry());
+    const folders = (await pool.query('SELECT r.id, r.version FROM requestable_materials r JOIN requested_items i ON i.requestable_material_id = r.id WHERE i.id = $1', [item])).rows[0];
+    await new RequestableMaterialService({ db: pool }).endCompatibleStockMaterial(officerUserId, folders.id, spare, { expected_version: folders.version }, retry());
     await loginAs(context, officerUserId);
     await page.goto(formUrl);
-    const choices = [`แฟ้มเอกสาร ${suffix} (คลัง) (หยุดใช้) · คงเหลือ 8 แฟ้ม`, `${spareName} · คงเหลือ 8 แฟ้ม`];
-    await expect(page.locator('#correct-line-stock-material-0 option')).toHaveText(choices);
+    const storeChoice = `แฟ้มเอกสาร ${suffix} (คลัง) (หยุดใช้) · คงเหลือ 9 แฟ้ม`;
+    await expect(page.locator('#correct-line-stock-material-0 option')).toHaveText([storeChoice, `${spareName} (เลิกแล้ว) · คงเหลือ 8 แฟ้ม`]);
     await page.locator('#correct-add-line').click();
-    await expect(page.locator('#correct-added-stock-material-0 option')).toHaveText(['เลือกวัสดุ', ...choices]);
+    await expect(page.locator('#correct-added-stock-material-0 option')).toHaveText(['เลือกวัสดุ', storeChoice]);
     await page.goto(formUrl);
     const unit = page.locator('#correct-line-unit-0');
     const recalculate = page.locator('#correct-line-recalculate-0');
