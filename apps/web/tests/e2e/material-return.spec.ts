@@ -2429,6 +2429,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(recalculate).toHaveCount(0);
     await page.locator('#correct-line-stock-material-0').selectOption({ label: `แฟ้มเอกสาร ${suffix} (คลัง)` });
     await expect(unit.locator('option')).toHaveText(['แฟ้ม']);
+    await fillEntry();
+    await expect(page.locator('#material-issue-correct-summary > li')).toHaveText([`รายการที่ 1: ${spareName} 1 กล่อง ${suffix} → แฟ้มเอกสาร ${suffix} (คลัง) 2 แฟ้ม`, 'เหตุผล: นับผิด']);
+    await saveForm.getByRole('button', { name: 'แก้ไข', exact: true }).click();
     await page.locator('#correct-line-stock-material-0').selectOption(spare);
     await expect(unit.locator('option')).toHaveText([`กล่อง ${suffix}`, 'แฟ้ม']);
     // Back on its own Stock Material, the line is as recorded again.
