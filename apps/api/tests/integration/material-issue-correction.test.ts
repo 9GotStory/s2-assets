@@ -828,6 +828,29 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const res = await correctIssue(issueId, { lines: [[lines[0], planned, ream, '1']], version: 1 });
       expect(res.statusCode, res.body).toBe(200);
     });
+
+    it('advises voiding the Material Issue and recording it again when the line is the only one in effect, a voided one beside it', async () => {
+      const { requestable, id, issueId, planned, other, lines } = await twoLines();
+      const third = await stocked(requestable, '10');
+      const voided = ref(await givenBack(id, [[lines[0], true, '1', ream]]));
+      expect((await voidReturn(voided.material_return_id)).statusCode).toBe(200);
+      expect((await voidIssue(issueId, { lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
+      const before = await snapshotOf(issueId, id, [planned, other, third]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lines[0], third, ream, '2']], version: 2 }),
+        409,
+        notCorrectable({
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id cannot change: Material Return ${voided.return_number}, voided, named the line, the only one in effect; void the Material Issue and record it again in the Stock Material instead`,
+          voided_material_returns: [voided],
+        }),
+        issueId,
+        id,
+        [planned, other, third],
+        before
+      );
+    });
   });
 
   describe('The Allowed Quantity (Q15, SQ6)', () => {

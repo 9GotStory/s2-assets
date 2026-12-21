@@ -15,6 +15,8 @@ import {
   RECIPIENT_NAME_LABEL,
   RECIPIENT_NAME_MAX_LENGTH,
   issueNumberLine,
+  stockLine,
+  stockMaterialName,
   type IssueContextStockMaterial,
   type IssueCorrectionContext,
   type IssueCorrectionContextItem,
@@ -51,6 +53,10 @@ type Unit = { unit_id: string; name: string };
 const unitChoices = (stockMaterial: IssueContextStockMaterial | undefined): Unit[] => (stockMaterial?.units ?? []).map(({ unit_id, name }) => ({ unit_id, name }));
 
 const choiceOf = (choices: IssueContextStockMaterial[], stockMaterialId: string) => choices.find(({ stock_material_id: found }) => found === stockMaterialId);
+
+// A Stock Material a line may take, with its state and Current Stock, so that they are known before a save (#339 D4,
+// story 65).
+const choiceText = (stockMaterial: IssueContextStockMaterial): string => `${stockMaterialName(stockMaterial)} · ${stockLine(stockMaterial)}`;
 
 // What a line holds in the form, as typed. `recalculate` is set only while the line keeps its Stock Material and Unit:
 // changing either clears it.
@@ -317,7 +323,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                           >
                             {line.choices.map((choice) => (
                               <option key={choice.stock_material_id} value={choice.stock_material_id}>
-                                {choice.name}
+                                {choiceText(choice)}
                               </option>
                             ))}
                           </select>
@@ -401,7 +407,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                       <option value="">เลือก{STOCK_MATERIAL_LABEL}</option>
                       {item.stock_materials.map((offered) => (
                         <option key={offered.stock_material_id} value={offered.stock_material_id}>
-                          {offered.name}
+                          {choiceText(offered)}
                         </option>
                       ))}
                     </select>

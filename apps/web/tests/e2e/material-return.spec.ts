@@ -2180,7 +2180,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await review.click();
     await submit.click();
     await expect(laterProblems).toHaveText(
-      `lines[0].stock_material_id cannot change: Material Return ${back.return_number}, voided, named the line; void the Issue Line and add a line in the Stock Material instead ${backLink}`
+      `lines[0].stock_material_id cannot change: Material Return ${back.return_number}, voided, named the line, the only one in effect; void the Material Issue and record it again in the Stock Material instead ${backLink}`
     );
 
     // The Material Issue with a voided line, which stays shown as ยกเลิกแล้ว with no field. The reason typed is kept
@@ -2330,7 +2330,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const retry = () => ({ retryToken: crypto.randomUUID() });
     // 4 แฟ้ม handed out, 2 from each Stock Material; the second line is voided, and a later Material Issue hands out
     // 1 กล่อง of 2 แฟ้ม from สำรอง, whose กล่อง then goes Inactive.
-    const { id, issueId, lines, spare, suffix } = await foldersHandedOut('4');
+    const { id, issueId, lines, store, spare, suffix } = await foldersHandedOut('4');
     const issues = new MaterialIssueService({ db: pool });
     await issues.void(officerUserId, issueId, { expected_version: 1, reason: 'จ่ายซ้ำ', line_ids: [lines[1]] }, retry());
     const box = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: `กล่อง ${suffix}` }, retry());
@@ -2417,8 +2417,15 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page).toHaveURL(/\/login$/);
 
     // The line in กล่อง, now Inactive, keeps it beside แฟ้ม, and may be recalculated while it keeps both; another
-    // Stock Material offers its own active Units alone.
+    // Stock Material offers its own active Units alone. Each Stock Material shows its state and what it holds: the first
+    // of 10 แฟ้ม gave 2, the second gave 2, got them back and gave 1 กล่อง of 2.
+    await stockMaterials.inactivate(officerUserId, store, { expected_version: 1 }, retry());
     await loginAs(context, officerUserId);
+    await page.goto(formUrl);
+    const choices = [`แฟ้มเอกสาร ${suffix} (คลัง) (หยุดใช้) · คงเหลือ 8 แฟ้ม`, `${spareName} · คงเหลือ 8 แฟ้ม`];
+    await expect(page.locator('#correct-line-stock-material-0 option')).toHaveText(choices);
+    await page.locator('#correct-add-line').click();
+    await expect(page.locator('#correct-added-stock-material-0 option')).toHaveText(['เลือกวัสดุ', ...choices]);
     await page.goto(formUrl);
     const unit = page.locator('#correct-line-unit-0');
     const recalculate = page.locator('#correct-line-recalculate-0');
@@ -2427,7 +2434,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(recalculate).toBeVisible();
     await unit.selectOption(folderUnit.id);
     await expect(recalculate).toHaveCount(0);
-    await page.locator('#correct-line-stock-material-0').selectOption({ label: `แฟ้มเอกสาร ${suffix} (คลัง)` });
+    await page.locator('#correct-line-stock-material-0').selectOption(store);
     await expect(unit.locator('option')).toHaveText(['แฟ้ม']);
     await fillEntry();
     await expect(page.locator('#material-issue-correct-summary > li')).toHaveText([`รายการที่ 1: ${spareName} 1 กล่อง ${suffix} → แฟ้มเอกสาร ${suffix} (คลัง) 2 แฟ้ม`, 'เหตุผล: นับผิด']);

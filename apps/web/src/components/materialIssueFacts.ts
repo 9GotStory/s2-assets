@@ -4,8 +4,10 @@
 // unplanned Compatible Stock Materials and "จ่ายต่างจากแผน". F013-T6 (#338): a void of a Material Issue or its Issue
 // Lines, and its history, named as the other voids are. F013-T7 (#339): its Issue Correction and the form's read.
 
+import { CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL } from './materialFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import type { VoidedFacts } from './materialReturnFacts';
+import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL } from './requestableMaterialFacts';
 
 export const ISSUE_MATERIAL_LABEL = 'จ่ายวัสดุ';
 // F012-T2 (#306 R8, R9): the Material Issue itself, which heads its list and its page.
@@ -61,6 +63,15 @@ export interface IssueContextStockMaterial {
   units: IssueContextUnit[];
   in_effect_opening_balance: InEffectOpeningBalance | null;
 }
+
+// คงเหลือ in the Base Unit, or "ยังไม่มีรายการเคลื่อนไหว" while there is no Stock Movement (#270 Q20).
+export const stockLine = (stockMaterial: IssueContextStockMaterial): string =>
+  stockMaterial.current_stock === null ? NO_STOCK_MOVEMENT_LABEL : `${CURRENT_STOCK_LABEL} ${stockMaterial.current_stock} ${stockMaterial.base_unit.name}`;
+
+// A Stock Material as the issue form's rows and summary and the correction form's choices name it: "(เลิกแล้ว)" once it is
+// no longer a current Compatible Stock Material, "(หยุดใช้)" while Inactive (#305 R15; #339 D4).
+export const stockMaterialName = (stockMaterial: IssueContextStockMaterial): string =>
+  `${stockMaterial.name}${stockMaterial.is_compatible ? '' : ` (${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL})`}${stockMaterial.is_active ? '' : ` (${INACTIVE_LABEL})`}`;
 
 // A Requested Item with Remaining-to-Issue, its quantities in its Request Unit.
 export interface IssueContextRequestedItem {

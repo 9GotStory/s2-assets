@@ -5,7 +5,7 @@ import { thaiDate } from '../components/assignmentFacts';
 import { convertedScaled, DECIMAL_SCALE, formatScaled, scaled, type ConvertedScaled } from '../components/exactDecimal';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { OffPlanTag } from '../components/OffPlanTag';
-import { CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
+import { CURRENT_STOCK_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
 import {
   CONFIRM_ISSUE_LABEL,
   ISSUE_DATE_LABEL,
@@ -15,6 +15,8 @@ import {
   RECIPIENT_NAME_LABEL,
   RECIPIENT_NAME_MAX_LENGTH,
   REMAINING_TO_ISSUE_LABEL,
+  stockLine,
+  stockMaterialName,
   type IssueContext,
   type IssueContextRequestedItem,
   type IssueContextStockMaterial,
@@ -32,7 +34,6 @@ import {
   requestNumberLine,
 } from '../components/materialRequestFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
-import { ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
 
 const LOAD_ERRORS: Record<number, string> = {
   403: `คุณไม่มีสิทธิ์${ISSUE_MATERIAL_LABEL} (403 Forbidden)`,
@@ -102,15 +103,6 @@ const ConversionNote: React.FC<{ line: IssueLine; testId: string }> = ({ line, t
     </p>
   );
 };
-
-// คงเหลือ in the Base Unit, or "ยังไม่มีรายการเคลื่อนไหว" while there is no Stock Movement (#270 Q20).
-const stockLine = (stockMaterial: IssueContextStockMaterial): string =>
-  stockMaterial.current_stock === null ? NO_STOCK_MOVEMENT_LABEL : `${CURRENT_STOCK_LABEL} ${stockMaterial.current_stock} ${stockMaterial.base_unit.name}`;
-
-// A Stock Material as its row and the summary name it: "(เลิกแล้ว)" once it is no longer a current Compatible Stock
-// Material, "(หยุดใช้)" while Inactive (#305 R15).
-const stockMaterialName = (stockMaterial: IssueContextStockMaterial): string =>
-  `${stockMaterial.name}${stockMaterial.is_compatible ? '' : ` (${ENDED_COMPATIBLE_STOCK_MATERIAL_LABEL})`}${stockMaterial.is_active ? '' : ` (${INACTIVE_LABEL})`}`;
 
 // What a problem says on its line: Current Stock and the shortfall in the Base Unit, or Remaining-to-Issue in the
 // Request Unit, when the refusal gives them (#304 P6); the server's message otherwise. A shortfall always comes with

@@ -238,8 +238,13 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
           held_by: returns.holders.map(named),
         });
       } else if (returns.naming.length > 0) {
-        // None of them in effect.
-        refuse(`${field}.stock_material_id`, `cannot change: ${returnNumbers(returns.naming)}, voided, named the line; void the Issue Line and add a line in the Stock Material instead`, {
+        // None of them in effect. Voiding the only Issue Line in effect voids the Material Issue, which then takes no line
+        // (D2).
+        const advice =
+          inEffect.length === 1
+            ? ', the only one in effect; void the Material Issue and record it again in the Stock Material instead'
+            : '; void the Issue Line and add a line in the Stock Material instead';
+        refuse(`${field}.stock_material_id`, `cannot change: ${returnNumbers(returns.naming)}, voided, named the line${advice}`, {
           voided_material_returns: returns.naming,
         });
       }
