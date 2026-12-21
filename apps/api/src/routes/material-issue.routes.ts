@@ -162,6 +162,28 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
   });
 
   /**
+   * GET /material-issues/:id/correction-context
+   * F013-T7 (#339 R12): what the Issue Correction form ("แก้ไขรายการที่บันทึกผิด") shows, read in one snapshot.
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.get('/material-issues/:id/correction-context', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Issue ID must be a valid UUID string'));
+    }
+    try {
+      return reply.status(200).send(await materialIssueService.correctionContext(id.trim().toLowerCase()));
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
+  });
+
+  /**
    * GET /material-issues
    * F012-T2 (#306 R1): "จ่ายวัสดุ", every Material Issue, newest first, a page at a time, with no filter (#304 Q19, Q24).
    * Protected: requires 'material-request:view' capability (Supply Officer, Administrator)
@@ -194,8 +216,9 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
       return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Issue not found'));
     }
     // F013-T6 (#338 R11, SQ6): "ยกเลิกรายการ" and "รับคืนวัสดุ" while it is not voided: nothing of a voided one can come back.
+    // F013-T7 (#339 R13): "แก้ไขรายการที่บันทึกผิด" too.
     const mayRecord = !materialIssue.is_voided && (await capabilityService.hasCapability(request.user!.id, 'material-issue:record'));
-    return reply.status(200).send({ ...materialIssue, can_return: mayRecord, can_void: mayRecord });
+    return reply.status(200).send({ ...materialIssue, can_return: mayRecord, can_void: mayRecord, can_correct: mayRecord });
   });
 
   /**

@@ -32,14 +32,14 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
   const issueDay = () => daysBefore(today(), 8);
 
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
-  const { item, created, requestOf, allow, reviseAllow, cancelItem } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
-  const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
+  const { item, created, requestOf, allow, decide, reviseAllow, cancelItem } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { requestableIn, add, end } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const { givenBack, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
   // The day the Material Requests here are made: the real today, ten days before the application's (Q4).
   const requestDay = () => bangkokDate(new Date());
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
-  const { issued, materialIssueOf, correctIssue, voidIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: issueDay() }));
+  const { issued, materialIssueOf, correctIssue, correctionContextOf, voidIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: issueDay() }));
 
   // A Stock Material added as a Compatible Stock Material of `requestable`, counted in รีม, with `stock` received: its id.
   const stocked = async (requestable: string, stock: string) => {
@@ -448,6 +448,162 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         },
       ]);
       expect(request.history.at(-1)).toMatchObject({ kind: 'MATERIAL_ISSUE_CORRECTED', requested_item_ids: [secondItem] });
+    });
+  });
+
+  describe('The correction form (R1, R12)', () => {
+    // A Stock Material named `name`, counted in รีม, a Compatible Stock Material of `requestable`, with `stock` received
+    // unless null.
+    const stockedNamed = async (requestable: string, name: string, stock: string | null) => {
+      const stockMaterial = await materials.created({ name, base_unit: { unit_id: ream, whole_number_only: false } });
+      expect((await add(requestable, stockMaterial)).statusCode).toBe(200);
+      if (stock !== null) {
+        await receipts.received([receipts.line(stockMaterial, ream, stock)]);
+      }
+      return stockMaterial;
+    };
+    // A row of the form's Stock Materials, as the issue form's (#305 R11), counted in รีม alone.
+    const row = (stockMaterial: string, name: string, currentStock: string | null, plannedQuantity: string | null = null) => ({
+      stock_material_id: stockMaterial,
+      name,
+      is_active: true,
+      is_compatible: true,
+      planned_quantity: plannedQuantity,
+      current_stock: currentStock,
+      base_unit: { unit_id: ream, name: 'รีม' },
+      request_unit: { conversion_factor: '1', whole_number_only: false, is_active: true },
+      units: [{ unit_id: ream, name: 'รีม', conversion_factor: '1', whole_number_only: false, is_base: true }],
+      in_effect_opening_balance: null,
+    });
+
+    it('reads the Material Issue as it is, each line with what came back, the Material Returns holding it and its choices, and each Requested Item with an Allowed Quantity', async () => {
+      const suffix = crypto.randomUUID().slice(0, 8);
+      const paper = await requestableIn(ream, `กระดาษ ${suffix}`);
+      const pens = await requestableIn(ream, `ปากกา ${suffix}`, { wholeNumberOnly: false });
+      const ink = await requestableIn(ream, `หมึก ${suffix}`);
+      const names = { planned: `ก กระดาษ ${suffix}`, other: `ข กระดาษ ${suffix}`, empty: `ค กระดาษ ${suffix}`, pen: `ปากกาน้ำเงิน ${suffix}` };
+      const planned = await stockedNamed(paper, names.planned, '10');
+      const other = await stockedNamed(paper, names.other, '10');
+      const empty = await stockedNamed(paper, names.empty, null);
+      const pen = await stockedNamed(pens, names.pen, '10');
+      await stocked(ink, '10');
+      const { material_request_id: id } = await created([item(paper, '5'), item(pens, '3'), item(ink, '1')]);
+      const request = await requestOf(id);
+      const [paperItem, pensItem, inkItem] = request.requested_items.map(({ id: found }: any) => found as string);
+      expect((await allow(id, paperItem, [[planned, '5']])).statusCode).toBe(200);
+      expect((await allow(id, pensItem, [[pen, '3']])).statusCode).toBe(200);
+      expect((await decide(id, inkItem)).statusCode).toBe(200);
+      const { material_issue_id: issueId, issue_number: issueNumber } = await issued(id, [[paperItem, planned, '2'], [paperItem, other, '1']], { extra: { recipient_name: 'สมชาย', note: 'จ่ายหน้าห้อง' } });
+      const lines = (await materialIssueOf(issueId)).lines.map(({ id: found }: any) => found as string) as string[];
+      expect((await voidIssue(issueId, { lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
+      const returnDay = daysBefore(today(), 4);
+      const held = ref(await givenBack(id, [[lines[0], true, '1', ream]], { returnDate: returnDay }));
+      const paperRows = [row(planned, names.planned, '9', '5'), row(other, names.other, '10'), row(empty, names.empty, null)];
+
+      expect(await correctionContextOf(issueId)).toEqual({
+        material_issue_id: issueId,
+        issue_number: issueNumber,
+        version: 2,
+        issue_date: issueDay(),
+        recipient_name: 'สมชาย',
+        note: 'จ่ายหน้าห้อง',
+        material_request_id: id,
+        request_number: request.request_number,
+        request_date: requestDay(),
+        today: today(),
+        lines: [
+          {
+            id: lines[0],
+            position: 0,
+            requested_item_id: paperItem,
+            is_voided: false,
+            stock_material: { id: planned, name: names.planned },
+            unit: { id: ream, name: 'รีม' },
+            quantity: '2',
+            base_unit: { id: ream, name: 'รีม' },
+            conversion_factor: '1',
+            base_quantity: '2',
+            request_unit_quantity: '2',
+            request_unit_conversion_factor: '1',
+            returned: '1',
+            held_by: [{ ...held, return_date: returnDay }],
+            choices: paperRows,
+          },
+          {
+            id: lines[1],
+            position: 1,
+            requested_item_id: paperItem,
+            is_voided: true,
+            stock_material: { id: other, name: names.other },
+            unit: { id: ream, name: 'รีม' },
+            quantity: '1',
+            base_unit: { id: ream, name: 'รีม' },
+            conversion_factor: '1',
+            base_quantity: '1',
+            request_unit_quantity: '1',
+            request_unit_conversion_factor: '1',
+            returned: '0',
+            held_by: [],
+            choices: [],
+          },
+        ],
+        requested_items: [
+          {
+            id: paperItem,
+            position: 0,
+            requestable_material: { name: `กระดาษ ${suffix}`, whole_number_only: true },
+            request_unit: { unit_id: ream, name: 'รีม' },
+            requested_quantity: '5',
+            allowed_quantity: '5',
+            issued_quantity: '2',
+            remaining_to_issue: '3',
+            state: 'PARTLY_ISSUED',
+            stock_materials: paperRows,
+          },
+          {
+            id: pensItem,
+            position: 1,
+            requestable_material: { name: `ปากกา ${suffix}`, whole_number_only: false },
+            request_unit: { unit_id: ream, name: 'รีม' },
+            requested_quantity: '3',
+            allowed_quantity: '3',
+            issued_quantity: '0',
+            remaining_to_issue: '3',
+            state: 'ALLOWED',
+            stock_materials: [row(pen, names.pen, '10', '3')],
+          },
+        ],
+      });
+    });
+
+    it('offers a line its own Stock Material once it is no longer a Compatible Stock Material', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { issueId } = await issuedFor(requestable, stockMaterial, '5', '2');
+      expect((await end(requestable, stockMaterial)).statusCode).toBe(200);
+
+      const [line] = (await correctionContextOf(issueId)).lines;
+
+      expect(line.choices).toEqual([expect.objectContaining({ stock_material_id: stockMaterial, is_compatible: false, planned_quantity: '5', current_stock: '8' })]);
+    });
+
+    it('answers 404 for no Material Issue, 400 for an id that is not one, and VOIDED for a voided one', async () => {
+      const missing = await api.get(officer, `/material-issues/${crypto.randomUUID()}/correction-context`);
+      expect(missing.json()).toEqual({ statusCode: 404, code: 'NOT_FOUND', error: 'NOT_FOUND', message: 'Material Issue not found' });
+      const notUuid = await api.get(officer, '/material-issues/not-a-uuid/correction-context');
+      expect(notUuid.json()).toEqual({ statusCode: 400, code: 'INVALID_ID', error: 'INVALID_ID', message: 'Material Issue ID must be a valid UUID string' });
+      const requestable = await requestableIn(ream);
+      const { issueId } = await issuedFor(requestable, await stocked(requestable, '10'), '5', '2');
+      expect((await voidIssue(issueId, { version: 1 })).statusCode).toBe(200);
+      const voided = await api.get(officer, `/material-issues/${issueId}/correction-context`);
+      expect(voided.json()).toEqual({
+        statusCode: 409,
+        code: 'VOIDED',
+        error: 'VOIDED',
+        message: 'The Material Issue is voided: it cannot be corrected',
+        current_values: { version: 2 },
+        expected_values: { version: 2 },
+      });
     });
   });
 

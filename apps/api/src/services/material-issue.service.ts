@@ -14,7 +14,9 @@ import { refuseNegativeStock } from './negative-stock.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { recordStockMovement, reverseStockMovement } from './stock-movements.ts';
-import { lockedStockMaterialsForStock, stockFiguresOfStockMaterials, stockMaterialSummariesOf, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
+import { issueCorrectionContextIn, type IssueCorrectionContext } from './material-issue-correction-context.ts';
+import { issueFormRowsOf, type IssueContextStockMaterial } from './material-issue-form-rows.ts';
+import { lockedStockMaterialsForStock, stockFiguresOfStockMaterials, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { fingerprintQuantity, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
 
@@ -184,34 +186,6 @@ interface RecordedIssueLine {
   stock_movement_id: string | null;
 }
 
-// An active Unit of a Stock Material as the issue form offers it for a line (#307 R9).
-export interface IssueContextUnit {
-  unit_id: string;
-  name: string;
-  conversion_factor: string;
-  whole_number_only: boolean;
-  is_base: boolean;
-}
-
-// A Stock Material as the issue form offers it (#305 R11): its name and status now, whether it is still a current
-// Compatible Stock Material, the planned quantity (null when the Decision did not plan it, #307 R9), its stock, its
-// Base Unit, how it counts the Request Unit, its active Units, and the Opening Balance in effect whose As-of Date the
-// Issue Date must follow.
-export interface IssueContextStockMaterial {
-  stock_material_id: string;
-  name: string;
-  is_active: boolean;
-  is_compatible: boolean;
-  planned_quantity: string | null;
-  // In the Base Unit, null while it has no Stock Movement (#270 Q20).
-  current_stock: string | null;
-  base_unit: { unit_id: string; name: string };
-  request_unit: { conversion_factor: string | null; whole_number_only: boolean; is_active: boolean } | null;
-  // The Base Unit first, then by name (#307 R9).
-  units: IssueContextUnit[];
-  in_effect_opening_balance: InEffectOpeningBalance | null;
-}
-
 // A Requested Item with Remaining-to-Issue as the issue form lists it (R11), quantities in its Request Unit.
 export interface IssueContextRequestedItem {
   id: string;
@@ -323,6 +297,32 @@ export class MaterialIssueService {
     }
   }
 
+  /**
+   * F013-T7 (#339 R12): the Issue Correction form of the Material Issue `id`, its reads in one snapshot; a voided one
+   * answers VOIDED with its version.
+   */
+  async correctionContext(id: string): Promise<IssueCorrectionContext> {
+    const client: pg.PoolClient = await this.db.connect();
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const found = (await client.query('SELECT version, is_voided, material_request_id FROM material_issues WHERE id = $1', [id])).rows[0];
+      if (found === undefined) {
+        throw new NotFoundError('Material Issue not found');
+      }
+      if (found.is_voided) {
+        throw new MaterialIssueVoidedError('The Material Issue is voided: it cannot be corrected', found.version);
+      }
+      const context = await issueCorrectionContextIn(client, id, found.version, found.material_request_id, bangkokDate(this.clock()));
+      await client.query('COMMIT');
+      return context;
+    } catch (err) {
+      await rollbackQuietly(client);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   private async contextIn(client: pg.PoolClient, requestId: string): Promise<IssueContext> {
     const request = await materialRequestForIssue(client, requestId);
     if (request === null) {
@@ -339,36 +339,9 @@ export class MaterialIssueService {
         ...[...requestables.values()].flatMap(({ compatible_stock_material_ids }) => compatible_stock_material_ids),
       ]),
     ];
-    // By name, as the Planned Allocations are read.
-    const summaries = await stockMaterialSummariesOf(client, shownIds);
-    const summaryOf = new Map(summaries.map((summary) => [summary.stock_material_id, summary]));
-    const figures = await stockFiguresOfStockMaterials(client, shownIds);
-    const openingBalances = await openingBalancesInEffectOf(client, shownIds);
-    const rowOf = (item: RequestedItemForIssue, requestable: RequestableMaterialForDecision, stockMaterialId: string, plannedQuantity: string | null): IssueContextStockMaterial => {
-      const { name, is_active, units } = summaryOf.get(stockMaterialId)!;
-      const base = units.find(({ is_base }) => is_base)!;
-      const unit = units.find(({ unit_id }) => unit_id === item.request_unit.unit_id);
-      return {
-        stock_material_id: stockMaterialId,
-        name,
-        is_active,
-        is_compatible: requestable.compatible_stock_material_ids.includes(stockMaterialId),
-        planned_quantity: plannedQuantity,
-        current_stock: figures.get(stockMaterialId)!.current_stock,
-        base_unit: { unit_id: base.unit_id, name: base.name },
-        request_unit: unit ? { conversion_factor: unit.conversion_factor, whole_number_only: unit.whole_number_only, is_active: unit.is_active } : null,
-        // An active Unit always has its Conversion Factor (0026).
-        units: units
-          .filter(({ is_active: active }) => active)
-          .map(({ unit_id, name: unitName, conversion_factor, whole_number_only, is_base }) => ({ unit_id, name: unitName, conversion_factor: conversion_factor!, whole_number_only, is_base })),
-        in_effect_opening_balance: openingBalances.get(stockMaterialId) ?? null,
-      };
-    };
-    // Above nothing: a Stock Material with no Stock Movement, or at 0, is left out (#304 Q20).
-    const holdsStock = (stockMaterialId: string): boolean => {
-      const currentStock = figures.get(stockMaterialId)!.current_stock;
-      return currentStock !== null && scaledOf(currentStock) > 0n;
-    };
+    const rows = await issueFormRowsOf(client, shownIds);
+    const rowOf = (item: RequestedItemForIssue, requestable: RequestableMaterialForDecision, stockMaterialId: string, plannedQuantity: string | null): IssueContextStockMaterial =>
+      rows.rowOf(item.request_unit.unit_id, requestable.compatible_stock_material_ids, stockMaterialId, plannedQuantity);
     const requestedItems: IssueContextRequestedItem[] = [];
     for (const item of items) {
       const requestable = requestables.get(item.requestable_material_id)!;
@@ -383,9 +356,10 @@ export class MaterialIssueService {
         issued_quantity: item.issued_quantity,
         remaining_to_issue: item.remaining_to_issue!,
         planned_stock_materials: item.planned_allocations.map(({ stock_material_id, quantity }) => rowOf(item, requestable, stock_material_id, quantity)),
-        unplanned_stock_materials: summaries
-          .filter(({ stock_material_id: id }) => requestable.compatible_stock_material_ids.includes(id) && !planned.has(id) && holdsStock(id))
-          .map(({ stock_material_id: id }) => rowOf(item, requestable, id, null)),
+        // Above nothing: a Stock Material with no Stock Movement, or at 0, is left out (#304 Q20).
+        unplanned_stock_materials: rows.ids
+          .filter((id) => requestable.compatible_stock_material_ids.includes(id) && !planned.has(id) && rows.holdsStock(id))
+          .map((id) => rowOf(item, requestable, id, null)),
       });
     }
     return {
