@@ -2,7 +2,7 @@
 // GLOSSARY.md (Material Issues; #304 P14). F012-T2 (#306): what it answers to the "จ่ายวัสดุ" list, a Material Issue's
 // page and a Material Request's Material Issues. F012-T3 (#307): the Units a line may be handed over in, the
 // unplanned Compatible Stock Materials and "จ่ายต่างจากแผน". F013-T6 (#338): a void of a Material Issue or its Issue
-// Lines, and its history, named as the other voids are.
+// Lines, and its history, named as the other voids are. F013-T7 (#339): its Issue Correction and the form's read.
 
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import type { VoidedFacts } from './materialReturnFacts';
@@ -98,6 +98,12 @@ export interface IssueProblem {
   shortfall?: string;
   base_unit?: { unit_id: string; name: string };
   in_effect_opening_balance?: InEffectOpeningBalance;
+  // F013-T7 (#339 R5, R6, SQ1): an Issue Correction's: the Requested Item's Allowed and Issued Quantities, the voided
+  // Material Returns that keep a line's Stock Material, and the Material Returns in effect holding it.
+  allowed_quantity?: string;
+  issued_quantity?: string;
+  voided_material_returns?: NamedMaterialReturn[];
+  held_by?: NamedMaterialReturn[];
 }
 
 // F012-T2 (#306 R2): an Issue Line as a Material Issue's page shows it: its Requested Item under its Requestable
@@ -143,31 +149,117 @@ export interface MaterialIssueDetail {
   lines: MaterialIssueLine[];
 }
 
+// F013-T7 (#339 R14, R16; GLOSSARY.md, Issue Correction): the Supply Officer's fix of a Material Issue recorded wrongly,
+// and the recalculation of a line kept in its Stock Material and Unit, named as a Material Receipt's are.
+export const ISSUE_CORRECTION_LABEL = 'แก้ไขรายการที่บันทึกผิด';
+// #339 R14: the summary's submit; nothing is saved before it.
+export const CONFIRM_ISSUE_CORRECTION_LABEL = 'ยืนยันการแก้ไข';
+
+// F013-T7 (#339 R10): one value an Issue Correction changed, as it was and as it became: a date or a quantity as text,
+// a Stock Material or a Unit by its id and its name when the correction was saved, null for none.
+export interface IssueCorrectionChange {
+  field: string;
+  before: string | { id: string; name: string } | null;
+  after: string | { id: string; name: string } | null;
+}
+
+// What an added line held when the correction was saved.
+export interface IssueCorrectionLineFacts {
+  requested_item_id: string;
+  stock_material: { id: string; name: string };
+  unit: { id: string; name: string };
+  quantity: string;
+  base_unit: { id: string; name: string };
+  conversion_factor: string;
+  base_quantity: string;
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+}
+
+// The facts of a CORRECTED entry (#339 R10): the header fields it changed, then each line it changed or added.
+export interface IssueCorrectionFacts {
+  issue_number: string;
+  changes: IssueCorrectionChange[];
+  lines: ({ change: 'CHANGED'; line_id: string; position: number; changes: IssueCorrectionChange[] } | { change: 'ADDED'; line_id: string; position: number; line: IssueCorrectionLineFacts })[];
+}
+
 // F013-T6 (#338 R5, R11): an entry of a Material Issue's history, oldest first; each void is VOIDED with its reason,
-// null on RECORDED. T7 adds its correction.
-export interface MaterialIssueHistoryEntry {
+// null on RECORDED. F013-T7 (#339 R10, SQ4): each Issue Correction is CORRECTED with its reason and what it changed.
+export type MaterialIssueHistoryEntry = {
   version: number;
-  kind: 'RECORDED' | 'VOIDED';
   reason: string | null;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
-}
+} & ({ kind: 'RECORDED' | 'VOIDED' } | { kind: 'CORRECTED'; facts: IssueCorrectionFacts });
 
 // F013-T6 (#338 R11): what each entry of a Material Issue's history is called.
 export const MATERIAL_ISSUE_HISTORY_KIND_LABELS: Record<MaterialIssueHistoryEntry['kind'], string> = {
   RECORDED: ISSUE_MATERIAL_LABEL,
+  CORRECTED: ISSUE_CORRECTION_LABEL,
   VOIDED: VOID_LINE_LABEL,
 };
 
 // GET /material-issues/:id: the page, and whether the caller may record a Material Return of it, holding
 // material-issue:record (#334 R5). F013-T6 (#338 R11): its version and history, and whether the caller may void it,
-// which neither is offered once it is voided (SQ6).
+// which neither is offered once it is voided (SQ6). F013-T7 (#339 R13): and whether the caller may correct it, on the
+// same terms.
 export interface MaterialIssuePage extends MaterialIssueDetail {
   version: number;
   history: MaterialIssueHistoryEntry[];
   can_return: boolean;
   can_void: boolean;
+  can_correct: boolean;
+}
+
+// F013-T7 (#339 R12): an Issue Line as the correction form shows it, voided ones too: what it holds, the Base Quantity
+// its Material Returns in effect took back with each of them, and the Stock Materials it may take, none once voided.
+export interface IssueCorrectionContextLine {
+  id: string;
+  position: number;
+  requested_item_id: string;
+  is_voided: boolean;
+  stock_material: { id: string; name: string };
+  unit: { id: string; name: string };
+  quantity: string;
+  base_unit: { id: string; name: string };
+  conversion_factor: string;
+  base_quantity: string;
+  request_unit_quantity: string;
+  request_unit_conversion_factor: string;
+  returned: string;
+  held_by: (NamedMaterialReturn & { return_date: string })[];
+  choices: IssueContextStockMaterial[];
+}
+
+// A Requested Item with an Allowed Quantity, which an added line may hand out against (#339 SQ6).
+export interface IssueCorrectionContextItem {
+  id: string;
+  position: number;
+  requestable_material: { name: string; whole_number_only: boolean };
+  request_unit: { unit_id: string; name: string };
+  requested_quantity: string;
+  allowed_quantity: string;
+  issued_quantity: string;
+  remaining_to_issue: string | null;
+  state: string;
+  stock_materials: IssueContextStockMaterial[];
+}
+
+// GET /material-issues/:id/correction-context (#339 R12), read in one snapshot.
+export interface IssueCorrectionContext {
+  material_issue_id: string;
+  issue_number: string;
+  version: number;
+  issue_date: string;
+  recipient_name: string | null;
+  note: string | null;
+  material_request_id: string;
+  request_number: string;
+  request_date: string;
+  today: string;
+  lines: IssueCorrectionContextLine[];
+  requested_items: IssueCorrectionContextItem[];
 }
 
 // F013-T6 (#338 R4): a Material Return as a refusal names it: a void held by it.

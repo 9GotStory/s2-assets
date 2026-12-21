@@ -168,6 +168,9 @@ export type MaterialRequestHistoryKind =
   // F013-T6 (#338 R5): a void of a Material Issue or its Issue Lines, naming it and the Requested Items of the lines it
   // voided.
   | 'MATERIAL_ISSUE_VOIDED'
+  // F013-T7 (#339 R10, SQ3): an Issue Correction, naming the Material Issue and the Requested Items of the lines it
+  // changed or added, or of every line in effect when it fixed the header alone.
+  | 'MATERIAL_ISSUE_CORRECTED'
   // F013-T4 (#336 R8): a void of a Material Return, naming it and the Requested Items of the lines it voided.
   | 'MATERIAL_RETURN_VOIDED'
   // F013-T5 (#337 R6, R8): a Replacement and its void, naming it and the Requested Items of its lines.
@@ -313,6 +316,8 @@ export const MATERIAL_REQUEST_HISTORY_KIND_LABELS: Record<MaterialRequestHistory
   MATERIAL_RETURNED: RETURN_MATERIAL_LABEL,
   // ยกเลิกรายการจ่ายวัสดุ (#338 R11).
   MATERIAL_ISSUE_VOIDED: `${VOID_LINE_LABEL}${ISSUE_MATERIAL_LABEL}`,
+  // แก้ไขรายการจ่ายวัสดุที่บันทึกผิด (#339 R10).
+  MATERIAL_ISSUE_CORRECTED: `แก้ไขรายการ${ISSUE_MATERIAL_LABEL}ที่บันทึกผิด`,
   // ยกเลิกรายการรับคืนวัสดุ (#336 R12).
   MATERIAL_RETURN_VOIDED: `${VOID_LINE_LABEL}${RETURN_MATERIAL_LABEL}`,
   // จ่ายทดแทน and ยกเลิกรายการจ่ายทดแทน (#337 R13).

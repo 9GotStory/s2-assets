@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { LoanSaveForm } from '../components/LoanSaveForm';
-import { BASE_UNIT_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
+import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL } from '../components/materialFacts';
 import { readJson, useCsrfToken } from '../components/materialQueries';
 import { OffPlanTag } from '../components/OffPlanTag';
 import {
+  ISSUE_CORRECTION_LABEL,
   ISSUE_DATE_LABEL,
   MATERIAL_ISSUE_HISTORY_KIND_LABELS,
   MATERIAL_ISSUE_LABEL,
   RECIPIENT_NAME_LABEL,
   issueNumberLine,
+  type IssueCorrectionChange,
+  type IssueCorrectionFacts,
   type MaterialIssueLine,
   type MaterialIssuePage,
   type NamedMaterialReturn,
@@ -59,8 +62,48 @@ const heldRefusal = (body: any): React.ReactNode =>
     </>
   ) : null;
 
+// F013-T7 (#339 R10, SQ4): the name of each field an Issue Correction records a change of.
+const CORRECTION_FIELD_LABELS: Record<string, string> = {
+  issue_date: ISSUE_DATE_LABEL,
+  recipient_name: RECIPIENT_NAME_LABEL,
+  note: 'หมายเหตุ',
+  stock_material: STOCK_MATERIAL_LABEL,
+  unit: UNIT_LABEL,
+  quantity: 'จำนวนที่จ่าย',
+  conversion_factor: CONVERSION_FACTOR_LABEL,
+  base_quantity: `จำนวน (${BASE_UNIT_LABEL})`,
+  request_unit_quantity: `จำนวน (${REQUEST_UNIT_LABEL})`,
+  request_unit_conversion_factor: `${CONVERSION_FACTOR_LABEL}${REQUEST_UNIT_LABEL}`,
+};
+
+// One changed value as "<field> <before> → <after>", a name as it was when the correction was saved, "-" for none.
+const changeLine = ({ field, before, after }: IssueCorrectionChange): string => {
+  const shown = (value: IssueCorrectionChange['before']): string => (value === null ? '-' : typeof value === 'object' ? value.name : field === 'issue_date' ? thaiDate(value) : value);
+  return `${CORRECTION_FIELD_LABELS[field]} ${shown(before)} → ${shown(after)}`;
+};
+
+// What a CORRECTED history entry changed (#339 SQ4): each header field, then each line changed or added, by its number.
+const correctionLines = (facts: IssueCorrectionFacts): string[] => [
+  ...facts.changes.map(changeLine),
+  ...facts.lines.map((entry) =>
+    entry.change === 'CHANGED'
+      ? `รายการที่ ${entry.position + 1}: ${entry.changes.map(changeLine).join(', ')}`
+      : `เพิ่มรายการที่ ${entry.position + 1}: ${entry.line.stock_material.name} ${entry.line.quantity} ${entry.line.unit.name}`
+  ),
+];
+
 const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
+  const location = useLocation();
+  // F013-T7 (#339 R14): opened by "ยืนยันการแก้ไข", it says the correction was saved. The page drops the state from its
+  // history entry, so a reload does not say it again.
+  const [corrected] = useState(() => (location.state as { corrected?: boolean } | null)?.corrected === true);
+  useEffect(() => {
+    // Once, when the page opens with the state; opened without it, the page leaves the history alone.
+    if (corrected) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, []);
   // F013-T6 (#338 R11): whether the void (ยกเลิกรายการ) is open, whether it voids the whole Material Issue or the lines
   // chosen, and the reason typed in it.
   const [voiding, setVoiding] = useState(false);
@@ -126,6 +169,23 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
               {/* F013-T6 (#338 R11): voided as a whole. */}
               {detail.is_voided && <VoidedTag testId="material-issue-voided" />}
             </h1>
+
+            {corrected && (
+              <div role="status" id="material-issue-corrected" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '6px', backgroundColor: '#dcfce7', color: '#166534', fontSize: '0.875rem' }}>
+                บันทึกการ{ISSUE_CORRECTION_LABEL}แล้ว
+              </div>
+            )}
+
+            {/* F013-T7 (#339 R14): offered while it is not voided, to whoever may record Material Issues. */}
+            {detail.can_correct && !voiding && (
+              <Link
+                to={`/material-issues/${encodeURIComponent(id)}/correct`}
+                id="material-issue-correct-action"
+                style={{ ...actionStyle, display: 'inline-block', marginBottom: '1.5rem', marginRight: '0.5rem', backgroundColor: '#ffffff', color: '#1e40af', border: '1px solid #93c5fd' }}
+              >
+                {ISSUE_CORRECTION_LABEL}
+              </Link>
+            )}
 
             {/* F013-T6 (#338 R11): offered while it is not voided, to whoever may record Material Issues. */}
             {mayVoid && !voiding && (
@@ -319,8 +379,16 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 {detail.history.map((entry) => (
                   <li key={entry.version} data-testid={`material-issue-history-${entry.version}`} style={{ marginBottom: '0.5rem' }}>
                     {MATERIAL_ISSUE_HISTORY_KIND_LABELS[entry.kind]} โดย {entry.recorded_by_username} เมื่อ {THAI_DATE_TIME.format(new Date(entry.recorded_at))}
-                    {/* F013-T6 (#338 R5): a void's reason. */}
+                    {/* F013-T6 (#338 R5): a void's reason; F013-T7 (#339 R10): a correction's. */}
                     {entry.reason !== null && <div style={{ whiteSpace: 'pre-line' }}>เหตุผล: {entry.reason}</div>}
+                    {/* F013-T7 (#339 SQ4): each value an Issue Correction changed, as it was and as it became. */}
+                    {entry.kind === 'CORRECTED' && (
+                      <ul data-testid={`material-issue-history-${entry.version}-changes`} style={{ margin: '0.25rem 0 0 0', paddingLeft: '1.25rem', color: '#4b5563' }}>
+                        {correctionLines(entry.facts).map((change, index) => (
+                          <li key={index}>{change}</li>
+                        ))}
+                      </ul>
+                    )}
                   </li>
                 ))}
               </ol>
@@ -337,7 +405,8 @@ const MaterialIssueDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * Date, its Material Request with a link, the Requester, ผู้รับวัสดุ, the note, who recorded it and when, and each Issue
  * Line. F013-T2 (#334 R10): "รับคืนวัสดุ" for a holder of material-issue:record. F013-T6 (#338 R11): its void,
  * "ยกเลิกรายการ", of the whole Material Issue or of some lines, for the same holder, each voided line struck through as
- * ยกเลิกแล้ว, and its history.
+ * ยกเลิกแล้ว, and its history. F013-T7 (#339 R14): "แก้ไขรายการที่บันทึกผิด" for the same holder, and each value a
+ * correction changed in its history.
  */
 export const MaterialIssueDetail: React.FC = () => {
   const { id = '' } = useParams<{ id: string }>();

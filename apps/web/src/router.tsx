@@ -41,6 +41,7 @@ import { ReplacementCreate } from './pages/ReplacementCreate';
 import { ReplacementDetail } from './pages/ReplacementDetail';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
+import { MaterialIssueCorrect } from './pages/MaterialIssueCorrect';
 
 export const ProtectedDetailBoundary: React.FC = () => {
   const navigate = useNavigate();
@@ -495,6 +496,11 @@ export const routes: RouteObject[] = [
   {
     path: '/material-issues/:id',
     element: <MaterialIssueDetail />,
+  },
+  // F013-T7 (#339): "แก้ไขรายการที่บันทึกผิด", the Issue Correction of a Material Issue
+  {
+    path: '/material-issues/:id/correct',
+    element: <MaterialIssueCorrect />,
   },
   // F013-T2 (#334): "รับคืนวัสดุ", the Material Returns, and each Material Return's page
   {
