@@ -787,14 +787,15 @@ export class MaterialIssueService {
         )
       ).rows;
       const byId = new Map(recorded.map((line) => [line.id, line]));
+      // A voided line named, then a line of another Material Issue (R8).
       facts.lines.forEach(({ line_id: lineId }, index) => {
-        if (!byId.has(lineId)) {
-          throw new ValidationError(`lines[${index}].line_id is not an Issue Line of this Material Issue`);
+        if (byId.get(lineId)?.is_voided === true) {
+          throw new MaterialIssueVoidedError(`lines[${index}].line_id is a voided Issue Line: it cannot be corrected`, locked.version);
         }
       });
       facts.lines.forEach(({ line_id: lineId }, index) => {
-        if (byId.get(lineId)!.is_voided) {
-          throw new MaterialIssueVoidedError(`lines[${index}].line_id is a voided Issue Line: it cannot be corrected`, locked.version);
+        if (!byId.has(lineId)) {
+          throw new ValidationError(`lines[${index}].line_id is not an Issue Line of this Material Issue`);
         }
       });
       if (recorded.length + facts.added_lines.length > MAX_ISSUE_LINES) {
