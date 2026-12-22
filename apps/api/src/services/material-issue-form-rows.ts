@@ -1,7 +1,7 @@
 // The Stock Materials as the issue form (#305 R11, #307 R9) and, from F013-T7 (#339 R12), the Issue Correction form offer
 // them: one source of a row's facts, read in the caller's snapshot. A leaf of the Material Issue module.
 import pg from 'pg';
-import { parseDecimal } from './exact-decimal.ts';
+import { scaledOfStored } from './exact-decimal.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { stockFiguresOfStockMaterials, stockMaterialSummariesOf } from './stock-material-read.service.ts';
 
@@ -75,7 +75,7 @@ export async function issueFormRowsOf(client: pg.PoolClient, ids: string[]): Pro
     // Above nothing: a Stock Material with no Stock Movement, or at 0 (#304 Q20).
     holdsStock: (stockMaterialId) => {
       const currentStock = figures.get(stockMaterialId)!.current_stock;
-      return currentStock !== null && (parseDecimal(currentStock) as { scaled: bigint }).scaled > 0n;
+      return currentStock !== null && scaledOfStored(currentStock) > 0n;
     },
   };
 }

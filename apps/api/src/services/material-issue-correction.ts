@@ -1,4 +1,4 @@
-import { formatDecimal, parseDecimal } from './exact-decimal.ts';
+import { formatDecimal, scaledOfStored } from './exact-decimal.ts';
 import { issueLineQuantityOf, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
 import type { IssueProblem } from './material-issue.service.ts';
 import type { RequestedItemForIssue } from './material-request-issuable.ts';
@@ -106,10 +106,8 @@ interface CountedValues {
   values: IssueLineValues;
   scaled: bigint;
 }
-
-const scaledOf = (decimal: string): bigint => (parseDecimal(decimal) as { scaled: bigint }).scaled;
 // A sent quantity that is no decimal has no `scaled`, so it is a change, which its line's quantity rules refuse.
-const sameQuantity = (sent: string, stored: string): boolean => scaledOf(sent) === scaledOf(stored);
+const sameQuantity = (sent: string, stored: string): boolean => scaledOfStored(sent) === scaledOfStored(stored);
 const named = ({ material_return_id: id, return_number: number }: InEffectMaterialReturn): InEffectMaterialReturn => ({ material_return_id: id, return_number: number });
 const returnNumbers = (returns: InEffectMaterialReturn[]): string => returns.map(({ return_number: number }) => `Material Return ${number}`).join(', ');
 
@@ -202,7 +200,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     const materialChanged = line.stock_material_id !== recorded.stock_material_id;
     const pairChanged = materialChanged || line.unit_id !== recorded.unit_id;
     const quantityChanged = !sameQuantity(line.quantity, recorded.quantity);
-    let counted: CountedValues | null = { values: recorded, scaled: scaledOf(recorded.request_unit_quantity) };
+    let counted: CountedValues | null = { values: recorded, scaled: scaledOfStored(recorded.request_unit_quantity) };
     if (pairChanged || line.recalculate) {
       if (materialChanged && !compatible(field, item, line.stock_material_id)) {
         continue;
@@ -248,7 +246,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
           voided_material_returns: returns.naming,
         });
       }
-    } else if (scaledOf(values.base_quantity) < scaledOf(returns.returned)) {
+    } else if (scaledOfStored(values.base_quantity) < scaledOfStored(returns.returned)) {
       held.push({
         field: `${field}.quantity`,
         message: `${field}.quantity would take the line below the ${returns.returned} its Material Returns took back (${returnNumbers(returns.holders)})`,
@@ -300,13 +298,13 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
   // its Allowed Quantity, a Cancelled remainder included (Q15, SQ6).
   const changes = new Map<string, bigint>();
   for (const { item, scaled, before } of after) {
-    changes.set(item.id, (changes.get(item.id) ?? 0n) + scaled - scaledOf(before));
+    changes.set(item.id, (changes.get(item.id) ?? 0n) + scaled - scaledOfStored(before));
   }
   for (const { field, item, values, before } of after) {
-    const issued = scaledOf(item.issued_quantity) + changes.get(item.id)!;
+    const issued = scaledOfStored(item.issued_quantity) + changes.get(item.id)!;
     // A line in effect or added is of a Requested Item with an Allowed Quantity (SQ6).
     const allowed = item.allowed_quantity!;
-    if (values.request_unit_quantity !== before && issued > scaledOf(allowed)) {
+    if (values.request_unit_quantity !== before && issued > scaledOfStored(allowed)) {
       refuse(`${field}.quantity`, `takes its Requested Item's Issued Quantity to ${formatDecimal(issued)} ${item.request_unit.name}, beyond its Allowed Quantity of ${allowed} ${item.request_unit.name}`, {
         allowed_quantity: allowed,
         issued_quantity: formatDecimal(issued),

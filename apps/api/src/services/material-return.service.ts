@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
-import { formatDecimal, parseDecimal, SCALE } from './exact-decimal.ts';
+import { formatDecimal, SCALE, scaledOfStored } from './exact-decimal.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
 import { issueLinesForReturn, type IssueLineForReturn } from './material-issue-read.service.ts';
 import { materialRequestForIssue } from './material-request-issuable.ts';
@@ -232,8 +232,6 @@ interface ReturnLineFacts {
   request_unit_conversion_factor: string;
 }
 
-const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
-
 // The header once read: the Material Return Date a calendar date, ผู้นำมาคืน one line and the note free text, each
 // optional and stored as absent when blank (Q21, P8); a wrong one answers 400 (#333 SQ2).
 const headerOf = (input: Pick<RecordReturnInput, 'return_date' | 'returned_by_name' | 'note'>) => {
@@ -420,8 +418,8 @@ export class MaterialReturnService {
         if (normalized === null) {
           continue;
         }
-        const baseScaled = scaledOf(normalized.base_quantity);
-        const requestFactor = scaledOf(issueLine.request_unit_conversion_factor);
+        const baseScaled = scaledOfStored(normalized.base_quantity);
+        const requestFactor = scaledOfStored(issueLine.request_unit_conversion_factor);
         if ((baseScaled * SCALE) % requestFactor !== 0n) {
           refuse('quantity', `does not come out in the Request Unit (${issueLine.request_unit.name}) within four decimal places`);
           continue;
@@ -604,7 +602,7 @@ export class MaterialReturnService {
           base_unit_id: normalized.conversion_snapshot.base_unit_id,
           conversion_factor: normalized.conversion_snapshot.conversion_factor,
           base_quantity: normalized.base_quantity,
-          base_scaled: scaledOf(normalized.base_quantity),
+          base_scaled: scaledOfStored(normalized.base_quantity),
         });
       }
       if (problems.length > 0) {
@@ -807,7 +805,7 @@ const beyondReturnable = (lines: ReturnableLine[]): ReturnProblem[] => {
     totals.set(issueLine.id, (totals.get(issueLine.id) ?? 0n) + baseScaled);
   }
   return lines
-    .filter(({ issueLine }) => totals.get(issueLine.id)! > scaledOf(issueLine.returnable))
+    .filter(({ issueLine }) => totals.get(issueLine.id)! > scaledOfStored(issueLine.returnable))
     .map(({ position, issueLine }) => ({
       field: `lines[${position}].quantity`,
       message: `lines[${position}].quantity takes its Issue Line of Material Issue ${issueLine.issue_number} beyond its returnable of ${issueLine.returnable} ${issueLine.base_unit.name}`,

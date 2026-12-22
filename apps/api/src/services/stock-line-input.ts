@@ -1,6 +1,6 @@
 import type { QuantityRefusal } from './base-quantity.ts';
 import { isValidUuid } from './capability.service.ts';
-import { formatDecimal, parseDecimal } from './exact-decimal.ts';
+import { formatDecimal, parseDecimal, scaledOfStored } from './exact-decimal.ts';
 import { ValidationError } from './validation-error.ts';
 
 // F010-T3 (#234): what a Draft line of a stock record checks as it is typed, shared by the Opening Balance (T2) and the
@@ -45,7 +45,7 @@ export const draftQuantityOf = (value: string, field: string): string => {
  * F010-T6 (#237): a decimal string already checked, written as PostgreSQL reads it back, so a correction compares equal
  * values as equal. F010-T7 (#238): the Opening Balance correction uses it too.
  */
-export const asStored = (value: string): string => formatDecimal((parseDecimal(value) as { scaled: bigint }).scaled);
+export const asStored = (value: string): string => formatDecimal(scaledOfStored(value));
 
 /**
  * A quantity as a retry fingerprint keeps it: as stored when it is a decimal, so "1.50" and "1.5" save alike; as given
