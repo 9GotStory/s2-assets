@@ -2546,6 +2546,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#stock-adjustment-recorded')).toContainText('โดย officer_return');
     await expect(page.locator('#stock-adjustment-lines thead th')).toHaveText(['วัสดุ', 'เพิ่ม/ลด', 'จำนวน', 'จำนวน (หน่วยนับหลัก)']);
     await expect(page.locator('[data-testid="stock-adjustment-line-0"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ลด', '1 รีม', '-1 รีม']);
+    // A line in effect is not struck through.
+    await expect(page.locator('[data-testid="stock-adjustment-line-0"]')).toHaveCSS('text-decoration-line', 'none');
     await expect(page.locator('[data-testid="stock-adjustment-history-1"]')).toContainText('ปรับยอดวัสดุ โดย officer_return');
     await expect(page.locator('[data-testid="stock-adjustment-history-1"]')).not.toContainText('เหตุผล');
     await expect(page.locator('[data-testid="stock-adjustment-voided"]')).toHaveCount(0);
