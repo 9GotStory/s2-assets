@@ -141,7 +141,8 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
       const none = await recorded(lines);
       expect(await voided(none.id)).toEqual({ stock_adjustment_id: none.id, version: 2 });
       expect(await stockAdjustmentOf(none.id)).toMatchObject({ is_voided: true, can_void: false });
-      expect((await stockAdjustmentOf(none.id)).history.at(-1).voided_line_ids.sort()).toEqual([...none.lineIds].sort());
+      // The lines it voided, in their order.
+      expect((await stockAdjustmentOf(none.id)).history.at(-1).voided_line_ids).toEqual(none.lineIds);
 
       const empty = await recorded(lines);
       expect(await voided(empty.id, { lineIds: [] })).toEqual({ stock_adjustment_id: empty.id, version: 2 });
@@ -262,7 +263,7 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
         ['a blank reason', { ...body, reason: '   ' }, 'reason must not be blank'],
         ['a reason of 2001 characters', { ...body, reason: 'ห'.repeat(2001) }, 'reason must be at most 2000 characters'],
         ['a line id that is no UUID', { ...body, line_ids: [lineIds[0], 'บรรทัด'] }, 'line_ids[1] must be a valid UUID'],
-        ['a line id repeated', { ...body, line_ids: [lineIds[0], lineIds[0].toUpperCase()] }, 'line_ids[1] repeats line_ids[0]'],
+        ['a line id repeated', { ...body, line_ids: [stranger.lineIds[0], lineIds[0], lineIds[0].toUpperCase()] }, 'line_ids[2] repeats line_ids[1]'],
         ['a line of another Stock Adjustment', { ...body, line_ids: [lineIds[0], stranger.lineIds[0]] }, 'line_ids[1] is not an Adjustment Line of this Stock Adjustment'],
         ['a line that is nowhere', { ...body, line_ids: [crypto.randomUUID()] }, 'line_ids[0] is not an Adjustment Line of this Stock Adjustment'],
       ] as const) {
