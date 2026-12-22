@@ -39,6 +39,9 @@ import { MaterialReturnList } from './pages/MaterialReturnList';
 import { MaterialReturnWithoutRequest } from './pages/MaterialReturnWithoutRequest';
 import { ReplacementCreate } from './pages/ReplacementCreate';
 import { ReplacementDetail } from './pages/ReplacementDetail';
+import { StockAdjustmentCreate } from './pages/StockAdjustmentCreate';
+import { StockAdjustmentDetail } from './pages/StockAdjustmentDetail';
+import { StockAdjustmentList } from './pages/StockAdjustmentList';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
 import { MaterialIssueCorrect } from './pages/MaterialIssueCorrect';
@@ -524,6 +527,19 @@ export const routes: RouteObject[] = [
   {
     path: '/replacements/:id',
     element: <ReplacementDetail />,
+  },
+  // F013-T8 (#340 R14): "ปรับยอดวัสดุ", the Stock Adjustments, the form before `:id` takes "new", and each one's page
+  {
+    path: '/stock-adjustments',
+    element: <StockAdjustmentList />,
+  },
+  {
+    path: '/stock-adjustments/new',
+    element: <StockAdjustmentCreate />,
+  },
+  {
+    path: '/stock-adjustments/:id',
+    element: <StockAdjustmentDetail />,
   },
 ];
 

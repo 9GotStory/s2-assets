@@ -8,6 +8,7 @@ import { OPENING_BALANCE_LABEL } from '../components/openingBalanceFacts';
 import { RECEIVE_MATERIAL_LABEL } from '../components/materialReceiptFacts';
 import { ISSUE_MATERIAL_LABEL } from '../components/materialIssueFacts';
 import { RETURN_MATERIAL_LABEL } from '../components/materialReturnFacts';
+import { STOCK_ADJUSTMENT_LABEL } from '../components/stockAdjustmentFacts';
 import { CREATE_MATERIAL_REQUEST_LABEL, MATERIAL_REQUEST_LABEL, MY_MATERIAL_REQUESTS_LABEL, REQUEST_MATERIALS_LABEL } from '../components/materialRequestFacts';
 
 export interface SafeUser {
@@ -38,6 +39,9 @@ export const Dashboard: React.FC = () => {
   // F009-T6 (#202 P9): the "คำขอเบิก" menu shows only to holders of material-request:view, which the server answers
   // by reading "คำขอเบิก"; anything but a 200 hides it.
   const [canViewMaterialRequests, setCanViewMaterialRequests] = useState(false);
+  // F013-T8 (#340 R14): the "ปรับยอดวัสดุ" menu shows to whoever reads the Stock Adjustment list; anything but a 200
+  // hides it.
+  const [canViewStockAdjustments, setCanViewStockAdjustments] = useState(false);
 
   const navigate = useNavigate();
 
@@ -94,6 +98,7 @@ export const Dashboard: React.FC = () => {
     probe('/stock-materials?limit=1', setCanViewMaterials);
     probe('/my-material-requests?limit=1', setCanRequestMaterials);
     probe('/material-requests?limit=1', setCanViewMaterialRequests);
+    probe('/stock-adjustments?limit=1', setCanViewStockAdjustments);
 
     return () => {
       controller.abort();
@@ -728,6 +733,25 @@ export const Dashboard: React.FC = () => {
                   }}
                 >
                   {RETURN_MATERIAL_LABEL}
+                </Link>
+              )}
+              {/* F013-T8 (#340 R14, #332 Q17, Q19): the Stock Adjustments, for whoever reads their list. */}
+              {canViewStockAdjustments && (
+                <Link
+                  to="/stock-adjustments"
+                  id="nav-stock-adjustment-list"
+                  style={{
+                    display: 'inline-block',
+                    padding: '0.5rem 1rem',
+                    backgroundColor: '#4b5563',
+                    color: '#ffffff',
+                    textDecoration: 'none',
+                    borderRadius: '4px',
+                    fontSize: '0.875rem',
+                    fontWeight: 500,
+                  }}
+                >
+                  {STOCK_ADJUSTMENT_LABEL}
                 </Link>
               )}
             </div>
