@@ -2804,6 +2804,10 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#stock-adjustment-void-submit').click();
     await expect(page.locator('[data-testid="stock-adjustment-void-form-error"]')).toHaveText('กรุณากรอกเหตุผลที่ยกเลิก');
     await page.locator('#stock-adjustment-void-reason').fill('นับซ้ำ');
+    // "เลือกบางรายการ" with the ลด chosen, then back to the whole: the line chosen is not sent, and the whole is refused.
+    await page.locator('#stock-adjustment-void-some').check();
+    await page.locator('[data-testid="stock-adjustment-void-line-2"]').check();
+    await page.locator('#stock-adjustment-void-whole').check();
     await page.locator('#stock-adjustment-void-submit').click();
     await expect(page.locator('[data-testid="stock-adjustment-void-shortfalls"] li')).toHaveText(['กระดาษคาร์บอน (คลัง): คงเหลือ 1 รีม (ขาดอีก 4 รีม)']);
     await expect(voidedTag(0)).toHaveCount(0);
