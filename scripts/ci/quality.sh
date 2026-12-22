@@ -7,7 +7,7 @@
 # scripts/check-aria-labels.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
 # scripts/dev/test-verify-merge.sh, scripts/dev/test-merge-pr.sh, scripts/dev/test-await-ci.sh, scripts/dev/test-pre-run-files.sh,
 # scripts/dev/test-check-glossary.sh,
-# scripts/ci/test-other-containers.sh and
+# scripts/ci/test-other-containers.sh, scripts/ci/test-quiet-host.sh and
 # scripts/ci/test-record-pass.sh; the API and Web production builds; the API and migration images.
 #   --quick          stop after the typecheck and the API unit tests, for the implementation loop and
 #                    .githooks/pre-commit.
@@ -103,6 +103,8 @@ note "check-glossary.sh's JSX text check, in a throwaway repository"
 scripts/dev/test-check-glossary.sh
 note "e2e.sh's list of other projects' containers, with a stand-in podman"
 scripts/ci/test-other-containers.sh
+note "e2e.sh's wait for a quiet host, with a stand-in load and sleep"
+scripts/ci/test-quiet-host.sh
 note "common.sh's record of a clean pass, in a throwaway repository"
 scripts/ci/test-record-pass.sh
 note "API production build"
