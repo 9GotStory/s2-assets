@@ -2991,6 +2991,13 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const listLoading = page.getByText('กำลังโหลดปรับยอดวัสดุ...');
     const listed = page.locator('#stock-adjustment-list-table tbody tr');
     const count = page.locator('#stock-adjustment-list-count');
+    // The dashboard offers "ปรับยอดวัสดุ" to whoever's read of the list answers: when that read fails, the other links
+    // of the materials show and "ปรับยอดวัสดุ" does not.
+    const probeRead = await holdRead(page, listUrl);
+    await page.goto(`${targetBaseUrl}/dashboard`);
+    await probeRead.fail(500);
+    await expect(page.locator('#nav-stock-material-list')).toBeVisible();
+    await expect(page.locator('#nav-stock-adjustment-list')).toHaveCount(0);
     const firstRead = await holdRead(page, listUrl);
     await page.goto(`${targetBaseUrl}/stock-adjustments`);
     await expect(listLoading).toBeVisible();
