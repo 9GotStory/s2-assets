@@ -2646,6 +2646,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#stock-adjustment-lines-entry')).toHaveCount(0);
     await opening();
     await page.locator(`[data-testid="stock-adjustment-choose-${note}"]`).click();
+    // The line shows once its Stock Material's Units are read.
+    await expect(page.locator('[data-testid="adjustment-line-0"]')).toBeVisible();
 
     // No เพิ่ม or ลด, a blank quantity, then a blank วันที่ปรับยอด, are stopped too.
     await page.locator('#stock-adjustment-review').click();
