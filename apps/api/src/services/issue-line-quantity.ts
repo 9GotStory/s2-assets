@@ -1,5 +1,5 @@
 import { normalizeQuantity } from './base-quantity.ts';
-import { formatDecimal, isWhole, parseDecimal, SCALE } from './exact-decimal.ts';
+import { formatDecimal, isWhole, SCALE, scaledOfStored } from './exact-decimal.ts';
 import { QUANTITY_REFUSALS } from './stock-line-input.ts';
 import type { StockMaterialUnit } from './stock-material-read.service.ts';
 
@@ -31,8 +31,6 @@ export interface RecordedIssueLine extends IssueLineValues {
   is_voided: boolean;
   stock_movement_id: string | null;
 }
-
-const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
 /** Why `unitId` is no active Unit of a Stock Material with `units`, or null when it is one. */
 export const unitRefusal = (units: StockMaterialUnit[], unitId: string): string | null => {
@@ -67,8 +65,8 @@ export const issueLineQuantityOf = (
   if (!normalized.ok) {
     return { ok: false, refusal: QUANTITY_REFUSALS[normalized.reason] };
   }
-  const baseScaled = scaledOf(normalized.base_quantity);
-  const factor = scaledOf(request.conversion_factor);
+  const baseScaled = scaledOfStored(normalized.base_quantity);
+  const factor = scaledOfStored(request.conversion_factor);
   if ((baseScaled * SCALE) % factor !== 0n) {
     return { ok: false, refusal: `does not come out in the Request Unit (${request.unit.name}) within four decimal places` };
   }

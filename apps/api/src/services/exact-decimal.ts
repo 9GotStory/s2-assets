@@ -37,6 +37,17 @@ export const parseDecimal = (text: string): { ok: true; scaled: bigint } | { ok:
   return { ok: true, scaled: sign === '-' ? -magnitude : magnitude };
 };
 
+// A value already checked, or read from a NUMERIC(18, 4) column, as a count of ten-thousandths. One that is not such a
+// value is the caller's bug, which throws naming it instead of reading as undefined (#339 retro 1: a recount from a
+// formatted quantity past 10^14 answered 500 unexplained).
+export const scaledOfStored = (stored: string): bigint => {
+  const parsed = parseDecimal(stored);
+  if (!parsed.ok) {
+    throw new Error(`not a stored decimal (${parsed.reason}): ${stored}`);
+  }
+  return parsed.scaled;
+};
+
 // A count of ten-thousandths not below 0 as a decimal string without trailing zeros, as the reads give it
 // ("2.5", "10").
 export const formatDecimal = (magnitude: bigint): string => {

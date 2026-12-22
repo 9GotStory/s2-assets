@@ -953,12 +953,26 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-issue-page-error')).toHaveText('ไม่พบการจ่ายวัสดุที่ระบุ');
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
 
-    // The session goes: the list and the page ask for a sign-in. The page asks for the session once its heading shows,
-    // and that answer renews the cookie, so the sign-out waits for it too (#339).
-    const sessionChecked = page.waitForResponse((res) => res.url().includes('/auth/session-check'));
+    // The session goes: the list and the page ask for a sign-in. The page asks for the session once its heading shows.
+    // Here that answer, which renews the session it was asked with, waits on the session's row until the cookies are
+    // gone, and the sign-out holds all the same (#339 retro 2).
+    const sessionRead = await holdRead(page, /\/auth\/session-check$/);
     await page.goto(`${targetBaseUrl}/material-issues/${notedId}`);
-    await (await sessionChecked).finished();
-    await signOutAfterRead(heading);
+    await expect(heading).toBeVisible();
+    const rowLock = await pool.connect();
+    try {
+      await rowLock.query('BEGIN');
+      await rowLock.query('SELECT 1 FROM sessions FOR UPDATE');
+      await sessionRead.release();
+      const renewalsWaiting = `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ~ 'UPDATE sessions'`;
+      await expect.poll(async () => (await pool.query(renewalsWaiting)).rows[0].n).toBeGreaterThan(0);
+      const signedOut = signOutAfterRead(heading);
+      await expect.poll(async () => (await page.context().cookies()).length).toBe(0);
+      await rowLock.query('COMMIT');
+      await signedOut;
+    } finally {
+      rowLock.release(true);
+    }
     for (const url of ['/material-issues', `/material-issues/${notedId}`]) {
       await page.goto(`${targetBaseUrl}${url}`);
       await expect(page).toHaveURL(/\/login$/);

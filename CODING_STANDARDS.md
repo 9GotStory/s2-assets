@@ -96,6 +96,14 @@ state. The database no longer refuses it, so only the service does. In F008-T3 (
 let a Conversion Factor be unknown so that a Base Unit change could leave one; the Units write also let
 a factor be blanked with the Base Unit unchanged, and only the Spec review found it.
 
+## A quantity path has a test one past what its column stores
+
+A route that takes a quantity, and every quantity it derives (the Base Quantity, the count in the
+Request Unit), has a Seam A test whose value comes to one past what `NUMERIC(18, 4)` holds, so the
+answer is the rule's refusal, not a 500. In F013-T7 (#339), a refactor counted the Request Unit again
+from its formatted text; a count past 10^14 read as undefined in recording and in the correction, and
+only the second review round found it.
+
 ## An order test of a paged list splits a tie across a page break
 
 A list query orders twice: its `LIMIT … OFFSET` picks the page's rows by one `ORDER BY`, and an

@@ -9,7 +9,7 @@
 #           E2E_PASSWORD name. Only CI starts that stack.
 #
 # Locally, eslint first checks the files changed from HEAD. A failure exits 1 before the journeys start.
-# E2E_LINT=off skips that check.
+# E2E_LINT=off skips that check. The journeys then wait until the host's load is below 6, for 10 minutes at most.
 #
 # The run happens in a copy of the tree at E2E_WORKSPACE (default ~/.cache/s2-assets-e2e), because the
 # repository's node_modules hold the tooling image's Alpine builds and the browser runner is glibc.
@@ -83,6 +83,22 @@ if [[ ${E2E_LINT:-on} != off && ${GITHUB_ACTIONS:-} != true ]]; then
       || { note "lint failed on the files changed from HEAD, at $tested_commit; the journeys did not start" >&2; exit 1; }
   fi
 fi
+
+# Waits until the host's one-minute load is below 6. Another project's jobs held it at 12 to 16 in #339, where a
+# different journey ran past its 30 s in each run. After 10 minutes the journeys start all the same, and say so.
+wait_for_quiet_host() {
+  local load waited=0
+  while read -r load _ <"${LOADAVG:-/proc/loadavg}" && ((${load%.*} >= 6)); do
+    if ((waited >= 600)); then
+      note "the host's load is still $load after 10 minutes; starting, so a journey may run past its 30 s"
+      return
+    fi
+    ((waited % 60)) || note "the host's load is $load; waiting for it to fall below 6"
+    sleep 10
+    waited=$((waited + 10))
+  done
+}
+[[ ${GITHUB_ACTIONS:-} == true ]] || wait_for_quiet_host
 
 ensure_postgres_image
 before=$(test_containers)

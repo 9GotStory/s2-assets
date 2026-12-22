@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
-import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
+import { formatDecimal, isWhole, scaledOfStored } from './exact-decimal.ts';
 import { currentDecisionOf, decisionContextIn, type DecisionContext, type PlannedEntry as StoredEntry } from './material-request-decision-context.ts';
 import { issuedQuantity } from './material-issue-issued-quantity.ts';
 import { materialRequestDetailIn, type MaterialRequestDetail, type MaterialRequestViewer } from './material-request-read.service.ts';
@@ -92,9 +92,6 @@ const revisionReasonOf = (value: unknown): string => {
   return reason;
 };
 
-// A decimal string already checked, or as PostgreSQL stores it, as a count of ten-thousandths.
-const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
-
 // The Allowed Quantity a plan gives, in the Request Unit, as a count of ten-thousandths: the sum of its rows, 0 for ไม่ให้จ่าย.
 const allowedQuantityOf = (plan: PlannedEntry[]): bigint => plan.reduce((sum, { scaled }) => sum + scaled, 0n);
 
@@ -120,7 +117,7 @@ const planOf = (input: DecideInput): PlannedEntry[] => {
       throw new ValidationError(`${at}.stock_material_id repeats the Stock Material of planned_allocations[${earlier}]`);
     }
     rows.set(stockMaterialId, row);
-    const scaled = scaledOf(draftQuantityOf(entry.quantity, `${at}.quantity`));
+    const scaled = scaledOfStored(draftQuantityOf(entry.quantity, `${at}.quantity`));
     return { stock_material_id: stockMaterialId, quantity: formatDecimal(scaled), scaled };
   });
 };
@@ -228,7 +225,7 @@ export class MaterialRequestDecisionService {
       // ไม่ให้จ่าย, which allows nothing, is refused once something is issued.
       const issued = await issuedQuantityOf(client, itemId);
       const allowed = allowedQuantityOf(plan);
-      if (allowed < scaledOf(issued)) {
+      if (allowed < scaledOfStored(issued)) {
         problems.push({
           field: 'planned_allocations',
           message: `planned_allocations add up to ${formatDecimal(allowed)}, below the Issued Quantity ${issued}`,
@@ -276,7 +273,7 @@ const issuedQuantityOf = async (client: pg.PoolClient, itemId: string): Promise<
 // Whether the plan `plan` names the Stock Materials of the stored plan `current`, each with the same quantity, compared
 // exactly (SQ3).
 const samePlan = (plan: PlannedEntry[], current: StoredEntry[]): boolean => {
-  const quantities = new Map(current.map(({ stock_material_id, quantity }) => [stock_material_id, scaledOf(quantity)]));
+  const quantities = new Map(current.map(({ stock_material_id, quantity }) => [stock_material_id, scaledOfStored(quantity)]));
   return plan.length === quantities.size && plan.every(({ stock_material_id, scaled }) => quantities.get(stock_material_id) === scaled);
 };
 
@@ -371,7 +368,7 @@ const decidablePlan = async (
   // The Allowed Quantity, in the Request Unit: at most the Requested Quantity (MRQ-33), and below it only with a reason
   // (Q8, #272 start decision SQ1).
   const allowed = allowedQuantityOf(plan);
-  const requestedQuantity = scaledOf(requested.requested_quantity);
+  const requestedQuantity = scaledOfStored(requested.requested_quantity);
   if (allowed > requestedQuantity) {
     problems.push({ field: 'planned_allocations', message: `planned_allocations add up to ${formatDecimal(allowed)}, above the Requested Quantity ${formatDecimal(requestedQuantity)}` });
   }

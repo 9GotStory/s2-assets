@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
-import { formatDecimal, parseDecimal, SCALE } from './exact-decimal.ts';
+import { formatDecimal, SCALE, scaledOfStored } from './exact-decimal.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
 import { materialRequestForIssue } from './material-request-issuable.ts';
 import { materialReturnForReplacement, type ReturnLineForReplacement } from './material-return-read.service.ts';
@@ -195,8 +195,6 @@ interface RecordedReplacementLine {
   stock_movement_id: string | null;
 }
 
-const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
-
 // A Replacement Line as its history names it, with the Stock Material and Unit names read under their locks (#175 P6,
 // R6, R8): `stockMaterialNames` by Stock Material, `units` by Stock Material.
 const lineFacts = (
@@ -233,7 +231,7 @@ const beyondReplaceable = (lines: ReplaceableLine[]): ReplacementProblem[] => {
     totals.set(returnLine.id, (totals.get(returnLine.id) ?? 0n) + scaled);
   }
   return lines
-    .filter(({ returnLine }) => totals.get(returnLine.id)! > scaledOf(returnLine.replaceable))
+    .filter(({ returnLine }) => totals.get(returnLine.id)! > scaledOfStored(returnLine.replaceable))
     .map(({ position, returnLine }) => ({
       field: `lines[${position}].quantity`,
       message: `lines[${position}].quantity takes its Return Line at position ${returnLine.position} beyond its replaceable of ${returnLine.replaceable} ${returnLine.request_unit.name}`,
@@ -463,8 +461,8 @@ export class ReplacementService {
           refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
           continue;
         }
-        const baseScaled = scaledOf(normalized.base_quantity);
-        const requestFactor = scaledOf(requestUnit.conversion_factor!);
+        const baseScaled = scaledOfStored(normalized.base_quantity);
+        const requestFactor = scaledOfStored(requestUnit.conversion_factor!);
         if ((baseScaled * SCALE) % requestFactor !== 0n) {
           refuse('quantity', `does not come out in the Request Unit (${returnLine.request_unit.name}) within four decimal places`);
           continue;

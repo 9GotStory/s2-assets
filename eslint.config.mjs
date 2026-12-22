@@ -113,6 +113,11 @@ const OWN_CURRENT_COMPATIBLE = sqlText(
   '\\bis_current\\b',
   'Use currentlyCompatible from requestable-material-for-decision.ts, the one source of a current Compatible Stock Material (#276).'
 );
+// #339 retro 1: a cast over parseDecimal's refusal read a recount past 10^14 as undefined, and answered 500 unexplained.
+const NO_CAST_DECIMAL = {
+  selector: "TSAsExpression > CallExpression[callee.name='parseDecimal']",
+  message: "Check parseDecimal's ok, or take a stored value with scaledOfStored from exact-decimal.ts, which names a value that is not one (#339).",
+};
 const apiSyntaxRule = (...guards) => ({ 'no-restricted-syntax': ['error', NO_PROMISED_REPLY, OWN_COMPARED_NAME, ...guards] });
 // What every module of apps/api/src keeps, but for the modules that own a table.
 const API_GUARDS = [
@@ -146,6 +151,7 @@ const API_GUARDS = [
   READS_STOCK_ADJUSTMENT_TABLES,
   LOCK_READS_ITS_ROW,
   OWN_CURRENT_COMPATIBLE,
+  NO_CAST_DECIMAL,
 ];
 // The rule of a module that owns tables: every guard but those of its own tables (#234 retro: a list per block missed
 // each table added after it).

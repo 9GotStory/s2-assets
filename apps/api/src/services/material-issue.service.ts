@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
-import { formatDecimal, parseDecimal } from './exact-decimal.ts';
+import { formatDecimal, scaledOfStored } from './exact-decimal.ts';
 import { issueLineQuantityOf, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
 import { materialRequestForIssue, requestedItemsForIssue, type RequestedItemForIssue } from './material-request-issuable.ts';
 import { ISSUABLE_STATES } from './material-request-state.ts';
@@ -227,8 +227,6 @@ interface IssueFacts {
   note: string | null;
   lines: IssueLineFacts[];
 }
-
-const scaledOf = (checked: string): bigint => (parseDecimal(checked) as { scaled: bigint }).scaled;
 
 // The header once read: the Issue Date a calendar date, ผู้รับวัสดุ one line and the note free text, each optional and
 // stored as absent when blank (P11); a wrong one answers 400 (#305 SQ1).
@@ -469,7 +467,7 @@ export class MaterialIssueService {
           item,
           stock_material_id: line.stock_material_id,
           ...counted.amounts,
-          base_scaled: scaledOf(counted.amounts.base_quantity),
+          base_scaled: scaledOfStored(counted.amounts.base_quantity),
           scaled: counted.scaled,
         });
       }
@@ -892,7 +890,7 @@ const beyondRemaining = (lines: IssuableLine[]): IssueProblem[] => {
     totals.set(item.id, (totals.get(item.id) ?? 0n) + scaled);
   }
   return lines
-    .filter(({ item }) => totals.get(item.id)! > scaledOf(item.remaining_to_issue!))
+    .filter(({ item }) => totals.get(item.id)! > scaledOfStored(item.remaining_to_issue!))
     .map(({ position, item }) => ({
       field: `lines[${position}].quantity`,
       message: `lines[${position}].quantity takes its Requested Item beyond its Remaining-to-Issue of ${item.remaining_to_issue} ${item.request_unit.name}`,
@@ -909,7 +907,7 @@ const beyondStock = (lines: IssuableLine[], figures: Map<string, { current_stock
   }
   return lines.flatMap(({ position, stock_material_id: id }) => {
     const currentStock = figures.get(id)!.current_stock!;
-    const shortfall = totals.get(id)! - scaledOf(currentStock);
+    const shortfall = totals.get(id)! - scaledOfStored(currentStock);
     if (shortfall <= 0n) {
       return [];
     }
