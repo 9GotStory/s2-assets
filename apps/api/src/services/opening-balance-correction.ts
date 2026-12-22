@@ -5,6 +5,7 @@ import { firstHolder, heldBy, holderLine } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import type { ConfirmProblem } from './opening-balance.service.ts';
 import type { DatedReplacement, NamedReplacement } from './replacement-read.service.ts';
+import type { DatedStockAdjustment, InEffectStockAdjustment } from './stock-adjustment-read.service.ts';
 import {
   planStockLines,
   type AddedStockLine,
@@ -73,6 +74,12 @@ export interface BalanceCorrectionReads extends StockLineReads<RecordedStockLine
   // effect (SQ3).
   replacements: Map<string, NamedReplacement>;
   replacementsOnOrBefore: Map<string, DatedReplacement>;
+  // F013-T8 (#340 R13): of each Stock Material a line sends: the Stock Adjustment of the lowest Adjustment Number with an
+  // Adjustment Line in effect naming it, and the earliest such Stock Adjustment dated on or before the As-of Date as
+  // sent. While the As-of Date stays, there is none: a Stock Adjustment is dated after the As-of Date of the Opening
+  // Balance in effect (#332 Q8).
+  stockAdjustments: Map<string, InEffectStockAdjustment>;
+  stockAdjustmentsOnOrBefore: Map<string, DatedStockAdjustment>;
   // Today in Asia/Bangkok.
   today: string;
 }
@@ -141,7 +148,8 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         reads.receipts.get(line.stock_material_id),
         reads.issues.get(line.stock_material_id),
         reads.returns.get(line.stock_material_id),
-        reads.replacements.get(line.stock_material_id)
+        reads.replacements.get(line.stock_material_id),
+        reads.stockAdjustments.get(line.stock_material_id)
       );
       if (holder !== undefined) {
         problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, ${heldBy(holder)}`, ...holder });
@@ -186,6 +194,16 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         field,
         message: `${field} names ${nameOf(line.stock_material_id)}, whose Replacement ${number} of ${replacement.replacement_date} is in effect: as_of_date must be before it`,
         in_effect_replacement: { replacement_id: replacementId, replacement_number: number },
+      });
+    }
+    // F013-T8 (#340 R13): and before every Stock Adjustment in effect naming it (#332 Q8, Q29).
+    const stockAdjustment = reads.stockAdjustmentsOnOrBefore.get(line.stock_material_id);
+    if (stockAdjustment !== undefined) {
+      const { stock_adjustment_id: stockAdjustmentId, adjustment_number: number } = stockAdjustment;
+      problems.push({
+        field,
+        message: `${field} names ${nameOf(line.stock_material_id)}, whose Stock Adjustment ${number} of ${stockAdjustment.adjustment_date} is in effect: as_of_date must be before it`,
+        in_effect_stock_adjustment: { stock_adjustment_id: stockAdjustmentId, adjustment_number: number },
       });
     }
   });

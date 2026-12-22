@@ -9,6 +9,7 @@ import { balanceLineFactsOf, planBalanceCorrection, type BalanceCorrectionFacts 
 import { materialReturnsInEffectOf, materialReturnsInEffectOnOrBefore, type InEffectMaterialReturn } from './material-return-read.service.ts';
 import { firstHolder, heldBy, type InEffectHolder } from './opening-balance-holders.ts';
 import { replacementsInEffectOf, replacementsInEffectOnOrBefore, type NamedReplacement } from './replacement-read.service.ts';
+import { stockAdjustmentsInEffectOf, stockAdjustmentsInEffectOnOrBefore, type InEffectStockAdjustment } from './stock-adjustment-read.service.ts';
 import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import { openingBalanceState, type OpeningBalanceState } from './opening-balance-state.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -127,6 +128,9 @@ export interface ConfirmProblem {
   // F013-T5 (#337 R12): or, when none of those holds one, the Replacement of the lowest Replacement Number with a
   // Replacement Line in effect naming it (#332 Q29).
   in_effect_replacement?: NamedReplacement;
+  // F013-T8 (#340 R13): or, when none of those holds one, the Stock Adjustment of the lowest Adjustment Number with an
+  // Adjustment Line in effect naming it (#332 Q11, Q29).
+  in_effect_stock_adjustment?: InEffectStockAdjustment;
 }
 
 /** F010-T7 (#238): a correction or a void of an Opening Balance that is still a Draft, at the version it has. */
@@ -653,6 +657,8 @@ export class OpeningBalanceService {
           returnsOnOrBefore: await materialReturnsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           replacements: await replacementsInEffectOf(client, sentIds),
           replacementsOnOrBefore: await replacementsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
+          stockAdjustments: await stockAdjustmentsInEffectOf(client, sentIds),
+          stockAdjustmentsOnOrBefore: await stockAdjustmentsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           today: bangkokDate(this.clock()),
         },
         Array.from({ length: added }, () => crypto.randomUUID())
@@ -817,10 +823,14 @@ export class OpeningBalanceService {
     );
     // F013-T5 (#337 R12): or else the Replacement of the lowest Replacement Number naming it in a line in effect.
     const replacements = await replacementsInEffectOf(client, ids);
+    // F013-T8 (#340 R13): or else the Stock Adjustment of the lowest Adjustment Number naming it in a line in effect.
+    const stockAdjustments = await stockAdjustmentsInEffectOf(client, ids);
     const holderOf = (id: string): InEffectHolder => {
-      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id), returns.get(id), replacements.get(id));
+      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id), returns.get(id), replacements.get(id), stockAdjustments.get(id));
       if (holder === undefined) {
-        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line, Issue Line, Return Line or Replacement Line points at`);
+        throw new Error(
+          `Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line, Issue Line, Return Line, Replacement Line or Adjustment Line points at`
+        );
       }
       return holder;
     };

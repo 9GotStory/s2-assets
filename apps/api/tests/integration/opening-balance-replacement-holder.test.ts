@@ -10,6 +10,7 @@ import { materialReturnHelpers } from './support/material-return-helpers.ts';
 import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
 import { replacementHelpers } from './support/replacement-helpers.ts';
 import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
+import { stockAdjustmentHelpers } from './support/stock-adjustment-helpers.ts';
 
 const DAY = 86_400_000;
 
@@ -36,6 +37,7 @@ describe('Opening Balance holders with a Replacement (Seam A - F013-T5)', () => 
   const { issued } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
   const { takenBack, givenBack, returnContextOf } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
   const { replaced, voidReplacement } = replacementHelpers(() => ({ api, officer, replacementDate: today() }));
+  const adjustments = stockAdjustmentHelpers(() => ({ api, officer, adjustmentDate: today() }));
 
   const tableCount = async (table: string): Promise<number> => (await api.pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
   const counts = async () => ({
@@ -194,6 +196,33 @@ describe('Opening Balance holders with a Replacement (Seam A - F013-T5)', () => 
       expect((await voidReplacement(first.id)).statusCode).toBe(200);
       await expectNotConfirmable([paper], [heldByReplacement('lines[0].stock_material_id', paper, second)]);
       expect((await voidReplacement(second.id)).statusCode).toBe(200);
+
+      const res = await openingBalances.confirm(id, 1);
+
+      expect(res.statusCode, res.body).toBe(200);
+    });
+
+    it('names a Replacement before a Stock Adjustment recorded before it, and the Stock Adjustment once the Replacement is voided (planted state; F013-T8, #340 R13)', async () => {
+      const paper = await stockMaterial();
+      await receipts.received([receipts.line(paper.id, ream, '10')]);
+      const { stock_adjustment_id: adjustmentId, adjustment_number: adjustmentNumber } = await adjustments.adjusted([[paper.id, 'INCREASE', '1', ream]]);
+      const replacement = await replacedWith(paper.id, '1');
+      await plantReceiptsVoided(paper.id);
+      expect((await materials.materialOf(paper.id)).current_stock).toBe('0');
+
+      const id = await expectNotConfirmable([paper], [heldByReplacement('lines[0].stock_material_id', paper, replacement)]);
+      expect((await voidReplacement(replacement.id)).statusCode).toBe(200);
+      await expectNotConfirmable(
+        [paper],
+        [
+          {
+            field: 'lines[0].stock_material_id',
+            message: `lines[0].stock_material_id names ${paper.name}, a Stock Material with a Stock Movement in effect, from Stock Adjustment ${adjustmentNumber}`,
+            in_effect_stock_adjustment: { stock_adjustment_id: adjustmentId, adjustment_number: adjustmentNumber },
+          },
+        ]
+      );
+      await adjustments.voided(adjustmentId);
 
       const res = await openingBalances.confirm(id, 1);
 
