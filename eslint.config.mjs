@@ -493,6 +493,15 @@ export default tseslint.config(
     rules: apiRuleOwning(WRITES_TO_REPLACEMENT_TABLES, READS_REPLACEMENT_TABLES),
   },
   {
+    // F013-T8 (#340): the Stock Adjustment module, which owns 0038's Stock Adjustment tables.
+    files: ['apps/api/src/services/stock-adjustment*.ts'],
+    rules: apiRuleOwning(READS_STOCK_ADJUSTMENT_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/stock-adjustment.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_STOCK_ADJUSTMENT_TABLES, READS_STOCK_ADJUSTMENT_TABLES),
+  },
+  {
     // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the
     // offered and Request Unit reads, and the one source itself.
     files: [

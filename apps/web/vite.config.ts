@@ -166,6 +166,17 @@ export const repositoryProxyConfig: Record<string, ProxyOptions> = {
       }
     },
   },
+  // F013-T8 (#340): the Stock Adjustments; the list, the form and a Stock Adjustment's page are the SPA routes
+  // /stock-adjustments, /stock-adjustments/new and /stock-adjustments/:id.
+  '/stock-adjustments': {
+    target: 'http://api:3000',
+    changeOrigin: true,
+    bypass: (req) => {
+      if (req.headers.accept?.includes('text/html')) {
+        return '/index.html';
+      }
+    },
+  },
   // F009-T4 (#206): the offered Requestable Materials a Requester asks for; no SPA route starts with
   // /offered-requestable-materials.
   '/offered-requestable-materials': {

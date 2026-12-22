@@ -31,6 +31,7 @@ import { materialRequestDecisionRoutes } from './routes/material-request-decisio
 import { materialIssueRoutes } from './routes/material-issue.routes.ts';
 import { materialReturnRoutes } from './routes/material-return.routes.ts';
 import { replacementRoutes } from './routes/replacement.routes.ts';
+import { stockAdjustmentRoutes } from './routes/stock-adjustment.routes.ts';
 import { materialReceiptRoutes } from './routes/material-receipt.routes.ts';
 import { stockMovementRoutes } from './routes/stock-movement.routes.ts';
 import { openingBalanceRoutes } from './routes/opening-balance.routes.ts';
@@ -70,6 +71,8 @@ import { MaterialReturnService } from './services/material-return.service.ts';
 import { MaterialReturnReadService } from './services/material-return-read.service.ts';
 import { ReplacementService } from './services/replacement.service.ts';
 import { ReplacementReadService } from './services/replacement-read.service.ts';
+import { StockAdjustmentService } from './services/stock-adjustment.service.ts';
+import { StockAdjustmentReadService } from './services/stock-adjustment-read.service.ts';
 import { MaterialReceiptReadService } from './services/material-receipt-read.service.ts';
 import { StockMovementReadService } from './services/stock-movements.ts';
 import { MaterialReceiptService } from './services/material-receipt.service.ts';
@@ -390,6 +393,12 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     await app.register(replacementRoutes, {
       replacementService: new ReplacementService({ db: dbClient, clock: options.clock }),
       replacementReadService: new ReplacementReadService({ db: dbClient }),
+      capabilityService,
+    });
+    // F013-T8 (#340): the Supply Officer's Stock Adjustments and their void, and the list and page of material:view
+    await app.register(stockAdjustmentRoutes, {
+      stockAdjustmentService: new StockAdjustmentService({ db: dbClient, clock: options.clock }),
+      stockAdjustmentReadService: new StockAdjustmentReadService({ db: dbClient }),
       capabilityService,
     });
     // F010-T2 (#233): the Opening Balances
