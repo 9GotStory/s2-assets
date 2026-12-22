@@ -2598,6 +2598,10 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await balances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
     const balanceNumber = (await pool.query('SELECT opening_balance_number::text AS n FROM opening_balances WHERE id = $1', [balanceId])).rows[0].n;
     const card = await stockMaterialIdOf('กระดาษการ์ด (คลัง)');
+    // Twenty-five more Active Stock Materials, each named after every กระดาษ: the selector's read of 25 leaves some out.
+    for (let n = 1; n <= 25; n += 1) {
+      await new StockMaterialService({ db: pool }).create(officerUserId, { name: `ลวดเย็บ (คลัง) ${String(n).padStart(2, '0')}`, base_unit: { unit_id: reamId, whole_number_only: false } }, retry());
+    }
     const writes = adjustmentWrites(page);
     const unitReads: string[] = [];
     page.on('request', (req) => {
@@ -2616,9 +2620,12 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.getByRole('heading', { level: 1, name: 'เพิ่มรายการปรับยอดวัสดุ' })).toBeVisible();
 
     // Before any search: the Active Stock Materials and กระดาษ A3 (คลัง), Inactive with stock, each with คงเหลือ; not
-    // กระดาษการ์ด (คลัง), Inactive with none.
+    // กระดาษการ์ด (คลัง), Inactive with none. The read brings 25 of them, and says that others exist (decision 7955817930).
     const choices = page.locator('#stock-adjustment-stock-material-choices li');
+    const more = page.locator('#stock-adjustment-stock-material-more');
     const opening = async () => {
+      await expect(choices).toHaveCount(25);
+      await expect(more).toHaveText('ยังมีวัสดุอื่นอีก ค้นหาเพื่อเลือก');
       await expect(choices.filter({ hasText: 'กระดาษโน้ต (คลัง)' })).toHaveText([/^กระดาษโน้ต \(คลัง\) \(คงเหลือ 10 รีม\)/]);
       await expect(choices.filter({ hasText: 'กระดาษ A3 (คลัง)' })).toHaveText([/^กระดาษ A3 \(คลัง\) \(หยุดใช้\) \(คงเหลือ 6 รีม\)/]);
       await expect(choices.filter({ hasText: 'กระดาษการ์ด (คลัง)' })).toHaveCount(0);
@@ -2661,13 +2668,18 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#stock-adjustment-entry-error')).toHaveText('กรุณากรอกวันที่ปรับยอด');
     await page.locator('#stock-adjustment-date').fill(bangkokToday());
 
-    // A search looks through every Stock Material, with Enter too; one that finds nothing, or only what is on a line,
-    // says so; a blank one lists the opening choices again.
+    // A search looks through every Stock Material, with Enter too; one that finds nothing says so; one whose matches
+    // all came says nothing of others; a blank one lists the opening choices again.
+    await page.locator('#stock-adjustment-stock-material-search').fill('ไม่มีวัสดุชื่อนี้');
+    await page.locator('#stock-adjustment-stock-material-search-submit').click();
+    await expect(choices).toHaveText(['ไม่พบวัสดุ']);
     await page.locator('#stock-adjustment-stock-material-search').fill('การ์ด');
     await page.locator('#stock-adjustment-stock-material-search-submit').click();
     await expect(choices).toHaveText([/^กระดาษการ์ด \(คลัง\) \(หยุดใช้\) \(คงเหลือ 0 รีม\)/]);
+    await expect(more).toHaveCount(0);
     await page.locator('#stock-adjustment-stock-material-search').fill('');
     await page.locator('#stock-adjustment-stock-material-search').press('Enter');
+    await expect(more).toBeVisible();
     await expect(choices.filter({ hasText: 'กระดาษ A4 (คลัง)' })).toHaveCount(1);
     await expect(choices.filter({ hasText: 'กระดาษการ์ด (คลัง)' })).toHaveCount(0);
     await expect(choices.filter({ hasText: 'กระดาษโน้ต (คลัง)' })).toHaveCount(0);
@@ -2678,7 +2690,10 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator(`[data-testid="stock-adjustment-choose-${card}"]`)).toHaveText('เพิ่ม');
     await page.locator(`[data-testid="stock-adjustment-choose-${card}"]`).click();
     await expect(page.locator('[data-testid="adjustment-line-1"] td').first()).toContainText('กระดาษการ์ด (คลัง) (หยุดใช้)');
-    await expect(choices).toHaveText(['ไม่พบวัสดุ']);
+    // The one it found is on a line now: nothing is offered, and nothing says none was found.
+    await expect(page.locator('#stock-adjustment-stock-material-choices')).toBeAttached();
+    await expect(choices).toHaveCount(0);
+    await expect(more).toHaveCount(0);
     await page.locator('#adjustment-line-direction-1').selectOption('INCREASE');
     await page.locator('#adjustment-line-quantity-1').fill('2');
 
@@ -2738,6 +2753,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="stock-adjustment-line-1"] td')).toHaveText(['กระดาษการ์ด (คลัง) (หยุดใช้)', 'เพิ่ม', '2 รีม', '2 รีม']);
     await page.goto(`${targetBaseUrl}/stock-materials/${note}`);
     await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('9.5 รีม');
+    // An Active Stock Material's page offers "ปรับยอดวัสดุ" too, with that Stock Material in its address.
+    await expect(page.locator('#stock-material-adjust')).toHaveAttribute('href', `/stock-adjustments/new?stock_material_id=${note}`);
     await page.goto(`${targetBaseUrl}/stock-materials/${card}`);
     await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('2 รีม');
 

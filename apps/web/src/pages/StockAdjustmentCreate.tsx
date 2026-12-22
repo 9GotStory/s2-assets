@@ -238,7 +238,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
   };
 
   // A Stock Material already on a line is not offered again.
-  const offered = choices.data?.items.filter((material) => !lines.some((line) => line.stock_material.id === material.id));
+  const notOnALine = (material: { id: string }): boolean => !lines.some((line) => line.stock_material.id === material.id);
 
   return (
     <main style={{ minHeight: '100vh', backgroundColor: '#f3f4f6', padding: '1rem', fontFamily: 'system-ui, -apple-system, sans-serif', boxSizing: 'border-box' }}>
@@ -420,20 +420,28 @@ const StockAdjustmentCreateContent: React.FC = () => {
                   ไม่สามารถค้นหา{STOCK_MATERIAL_LABEL}ได้
                 </div>
               )}
-              {offered && (
-                <ul id="stock-adjustment-stock-material-choices" style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 0 0' }}>
-                  {offered.length === 0 && <li style={{ fontSize: '0.875rem', color: '#6b7280' }}>ไม่พบ{STOCK_MATERIAL_LABEL}</li>}
-                  {offered.map((material) => (
-                    <li key={material.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', padding: '0.25rem 0', fontSize: '0.875rem' }}>
-                      <span style={{ flex: 1 }}>
-                        {nameOf(material)} <span style={{ color: '#4b5563' }}>({stockOf(material, material.base_unit.name)})</span>
-                      </span>
-                      <button type="button" data-testid={`stock-adjustment-choose-${material.id}`} onClick={() => void addLine(material.id)} style={smallButtonStyle}>
-                        เพิ่ม
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+              {choices.data && (
+                <>
+                  <ul id="stock-adjustment-stock-material-choices" style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 0 0' }}>
+                    {choices.data.items.length === 0 && <li style={{ fontSize: '0.875rem', color: '#6b7280' }}>ไม่พบ{STOCK_MATERIAL_LABEL}</li>}
+                    {choices.data.items.filter(notOnALine).map((material) => (
+                      <li key={material.id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', padding: '0.25rem 0', fontSize: '0.875rem' }}>
+                        <span style={{ flex: 1 }}>
+                          {nameOf(material)} <span style={{ color: '#4b5563' }}>({stockOf(material, material.base_unit.name)})</span>
+                        </span>
+                        <button type="button" data-testid={`stock-adjustment-choose-${material.id}`} onClick={() => void addLine(material.id)} style={smallButtonStyle}>
+                          เพิ่ม
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {/* The read brings 25 at most: the others are found by a search (#340 decision 7955817930, RQ2). */}
+                  {choices.data.has_more && (
+                    <p id="stock-adjustment-stock-material-more" style={{ fontSize: '0.875rem', color: '#6b7280', margin: '0.5rem 0 0 0' }}>
+                      ยังมี{STOCK_MATERIAL_LABEL}อื่นอีก ค้นหาเพื่อเลือก
+                    </p>
+                  )}
+                </>
               )}
             </div>
 
