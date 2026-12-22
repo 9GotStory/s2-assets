@@ -119,6 +119,8 @@ export interface ConfirmProblem {
   in_effect_material_return?: { material_return_id: string; return_number: string };
   // F013-T5 (#337 R12): or, when none of those holds it, the Replacement of the lowest Replacement Number naming it.
   in_effect_replacement?: { replacement_id: string; replacement_number: string };
+  // F013-T8 (#340 R13): or, when none of those holds it, the Stock Adjustment of the lowest Adjustment Number naming it.
+  in_effect_stock_adjustment?: { stock_adjustment_id: string; adjustment_number: string };
 }
 
 export const OPENING_BALANCE_LABEL = 'ยอดตั้งต้น';

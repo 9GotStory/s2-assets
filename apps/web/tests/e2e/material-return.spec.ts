@@ -20,6 +20,7 @@ import { MaterialIssueService } from '../../../api/src/services/material-issue.s
 import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
+import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { holdRead } from './support/held-read.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
@@ -48,7 +49,10 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // reads ยกเลิกแล้ว on its page, the list and the Material Request page; J2 voids one from T6 on. F013-T5 (#337, start
 // decision SQ7): J1 ends in F013-T5.1, a Replacement from the saved notice of a new Material Return; F013-T5.2 replaces
 // from Material Return 1 in a Compatible Stock Material, is held from voiding it and voids the Replacement; F013-T5.3
-// walks the form's and the page's own states.
+// walks the form's and the page's own states. F013-T8 (#340, start decision SQ3): J3 continues in F013-T8.1, a Stock
+// Adjustment ลด from T3.1's Stock Material page to its page, the list row and คงเหลือ; it ends on that Stock Material, for
+// T9. F013-T8.2 is the form from the list and its refusals, F013-T8.3 the void, F013-T8.4 the Administrator's and the
+// Read-only User's view, and F013-T8.5 the list's, the page's and the form's own states.
 test.describe.serial('Material Return journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -2465,5 +2469,726 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('[data-testid="material-issue-history-2-changes"] li')).toHaveText([
       `รายการที่ 1: หน่วยนับ กล่อง ${suffix} → แฟ้ม, จำนวนที่จ่าย 1 → 2, อัตราแปลง 2 → 1, จำนวน (หน่วยนับหลัก) 2 → 2, จำนวน (หน่วยที่ขอ) 2 → 2, อัตราแปลงหน่วยที่ขอ 1 → 1`,
     ]);
+  });
+
+  // F013-T8 (#340): Stock Adjustment 1 is J3's (T8.1), 2 is T8.2's, 3 and 4 are T8.3's, and 5 to 26 กระดาษการ์ด's (T8.5).
+  const adjustmentIdOf = async (adjustmentNumber: string): Promise<string> =>
+    (await pool.query('SELECT id FROM stock_adjustments WHERE adjustment_number = $1', [adjustmentNumber])).rows[0].id;
+  const stockMaterialIdOf = async (name: string): Promise<string> => (await pool.query('SELECT id FROM stock_materials WHERE name = $1', [name])).rows[0].id;
+  const adjustmentWrites = (page: import('@playwright/test').Page): string[] => {
+    const writes: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/stock-adjustments') {
+        writes.push(req.url());
+      }
+    });
+    return writes;
+  };
+
+  test('Journey F013-T8.1 (J3 continues): a Supply Officer presses "ปรับยอดวัสดุ" on the Inactive Stock Material\'s page, reads the guidance, records a ลด of 1 รีม with a reason from a summary, and sees its page, the list row, คงเหลือ fall by 1 รีม and the row "ปรับยอดวัสดุ" open the Stock Adjustment', async ({
+    page,
+    context,
+  }) => {
+    const a3 = await stockMaterialIdOf('กระดาษ A3 (คลัง)');
+    const writes = adjustmentWrites(page);
+
+    // No Stock Adjustment yet: the list says so, with no table and no count.
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/stock-adjustments`);
+    await expect(page.locator('#stock-adjustment-list-empty')).toHaveText('ยังไม่มีการปรับยอดวัสดุ');
+    await expect(page.locator('#stock-adjustment-list-table, #stock-adjustment-list-count')).toHaveCount(0);
+
+    // T3.1 left กระดาษ A3 (คลัง), Inactive, at 7 รีม.
+    await page.goto(`${targetBaseUrl}/stock-materials/${a3}`);
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('7 รีม');
+    await page.locator('#stock-material-adjust').click();
+    await expect(page).toHaveURL(new RegExp(`/stock-adjustments/new\\?stock_material_id=${a3}$`));
+    await expect(page.getByRole('heading', { level: 1, name: 'เพิ่มรายการปรับยอดวัสดุ' })).toBeVisible();
+    // #332 story 76: Correct or Return before Adjust.
+    await expect(page.locator('#stock-adjustment-guidance p')).toHaveText(['ถ้ารู้ว่ารายการใดบันทึกผิด ให้แก้รายการนั้น', 'ถ้าเป็นของที่ผู้ใช้นำมาคืน ให้รับคืนวัสดุ']);
+    await expect(page.locator('#stock-adjustment-date')).toHaveValue(bangkokToday());
+
+    // It opens with that Stock Material as its first line, เพิ่ม or ลด not yet chosen, and does not offer it again.
+    await expect(page.locator('#stock-adjustment-lines-entry thead th')).toHaveText(['วัสดุ', 'เพิ่ม/ลด', 'จำนวน', '']);
+    await expect(page.locator('[data-testid="adjustment-line-0"] td').first()).toContainText('กระดาษ A3 (คลัง) (หยุดใช้)');
+    await expect(page.locator('[data-testid="adjustment-line-stock-0"]')).toHaveText('คงเหลือ 7 รีม');
+    await expect(page.locator('#adjustment-line-direction-0')).toHaveValue('');
+    await expect(page.locator('#adjustment-line-direction-0 option')).toHaveText(['เลือก', 'เพิ่ม', 'ลด']);
+    await expect(page.locator('#adjustment-line-unit-0 option')).toHaveText(['รีม', 'ห่อ']);
+    const choices = page.locator('#stock-adjustment-stock-material-choices li');
+    await expect(choices.filter({ hasText: 'กระดาษ A4 (คลัง)' })).toHaveCount(1);
+    await expect(choices.filter({ hasText: 'กระดาษ A3 (คลัง)' })).toHaveCount(0);
+
+    await page.locator('#adjustment-line-direction-0').selectOption('DECREASE');
+    await page.locator('#adjustment-line-quantity-0').fill('1');
+    await page.locator('#stock-adjustment-reason').fill('นับของจริงได้น้อยกว่าบัญชี');
+    await expect(page.locator('label[for="stock-adjustment-evidence-note"]')).toHaveText('หมายเหตุหลักฐาน (ไม่บังคับ)');
+    await page.locator('#stock-adjustment-evidence-note').fill('แฟ้มตรวจนับ ธ.ค. 2569');
+    await page.locator('#stock-adjustment-review').click();
+    await expect(page.locator('#stock-adjustment-entry')).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-summary-date')).toHaveText(THAI_DATE);
+    await expect(page.locator('#stock-adjustment-summary-reason')).toHaveText('นับของจริงได้น้อยกว่าบัญชี');
+    await expect(page.locator('#stock-adjustment-summary-evidence-note')).toHaveText('แฟ้มตรวจนับ ธ.ค. 2569');
+    await expect(page.locator('#stock-adjustment-summary thead th')).toHaveText(['วัสดุ', 'เพิ่ม/ลด', 'จำนวน']);
+    await expect(page.locator('[data-testid="adjustment-summary-line-0"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ลด', '1 รีม']);
+    // Nothing is sent before "ยืนยันการปรับยอด": a Stock Adjustment has no Draft.
+    expect(writes).toEqual([]);
+    await page.getByRole('button', { name: 'ยืนยันการปรับยอด' }).click();
+
+    // Its page, with a notice that it was saved, which a reload does not say again.
+    await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 1' })).toBeVisible();
+    const adjustmentId = await adjustmentIdOf('1');
+    expect(page.url()).toBe(`${targetBaseUrl}/stock-adjustments/${adjustmentId}`);
+    expect(writes).toHaveLength(1);
+    await expect(page.locator('#stock-adjustment-saved')).toHaveText('บันทึกการปรับยอดวัสดุแล้ว');
+    await expect(page.locator('#stock-adjustment-date-fact')).toHaveText(THAI_DATE);
+    await expect(page.locator('#stock-adjustment-reason-fact')).toHaveText('นับของจริงได้น้อยกว่าบัญชี');
+    await expect(page.locator('dt:has(+ #stock-adjustment-evidence-note-fact)')).toHaveText('หมายเหตุหลักฐาน');
+    await expect(page.locator('#stock-adjustment-evidence-note-fact')).toHaveText('แฟ้มตรวจนับ ธ.ค. 2569');
+    await expect(page.locator('#stock-adjustment-recorded')).toContainText('โดย officer_return');
+    await expect(page.locator('#stock-adjustment-lines thead th')).toHaveText(['วัสดุ', 'เพิ่ม/ลด', 'จำนวน', 'จำนวน (หน่วยนับหลัก)']);
+    await expect(page.locator('[data-testid="stock-adjustment-line-0"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ลด', '1 รีม', '-1 รีม']);
+    // A line in effect is not struck through.
+    await expect(page.locator('[data-testid="stock-adjustment-line-0"]')).toHaveCSS('text-decoration-line', 'none');
+    await expect(page.locator('[data-testid="stock-adjustment-history-1"]')).toContainText('ปรับยอดวัสดุ โดย officer_return');
+    await expect(page.locator('[data-testid="stock-adjustment-history-1"]')).not.toContainText('เหตุผล');
+    await expect(page.locator('[data-testid="stock-adjustment-voided"]')).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 1' })).toBeVisible();
+    await expect(page.locator('#stock-adjustment-saved')).toHaveCount(0);
+
+    // The list row, under its headings in their order.
+    await page.locator('#back-stock-adjustment-list-link').click();
+    await expect(page).toHaveURL(/\/stock-adjustments$/);
+    await expect(page.locator('#stock-adjustment-list-table thead th')).toHaveText(['เลขที่ปรับยอด', 'วันที่ปรับยอด', 'เหตุผล', 'จำนวนรายการ', 'บันทึกโดย']);
+    await expect(page.locator(`[data-testid="stock-adjustment-row-${adjustmentId}"] td`)).toHaveText(['1', THAI_DATE, 'นับของจริงได้น้อยกว่าบัญชี', '1', 'officer_return']);
+
+    // คงเหลือ fell by 1 รีม, 7 to 6, and the movement "ปรับยอดวัสดุ" opens the Stock Adjustment.
+    await page.goto(`${targetBaseUrl}/stock-materials/${a3}`);
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('6 รีม');
+    const movement = page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่ปรับยอด 1' });
+    await expect(movement.locator('td').nth(1)).toHaveText('ปรับยอดวัสดุ');
+    await expect(movement).toContainText('-1 รีม');
+    await movement.getByRole('link', { name: 'เลขที่ปรับยอด 1' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 1' })).toBeVisible();
+
+    // J3 ends on that Stock Material, for T9 (SQ3).
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/stock-materials/${a3}$`));
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('6 รีม');
+  });
+
+  test('Journey F013-T8.2: from the list, the form stops a blank เหตุผล, no line, no เพิ่ม or ลด, a blank quantity and a blank วันที่ปรับยอด, offers an Inactive Stock Material with stock before any search and one with none by a search, each with คงเหลือ and never one already on a line, is refused a ลด beyond คงเหลือ with the figures and a date on the As-of Date with a link to the Opening Balance, and records a ลด in ห่อ and a เพิ่ม', async ({
+    page,
+    context,
+  }) => {
+    // กระดาษโน้ต (คลัง), counted 10 รีม on 2026-09-30 by an Opening Balance in effect.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const { stock_material_id: note } = await new StockMaterialService({ db: pool }).create(
+      officerUserId,
+      { name: 'กระดาษโน้ต (คลัง)', base_unit: { unit_id: reamId, whole_number_only: false }, alternate_units: [{ unit_id: packId, conversion_factor: '0.5', whole_number_only: false }] },
+      retry()
+    );
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: balanceId } = await balances.create(
+      officerUserId,
+      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: note, unit_id: reamId, quantity: '10' }] },
+      retry()
+    );
+    await balances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
+    const balanceNumber = (await pool.query('SELECT opening_balance_number::text AS n FROM opening_balances WHERE id = $1', [balanceId])).rows[0].n;
+    const card = await stockMaterialIdOf('กระดาษการ์ด (คลัง)');
+    // Twenty-five more Active Stock Materials, each named after every กระดาษ: the selector's read of 25 leaves some out.
+    for (let n = 1; n <= 25; n += 1) {
+      await new StockMaterialService({ db: pool }).create(officerUserId, { name: `ลวดเย็บ (คลัง) ${String(n).padStart(2, '0')}`, base_unit: { unit_id: reamId, whole_number_only: false } }, retry());
+    }
+    const writes = adjustmentWrites(page);
+    const unitReads: string[] = [];
+    page.on('request', (req) => {
+      if (/^\/stock-materials\/[^/]+$/.test(new URL(req.url()).pathname)) {
+        unitReads.push(req.url());
+      }
+    });
+
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/dashboard`);
+    await page.locator('#nav-stock-adjustment-list').click();
+    await expect(page).toHaveURL(/\/stock-adjustments$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ' })).toBeVisible();
+    await page.locator('#stock-adjustment-add-action').click();
+    await expect(page).toHaveURL(/\/stock-adjustments\/new$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'เพิ่มรายการปรับยอดวัสดุ' })).toBeVisible();
+
+    // Before any search: the Active Stock Materials and กระดาษ A3 (คลัง), Inactive with stock, each with คงเหลือ; not
+    // กระดาษการ์ด (คลัง), Inactive with none. The read brings 25 of them, and says that others exist (decision 7955817930).
+    const choices = page.locator('#stock-adjustment-stock-material-choices li');
+    const more = page.locator('#stock-adjustment-stock-material-more');
+    const opening = async () => {
+      await expect(choices).toHaveCount(25);
+      await expect(more).toHaveText('ยังมีวัสดุอื่นอีก ค้นหาเพื่อเลือก');
+      await expect(choices.filter({ hasText: 'กระดาษโน้ต (คลัง)' })).toHaveText([/^กระดาษโน้ต \(คลัง\) \(คงเหลือ 10 รีม\)/]);
+      await expect(choices.filter({ hasText: 'กระดาษ A3 (คลัง)' })).toHaveText([/^กระดาษ A3 \(คลัง\) \(หยุดใช้\) \(คงเหลือ 6 รีม\)/]);
+      await expect(choices.filter({ hasText: 'กระดาษการ์ด (คลัง)' })).toHaveCount(0);
+    };
+    await opening();
+    await expect(page.locator('#stock-adjustment-forbidden')).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-lines-entry')).toHaveCount(0);
+    // Opened from the list, it starts with no line and reads no Stock Material until one is chosen.
+    expect(unitReads).toEqual([]);
+
+    // A blank เหตุผล, then no line, are stopped.
+    await page.locator('#stock-adjustment-review').click();
+    await expect(page.locator('#stock-adjustment-entry-error')).toHaveText('กรุณากรอกเหตุผล');
+    await page.locator('#stock-adjustment-reason').fill('ตรวจนับประจำเดือน');
+    await page.locator('#stock-adjustment-review').click();
+    await expect(page.locator('#stock-adjustment-entry-error')).toHaveText('กรุณาเพิ่มวัสดุที่จะปรับยอดอย่างน้อยหนึ่งรายการ');
+
+    // A Stock Material on a line is not offered again; taken off with ลบ, it is.
+    await page.locator(`[data-testid="stock-adjustment-choose-${note}"]`).click();
+    await expect(page.locator('[data-testid="adjustment-line-0"] td').first()).toContainText('กระดาษโน้ต (คลัง)');
+    await expect(page.locator('[data-testid="adjustment-line-stock-0"]')).toHaveText('คงเหลือ 10 รีม');
+    await expect(choices.filter({ hasText: 'กระดาษ A4 (คลัง)' })).toHaveCount(1);
+    await expect(choices.filter({ hasText: 'กระดาษโน้ต (คลัง)' })).toHaveCount(0);
+    await page.locator('#adjustment-line-remove-0').click();
+    await expect(page.locator('#stock-adjustment-lines-entry')).toHaveCount(0);
+    await opening();
+    await page.locator(`[data-testid="stock-adjustment-choose-${note}"]`).click();
+    // The line shows once its Stock Material's Units are read.
+    await expect(page.locator('[data-testid="adjustment-line-0"]')).toBeVisible();
+
+    // No เพิ่ม or ลด, a blank quantity, then a blank วันที่ปรับยอด, are stopped too.
+    await page.locator('#stock-adjustment-review').click();
+    await expect(page.locator('#stock-adjustment-entry-error')).toHaveText('กรุณาเลือกเพิ่มหรือลดทุกรายการ');
+    await page.locator('#adjustment-line-direction-0').selectOption('DECREASE');
+    await page.locator('#stock-adjustment-review').click();
+    await expect(page.locator('#stock-adjustment-entry-error')).toHaveText('กรุณากรอกจำนวนทุกรายการ');
+    await page.locator('#adjustment-line-quantity-0').fill('11');
+    await page.locator('#stock-adjustment-date').fill('');
+    await page.locator('#stock-adjustment-review').click();
+    await expect(page.locator('#stock-adjustment-entry-error')).toHaveText('กรุณากรอกวันที่ปรับยอด');
+    await page.locator('#stock-adjustment-date').fill(bangkokToday());
+
+    // A search looks through every Stock Material, with Enter too; one that finds nothing says so; one whose matches
+    // all came says nothing of others; a blank one lists the opening choices again.
+    await page.locator('#stock-adjustment-stock-material-search').fill('ไม่มีวัสดุชื่อนี้');
+    await page.locator('#stock-adjustment-stock-material-search-submit').click();
+    await expect(choices).toHaveText(['ไม่พบวัสดุ']);
+    await page.locator('#stock-adjustment-stock-material-search').fill('การ์ด');
+    await page.locator('#stock-adjustment-stock-material-search-submit').click();
+    await expect(choices).toHaveText([/^กระดาษการ์ด \(คลัง\) \(หยุดใช้\) \(คงเหลือ 0 รีม\)/]);
+    await expect(more).toHaveCount(0);
+    await page.locator('#stock-adjustment-stock-material-search').fill('');
+    await page.locator('#stock-adjustment-stock-material-search').press('Enter');
+    await expect(more).toBeVisible();
+    await expect(choices.filter({ hasText: 'กระดาษ A4 (คลัง)' })).toHaveCount(1);
+    await expect(choices.filter({ hasText: 'กระดาษการ์ด (คลัง)' })).toHaveCount(0);
+    await expect(choices.filter({ hasText: 'กระดาษโน้ต (คลัง)' })).toHaveCount(0);
+    await page.locator('#stock-adjustment-stock-material-search').fill('การ์ด');
+    await page.locator('#stock-adjustment-stock-material-search').press('Enter');
+    await expect(choices).toHaveText([/^กระดาษการ์ด \(คลัง\) \(หยุดใช้\) \(คงเหลือ 0 รีม\)/]);
+    // The choice's button reads "เพิ่ม" (#340 decision 7938464929).
+    await expect(page.locator(`[data-testid="stock-adjustment-choose-${card}"]`)).toHaveText('เพิ่ม');
+    await page.locator(`[data-testid="stock-adjustment-choose-${card}"]`).click();
+    await expect(page.locator('[data-testid="adjustment-line-1"] td').first()).toContainText('กระดาษการ์ด (คลัง) (หยุดใช้)');
+    // The one it found is on a line now: nothing is offered, and nothing says none was found.
+    await expect(page.locator('#stock-adjustment-stock-material-choices')).toBeAttached();
+    await expect(choices).toHaveCount(0);
+    await expect(more).toHaveCount(0);
+    await page.locator('#adjustment-line-direction-1').selectOption('INCREASE');
+    await page.locator('#adjustment-line-quantity-1').fill('2');
+
+    // A ลด of 11 รีม from คงเหลือ 10: refused with the figures, and nothing is recorded.
+    await page.locator('#stock-adjustment-review').click();
+    await expect(page.locator('#stock-adjustment-summary-evidence-note')).toHaveText('-');
+    await expect(page.locator('[data-testid="adjustment-summary-line-0"] td')).toHaveText(['กระดาษโน้ต (คลัง)', 'ลด', '11 รีม']);
+    await expect(page.locator('[data-testid="adjustment-summary-line-1"] td')).toHaveText(['กระดาษการ์ด (คลัง) (หยุดใช้)', 'เพิ่ม', '2 รีม']);
+    await page.getByRole('button', { name: 'ยืนยันการปรับยอด' }).click();
+    await expect(page.locator('[data-testid="stock-adjustment-shortfalls"] li')).toHaveText(['กระดาษโน้ต (คลัง): คงเหลือ 10 รีม (ขาดอีก 1 รีม)']);
+    await expect(page.locator('[data-testid="stock-adjustment-problems"]')).toHaveCount(0);
+    expect(await stockOf(note)).toBe('10');
+
+    // "แก้ไข" goes back to the entry, which shows no summary. A quantity of 0: its problem on its own line alone, on the
+    // summary and back on the entry, and none above them.
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('#stock-adjustment-entry')).toBeVisible();
+    await expect(page.locator('#stock-adjustment-form')).toHaveCount(0);
+    await page.locator('#adjustment-line-quantity-0').fill('0');
+    await page.locator('#stock-adjustment-review').click();
+    await page.getByRole('button', { name: 'ยืนยันการปรับยอด' }).click();
+    await expect(page.locator('[data-testid="adjustment-summary-problems-0"]')).toHaveText('lines[0].quantity must be greater than 0');
+    await expect(page.locator('[data-testid="adjustment-summary-problems-1"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stock-adjustment-problems"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stock-adjustment-shortfalls"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('[data-testid="adjustment-line-problems-0"]')).toHaveText('lines[0].quantity must be greater than 0');
+    await expect(page.locator('[data-testid="adjustment-line-problems-1"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stock-adjustment-entry-problems"]')).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-entry-error')).toHaveCount(0);
+
+    // A ลด of 1 ห่อ, half a รีม, on the As-of Date of กระดาษโน้ต (คลัง)'s Opening Balance: the date's problem above the
+    // lines with a link to that Opening Balance, on the summary and back on the entry, and none on a line.
+    const onAsOf = `adjustment_date must be after the As-of Date (2026-09-30) of Opening Balance ${balanceNumber} of กระดาษโน้ต (คลัง) (เลขที่ยอดตั้งต้น ${balanceNumber})`;
+    await page.locator('#adjustment-line-quantity-0').fill('1');
+    await page.locator('#adjustment-line-unit-0').selectOption(packId);
+    await page.locator('#stock-adjustment-date').fill('2026-09-30');
+    await page.locator('#stock-adjustment-review').click();
+    await page.getByRole('button', { name: 'ยืนยันการปรับยอด' }).click();
+    await expect(page.locator('[data-testid="stock-adjustment-problems"]')).toHaveText(onAsOf);
+    await expect(page.locator('[data-testid="stock-adjustment-problems"]').getByRole('link', { name: `เลขที่ยอดตั้งต้น ${balanceNumber}` })).toHaveAttribute('href', `/opening-balances/${balanceId}`);
+    await expect(page.locator('[data-testid="adjustment-summary-problems-0"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'แก้ไข' }).click();
+    await expect(page.locator('[data-testid="stock-adjustment-entry-problems"]')).toHaveText(onAsOf);
+    await expect(page.locator('[data-testid="stock-adjustment-entry-problems"]').getByRole('link', { name: `เลขที่ยอดตั้งต้น ${balanceNumber}` })).toHaveAttribute('href', `/opening-balances/${balanceId}`);
+    await expect(page.locator('[data-testid="adjustment-line-problems-0"]')).toHaveCount(0);
+    expect(writes).toHaveLength(3);
+
+    // That ลด and a เพิ่ม of 2 รีม, today.
+    await page.locator('#stock-adjustment-date').fill(bangkokToday());
+    await page.locator('#stock-adjustment-review').click();
+    await page.getByRole('button', { name: 'ยืนยันการปรับยอด' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 2' })).toBeVisible();
+    await expect(page.locator('#stock-adjustment-saved')).toHaveText('บันทึกการปรับยอดวัสดุแล้ว');
+    await expect(page.locator('#stock-adjustment-evidence-note-fact')).toHaveText('-');
+    await expect(page.locator('[data-testid="stock-adjustment-line-0"] td')).toHaveText(['กระดาษโน้ต (คลัง)', 'ลด', '1 ห่อ', '-0.5 รีม']);
+    await expect(page.locator('[data-testid="stock-adjustment-line-1"] td')).toHaveText(['กระดาษการ์ด (คลัง) (หยุดใช้)', 'เพิ่ม', '2 รีม', '2 รีม']);
+    await page.goto(`${targetBaseUrl}/stock-materials/${note}`);
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('9.5 รีม');
+    // An Active Stock Material's page offers "ปรับยอดวัสดุ" too, with that Stock Material in its address.
+    await expect(page.locator('#stock-material-adjust')).toHaveAttribute('href', `/stock-adjustments/new?stock_material_id=${note}`);
+    await page.goto(`${targetBaseUrl}/stock-materials/${card}`);
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('2 รีม');
+
+    // "ยกเลิก" on the form leaves for the list with nothing recorded.
+    await page.goto(`${targetBaseUrl}/stock-adjustments/new`);
+    await page.locator('#stock-adjustment-leave').click();
+    await expect(page).toHaveURL(/\/stock-adjustments$/);
+    await expect(page.locator('#stock-adjustment-list-table tbody tr')).toHaveCount(2);
+  });
+
+  test('Journey F013-T8.3: a Supply Officer is refused "ยกเลิกรายการ" of a whole Stock Adjustment whose เพิ่ม has since gone out, with คงเหลือ and the shortfall, sees an Opening Balance confirmation refused with a link to its Adjustment Number, voids one line with a reason, then the rest past a stale save, and sees ยกเลิกแล้ว with the reason, who and when on its page, the list and the movements', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    // Stock Adjustment 3 finds 5 รีม more of กระดาษคาร์บอน (คลัง), 3 more of กระดาษไข (คลัง) and 1 less of กระดาษโน้ต
+    // (คลัง); Stock Adjustment 4 then takes 4 รีม of กระดาษคาร์บอน (คลัง) (คงเหลือ 1), so voiding its เพิ่ม of 5 is 4 short.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const created = async (name: string) =>
+      (await new StockMaterialService({ db: pool }).create(officerUserId, { name, base_unit: { unit_id: reamId, whole_number_only: false } }, retry())).stock_material_id;
+    const carbon = await created('กระดาษคาร์บอน (คลัง)');
+    const wax = await created('กระดาษไข (คลัง)');
+    const note = await stockMaterialIdOf('กระดาษโน้ต (คลัง)');
+    const adjustments = new StockAdjustmentService({ db: pool });
+    const { stock_adjustment_id: voidId, adjustment_number: voidNumber } = await adjustments.record(
+      officerUserId,
+      {
+        adjustment_date: bangkokToday(),
+        reason: 'ตรวจนับปลายปี',
+        lines: [
+          { stock_material_id: carbon, direction: 'INCREASE', quantity: '5', unit_id: reamId },
+          { stock_material_id: wax, direction: 'INCREASE', quantity: '3', unit_id: reamId },
+          { stock_material_id: note, direction: 'DECREASE', quantity: '1', unit_id: reamId },
+        ],
+      },
+      retry()
+    );
+    const { stock_adjustment_id: takenId } = await adjustments.record(
+      officerUserId,
+      { adjustment_date: bangkokToday(), reason: 'ชำรุดจากน้ำรั่ว', lines: [{ stock_material_id: carbon, direction: 'DECREASE', quantity: '4', unit_id: reamId }] },
+      retry()
+    );
+    const row = (position: number) => page.locator(`[data-testid="stock-adjustment-line-${position}"]`);
+    const voidedTag = (position: number) => page.locator(`[data-testid="stock-adjustment-line-${position}-voided"]`);
+    const voidFacts = (position: number) => page.locator(`[data-testid="stock-adjustment-line-${position}-void-facts"]`);
+    const voidAction = page.locator('#stock-adjustment-void-action');
+    const heading = page.getByRole('heading', { level: 1, name: `ปรับยอดวัสดุ เลขที่ปรับยอด ${voidNumber}` });
+    const pageUrl = `${targetBaseUrl}/stock-adjustments/${voidId}`;
+    const voidedBy = (reason: string) => new RegExp(`^ยกเลิกแล้ว: ${reason} โดย officer_return เมื่อ \\d{1,2} \\S+ \\d{4} เวลา \\d{2}:\\d{2}$`);
+
+    // The whole Stock Adjustment, refused: คงเหลือ 1 รีม cannot give back 5, 4 short.
+    // The dialog waits for the session's token (#135); "ยกเลิกรายการ" goes while it is open.
+    await switchActor(page, context, officerUserId);
+    await delaySessionCheck(page);
+    await page.goto(pageUrl);
+    await expect(heading).toBeVisible();
+    await voidAction.click();
+    await expect(voidAction).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-void-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await expect(page.getByRole('radio', { name: 'ยกเลิกทุกรายการ' })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'เลือกบางรายการ' })).not.toBeChecked();
+    await expect(page.locator('#stock-adjustment-void-lines')).toHaveCount(0);
+    await page.locator('#stock-adjustment-void-submit').click();
+    await expect(page.locator('[data-testid="stock-adjustment-void-form-error"]')).toHaveText('กรุณากรอกเหตุผลที่ยกเลิก');
+    await page.locator('#stock-adjustment-void-reason').fill('นับซ้ำ');
+    // "เลือกบางรายการ" with the ลด chosen, then back to the whole: the line chosen is not sent, and the whole is refused.
+    await page.locator('#stock-adjustment-void-some').check();
+    await page.locator('[data-testid="stock-adjustment-void-line-2"]').check();
+    await page.locator('#stock-adjustment-void-whole').check();
+    await page.locator('#stock-adjustment-void-submit').click();
+    await expect(page.locator('[data-testid="stock-adjustment-void-shortfalls"] li')).toHaveText(['กระดาษคาร์บอน (คลัง): คงเหลือ 1 รีม (ขาดอีก 4 รีม)']);
+    await expect(voidedTag(0)).toHaveCount(0);
+
+    // The grant goes while the dialog is open: the void is refused, and the page, read again, fails closed.
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#stock-adjustment-void-submit').click();
+      await expect(page.locator('#stock-adjustment-void-form')).toHaveCount(0);
+      await expect(voidAction).toHaveCount(0);
+      await expect(page.locator('#stock-adjustment-page-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงข้อมูลปรับยอดวัสดุ (403 Forbidden)');
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
+    // An Opening Balance over กระดาษคาร์บอน (คลัง) is refused at its confirmation, naming the Stock Adjustment of the
+    // lowest Adjustment Number that holds it, whose link opens its page (#340 R13).
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: balanceId } = await balances.create(
+      officerUserId,
+      { as_of_date: '2026-09-30', source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: carbon, unit_id: reamId, quantity: '10' }] },
+      retry()
+    );
+    await page.goto(`${targetBaseUrl}/opening-balances/${balanceId}`);
+    await page.locator('#opening-balance-confirm-action').click();
+    await page.locator('#opening-balance-confirm-submit').click();
+    const problems = page.locator('[data-testid="opening-balance-confirm-problems"] li');
+    await expect(problems).toHaveCount(1);
+    await expect(problems.locator('a')).toHaveText([`เลขที่ปรับยอด ${voidNumber}`]);
+    await problems.getByRole('link', { name: `เลขที่ปรับยอด ${voidNumber}` }).click();
+    await expect(heading).toBeVisible();
+    expect(page.url()).toBe(pageUrl);
+    expect((await pool.query('SELECT confirmed_at FROM opening_balances WHERE id = $1', [balanceId])).rows[0].confirmed_at).toBeNull();
+
+    // One line, the second: its 3 รีม go back out, and it stays shown struck through as ยกเลิกแล้ว.
+    await voidAction.click();
+    await page.locator('#stock-adjustment-void-reason').fill('นับซ้ำ');
+    await page.locator('#stock-adjustment-void-some').check();
+    await expect(page.locator('#stock-adjustment-void-lines li')).toHaveText(['1. กระดาษคาร์บอน (คลัง) เพิ่ม 5 รีม', '2. กระดาษไข (คลัง) เพิ่ม 3 รีม', '3. กระดาษโน้ต (คลัง) ลด 1 รีม']);
+    await page.locator('#stock-adjustment-void-submit').click();
+    await expect(page.locator('[data-testid="stock-adjustment-void-form-error"]')).toHaveText('กรุณาเลือกรายการที่จะยกเลิก');
+    await page.locator('[data-testid="stock-adjustment-void-line-0"]').check();
+    await page.locator('[data-testid="stock-adjustment-void-line-0"]').uncheck();
+    await page.locator('[data-testid="stock-adjustment-void-line-1"]').check();
+    await page.locator('#stock-adjustment-void-submit').click();
+    await expect(page.locator('#stock-adjustment-void-form')).toHaveCount(0);
+    await expect(voidedTag(1)).toHaveText('ยกเลิกแล้ว');
+    await expect(row(1)).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(voidFacts(1)).toHaveText(voidedBy('นับซ้ำ'));
+    await expect(voidedTag(0)).toHaveCount(0);
+    await expect(voidFacts(0)).toHaveCount(0);
+    await expect(row(0)).toHaveCSS('text-decoration-line', 'none');
+    await expect(page.locator('[data-testid="stock-adjustment-voided"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="stock-adjustment-history-2"]')).toContainText('ยกเลิกรายการ โดย officer_return');
+    await expect(page.locator('[data-testid="stock-adjustment-history-2"]')).toContainText('เหตุผล: นับซ้ำ');
+    expect(await stockOf(wax)).toBe('0');
+
+    // Stock Adjustment 4 is voided elsewhere while its dialog is open: the save is refused as stale, and the page, read
+    // again, closes the dialog and offers "ยกเลิกรายการ" no more. Its 4 รีม are back in กระดาษคาร์บอน (คลัง).
+    await page.goto(`${targetBaseUrl}/stock-adjustments/${takenId}`);
+    await voidAction.click();
+    await page.locator('#stock-adjustment-void-reason').fill('บันทึกซ้ำ');
+    await adjustments.void(officerUserId, takenId, { expected_version: 1, reason: 'บันทึกซ้ำ' }, retry());
+    await page.locator('#stock-adjustment-void-submit').click();
+    await expect(page.locator('[data-testid="stock-adjustment-void-form-error"]')).toContainText('มีผู้แก้ไขปรับยอดวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#stock-adjustment-void-reload').click();
+    await expect(page.locator('[data-testid="stock-adjustment-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('#stock-adjustment-void-form')).toHaveCount(0);
+    await expect(voidAction).toHaveCount(0);
+
+    // Both lines left of Stock Adjustment 3 are chosen, and the ลด one is voided elsewhere meanwhile: the save is refused
+    // as stale until the page is read again, and then sends the line still offered alone, every line in effect.
+    await page.goto(pageUrl);
+    await voidAction.click();
+    await expect(page.locator('#stock-adjustment-void-whole')).toBeChecked();
+    await page.locator('#stock-adjustment-void-some').check();
+    await expect(page.locator('#stock-adjustment-void-lines li')).toHaveText(['1. กระดาษคาร์บอน (คลัง) เพิ่ม 5 รีม', '3. กระดาษโน้ต (คลัง) ลด 1 รีม']);
+    await page.locator('[data-testid="stock-adjustment-void-line-0"]').check();
+    await page.locator('[data-testid="stock-adjustment-void-line-2"]').check();
+    await page.locator('#stock-adjustment-void-reason').fill('บันทึกผิดวัน');
+    const noteLineId = (await pool.query('SELECT id FROM stock_adjustment_lines WHERE stock_adjustment_id = $1 AND position = 2', [voidId])).rows[0].id;
+    await adjustments.void(officerUserId, voidId, { expected_version: 2, reason: 'นับผิดกอง', line_ids: [noteLineId] }, retry());
+    await page.locator('#stock-adjustment-void-submit').click();
+    await expect(page.locator('[data-testid="stock-adjustment-void-form-error"]')).toContainText('มีผู้แก้ไขปรับยอดวัสดุนี้ไปแล้ว กรุณาโหลดใหม่');
+    await page.locator('#stock-adjustment-void-reload').click();
+    await expect(voidFacts(2)).toHaveText(voidedBy('นับผิดกอง'));
+    await expect(page.locator('#stock-adjustment-void-lines li')).toHaveText(['1. กระดาษคาร์บอน (คลัง) เพิ่ม 5 รีม']);
+    await page.locator('#stock-adjustment-void-submit').click();
+    await expect(page.locator('[data-testid="stock-adjustment-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(voidAction).toHaveCount(0);
+    await expect(voidFacts(0)).toHaveText(voidedBy('บันทึกผิดวัน'));
+    await expect(voidFacts(1)).toHaveText(voidedBy('นับซ้ำ'));
+    await expect(voidFacts(2)).toHaveText(voidedBy('นับผิดกอง'));
+    await expect(page.locator('[data-testid="stock-adjustment-history-4"]')).toContainText('เหตุผล: บันทึกผิดวัน');
+
+    // The list marks it, and not Stock Adjustment 1, still in effect.
+    const firstId = await adjustmentIdOf('1');
+    await page.goto(`${targetBaseUrl}/stock-adjustments`);
+    await expect(page.locator(`[data-testid="stock-adjustment-row-voided-${voidId}"]`)).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator(`[data-testid="stock-adjustment-row-${firstId}"]`)).toBeVisible();
+    await expect(page.locator(`[data-testid="stock-adjustment-row-voided-${firstId}"]`)).toHaveCount(0);
+
+    // กระดาษคาร์บอน (คลัง) is back at nothing, and the "กลับรายการ" of its เพิ่ม opens the Stock Adjustment too (#340 R12).
+    await page.goto(`${targetBaseUrl}/stock-materials/${carbon}`);
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('0 รีม');
+    const movements = page.locator('#stock-movement-table tbody tr', { hasText: `เลขที่ปรับยอด ${voidNumber}` });
+    await expect(movements).toHaveCount(2);
+    const reversal = movements.filter({ hasText: 'กลับรายการ' });
+    await expect(reversal).toContainText('-5 รีม');
+    await reversal.getByRole('link', { name: `เลขที่ปรับยอด ${voidNumber}` }).click();
+    await expect(heading).toBeVisible();
+  });
+
+  test('Journey F013-T8.4: the Administrator and the Read-only User reach "ปรับยอดวัสดุ" from the dashboard and read the list and a Stock Adjustment\'s page with nothing to change, are offered no "ปรับยอดวัสดุ" on a Stock Material\'s page, whose movement opens the Stock Adjustment, and the form refuses them; the Requester\'s dashboard offers no "ปรับยอดวัสดุ"', async ({
+    page,
+    context,
+  }) => {
+    const a3 = await stockMaterialIdOf('กระดาษ A3 (คลัง)');
+    const firstId = await adjustmentIdOf('1');
+
+    for (const userId of [adminUserId, readonlyUserId]) {
+      await switchActor(page, context, userId);
+      await page.goto(`${targetBaseUrl}/dashboard`);
+      await page.locator('#nav-stock-adjustment-list').click();
+      await expect(page).toHaveURL(/\/stock-adjustments$/);
+      // Stock Adjustments 4 and 3 are voided (T8.3). The list with its rows offers no "เพิ่มรายการปรับยอดวัสดุ", which
+      // the Supply Officer is offered in F013-T8.2.
+      await expect(page.locator('#stock-adjustment-list-table tbody tr td:first-child')).toHaveText(['4ยกเลิกแล้ว', '3ยกเลิกแล้ว', '2', '1']);
+      await expect(page.locator('#stock-adjustment-add-action')).toHaveCount(0);
+
+      // A Stock Adjustment in effect: its page offers no "ยกเลิกรายการ", which the Supply Officer is offered in T8.3.
+      await page.locator(`[data-testid="stock-adjustment-row-${firstId}"] td`).first().getByRole('link', { name: '1' }).click();
+      await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 1' })).toBeVisible();
+      await expect(page.locator('[data-testid="stock-adjustment-line-0"] td')).toHaveText(['กระดาษ A3 (คลัง) (หยุดใช้)', 'ลด', '1 รีม', '-1 รีม']);
+      await expect(page.locator('#stock-adjustment-void-action')).toHaveCount(0);
+
+      // The Stock Material's page offers no "ปรับยอดวัสดุ", and its movement opens the Stock Adjustment.
+      await page.goto(`${targetBaseUrl}/stock-materials/${a3}`);
+      const movement = page.locator('#stock-movement-table tbody tr', { hasText: 'เลขที่ปรับยอด 1' });
+      await expect(movement.locator('td').nth(1)).toHaveText('ปรับยอดวัสดุ');
+      await expect(page.locator('#stock-material-adjust')).toHaveCount(0);
+      await movement.getByRole('link', { name: 'เลขที่ปรับยอด 1' }).click();
+      await expect(page).toHaveURL(new RegExp(`/stock-adjustments/${firstId}$`));
+
+      // The form refuses them, once the grant is read.
+      await page.goto(`${targetBaseUrl}/stock-adjustments/new?stock_material_id=${a3}`);
+      await expect(page.getByRole('heading', { level: 1, name: 'เพิ่มรายการปรับยอดวัสดุ' })).toBeVisible();
+      await expect(page.locator('#stock-adjustment-forbidden')).toHaveText('คุณไม่มีสิทธิ์ปรับยอดวัสดุ');
+      await expect(page.locator('#stock-adjustment-entry')).toHaveCount(0);
+    }
+
+    // The Requester holds no material:view: once the dashboard's read of the list is refused, it offers no "ปรับยอดวัสดุ".
+    await switchActor(page, context, requesterUserId);
+    const probed = page.waitForResponse((res) => new URL(res.url()).pathname === '/stock-adjustments');
+    await page.goto(`${targetBaseUrl}/dashboard`);
+    expect((await probed).status()).toBe(403);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.locator('#nav-stock-adjustment-list')).toHaveCount(0);
+  });
+
+  test('Journey F013-T8.5: "ปรับยอดวัสดุ" says it is loading, pages 25 at a time keeping the last page while the next loads, and offers a failed read again; a Stock Adjustment\'s page says it is loading, hides what it showed when a read again fails and says when there is none; the form says it is loading, says when its read, a search or a Stock Material\'s Units fail, shows its summary once the session\'s token is read, fails closed when the grant goes, and all three ask for a sign-in when the session goes', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    // Stock Adjustments 5 to 26: กระดาษการ์ด (คลัง) found 1 รีม more, 22 times.
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const card = await stockMaterialIdOf('กระดาษการ์ด (คลัง)');
+    const adjustments = new StockAdjustmentService({ db: pool });
+    for (let n = 5; n <= 26; n++) {
+      await adjustments.record(
+        officerUserId,
+        { adjustment_date: bangkokToday(), reason: `ตรวจนับรอบที่ ${n}`, lines: [{ stock_material_id: card, direction: 'INCREASE', quantity: '1', unit_id: reamId }] },
+        retry()
+      );
+    }
+
+    // The list's first read shows the loading line and no list (#241), then 25 rows, เลขที่ปรับยอด 26 first.
+    await switchActor(page, context, officerUserId);
+    const listUrl = /\/stock-adjustments\?/;
+    const listLoading = page.getByText('กำลังโหลดปรับยอดวัสดุ...');
+    const listed = page.locator('#stock-adjustment-list-table tbody tr');
+    const count = page.locator('#stock-adjustment-list-count');
+    // The dashboard offers "ปรับยอดวัสดุ" to whoever's read of the list answers: when that read fails, the other links
+    // of the materials show and "ปรับยอดวัสดุ" does not.
+    const probeRead = await holdRead(page, listUrl);
+    await page.goto(`${targetBaseUrl}/dashboard`);
+    await probeRead.fail(500);
+    await expect(page.locator('#nav-stock-material-list')).toBeVisible();
+    await expect(page.locator('#nav-stock-adjustment-list')).toHaveCount(0);
+    const firstRead = await holdRead(page, listUrl);
+    await page.goto(`${targetBaseUrl}/stock-adjustments`);
+    await expect(listLoading).toBeVisible();
+    await expect(page.locator('#stock-adjustment-list-table')).toHaveCount(0);
+    await firstRead.release();
+    await expect(listed).toHaveCount(25);
+    await expect(listLoading).toHaveCount(0);
+    await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+    await expect(listed.first().locator('td')).toHaveText(['26', THAI_DATE, 'ตรวจนับรอบที่ 26', '1', 'officer_return']);
+    await expect(page.locator('#stock-adjustment-list-previous')).toBeDisabled();
+
+    // While the next page loads, the last one stays beside the loading line.
+    const nextRead = await holdRead(page, listUrl);
+    await page.locator('#stock-adjustment-list-next').click();
+    await expect(page).toHaveURL(/\/stock-adjustments\?offset=25$/);
+    await expect(listLoading).toBeVisible();
+    await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+    await nextRead.release();
+    await expect(count).toHaveText('รายการที่ 26–26 จาก 26');
+    await expect(listed).toHaveCount(1);
+    await expect(listed.locator('td').first()).toHaveText('1');
+    await expect(page.locator('#stock-adjustment-list-next')).toBeDisabled();
+    await page.locator('#stock-adjustment-list-previous').click();
+    await expect(page).toHaveURL(/\/stock-adjustments$/);
+    await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+    // An offset typed into the URL that is no page starts at the first.
+    for (const offset of ['abc', '-25']) {
+      await page.goto(`${targetBaseUrl}/stock-adjustments?offset=${offset}`);
+      await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+    }
+
+    // A read again of the same page that fails hides what the list showed, as a grant lost meanwhile would, and is
+    // offered again.
+    const againList = await holdRead(page, listUrl);
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await againList.fail(500);
+    await expect(page.locator('#stock-adjustment-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดปรับยอดวัสดุ');
+    await expect(page.locator('#stock-adjustment-list-table, #stock-adjustment-list-count')).toHaveCount(0);
+    await page.locator('#stock-adjustment-list-retry').click();
+    await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+
+    // A read that fails hides the page that stood in for it, says so and offers it again.
+    const failedRead = await holdRead(page, listUrl);
+    await page.locator('#stock-adjustment-list-next').click();
+    await expect(page).toHaveURL(/\/stock-adjustments\?offset=25$/);
+    await expect(listLoading).toBeVisible();
+    await failedRead.fail(500);
+    await expect(page.locator('#stock-adjustment-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดปรับยอดวัสดุ');
+    await expect(page.locator('#stock-adjustment-list-table, #stock-adjustment-list-count')).toHaveCount(0);
+    await expect(listLoading).toHaveCount(0);
+    await page.locator('#stock-adjustment-list-retry').click();
+    await expect(count).toHaveText('รายการที่ 26–26 จาก 26');
+
+    // เลขที่ปรับยอด 26 says it is loading, then shows its line.
+    const lastId = await adjustmentIdOf('26');
+    const pageUrl = new RegExp(`/stock-adjustments/${lastId}$`);
+    const pageLoading = page.getByText('กำลังโหลดข้อมูลปรับยอดวัสดุ...');
+    const heading = page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 26' });
+    const pageRead = await holdRead(page, pageUrl);
+    await page.goto(`${targetBaseUrl}/stock-adjustments/${lastId}`);
+    await expect(pageLoading).toBeVisible();
+    await pageRead.release();
+    await expect(heading).toBeVisible();
+    await expect(pageLoading).toHaveCount(0);
+    await expect(page.locator('[data-testid="stock-adjustment-line-0"] td')).toHaveText(['กระดาษการ์ด (คลัง) (หยุดใช้)', 'เพิ่ม', '1 รีม', '1 รีม']);
+    // Opened from a link, it says nothing of a save.
+    await expect(page.locator('#stock-adjustment-saved')).toHaveCount(0);
+
+    // A read again that fails hides what the page showed, and is offered again.
+    const againRead = await holdRead(page, pageUrl);
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await againRead.fail(500);
+    await expect(page.locator('#stock-adjustment-page-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลปรับยอดวัสดุ ลองใหม่');
+    await expect(heading).toHaveCount(0);
+    await page.locator('#stock-adjustment-page-retry').click();
+    await expect(heading).toBeVisible();
+    await expect(page.locator('#stock-adjustment-page-error')).toHaveCount(0);
+
+    // No such Stock Adjustment, and an id that is none, are not offered again.
+    await page.goto(`${targetBaseUrl}/stock-adjustments/${crypto.randomUUID()}`);
+    await expect(page.locator('#stock-adjustment-page-error')).toHaveText('ไม่พบปรับยอดวัสดุที่ระบุ (404 Not Found)');
+    await page.goto(`${targetBaseUrl}/stock-adjustments/not-an-id`);
+    await expect(page.locator('#stock-adjustment-page-error')).toHaveText('ไม่พบปรับยอดวัสดุที่ระบุ');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
+
+    // The form's read of the grant is slow, then fails.
+    const choices = page.locator('#stock-adjustment-stock-material-choices li');
+    const isGrant = (url: URL) => url.pathname === '/stock-adjustments' && url.searchParams.get('limit') === '1';
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route(isGrant, async (route) => {
+      await answered;
+      await route.fulfill({ status: 500, body: '{}' });
+    });
+    await page.goto(`${targetBaseUrl}/stock-adjustments/new`);
+    await expect(page.getByRole('status')).toHaveText('กำลังโหลด...');
+    await expect(page.locator('#stock-adjustment-forbidden')).toHaveCount(0);
+    answer();
+    await expect(page.locator('#stock-adjustment-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลปรับยอดวัสดุ');
+    await expect(page.getByRole('status')).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-forbidden')).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-entry')).toHaveCount(0);
+    await page.unroute(isGrant);
+
+    // A search fails; then the Units of a chosen Stock Material cannot be read, and no line is added.
+    await page.goto(`${targetBaseUrl}/stock-adjustments/new`);
+    await expect(choices.filter({ hasText: 'กระดาษการ์ด (คลัง)' })).toHaveCount(1);
+    await expect(page.locator('#stock-adjustment-search-error')).toHaveCount(0);
+    const isSearch = (url: URL) => url.pathname === '/stock-materials';
+    await page.route(isSearch, (route) => route.fulfill({ status: 500, body: '{}' }));
+    await page.locator('#stock-adjustment-stock-material-search').fill('กระดาษ');
+    await page.locator('#stock-adjustment-stock-material-search-submit').click();
+    await expect(page.locator('#stock-adjustment-search-error')).toHaveText('ไม่สามารถค้นหาวัสดุได้');
+    await expect(choices).toHaveCount(0);
+    await page.unroute(isSearch);
+    await page.locator('#stock-adjustment-stock-material-search').fill('การ์ด');
+    await page.locator('#stock-adjustment-stock-material-search-submit').click();
+    await expect(choices).toHaveText([/^กระดาษการ์ด \(คลัง\) \(หยุดใช้\) \(คงเหลือ 24 รีม\)/]);
+    const isUnits = (url: URL) => url.pathname === `/stock-materials/${card}`;
+    await page.route(isUnits, (route) => route.fulfill({ status: 500, body: '{}' }));
+    await page.locator(`[data-testid="stock-adjustment-choose-${card}"]`).click();
+    await expect(page.locator('[data-testid="stock-adjustment-add-error"]')).toHaveText('ไม่สามารถโหลดหน่วยนับของวัสดุได้ กรุณาลองใหม่');
+    await expect(page.locator('#stock-adjustment-lines-entry')).toHaveCount(0);
+    await page.unroute(isUnits);
+    await page.locator(`[data-testid="stock-adjustment-choose-${card}"]`).click();
+    await expect(page.locator('[data-testid="adjustment-line-0"]')).toBeVisible();
+    await expect(page.locator('[data-testid="stock-adjustment-add-error"]')).toHaveCount(0);
+    // Opened for a Stock Material that is none, it says so and starts with no line.
+    await page.goto(`${targetBaseUrl}/stock-adjustments/new?stock_material_id=${crypto.randomUUID()}`);
+    await expect(page.locator('[data-testid="stock-adjustment-add-error"]')).toHaveText('ไม่สามารถโหลดหน่วยนับของวัสดุได้ กรุณาลองใหม่');
+    await expect(page.locator('#stock-adjustment-lines-entry')).toHaveCount(0);
+
+    // The summary waits for the session's token: a save sent without it would be refused as if the grant were gone (#135).
+    const toSummary = async () => {
+      await page.goto(`${targetBaseUrl}/stock-adjustments/new?stock_material_id=${card}`);
+      await page.locator('#stock-adjustment-reason').fill('ตรวจนับซ้ำ');
+      await page.locator('#adjustment-line-direction-0').selectOption('INCREASE');
+      await page.locator('#adjustment-line-quantity-0').fill('1');
+      await page.locator('#stock-adjustment-review').click();
+    };
+    await delaySessionCheck(page);
+    await toSummary();
+    await expect(page.locator('#stock-adjustment-entry')).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-form')).toHaveCount(0);
+    await endSessionDelay(page);
+    await expect(page.locator('#stock-adjustment-form')).toBeVisible();
+
+    // The grant goes while the summary is open: the save is refused, and the form, read again, fails closed, as the list
+    // does, with no read offered again.
+    await pool.query(`DELETE FROM user_roles WHERE user_id = $1 AND role_id = 'SUPPLY_OFFICER'`, [officerUserId]);
+    try {
+      await page.locator('#stock-adjustment-submit').click();
+      await expect(page.locator('#stock-adjustment-error')).toHaveText('คุณไม่มีสิทธิ์ปรับยอดวัสดุ (403 Forbidden)');
+      await expect(page.locator('#stock-adjustment-form')).toHaveCount(0);
+      await expect(page.locator('#stock-adjustment-entry')).toHaveCount(0);
+      await page.goto(`${targetBaseUrl}/stock-adjustments`);
+      await expect(page.locator('#stock-adjustment-list-error')).toHaveText('คุณไม่มีสิทธิ์เข้าถึงปรับยอดวัสดุ (403 Forbidden)');
+      await expect(page.locator('#stock-adjustment-list-table, #stock-adjustment-list-retry')).toHaveCount(0);
+    } finally {
+      await pool.query(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, 'SUPPLY_OFFICER')`, [officerUserId]);
+    }
+
+    // The session goes while the summary is open: the save is refused and asks for a sign-in, as the list, a Stock
+    // Adjustment's page and the form then do.
+    await toSummary();
+    await signOutAfterRead(page.locator('#stock-adjustment-submit'));
+    await page.locator('#stock-adjustment-submit').click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await pool.query('SELECT count(*)::int AS n FROM stock_adjustments')).rows[0].n).toBe(26);
+    for (const url of ['/stock-adjustments', `/stock-adjustments/${lastId}`, '/stock-adjustments/new']) {
+      await page.goto(`${targetBaseUrl}${url}`);
+      await expect(page).toHaveURL(/\/login$/);
+    }
   });
 });

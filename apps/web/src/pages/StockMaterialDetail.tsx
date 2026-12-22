@@ -7,6 +7,7 @@ import { StockMaterialStatusForm } from '../components/StockMaterialStatusForm';
 import { StockMaterialUnitsEditor } from '../components/StockMaterialUnitsEditor';
 import { StockMovementTable } from '../components/StockMovementTable';
 import { useCsrfToken } from '../components/materialQueries';
+import { STOCK_ADJUSTMENT_LABEL } from '../components/stockAdjustmentFacts';
 import {
   ACTIVE_LABEL,
   BASE_UNIT_LABEL,
@@ -230,6 +231,12 @@ const StockMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 <button type="button" id="stock-material-reactivate" onClick={() => setStatusAction('reactivate')} style={actionStyle}>
                   {REACTIVATE_LABEL}
                 </button>
+              )}
+              {/* F013-T8 (#340 R14): a Stock Adjustment that starts with this Stock Material, Active or Inactive (#332 Q12). */}
+              {detail.can_manage && (
+                <Link to={`/stock-adjustments/new?${new URLSearchParams({ stock_material_id: detail.id })}`} id="stock-material-adjust" style={{ ...actionStyle, textDecoration: 'none' }}>
+                  {STOCK_ADJUSTMENT_LABEL}
+                </Link>
               )}
             </div>
             {((statusAction === 'inactivate' && mayInactivate) || (statusAction === 'reactivate' && mayReactivate)) && (

@@ -710,7 +710,10 @@ voided (ยกเลิกรายการ).
 A record, with a reason, that the stock of Stock Materials is more or less than the Stock Movements
 say, for a fact that no other record explains, such as material found spoiled, expired or lost, or
 a difference with no known cause. It is known by its Adjustment Number and dated by the day the fact
-was found. A mistake in a known record is fixed by that record's correction, not by a Stock
+was found (วันที่ปรับยอด). Each of its lines, an Adjustment Line, names a Stock Material once, with
+whether there is more of it (เพิ่ม) or less (ลด), a quantity and a Unit. It may carry a note of where
+the evidence is kept (หมายเหตุหลักฐาน). It has no Draft: it is saved from a summary of every line with
+ยืนยันการปรับยอด. A mistake in a known record is fixed by that record's correction, not by a Stock
 Adjustment, and a wrong Stock Adjustment is voided (ยกเลิกรายการ).
 _Avoid_: ปรับสต็อก, แก้ยอดคงเหลือ, stock edit
 

@@ -1,6 +1,5 @@
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
-import { normalizeQuantity } from './base-quantity.ts';
 import { formatDecimal, SCALE, scaledOfStored } from './exact-decimal.ts';
 import { joinIssueLine } from './material-issue-joins.ts';
 import { issueLinesForReturn, type IssueLineForReturn } from './material-issue-read.service.ts';
@@ -14,7 +13,7 @@ import { refuseNegativeStock } from './negative-stock.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
 import { lockedStockMaterialsForStock, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
-import { fingerprintQuantity, QUANTITY_REFUSALS, uuidOf } from './stock-line-input.ts';
+import { fingerprintQuantity, quantityIn, uuidOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
 
 // F013-T1 (#333, #332): the Material Return (รับคืนวัสดุ) of a Material Request: material handed out on its Issue Lines
@@ -252,29 +251,6 @@ const activeUnitsOf = (units: StockMaterialUnit[]): ReturnContextUnit[] =>
     .map(({ unit_id, name, conversion_factor, whole_number_only, is_base }) => ({ unit_id, name, conversion_factor: conversion_factor!, whole_number_only, is_base }));
 
 const usableWord = (isUsable: boolean): string => (isUsable ? 'Usable' : 'Unusable');
-
-/**
- * A Return Line's quantity in the Unit it came back in, an active Unit of its Stock Material (`materialUnits`), by every
- * rule of the converter (MC-06, MC-08; #333 SQ3), or null once `refuse` has the first rule it breaks. Both kinds of
- * Material Return take their lines through it (#335 R2).
- */
-const quantityIn = (materialUnits: StockMaterialUnit[], line: { unit_id: string; quantity: string }, refuse: (field: string, message: string) => void) => {
-  const unit = materialUnits.find(({ unit_id }) => unit_id === line.unit_id);
-  if (unit === undefined) {
-    refuse('unit_id', 'names a Unit its Stock Material does not have');
-    return null;
-  }
-  if (!unit.is_active) {
-    refuse('unit_id', 'names a Unit that is not active on its Stock Material');
-    return null;
-  }
-  const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
-  if (!normalized.ok) {
-    refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
-    return null;
-  }
-  return normalized;
-};
 
 export class MaterialReturnService {
   private readonly db: pg.Pool | any;

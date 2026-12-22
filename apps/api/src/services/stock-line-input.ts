@@ -1,4 +1,5 @@
-import type { QuantityRefusal } from './base-quantity.ts';
+import { normalizeQuantity, type QuantityRefusal } from './base-quantity.ts';
+import type { StockMaterialUnit } from './stock-material-read.service.ts';
 import { isValidUuid } from './capability.service.ts';
 import { formatDecimal, parseDecimal, scaledOfStored } from './exact-decimal.ts';
 import { ValidationError } from './validation-error.ts';
@@ -20,6 +21,29 @@ export const QUANTITY_REFUSALS: Record<QuantityRefusal, string> = {
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: 'gives a Base Quantity with more than four decimal places',
   BASE_QUANTITY_OUT_OF_RANGE: 'gives a Base Quantity that is too large',
   BASE_QUANTITY_NOT_WHOLE: 'gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers',
+};
+
+/**
+ * F013-T1 (#333 SQ3): a line's quantity in the Unit it names, an active Unit of its Stock Material (`materialUnits`), by
+ * every rule of the converter (MC-06, MC-08), or null once `refuse` has the first rule it breaks. Both kinds of Material
+ * Return (#335 R2) and a Stock Adjustment (F013-T8, #340 R2) take their lines through it.
+ */
+export const quantityIn = (materialUnits: StockMaterialUnit[], line: { unit_id: string; quantity: string }, refuse: (field: string, message: string) => void) => {
+  const unit = materialUnits.find(({ unit_id }) => unit_id === line.unit_id);
+  if (unit === undefined) {
+    refuse('unit_id', 'names a Unit its Stock Material does not have');
+    return null;
+  }
+  if (!unit.is_active) {
+    refuse('unit_id', 'names a Unit that is not active on its Stock Material');
+    return null;
+  }
+  const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
+  if (!normalized.ok) {
+    refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
+    return null;
+  }
+  return normalized;
 };
 
 // A Stock Material and Unit pair as one key: a stock record holds each pair once (Q9), and a Material Receipt's voided
