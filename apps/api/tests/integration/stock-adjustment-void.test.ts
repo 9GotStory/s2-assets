@@ -14,6 +14,8 @@ const DAY = 86_400_000;
 describe('Stock Adjustment void (Seam A - F013-T8)', () => {
   let api: ApiHarness;
   let officer: Actor;
+  // A second Supply Officer, who voids what the first recorded: who voided is not who recorded.
+  let colleague: Actor;
   let readonly: Actor;
   let ream: string;
   let pack: string;
@@ -60,6 +62,7 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
   beforeAll(async () => {
     api = await startApiHarness({ clock });
     officer = await api.actor('officer_adjustment_void', 'SUPPLY_OFFICER');
+    colleague = await api.actor('colleague_adjustment_void', 'SUPPLY_OFFICER');
     readonly = await api.actor('readonly_adjustment_void', 'READ_ONLY');
     ream = await materials.unitNamed('รีม');
     pack = await materials.unitNamed('ห่อ');
@@ -83,7 +86,7 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
       );
       expect((await stockOf(spoiled.id)).material.current_stock).toBe('6');
 
-      const res = await voidAdjustment(id, { lineIds: [lineIds[0]], reason: '  นับผิดชั้น  ', version: 1 });
+      const res = await voidAdjustment(id, { lineIds: [lineIds[0]], reason: '  นับผิดชั้น  ', version: 1, actor: colleague });
 
       expect(res.statusCode, res.body).toBe(200);
       expect(res.json()).toEqual({ stock_adjustment_id: id, version: 2 });
@@ -97,12 +100,12 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
           original_quantity: '2',
           original_unit: { unit_id: pack, name: 'ห่อ' },
           base_quantity: '4',
-          recorded_by: officer.id,
+          recorded_by: colleague.id,
         }),
       ]);
       expect((await stockOf(found.id)).material.current_stock).toBe('1.5');
       const page = await stockAdjustmentOf(id);
-      const voidedFacts = { reason: 'นับผิดชั้น', voided_by: officer.id, voided_by_username: 'officer_adjustment_void', voided_at: expect.any(String) };
+      const voidedFacts = { reason: 'นับผิดชั้น', voided_by: colleague.id, voided_by_username: 'colleague_adjustment_void', voided_at: expect.any(String) };
       expect(page).toMatchObject({ version: 2, is_voided: false, can_void: true });
       expect(page.lines.map(({ id: lineId, is_voided, voided: info }: any) => ({ lineId, is_voided, voided: info }))).toEqual([
         { lineId: lineIds[0], is_voided: true, voided: voidedFacts },
@@ -110,7 +113,7 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
       ]);
       expect(page.history.map(({ version, kind, reason, voided_line_ids, recorded_by }: any) => ({ version, kind, reason, voided_line_ids, recorded_by }))).toEqual([
         { version: 1, kind: 'RECORDED', reason: null, voided_line_ids: [], recorded_by: officer.id },
-        { version: 2, kind: 'VOIDED', reason: 'นับผิดชั้น', voided_line_ids: [lineIds[0]], recorded_by: officer.id },
+        { version: 2, kind: 'VOIDED', reason: 'นับผิดชั้น', voided_line_ids: [lineIds[0]], recorded_by: colleague.id },
       ]);
       const stored = await api.pool.query('SELECT is_voided, stock_movement_id FROM stock_adjustment_lines WHERE stock_adjustment_id = $1 ORDER BY position', [id]);
       expect(stored.rows).toEqual([
@@ -275,7 +278,8 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
         ['no version', { reason: body.reason }, 'expected_version'],
         ['a version of 0', { ...body, expected_version: 0 }, 'expected_version'],
         ['no reason', { expected_version: 1 }, 'reason'],
-        ['201 line ids', { ...body, line_ids: Array.from({ length: 201 }, () => crypto.randomUUID()) }, 'line_ids'],
+        // The shape's own message: without the cap the rule under the lock answers 400 for line_ids[0] instead.
+        ['201 line ids', { ...body, line_ids: Array.from({ length: 201 }, () => crypto.randomUUID()) }, 'Invalid request payload: line_ids: '],
         ['a date', { ...body, adjustment_date: today() }, 'adjustment_date'],
       ] as const) {
         const res = await send(id, payload);
@@ -376,7 +380,8 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
         expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({ method: 'POST', url: `/stock-adjustments/${id}/void`, headers: { 'content-type': 'application/json', 'x-retry-token': crypto.randomUUID() }, payload: body });
-      expect([401, 403]).toContain(anonymous.statusCode);
+      // No session carries no CSRF token either, and a write meets that check first.
+      expect(anonymous.statusCode).toBe(403);
       const withoutCsrf = await api.app.inject({
         method: 'POST',
         url: `/stock-adjustments/${id}/void`,

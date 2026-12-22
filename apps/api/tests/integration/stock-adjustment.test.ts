@@ -364,6 +364,16 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
         unit(1, 'names a Unit that is not active on its Stock Material'),
       ]);
       await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '1', stranger]]), ids, before, [unit(0, 'names a Unit its Stock Material does not have')]);
+      // One past what NUMERIC(18, 4) holds: the quantity itself, then the Base Quantity of a เพิ่ม (3 แผ่น a รีม) and of a ลด
+      // (2 แผ่น a ห่อ), each a rule's refusal.
+      await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '100000000000000', ream], [second.id, 'DECREASE', '100000000000000', sheet]]), ids, before, [
+        quantity(0, 'is too large'),
+        quantity(1, 'is too large'),
+      ]);
+      await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '33333333333334', ream], [second.id, 'DECREASE', '50000000000000', pack]]), ids, before, [
+        quantity(0, 'gives a Base Quantity that is too large'),
+        quantity(1, 'gives a Base Quantity that is too large'),
+      ]);
 
       await adjusted([[first.id, 'INCREASE', '2', ream], [second.id, 'INCREASE', '2', pack]]);
       expect((await stockOf(first.id)).material.current_stock).toBe('6');
@@ -410,6 +420,11 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
         expect(res.statusCode, label).toBe(400);
         expect(res.json(), label).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(message) });
       }
+      // Two hundred lines pass the shape, and the rules read under the lock name each.
+      const twoHundred = await api.post(officer, '/stock-adjustments', { ...body, lines: tooMany.slice(0, 200) }, { 'x-retry-token': crypto.randomUUID() });
+      expect(twoHundred.statusCode).toBe(409);
+      expect(twoHundred.json()).toMatchObject({ code: 'NOT_ADJUSTABLE', message: expect.stringMatching(/^The Stock Adjustment cannot be saved: lines\[0\]/) });
+      expect(twoHundred.json().problems).toHaveLength(200);
       for (const [label, payload, message] of [
         ['a second line\'s Stock Material that is no UUID', { ...body, lines: [body.lines[0], { ...body.lines[0], stock_material_id: 'กระดาษ' }] }, 'lines[1].stock_material_id must be a valid UUID'],
         ['a second line\'s Unit that is no UUID', { ...body, lines: [body.lines[0], { ...body.lines[0], unit_id: 'รีม' }] }, 'lines[1].unit_id must be a valid UUID'],
@@ -493,7 +508,8 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
         expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
       }
       const anonymous = await api.app.inject({ method: 'POST', url: '/stock-adjustments', headers: { 'content-type': 'application/json', 'x-retry-token': crypto.randomUUID() }, payload: body });
-      expect([401, 403]).toContain(anonymous.statusCode);
+      // No session carries no CSRF token either, and a write meets that check first.
+      expect(anonymous.statusCode).toBe(403);
       const withoutCsrf = await api.app.inject({
         method: 'POST',
         url: '/stock-adjustments',
