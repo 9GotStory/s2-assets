@@ -2522,6 +2522,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#adjustment-line-direction-0').selectOption('DECREASE');
     await page.locator('#adjustment-line-quantity-0').fill('1');
     await page.locator('#stock-adjustment-reason').fill('นับของจริงได้น้อยกว่าบัญชี');
+    await expect(page.locator('label[for="stock-adjustment-evidence-note"]')).toHaveText('หมายเหตุหลักฐาน (ไม่บังคับ)');
     await page.locator('#stock-adjustment-evidence-note').fill('แฟ้มตรวจนับ ธ.ค. 2569');
     await page.locator('#stock-adjustment-review').click();
     await expect(page.locator('#stock-adjustment-entry')).toHaveCount(0);
@@ -2542,6 +2543,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#stock-adjustment-saved')).toHaveText('บันทึกการปรับยอดวัสดุแล้ว');
     await expect(page.locator('#stock-adjustment-date-fact')).toHaveText(THAI_DATE);
     await expect(page.locator('#stock-adjustment-reason-fact')).toHaveText('นับของจริงได้น้อยกว่าบัญชี');
+    await expect(page.locator('dt:has(+ #stock-adjustment-evidence-note-fact)')).toHaveText('หมายเหตุหลักฐาน');
     await expect(page.locator('#stock-adjustment-evidence-note-fact')).toHaveText('แฟ้มตรวจนับ ธ.ค. 2569');
     await expect(page.locator('#stock-adjustment-recorded')).toContainText('โดย officer_return');
     await expect(page.locator('#stock-adjustment-lines thead th')).toHaveText(['วัสดุ', 'เพิ่ม/ลด', 'จำนวน', 'จำนวน (หน่วยนับหลัก)']);
@@ -2670,6 +2672,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#stock-adjustment-stock-material-search').fill('การ์ด');
     await page.locator('#stock-adjustment-stock-material-search').press('Enter');
     await expect(choices).toHaveText([/^กระดาษการ์ด \(คลัง\) \(หยุดใช้\) \(คงเหลือ 0 รีม\)/]);
+    // The choice's button reads "เพิ่ม" (#340 decision 7938464929).
+    await expect(page.locator(`[data-testid="stock-adjustment-choose-${card}"]`)).toHaveText('เพิ่ม');
     await page.locator(`[data-testid="stock-adjustment-choose-${card}"]`).click();
     await expect(page.locator('[data-testid="adjustment-line-1"] td').first()).toContainText('กระดาษการ์ด (คลัง) (หยุดใช้)');
     await expect(choices).toHaveText(['ไม่พบวัสดุ']);
