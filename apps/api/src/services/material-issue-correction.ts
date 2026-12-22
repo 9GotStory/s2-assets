@@ -1,4 +1,4 @@
-import { formatDecimal, scaledOfStored } from './exact-decimal.ts';
+import { formatDecimal, parseDecimal, scaledOfStored } from './exact-decimal.ts';
 import { issueLineQuantityOf, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
 import type { IssueProblem } from './material-issue.service.ts';
 import type { RequestedItemForIssue } from './material-request-issuable.ts';
@@ -106,8 +106,11 @@ interface CountedValues {
   values: IssueLineValues;
   scaled: bigint;
 }
-// A sent quantity that is no decimal has no `scaled`, so it is a change, which its line's quantity rules refuse.
-const sameQuantity = (sent: string, stored: string): boolean => scaledOfStored(sent) === scaledOfStored(stored);
+// A sent quantity that is no decimal is a change, which its line's quantity rules refuse.
+const sameQuantity = (sent: string, stored: string): boolean => {
+  const parsed = parseDecimal(sent);
+  return parsed.ok && parsed.scaled === scaledOfStored(stored);
+};
 const named = ({ material_return_id: id, return_number: number }: InEffectMaterialReturn): InEffectMaterialReturn => ({ material_return_id: id, return_number: number });
 const returnNumbers = (returns: InEffectMaterialReturn[]): string => returns.map(({ return_number: number }) => `Material Return ${number}`).join(', ');
 
