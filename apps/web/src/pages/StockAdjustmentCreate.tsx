@@ -97,7 +97,6 @@ const StockAdjustmentCreateContent: React.FC = () => {
   const [lineProblems, setLineProblems] = useState<Record<string, StockAdjustmentProblem[]>>({});
   const [otherProblems, setOtherProblems] = useState<StockAdjustmentProblem[]>([]);
   const sentRef = useRef<Line[]>([]);
-  const firstAddedRef = useRef(false);
 
   // Whether the reader may record one: the list's can_record, failing closed.
   const grant = useQuery<StockAdjustmentList, Error & { status?: number }>({
@@ -161,12 +160,12 @@ const StockAdjustmentCreateContent: React.FC = () => {
     }
   };
 
+  // Once, when the form opens: a second run adds nothing, as a Stock Material goes on one line only.
   useEffect(() => {
-    if (mayRecord && firstStockMaterial !== null && !firstAddedRef.current) {
-      firstAddedRef.current = true;
+    if (firstStockMaterial !== null) {
       void addLine(firstStockMaterial);
     }
-  }, [mayRecord, firstStockMaterial]);
+  }, []);
 
   const changeLine = (key: string, change: Partial<Line>) => setLines((current) => current.map((line) => (line.key === key ? { ...line, ...change } : line)));
 
@@ -277,11 +276,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                 {entryError}
               </div>
             )}
-            {otherProblems.length > 0 && (
-              <div role="alert" style={alertStyle}>
-                <Problems problems={otherProblems} testId="stock-adjustment-entry-problems" />
-              </div>
-            )}
+            <Problems problems={otherProblems} testId="stock-adjustment-entry-problems" />
 
             <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '1rem', maxWidth: '32rem' }}>
               <div>
@@ -502,7 +497,8 @@ const StockAdjustmentCreateContent: React.FC = () => {
                     {lines.map((line, index) => (
                       <tr key={line.key} data-testid={`adjustment-summary-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                         <td style={cellStyle}>{nameOf(line.stock_material)}</td>
-                        <td style={cellStyle}>{line.direction === '' ? '-' : ADJUSTMENT_DIRECTION_LABELS[line.direction]}</td>
+                        {/* The entry stops a line with neither, so each has one here. */}
+                        <td style={cellStyle}>{ADJUSTMENT_DIRECTION_LABELS[line.direction as AdjustmentDirection]}</td>
                         <td style={cellStyle}>
                           {line.quantity} {line.units.find(({ unit_id }) => unit_id === line.unit_id)?.name}
                           <Problems problems={lineProblems[line.key]} testId={`adjustment-summary-problems-${index}`} />

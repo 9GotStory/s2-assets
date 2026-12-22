@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { bangkokDate } from '../../src/services/assignment.service.ts';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { withCapabilityAnswer } from './support/capability-helpers.ts';
+import { lockHelpers } from './support/lock-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
 import { stockAdjustmentHelpers } from './support/stock-adjustment-helpers.ts';
@@ -24,6 +25,7 @@ describe('Stock Adjustment reads (Seam A - F013-T8)', () => {
   const materials = materialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const { adjusted, stockAdjustmentOf, voided } = stockAdjustmentHelpers(() => ({ api, officer, adjustmentDate: today() }));
+  const { whileWriting, untilWaitingOnTable } = lockHelpers(() => ({ api }));
 
   // A Stock Material counted in รีม, with ห่อ of 2 รีม as an Alternate Unit, and 10 รีม received: its id and name.
   const stocked = async () => {
@@ -259,6 +261,29 @@ describe('Stock Adjustment reads (Seam A - F013-T8)', () => {
       const notUuid = await api.get(officer, '/stock-adjustments/abc');
       expect(notUuid.statusCode).toBe(400);
       expect(notUuid.json()).toMatchObject({ code: 'INVALID_ID', message: 'Stock Adjustment ID must be a valid UUID string' });
+    });
+
+    // R11: the page reads its header, lines and history in one snapshot, as a void changes them at once. The write that
+    // commits while the page waits is a rename of a line's Stock Material.
+    it('reads its page in one snapshot: a rename that commits while the page is being read shows nowhere on it', async () => {
+      const paper = await stocked();
+      const { stock_adjustment_id: id } = await adjusted([[paper.id, 'DECREASE', '1', ream]]);
+      const before = await stockAdjustmentOf(id);
+      expect(before.lines[0].stock_material_name).toBe(paper.name);
+
+      // The page waits at its lines, which name their Units, after it has read the header; the rename touches no Unit.
+      const [page] = await whileWriting(
+        { sql: 'LOCK TABLE units IN ACCESS EXCLUSIVE MODE', params: [] },
+        () => [api.get(officer, `/stock-adjustments/${id}`)],
+        async () => {
+          await untilWaitingOnTable('units');
+          await api.pool.query('UPDATE stock_materials SET name = $2, version = version + 1 WHERE id = $1', [paper.id, `${paper.name} ใหม่`]);
+        }
+      );
+
+      expect(page.statusCode, page.body).toBe(200);
+      expect(page.json()).toEqual(before);
+      expect((await stockAdjustmentOf(id)).lines[0].stock_material_name).toBe(`${paper.name} ใหม่`);
     });
   });
 });
