@@ -21,6 +21,7 @@ import { MaterialRequestDecisionService } from '../../../api/src/services/materi
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
 import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
 import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
+import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
@@ -53,6 +54,8 @@ interface Fixtures {
   returnNumber: string;
   replacementId: string;
   replacementNumber: string;
+  stockAdjustmentId: string;
+  adjustmentNumber: string;
   openingBalanceId: string;
   confirmedBalanceId: string;
   materialReceiptId: string;
@@ -119,6 +122,11 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
     heading: (f) => `จ่ายทดแทน เลขที่รับคืน ${f.returnNumber}`,
   },
   '/replacements/:id': { url: (f) => `/replacements/${f.replacementId}`, heading: (f) => `จ่ายทดแทน เลขที่จ่ายทดแทน ${f.replacementNumber}` },
+  // F013-T8 (#340 R14): the Stock Adjustments and a Stock Adjustment's page, for material:view; the form, before `:id`
+  // takes "new", for the Supply Officer role.
+  '/stock-adjustments': { url: () => '/stock-adjustments', heading: () => 'ปรับยอดวัสดุ' },
+  '/stock-adjustments/new': { url: () => '/stock-adjustments/new', heading: () => 'เพิ่มรายการปรับยอดวัสดุ' },
+  '/stock-adjustments/:id': { url: (f) => `/stock-adjustments/${f.stockAdjustmentId}`, heading: (f) => `ปรับยอดวัสดุ เลขที่ปรับยอด ${f.adjustmentNumber}` },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
   '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
@@ -320,6 +328,12 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       },
       { retryToken: crypto.randomUUID() }
     );
+    // F013-T8 (#340): a Stock Adjustment that finds 1 more of that Stock Material today.
+    const { stock_adjustment_id: stockAdjustmentId, adjustment_number: adjustmentNumber } = await new StockAdjustmentService({ db: pool }).record(
+      officerUserId,
+      { adjustment_date: today, reason: 'นับของจริงได้มากกว่าบัญชี', lines: [{ stock_material_id: stockMaterialId, direction: 'INCREASE', quantity: '1', unit_id: issuedUnitId }] },
+      { retryToken: crypto.randomUUID() }
+    );
     fixtures = {
       assetId: asset.id,
       assetName,
@@ -339,6 +353,8 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       returnNumber,
       replacementId,
       replacementNumber,
+      stockAdjustmentId,
+      adjustmentNumber,
       openingBalanceId,
       confirmedBalanceId,
       materialReceiptId,
