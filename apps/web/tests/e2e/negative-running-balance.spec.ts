@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
+import { holdRead } from './support/held-read.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
@@ -163,12 +164,17 @@ test.describe.serial('Negative Running Balance journeys: Real SPA -> Composed AP
     await expect(movements).toHaveCount(3);
     await expect(notice).toHaveCount(0);
     await expect(rowMarks).toHaveCount(0);
+    // So the list's filter, opened by its address, finds none, and says so as a search does.
+    await page.goto(`${targetBaseUrl}/stock-materials?negative_running_balance=true`);
+    await expect(page.locator('#stock-material-negative-running-balance-filter')).toBeChecked();
+    await expect(page.locator('#stock-material-list-empty')).toHaveText('ไม่พบวัสดุที่ค้นหา');
 
     // The void of the first Material Receipt leaves คงเหลือ at 6 รีม today, but three days ago below nothing: the form,
     // which has no summary step, shows the warning with that date and locks its reason; nothing is saved.
     await page.goto(`${targetBaseUrl}/material-receipts/${receiptId}`);
     await page.locator('#material-receipt-void-action').click();
     await page.locator('#material-receipt-void-reason').fill('ไม่ได้รับจริง');
+    await expect(warning).toHaveCount(0);
     await page.locator('#material-receipt-void-submit').click();
     await expect(warning.locator('> div').first()).toHaveText('การบันทึกนี้จะทำให้คงเหลือติดลบย้อนหลัง');
     await expect(warning.locator('li')).toHaveText([`กระดาษโน้ต (คลัง) ตั้งแต่วันที่ ${thai(daysAgo(3))}`]);
@@ -185,7 +191,8 @@ test.describe.serial('Negative Running Balance journeys: Real SPA -> Composed AP
     expect(sent[1].body).toEqual({ ...sent[0].body, acknowledge_negative_running_balance: true });
 
     // A ลด of 1 รีม dated four days ago, a date that still ended at nothing: the summary's save is answered with the
-    // warning naming that date, and "ยืนยันอีกครั้ง" saves Stock Adjustment 2.
+    // warning naming that date. "กลับไปแก้ไข" drops it with nothing saved; sent again it is warned about again, and
+    // "ยืนยันอีกครั้ง" saves Stock Adjustment 2, the warning gone while that request is under way.
     await page.goto(`${targetBaseUrl}/stock-materials/${notesId}`);
     await expect(currentStock).toContainText('6 รีม');
     await page.locator('#stock-material-adjust').click();
@@ -197,11 +204,22 @@ test.describe.serial('Negative Running Balance journeys: Real SPA -> Composed AP
     await page.locator('#stock-adjustment-submit').click();
     await expect(warning.locator('li')).toHaveText([`กระดาษโน้ต (คลัง) ตั้งแต่วันที่ ${thai(daysAgo(4))}`]);
     await expect(page.locator('#stock-adjustment-submit')).toBeDisabled();
+    await page.locator('#negative-running-balance-back').click();
+    await expect(warning).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-submit')).toBeEnabled();
     expect((await pool.query('SELECT count(*)::int AS n FROM stock_adjustments')).rows[0].n).toBe(1);
+    await page.locator('#stock-adjustment-submit').click();
+    await expect(warning.locator('li')).toHaveText([`กระดาษโน้ต (คลัง) ตั้งแต่วันที่ ${thai(daysAgo(4))}`]);
+    const confirmed = await holdRead(page, /\/stock-adjustments$/);
     await page.locator('#negative-running-balance-confirm').click();
+    await expect(page.locator('#stock-adjustment-submit')).toBeDisabled();
+    await expect(warning).toHaveCount(0);
+    await confirmed.release();
     await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 2' })).toBeVisible();
-    expect(sent).toHaveLength(4);
-    expect(sent[3].body).toEqual({ ...sent[2].body, acknowledge_negative_running_balance: true });
+    expect(sent).toHaveLength(5);
+    expect(sent[2].body.acknowledge_negative_running_balance).toBeUndefined();
+    expect(sent[3].body.acknowledge_negative_running_balance).toBeUndefined();
+    expect(sent[4].body).toEqual({ ...sent[3].body, acknowledge_negative_running_balance: true });
 
     // The Read-only User: the notice with the first date and what to check, and the mark on the last row of each date
     // that ends below nothing, four days ago at -1 รีม and three days ago at -5 รีม; yesterday's ends at 5 รีม.
@@ -226,5 +244,9 @@ test.describe.serial('Negative Running Balance journeys: Real SPA -> Composed AP
     await expect(page.locator('#stock-material-negative-running-balance-filter')).toBeChecked();
     await expect(page.locator('#stock-material-list-table tbody tr')).toHaveCount(1);
     await expect(page.locator(`[data-testid="stock-material-row-${notesId}"]`)).toBeVisible();
+    // Another filter keeps it.
+    await page.locator('#stock-material-status-filter').selectOption('all');
+    await expect(page).toHaveURL(/\?status=all&negative_running_balance=true$/);
+    await expect(page.locator('#stock-material-list-table tbody tr')).toHaveCount(1);
   });
 });

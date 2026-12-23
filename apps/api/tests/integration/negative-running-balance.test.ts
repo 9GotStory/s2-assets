@@ -184,6 +184,19 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
       expect(res.json()).toEqual(warned([{ id, name, date: daysAgo(3) }]));
     });
 
+    it('names the earliest of the dates it makes below nothing', async () => {
+      const { id, name } = await stockMaterial();
+      await received(id, '5', 6);
+      await adjusted([[id, 'DECREASE', '3', ream]], { date: daysAgo(4) });
+      await adjusted([[id, 'DECREASE', '1', ream]], { date: daysAgo(2) });
+      await received(id, '10', 1);
+
+      // Five days ago it leaves 2; four days ago would end at -1 and two days ago at -2.
+      const res = await adjust([[id, 'DECREASE', '3', ream]], { date: daysAgo(5) });
+
+      expect(res.json()).toEqual(warned([{ id, name, date: daysAgo(4) }]));
+    });
+
     it('lists each Stock Material it would put below nothing once, by name, and leaves out one it would not', async () => {
       const tag = crypto.randomUUID().slice(0, 6);
       const second = await stockMaterial(`ข ${tag}`);
@@ -339,6 +352,21 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
       expect(res.statusCode, res.body).toBe(200);
       expect((await stockOf(id)).material).toMatchObject({ current_stock: '18', negative_running_balance_date: null });
       expect((await stockOf(added.id)).material).toMatchObject({ current_stock: '1', negative_running_balance_date: null });
+    });
+
+    it('is saved without the acknowledgement when a line it adds gives the Stock Material what a lowered line takes from it', async () => {
+      const pack = await materials.unitNamed('ห่อ');
+      const id = await materials.created({ base_unit: { unit_id: ream, whole_number_only: false }, alternate_units: [{ unit_id: pack, conversion_factor: '2', whole_number_only: false }] });
+      const { id: receipt } = await received(id, '10', 5);
+      await adjusted([[id, 'DECREASE', '4', ream]], { date: daysAgo(3) });
+      await received(id, '10', 1);
+      const asRead = receipts.correctionAsRead(await receipts.receiptOf(receipt));
+
+      // 2 รีม alone would leave three days ago at -2; the 2 ห่อ it adds are 4 รีม more.
+      const res = await receipts.correct(receipt, { ...asRead, lines: [{ ...asRead.lines[0], quantity: '2' }, receipts.line(id, pack, '2')] });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '12', negative_running_balance_date: null });
     });
   });
 
