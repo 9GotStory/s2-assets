@@ -52,7 +52,10 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // walks the form's and the page's own states. F013-T8 (#340, start decision SQ3): J3 continues in F013-T8.1, a Stock
 // Adjustment ลด from T3.1's Stock Material page to its page, the list row and คงเหลือ; it ends on that Stock Material, for
 // T9. F013-T8.2 is the form from the list and its refusals, F013-T8.3 the void, F013-T8.4 the Administrator's and the
-// Read-only User's view, and F013-T8.5 the list's, the page's and the form's own states.
+// Read-only User's view, and F013-T8.5 the list's, the page's and the form's own states. F013-T9 (#342, start decision
+// SQ3): J3 ends in F013-T9.1, a Material Issue of that Stock Material dated yesterday, warned of คงเหลือติดลบย้อนหลัง,
+// confirmed, marked on the movement row, its page and the list filter, and cleared by an Issue Date correction; the
+// warning's other forms and the Read-only User's view are in negative-running-balance.spec.ts.
 test.describe.serial('Material Return journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;
@@ -2572,7 +2575,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await movement.getByRole('link', { name: 'เลขที่ปรับยอด 1' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'ปรับยอดวัสดุ เลขที่ปรับยอด 1' })).toBeVisible();
 
-    // J3 ends on that Stock Material, for T9 (SQ3).
+    // J3 goes on from that Stock Material in F013-T9.1, which ends it (SQ3).
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`/stock-materials/${a3}$`));
     await expect(page.locator('[data-testid="stock-material-current-stock"]')).toContainText('6 รีม');
@@ -3190,5 +3193,163 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
       await page.goto(`${targetBaseUrl}${url}`);
       await expect(page).toHaveURL(/\/login$/);
     }
+  });
+
+  test('Journey F013-T9.1 (J3 ends): a Supply Officer hands over 6 รีม of the Inactive Stock Material dated yesterday, is warned of คงเหลือติดลบย้อนหลัง on the summary with the Stock Material and the date, goes back with nothing saved, confirms again, sees the mark on the movement row, on the Stock Material\'s page with the first date and through the list filter, and all three gone once the Issue Date is corrected to today', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    const retry = () => ({ retryToken: crypto.randomUUID() });
+    const a3 = await stockMaterialIdOf('กระดาษ A3 (คลัง)');
+    const yesterday = new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const thai = (date: string) => new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
+    // กระดาษ A3 (คลัง) holds the 6 รีม J3 left: 5 as of 30 September, 2 come back and 1 taken off today. A Material Request
+    // of 6 รีม ให้จ่าย from it: an Inactive Stock Material cannot become a Compatible Stock Material, so it is reactivated
+    // for that and made Inactive again. The Material Request was made three days ago (planted: no write makes one in the
+    // past, as in F013-T7.1), so the Issue Date may be yesterday.
+    const stockMaterials = new StockMaterialService({ db: pool });
+    const versionOfA3 = async () => (await pool.query('SELECT version FROM stock_materials WHERE id = $1', [a3])).rows[0].version as number;
+    await stockMaterials.reactivate(officerUserId, a3, { expected_version: await versionOfA3() }, retry());
+    const requestables = new RequestableMaterialService({ db: pool });
+    const { requestable_material_id: a3Paper } = await requestables.create(officerUserId, { name: 'กระดาษ A3', request_unit_id: reamId, whole_number_only: false }, retry());
+    await requestables.addCompatibleStockMaterial(officerUserId, a3Paper, { stock_material_id: a3, expected_version: 1 }, retry());
+    const { material_request_id: id } = await new MaterialRequestService({ db: pool }).create(
+      requesterUserId,
+      { requested_items: [{ requestable_material_id: a3Paper, requested_quantity: '6' }] },
+      retry()
+    );
+    const item = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1', [id])).rows[0].id as string;
+    await new MaterialRequestDecisionService({ db: pool }).decide(
+      officerUserId,
+      id,
+      item,
+      { expected_version: 1, outcome: 'ALLOWED', planned_allocations: [{ stock_material_id: a3, quantity: '6' }] },
+      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
+      retry()
+    );
+    await stockMaterials.inactivate(officerUserId, a3, { expected_version: await versionOfA3() }, retry());
+    await pool.query(`UPDATE material_requests SET recorded_at = recorded_at - interval '3 days' WHERE id = $1`, [id]);
+    const issuesOf = async () => (await pool.query('SELECT id, issue_number::text AS number FROM material_issues WHERE material_request_id = $1', [id])).rows as { id: string; number: string }[];
+    // What the issue form sends.
+    const sent: Record<string, unknown>[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && new URL(req.url()).pathname === `/material-requests/${id}/material-issues`) {
+        sent.push(req.postDataJSON());
+      }
+    });
+
+    const currentStock = page.locator('[data-testid="stock-material-current-stock"]');
+    const notice = page.locator('[data-testid="stock-material-negative-running-balance"]');
+    const rowMarks = page.locator('[data-testid^="stock-movement-negative-balance-"]');
+    const movements = page.locator('#stock-movement-table tbody tr');
+    const listRow = page.locator(`[data-testid="stock-material-row-${a3}"]`);
+    const listMark = page.locator(`[data-testid="stock-material-negative-running-balance-${a3}"]`);
+    const filter = page.locator('#stock-material-negative-running-balance-filter');
+
+    // J3 left it with every date at or above nothing: no notice, no mark on a row, none on the list.
+    await loginAs(context, officerUserId);
+    await page.goto(`${targetBaseUrl}/stock-materials/${a3}`);
+    await expect(currentStock).toContainText('6 รีม');
+    await expect(movements.filter({ hasText: 'เลขที่ปรับยอด 1' })).toHaveCount(1);
+    await expect(notice).toHaveCount(0);
+    await expect(rowMarks).toHaveCount(0);
+    await page.goto(`${targetBaseUrl}/stock-materials?status=all`);
+    await expect(listRow).toBeVisible();
+    await expect(listMark).toHaveCount(0);
+
+    // 6 รีม dated yesterday, when it held 5: the summary's save is answered with the warning, naming the Stock Material
+    // and that date, and saves nothing; the summary is locked while the warning stands.
+    await page.goto(`${targetBaseUrl}/material-requests/${id}?from=all`);
+    await page.locator('#material-request-issue-action').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${id}/issue\\?from=all$`));
+    await page.locator('#issue-quantity-0-0').fill('6');
+    await page.locator('#material-issue-date').fill(yesterday);
+    await page.locator('#material-issue-review').click();
+    await expect(page.locator('#material-issue-summary-date')).toHaveText(thai(yesterday));
+    const submit = page.locator('#material-issue-submit');
+    await submit.click();
+    const warning = page.locator('[data-testid="negative-running-balance-warning"]');
+    await expect(warning.locator('> div').first()).toHaveText('การบันทึกนี้จะทำให้คงเหลือติดลบย้อนหลัง');
+    // Under the summary's save button (#342 R6).
+    await expect(page.locator(':has(> #material-issue-submit) ~ [data-testid="negative-running-balance-warning"]')).toHaveCount(1);
+    await expect(warning.locator('li')).toHaveText([`กระดาษ A3 (คลัง) ตั้งแต่วันที่ ${thai(yesterday)}`]);
+    await expect(warning.locator('> div').nth(1)).toHaveText('ตรวจวันที่และจำนวนให้ตรงกับที่เกิดขึ้นจริง ถ้าถูกต้องแล้วให้ยืนยันอีกครั้ง');
+    await expect(warning.getByRole('button')).toHaveText(['ยืนยันอีกครั้ง', 'กลับไปแก้ไข']);
+    await expect(submit).toBeDisabled();
+    expect(await issuesOf()).toEqual([]);
+
+    // "กลับไปแก้ไข" drops the warning with nothing saved, and the summary can be sent again.
+    await page.locator('#negative-running-balance-back').click();
+    await expect(warning).toHaveCount(0);
+    await expect(submit).toBeEnabled();
+    expect(await issuesOf()).toEqual([]);
+
+    // Sent again it is warned about again; "ยืนยันอีกครั้ง" saves it: the same request under the same retry token with
+    // the acknowledgement, where going back started a new one (#342 R5).
+    await submit.click();
+    await expect(warning).toBeVisible();
+    await page.locator('#negative-running-balance-confirm').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${id}\\?from=all$`));
+    await expect(page.locator('[data-testid="requested-item-issued-0"]')).toContainText('จ่ายแล้ว 6 รีม');
+    expect(sent).toHaveLength(3);
+    expect(sent[0].acknowledge_negative_running_balance).toBeUndefined();
+    expect(sent[1].retry_token).not.toBe(sent[0].retry_token);
+    expect(sent[2]).toEqual({ ...sent[1], acknowledge_negative_running_balance: true });
+    const issues = await issuesOf();
+    expect(issues).toHaveLength(1);
+    const [issue] = issues;
+
+    // Its page: คงเหลือ 0 today, the notice with the first date and what to check, and the mark on yesterday's row alone,
+    // whose Running Balance is -1 รีม.
+    await page.goto(`${targetBaseUrl}/stock-materials/${a3}`);
+    await expect(currentStock).toContainText('0 รีม');
+    await expect(notice.locator('div')).toHaveText([
+      `คงเหลือติดลบย้อนหลัง ตั้งแต่วันที่ ${thai(yesterday)}`,
+      'ตรวจรายการเคลื่อนไหวว่ารายการใดลงวันที่หรือจำนวนผิด หรือยังไม่ได้บันทึกรายการใด',
+    ]);
+    const issueRow = movements.filter({ hasText: `เลขที่จ่าย ${issue.number}` });
+    await expect(issueRow.locator('td').nth(5)).toHaveText('-1 รีมคงเหลือติดลบย้อนหลัง');
+    await expect(rowMarks).toHaveText(['คงเหลือติดลบย้อนหลัง']);
+
+    // The list: its row carries the mark, and the filter keeps the marked rows alone, beside the status filter:
+    // กระดาษ A4 (คลัง), which has none, goes.
+    await page.goto(`${targetBaseUrl}/stock-materials?status=all`);
+    await expect(listMark).toHaveText('คงเหลือติดลบย้อนหลัง');
+    await expect(page.locator(`[data-testid="stock-material-row-${storeId}"]`)).toBeVisible();
+    await expect(page.locator('label[for="stock-material-negative-running-balance-filter"]')).toHaveText('คงเหลือติดลบย้อนหลัง');
+    // A click, not check(): the URL renders in a transition, so the box reads unchecked right after the click.
+    await filter.click();
+    await expect(page).toHaveURL(/[?&]status=all&negative_running_balance=true$/);
+    await expect(filter).toBeChecked();
+    await expect(page.locator(`[data-testid="stock-material-row-${storeId}"]`)).toHaveCount(0);
+    await expect(listRow).toBeVisible();
+    expect(await page.locator('#stock-material-list-table tbody tr').count()).toBe(await page.locator('[data-testid^="stock-material-negative-running-balance-"]').count());
+
+    // The Issue Date corrected to today, when it holds 6, is saved with no warning.
+    await page.goto(`${targetBaseUrl}/material-issues/${issue.id}`);
+    await page.locator('#material-issue-correct-action').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/material-issues/${issue.id}/correct`);
+    await page.locator('#material-issue-correct-date').fill(bangkokToday());
+    await page.locator('#material-issue-correct-reason').fill('ลงวันที่จ่ายผิด');
+    await page.locator('#material-issue-correct-review').click();
+    await page.locator('#material-issue-correct-submit').click();
+    await expect(page.locator('#material-issue-corrected')).toHaveText('บันทึกการแก้ไขรายการที่บันทึกผิดแล้ว');
+
+    // All three are gone: yesterday ends at 5 รีม again after the กลับรายการ, and today at 0.
+    await page.goto(`${targetBaseUrl}/stock-materials/${a3}`);
+    await expect(currentStock).toContainText('0 รีม');
+    await expect(movements.filter({ hasText: `เลขที่จ่าย ${issue.number}` }).locator('td:nth-child(2)')).toHaveText(['จ่ายวัสดุ', 'กลับรายการ', 'จ่ายวัสดุ']);
+    await expect(notice).toHaveCount(0);
+    await expect(rowMarks).toHaveCount(0);
+    await page.goto(`${targetBaseUrl}/stock-materials?status=all&negative_running_balance=true`);
+    await expect(filter).toBeChecked();
+    await expect(page.locator('#stock-material-list-empty, #stock-material-list-table')).toHaveCount(1);
+    await expect(listRow).toHaveCount(0);
+    await filter.click();
+    await expect(page).toHaveURL(/\?status=all$/);
+    await expect(filter).not.toBeChecked();
+    await expect(listRow).toBeVisible();
+    await expect(listMark).toHaveCount(0);
   });
 });

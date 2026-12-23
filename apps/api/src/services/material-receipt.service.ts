@@ -5,6 +5,7 @@ import { normalizeQuantity } from './base-quantity.ts';
 import { catalogListHolds, lockedCatalogListEntry } from './catalog-list.service.ts';
 import { CATALOG_LISTS } from './catalog-list-entries.ts';
 import { parseDecimal } from './exact-decimal.ts';
+import { correctionChangeOf, refuseNewNegativeRunningBalance, voidChangeOf } from './negative-running-balance.ts';
 import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lineFactsOf, planCorrection, type CorrectionFacts, type ListEntryRead, type RecordedLine } from './material-receipt-correction.ts';
 import { stockOf } from './stock-line-correction.ts';
@@ -74,6 +75,8 @@ export interface MaterialReceiptCorrectionInput extends ExpectedVersionInput {
   lines: ReceiptCorrectionLineInput[];
   voided_line_ids?: string[];
   reason: string;
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // #231 P7: a correction's reason is at most 2000 characters.
@@ -82,6 +85,8 @@ export const RECEIPT_CORRECTION_REASON_MAX_LENGTH = 2000;
 // F010-T7 (#238): the void of a whole Material Receipt: a reason and the version the request read (#231 P5).
 export interface MaterialReceiptVoidInput extends ExpectedVersionInput {
   reason: string;
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // What a create or a replace answers: the Material Receipt and the version a later write expects.
@@ -617,7 +622,9 @@ export class MaterialReceiptService {
   async correct(actorId: string, id: string, input: MaterialReceiptCorrectionInput, { retryToken }: { retryToken: string }): Promise<MaterialReceiptVersion> {
     const facts = normalizeCorrection(input);
     const payload = { material_receipt_id: id, expected_version: input.expected_version, ...facts };
-    return commitOnce(this.db, { actorId, operation: 'material-receipt:correct', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'material-receipt:correct', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // 1. The Material Receipt, its header and lines.
       await lockedReceived(client, id, input.expected_version);
       const header = (
@@ -711,6 +718,8 @@ export class MaterialReceiptService {
       // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
       // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, R4).
       await refuseNegativeStock(client, stockEffectsOf(plan, movements), units);
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, materialIds, correctionChangeOf(plan, facts.received_date), acknowledged);
 
       const updated = await client.query(
         `UPDATE material_receipts SET received_date = $2, source_party_id = $3, source_type_id = $4, receipt_reference = $5, note = $6, version = version + 1
@@ -797,7 +806,9 @@ export class MaterialReceiptService {
       throw new ValidationError('reason must not be blank');
     }
     const payload = { material_receipt_id: id, expected_version: input.expected_version, reason };
-    return commitOnce(this.db, { actorId, operation: 'material-receipt:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'material-receipt:void', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // 1. The Material Receipt, its number and its lines in effect: a Received one has at least one.
       await lockedReceived(client, id, input.expected_version);
       const { receipt_number: receiptNumber } = (await client.query('SELECT receipt_number::text AS receipt_number FROM material_receipts WHERE id = $1', [id])).rows[0];
@@ -823,6 +834,8 @@ export class MaterialReceiptService {
         { reversed: voidEffectsOf(lines, movements), recorded: [] },
         units
       );
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, materialIds, voidChangeOf(lines), acknowledged);
 
       for (const { stock_movement_id: movementId } of lines) {
         await reverseStockMovement(client, movementId!, actorId);

@@ -204,13 +204,15 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
         expect((await materials.inactivate(id, { expected_version: (await materials.materialOf(id)).version })).statusCode).toBe(200);
       }
 
+      // The ลด is dated before the stock it takes off came in: it carries the Negative Running Balance acknowledgement
+      // (F013-T9 #342 R8).
       await adjusted(
         [
           [fresh.id, 'INCREASE', '1000', ream],
           [inactive.id, 'INCREASE', '3', pack],
           [emptied.id, 'DECREASE', '3', ream],
         ],
-        { date: daysBefore(today(), 400) }
+        { date: daysBefore(today(), 400), extra: { acknowledge_negative_running_balance: true } }
       );
 
       expect((await stockOf(fresh.id)).material).toMatchObject({ current_stock: '1000' });

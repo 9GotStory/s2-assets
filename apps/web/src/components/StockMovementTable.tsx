@@ -3,7 +3,8 @@ import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { thaiDate } from './assignmentFacts';
 import { FiscalYearSelect } from './FiscalYearSelect';
-import { BASE_UNIT_LABEL, NO_STOCK_MOVEMENT_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, NEGATIVE_RUNNING_BALANCE_LABEL, NO_STOCK_MOVEMENT_LABEL } from './materialFacts';
+import { negativeBalanceBadgeStyle } from './NegativeRunningBalanceWarning';
 import { STOCK_MOVEMENT_LABEL } from './openingBalanceFacts';
 import { EFFECTIVE_DATE_LABEL, RECORDED_AT_LABEL, RUNNING_BALANCE_LABEL, STOCK_MOVEMENT_KIND_LABELS, STOCK_MOVEMENT_SOURCES, type StockLedger } from './stockMovementFacts';
 import { FISCAL_YEAR_LABEL } from './verificationFacts';
@@ -125,6 +126,12 @@ export const StockMovementTable: React.FC<{ stockMaterialId: string }> = ({ stoc
                         </td>
                         <td style={{ ...cellStyle, fontWeight: 600 }}>
                           {row.balance} {row.base_unit.name}
+                          {/* F013-T9 (#342 SQ1): the last row of a date that ends below nothing. */}
+                          {row.negative_running_balance && (
+                            <span data-testid={`stock-movement-negative-balance-${row.id}`} style={negativeBalanceBadgeStyle}>
+                              {NEGATIVE_RUNNING_BALANCE_LABEL}
+                            </span>
+                          )}
                         </td>
                         <td style={cellStyle}>
                           <time dateTime={row.recorded_at}>{THAI_DATE_TIME.format(new Date(row.recorded_at))}</time> โดย {row.recorded_by_username}

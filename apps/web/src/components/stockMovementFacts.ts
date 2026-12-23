@@ -33,6 +33,8 @@ export interface StockLedgerRow {
   base_quantity: string;
   // The stock right after it, in the Base Unit.
   balance: string;
+  // F013-T9 (#342 SQ1): the last row of a date whose Running Balance ends below nothing (คงเหลือติดลบย้อนหลัง).
+  negative_running_balance: boolean;
   recorded_by_username: string | null;
   recorded_at: string;
 }

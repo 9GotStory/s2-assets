@@ -156,6 +156,7 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         conversion_factor: '100',
         base_quantity: '-300',
         balance: '4700',
+        negative_running_balance: false,
         recorded_by: officer.id,
         recorded_by_username: 'officer_issue_units',
         recorded_at: expect.any(String),

@@ -162,6 +162,7 @@ describe('Awaiting Issue on the decide form (Seam A - F011-T5)', () => {
     expect(await stockInList()).toEqual(listBefore);
     // The page and the list keep Feature 010's fields alone: no Awaiting Issue and no figure that takes it off (Q15, R6).
     // F011-T6 (#276 R3) adds to the page how many ให้จ่าย Requested Items plan it, a count and no stock figure.
+    // F013-T9 (#342 R1) adds to both the first Negative Running Balance date, which no Awaiting Issue enters.
     expect(pageBefore.fields).toEqual([
       'allowed_requested_item_count',
       'brand',
@@ -177,13 +178,14 @@ describe('Awaiting Issue on the decide form (Seam A - F011-T5)', () => {
       'minimum_stock',
       'model',
       'name',
+      'negative_running_balance_date',
       'note',
       'recorded_at',
       'specification',
       'units',
       'version',
     ]);
-    expect(listBefore.fields).toEqual(['base_unit', 'brand', 'id', 'is_active', 'material_category', 'minimum_stock', 'model', 'name', 'specification']);
+    expect(listBefore.fields).toEqual(['base_unit', 'brand', 'id', 'is_active', 'material_category', 'minimum_stock', 'model', 'name', 'negative_running_balance_date', 'specification']);
   });
 
   it('counts only the Planned Allocations recorded in the Stock Material\'s Base Unit now, leaving out one kept from before a Base Unit change (#275 start decision SQ2)', async () => {

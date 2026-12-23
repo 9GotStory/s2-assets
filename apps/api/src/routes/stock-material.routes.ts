@@ -147,6 +147,8 @@ const StockMaterialListQuerySchema = z
     status: z.enum(['active', 'inactive', 'all', 'active_or_in_stock']).optional(),
     // F010-T2 (#233): only the Low Stock ones (ต่ำกว่าขั้นต่ำ, #231 Q14).
     low_stock: z.literal('true').optional(),
+    // F013-T9 (#342 R1): only the ones with a Negative Running Balance (คงเหลือติดลบย้อนหลัง, #332 Q18).
+    negative_running_balance: z.literal('true').optional(),
     ...pageQueryFields,
   })
   .strict();
@@ -184,8 +186,17 @@ export const stockMaterialRoutes: FastifyPluginAsync<StockMaterialRoutesOptions>
     if (!parsed.success) {
       return reply.status(400).send(invalidQueryBody(parsed.error));
     }
-    const { limit = 25, offset = 0, search, material_category_id, minimum_stock, status = 'active', low_stock } = parsed.data;
-    const list = await stockMaterialReadService.list({ search, material_category_id, minimum_stock, status, low_stock: low_stock === 'true', limit, offset });
+    const { limit = 25, offset = 0, search, material_category_id, minimum_stock, status = 'active', low_stock, negative_running_balance } = parsed.data;
+    const list = await stockMaterialReadService.list({
+      search,
+      material_category_id,
+      minimum_stock,
+      status,
+      low_stock: low_stock === 'true',
+      negative_running_balance: negative_running_balance === 'true',
+      limit,
+      offset,
+    });
     const canManage = await capabilityService.hasCapability(request.user!.id, 'material:manage');
     return reply.status(200).send({ ...list, can_manage: canManage });
   });

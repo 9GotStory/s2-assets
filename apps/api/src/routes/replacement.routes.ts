@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
+import { NegativeRunningBalanceError } from '../services/negative-running-balance.ts';
 import { InsufficientStockError } from '../services/negative-stock.ts';
 import type { ReplacementReadService } from '../services/replacement-read.service.ts';
 import { ReplacementNotReplaceableError, ReplacementVoidedError, type ReplacementService } from '../services/replacement.service.ts';
@@ -32,6 +33,8 @@ const RecordReplacementSchema = z
     lines: z
       .array(z.object({ material_return_line_id: z.string(), stock_material_id: z.string(), quantity: z.string(), unit_id: z.string() }).strict())
       .max(MAX_REPLACEMENT_LINES),
+    // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+    acknowledge_negative_running_balance: z.boolean().optional(),
     retry_token: z.string().optional(),
   })
   .strict();
@@ -42,12 +45,18 @@ const VoidReplacementSchema = z
     expected_version: z.number().int().positive(),
     reason: z.string(),
     line_ids: z.array(z.string()).max(MAX_REPLACEMENT_LINES).optional(),
+    // F013-T9 (#342 R3): taken as on every write that takes stock out or takes back what added it.
+    acknowledge_negative_running_balance: z.boolean().optional(),
     retry_token: z.string().optional(),
   })
   .strict();
 
 // The answer to a refused Replacement or void, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
+  // F013-T9 (#342 R2): the Stock Materials a Replacement would give a Negative Running Balance, each with the first date.
+  if (err instanceof NegativeRunningBalanceError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), negative_running_balances: err.negative_running_balances };
+  }
   // R4: the Stock Materials a Replacement would leave below nothing (#304 P6).
   if (err instanceof InsufficientStockError) {
     return { ...errorBody(err.statusCode, err.code, err.message), shortfalls: err.shortfalls };

@@ -80,8 +80,22 @@ export interface DuplicateCandidatesFound {
   total_count: number;
 }
 
+// F013-T9 (#342): the Negative Running Balance (คงเหลือติดลบย้อนหลัง) of a Stock Material, as its page and the list
+// read it: the first date whose Running Balance ends below nothing, or none (#332 Q10, Q18).
+export interface NegativeRunningBalanceFigure {
+  negative_running_balance_date: string | null;
+}
+
+// F013-T9 (#342): a Stock Material that a write was refused for with NEGATIVE_RUNNING_BALANCE, with the first date the
+// write would make below nothing.
+export interface NewNegativeRunningBalance {
+  stock_material_id: string;
+  name: string;
+  first_date: string;
+}
+
 export interface StockMaterialList {
-  items: (StockMaterialRow & StockFigures)[];
+  items: (StockMaterialRow & StockFigures & NegativeRunningBalanceFigure)[];
   limit: number;
   offset: number;
   total_count: number;
@@ -125,7 +139,7 @@ export interface StockMaterialHistoryEntry {
   recorded_at: string;
 }
 
-export interface StockMaterialDetail extends StockFigures {
+export interface StockMaterialDetail extends StockFigures, NegativeRunningBalanceFigure {
   id: string;
   name: string;
   brand: NamedListEntry | null;
@@ -204,6 +218,8 @@ export const RENAME_LABEL = 'เปลี่ยนชื่อ';
 export const CURRENT_STOCK_LABEL = 'คงเหลือ';
 export const NO_STOCK_MOVEMENT_LABEL = 'ยังไม่มีรายการเคลื่อนไหว';
 export const LOW_STOCK_LABEL = 'ต่ำกว่าขั้นต่ำ';
+// F013-T9 (#342, #332 Q10): a Running Balance below nothing at an earlier date.
+export const NEGATIVE_RUNNING_BALANCE_LABEL = 'คงเหลือติดลบย้อนหลัง';
 
 /** คงเหลือ in the Base Unit `baseName`, or "ยังไม่มีรายการเคลื่อนไหว" while there is no Stock Movement (Q22). */
 export const currentStockLine = (figures: StockFigures, baseName: string): string =>

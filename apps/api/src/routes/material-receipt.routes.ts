@@ -15,6 +15,7 @@ import {
   MaterialReceiptVoidedError,
   type MaterialReceiptService,
 } from '../services/material-receipt.service.ts';
+import { NegativeRunningBalanceError } from '../services/negative-running-balance.ts';
 import { InsufficientStockError } from '../services/negative-stock.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
@@ -82,12 +83,17 @@ const CorrectSchema = z
       .max(MAX_RECEIPT_LINES + 1),
     voided_line_ids: z.array(z.string()).max(MAX_RECEIPT_LINES).optional(),
     reason: z.string(),
+    // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+    acknowledge_negative_running_balance: z.boolean().optional(),
     retry_token: z.string().optional(),
   })
   .strict();
 
-// F010-T7 (#238; #231 P5): the void of a whole Material Receipt sends a reason and the version it read.
-const VoidSchema = z.object({ expected_version: z.number().int().positive(), reason: z.string(), retry_token: z.string().optional() }).strict();
+// F010-T7 (#238; #231 P5): the void of a whole Material Receipt sends a reason and the version it read, and what saves it
+// although it makes a date below nothing (F013-T9, #342 R3).
+const VoidSchema = z
+  .object({ expected_version: z.number().int().positive(), reason: z.string(), acknowledge_negative_running_balance: z.boolean().optional(), retry_token: z.string().optional() })
+  .strict();
 
 // #231 story 56: ร่าง, รับแล้ว, ยกเลิกแล้ว (F010-T7) or ทั้งหมด, and a search over the Receipt Number, the Receipt Reference (free text, so tab
 // and line breaks are kept inside it, CODING_STANDARDS), the Source Party name and the lines' Stock Material names.
@@ -116,6 +122,10 @@ const refusalOf = (err: unknown) => {
   // F012-T7 (#311): the negative-stock rule's Stock Materials short (#304 P6).
   if (err instanceof InsufficientStockError) {
     return { ...errorBody(err.statusCode, err.code, err.message), shortfalls: err.shortfalls };
+  }
+  // F013-T9 (#342 R2): the Stock Materials it would give a Negative Running Balance, each with the first date.
+  if (err instanceof NegativeRunningBalanceError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), negative_running_balances: err.negative_running_balances };
   }
   if (err instanceof StaleBeforeConflictError || err instanceof MaterialReceiptNotDraftError || err instanceof MaterialReceiptNotReceivedError || err instanceof MaterialReceiptVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
