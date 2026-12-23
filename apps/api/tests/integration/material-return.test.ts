@@ -146,6 +146,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
         conversion_factor: '1',
         base_quantity: '1',
         balance: '7',
+        negative_running_balance: false,
         recorded_by: officer.id,
         recorded_by_username: 'officer_return',
         recorded_at: expect.any(String),

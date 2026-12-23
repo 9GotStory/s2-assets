@@ -39,7 +39,7 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
   const { item, created, requestOf, allow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
   const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const { issue, issued, materialIssueOf, voidIssue, correctIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
-  const { givenBack, takenBack, returnContextOf, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
+  const { giveBack, givenBack, takeBack, takenBack, returnContextOf, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
   const { replace, replaced, voidReplacement } = replacementHelpers(() => ({ api, officer, replacementDate: today() }));
 
   // A Stock Material counted in รีม: its id and name.
@@ -644,6 +644,49 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
         message: 'Retry token reused with different payload is rejected without writes',
       });
       expect((await stockOf(id)).material).toMatchObject({ current_stock: '10', negative_running_balance_date: null });
+    });
+  });
+
+  describe('the writes that only add stock', () => {
+    it('take no acknowledgement: confirming a Material Receipt or an Opening Balance and recording a Material Return, with a Material Request or without, answer 400 to it (SQ2)', async () => {
+      const material = await offeredStockMaterial();
+      const receipt = await receipts.draft(receipts.complete([receipts.line(material.id, ream, '4')], { received_date: daysAgo(9) }));
+      const openingBalance = await openingBalances.draft(openingBalances.complete([openingBalances.line((await stockMaterial()).id, ream, '1')]));
+      await received(material.id, '4', 9);
+      const { requestId, itemId } = await allowed(material.requestable, material.id, '4');
+      const { material_issue_id: issueId } = await issued(requestId, [[itemId, material.id, '4']], { issueDate: daysAgo(8) });
+      const issueLine = (await returnContextOf(requestId)).issue_lines.find(({ material_issue_id: found }: any) => found === issueId).id as string;
+      const confirming = (path: string) => api.post(officer, path, { expected_version: 1, ...ACKNOWLEDGED }, { 'x-retry-token': crypto.randomUUID() });
+
+      const answers = [
+        await confirming(`/material-receipts/${receipt}/confirm`),
+        await confirming(`/opening-balances/${openingBalance}/confirm`),
+        await giveBack(requestId, [[issueLine, true, '1', ream]], { returnDate: daysAgo(7), extra: ACKNOWLEDGED }),
+        await takeBack('ห้องประชุม', [[material.id, true, '1', ream]], { extra: ACKNOWLEDGED }),
+      ];
+
+      for (const res of answers) {
+        expect(res.json()).toMatchObject({
+          statusCode: 400,
+          code: 'VALIDATION_FAILED',
+          message: 'Invalid request payload: : Unrecognized key: "acknowledge_negative_running_balance"',
+        });
+      }
+      expect((await stockOf(material.id)).material.current_stock).toBe('0');
+    });
+  });
+
+  describe('permissions (R10)', () => {
+    it('refuses a role without the capability before the warning is worked out, with the acknowledgement or without', async () => {
+      const { id } = await stockMaterial();
+      await received(id, '10', 1);
+      const before = await stockOf(id);
+
+      const plain = await adjust([[id, 'DECREASE', '6', ream]], { date: daysAgo(3), actor: readonly });
+      const acknowledged = await adjust([[id, 'DECREASE', '6', ream]], { date: daysAgo(3), actor: readonly, extra: ACKNOWLEDGED });
+
+      expect([plain.statusCode, acknowledged.statusCode]).toEqual([403, 403]);
+      expect(await stockOf(id)).toEqual(before);
     });
   });
 });

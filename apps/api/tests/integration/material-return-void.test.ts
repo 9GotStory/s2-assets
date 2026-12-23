@@ -230,7 +230,11 @@ describe('Material Return void (Seam A - F013-T4)', () => {
       const requestable = await requestableIn(ream);
       const short = await stocked(requestable, '1');
       const exact = await materials.created({ base_unit: { unit_id: ream, whole_number_only: false } });
-      const { material_return_id: returnId } = await takenBack('คืนจากงานก่อนใช้ระบบ', [[short, true, '2', ream], [exact, true, '2', ream]]);
+      // The Material Return is dated before the Material Issue that hands over what it brought back, so that no date
+      // ends below nothing (F013-T9 #342 R8).
+      const { material_return_id: returnId } = await takenBack('คืนจากงานก่อนใช้ระบบ', [[short, true, '2', ream], [exact, true, '2', ream]], {
+        returnDate: daysBefore(issueDay(), 1),
+      });
       await issuedFor(requestable, short, '2', '2');
       const name = (await materials.materialOf(short)).name as string;
       expect((await stockOf(short)).material.current_stock).toBe('1');

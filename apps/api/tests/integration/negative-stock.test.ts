@@ -124,20 +124,35 @@ describe('Negative stock (Seam A - F012-T7)', () => {
       expect((await materials.materialOf(stockMaterial)).current_stock).toBe('0');
     });
 
-    it('checks only today\'s Current Stock, not the running balance at an earlier date (R7, Q4)', async () => {
+    it('checks only today\'s Current Stock, not the running balance at an earlier date, which the Negative Running Balance warning asks about (R7, Q4; F013-T9 #342 R8)', async () => {
       const stockMaterial = await inReams();
+      const { name } = await materials.materialOf(stockMaterial);
       const receipt = await receipts.received([receipts.line(stockMaterial, ream, '10')]);
       // Handed over on the day the Material Request was made, before a later Material Receipt of 10 รีม.
-      await handedOver(stockMaterial, '6', bangkokDate(new Date()));
+      const issueDate = bangkokDate(new Date());
+      await handedOver(stockMaterial, '6', issueDate);
       await receipts.received([receipts.line(stockMaterial, ream, '10')], { received_date: today() });
+      const { version } = await receipts.receiptOf(receipt.id);
 
-      const res = await receipts.voidReceipt(receipt.id, (await receipts.receiptOf(receipt.id)).version);
+      const warned = await receipts.voidReceipt(receipt.id, version);
+      const res = await api.post(
+        officer,
+        `/material-receipts/${receipt.id}/void`,
+        { expected_version: version, reason: 'ไม่ได้รับจริง', acknowledge_negative_running_balance: true },
+        { 'x-retry-token': crypto.randomUUID() }
+      );
 
+      // Not INSUFFICIENT_STOCK: today's Current Stock stays at 4.
+      expect(warned.json()).toMatchObject({
+        statusCode: 409,
+        code: 'NEGATIVE_RUNNING_BALANCE',
+        message: `The write would make the Running Balance go below nothing at an earlier date: ${name} from ${issueDate}`,
+      });
       expect(res.statusCode, res.body).toBe(200);
       expect((await materials.materialOf(stockMaterial)).current_stock).toBe('4');
-      // The running balance right after the Material Issue is now below nothing: Feature 013's.
+      // The running balance right after the Material Issue is now below nothing, and its row is marked.
       const movements = await api.get(readonly, `/stock-materials/${stockMaterial}/stock-movements`);
-      expect(movements.json().items.find(({ kind }: { kind: string }) => kind === 'MATERIAL_ISSUE').balance).toBe('-6');
+      expect(movements.json().items.find(({ kind }: { kind: string }) => kind === 'MATERIAL_ISSUE')).toMatchObject({ balance: '-6', negative_running_balance: true });
     });
 
     it('lists every Stock Material short, by name', async () => {

@@ -35,8 +35,10 @@ describe('Negative Running Balance, read (Seam A - F013-T9)', () => {
   // `quantity` รีม of the Stock Material `id` received `days` days ago.
   const received = (id: string, quantity: string, days: number) => receipts.received([receipts.line(id, ream, quantity)], { received_date: daysAgo(days) });
 
-  // A ลด of `quantity` รีม of the Stock Material `id` dated `days` days ago.
-  const lowered = (id: string, quantity: string, days: number) => adjusted([[id, 'DECREASE', quantity, ream]], { date: daysAgo(days) });
+  // A ลด of `quantity` รีม of the Stock Material `id` dated `days` days ago, saved although it makes a date below
+  // nothing.
+  const lowered = (id: string, quantity: string, days: number) =>
+    adjusted([[id, 'DECREASE', quantity, ream]], { date: daysAgo(days), extra: { acknowledge_negative_running_balance: true } });
 
   // The Stock Movements of the Stock Material `id`, oldest first, each as its kind, the balance after it and its mark.
   const marksOf = async (id: string): Promise<[string, string, boolean][]> =>

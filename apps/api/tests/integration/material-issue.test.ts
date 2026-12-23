@@ -163,6 +163,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         conversion_factor: '1',
         base_quantity: '-2',
         balance: '8',
+        negative_running_balance: false,
         recorded_by: officer.id,
         recorded_by_username: 'officer_issue',
         recorded_at: expect.any(String),
