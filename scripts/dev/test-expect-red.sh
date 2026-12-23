@@ -14,7 +14,9 @@
 #     test printed no summary (#293 retro);
 #   - a web break green under its -g run over its whole spec, RED BEYOND -g; a break --changed-since keeps for a
 #     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro);
-#   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro).
+#   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro);
+#   - a cap of a route's shape (.max(, .min() --uncovered asks a break of, and a RED by an earlier journey of the ticket
+#     a break names (#340 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -43,6 +45,8 @@ stand_in "$repo/scripts/ci/integration.sh" 'exit 1'
 # A spec whose Journey W2 fails: a run that names -g or --grep=, or all-green, passes, and one that names always-red
 # fails at Journey W1 (#333 retro).
 stand_in "$repo/scripts/ci/e2e.sh" 'case " $* " in *" always-red "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n"; exit 1;; esac
+case " $* " in *" t21-red "*) printf "  ✓  1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3: another ticket (1.0s)\n  ✘  2 [chromium] › tests/e2e/f.spec.ts › Journey F001-T2.1: the ticket, first (1.0s)\n"; exit 1;; esac
+case " $* " in *" t13-red "*) printf "  ✘  1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3: another ticket (1.0s)\n"; exit 1;; esac
 case " $* " in *" w2-passed "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n  ✓  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1;; esac
 case " $* " in *" -g "*|*" --grep="*|*" all-green "*) exit 0;; esac
 printf "  ✘  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1'
@@ -90,6 +94,10 @@ printf '%s\n' "it('C9: an order test from before', async () => {" '  await while
 mkdir -p apps/web/tests/e2e
 printf '%s\n' "test.describe.serial('W journeys', () => {" "  test('Journey W1: the step', async () => {});" \
   "  test('Journey W2: the later step\\'s title', async () => {});" '});' >apps/web/tests/e2e/w.spec.ts
+# Journeys named by their ticket, as the journeys of a feature are (#340 retro).
+printf '%s\n' "test.describe.serial('F001 journeys', () => {" "  test('Journey F001-T1.3: another ticket', async () => {});" \
+  "  test('Journey F001-T2.1: the ticket, first', async () => {});" "  test('Journey F001-T2.2: the ticket, second', async () => {});" \
+  '});' >apps/web/tests/e2e/f.spec.ts
 # The tests a Vitest break's -t names (#335 retro); same.test.ts holds a title that names a file, which
 # S-pattern-value's -t selects.
 printf '%s\n' "describe('T rules', () => {" "  it('T1: the rule holds', async () => {});" \
@@ -350,6 +358,17 @@ check 'a journey a failed earlier one stopped is RED EARLIER' 1 '| E-earlier | R
   'Journey W2: did not run: the serial spec stopped at 1 [chromium] › tests/e2e/w.spec.ts › Journey W1' \
   '| E-elsewhere | RED ELSEWHERE |' 'not Journey W2:, but 1 [chromium]'
 check_left_behind 'RED EARLIER'
+# An earlier journey of the ticket the break names caught it: RED, with that journey in its row. An earlier journey of
+# another ticket stays RED EARLIER (#340 retro, decision 7973144256): in #340, 13 breaks ran again to name another T8 journey.
+ticket_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", "tests/e2e/f.spec.ts", "-g", "Journey F001", *t], "red": ["Journey F001-T2.2:"]}))' "$@"
+}
+breaks ticket "[$(ticket_of K-own t21-red), $(ticket_of K-other t13-red)]"
+run --batch "$tmp/ticket.json"
+check 'an earlier journey of the same ticket is RED, of another ticket RED EARLIER' 1 '| K-own | RED |' \
+  'Journey F001-T2.1: the ticket, first (1.0s): an earlier journey of the ticket of Journey F001-T2.2:, which did not run' \
+  '| K-other | RED EARLIER |' 'Journey F001-T2.2: did not run: the serial spec stopped at 1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3'
+check_left_behind 'RED by an earlier journey of the ticket'
 
 echo 'an uncommitted change' >>a.txt
 run --batch "$tmp/quick.json" --worktree
@@ -589,6 +608,30 @@ breaks sorted "[$gates,
   {\"name\": \"O-named\", \"file\": \"apps/api/src/sorted.ts\", \"old\": \".orderBy('name');\", \"new\": \".orderBy('name', 'desc');\", \"test\": [\"true\"]}]"
 run --uncovered "$base" "$tmp/sorted.json"
 check '--uncovered takes a break that reverses the order as cover' 0 'every added branch line has a break'
+
+# --uncovered lists a line under apps/api/src/routes that caps a shape, zod's .max( or .min(, until a break covers it:
+# in #340 the cap of a void's line_ids had no break, and its test stayed green without the cap (#340 retro, decision
+# 7973144256). A comment is left out, and so is a cap outside the routes.
+mkdir -p apps/api/src/routes
+cat >apps/api/src/routes/capped.routes.ts <<'TS'
+export const lines = z.array(Line).min(1).max(MAX_LINES);
+export const ids = z.array(z.string()).max(MAX_LINES).optional();
+// a list holds .max(200) lines
+TS
+echo 'export const least = Math.max(1, 2);' >apps/api/src/capped.ts
+git add apps/api/src/routes/capped.routes.ts apps/api/src/capped.ts
+git commit -q -m 'caps'
+sorted_breaks=$(python3 -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])))[1:-1])' "$tmp/sorted.json")
+breaks uncapped "[$sorted_breaks]"
+run --uncovered "$base" "$tmp/uncapped.json"
+check '--uncovered lists a cap no break moves' 1 \
+  'apps/api/src/routes/capped.routes.ts:1: a cap no break moves: export const lines' \
+  'apps/api/src/routes/capped.routes.ts:2: a cap no break moves: export const ids' '!capped.routes.ts:3' '!capped.ts'
+breaks capped "[$sorted_breaks,
+  {\"name\": \"P-lines\", \"file\": \"apps/api/src/routes/capped.routes.ts\", \"old\": \".min(1).max(MAX_LINES);\", \"new\": \".min(1).max(MAX_LINES + 1);\", \"test\": [\"true\"]},
+  {\"name\": \"P-ids\", \"file\": \"apps/api/src/routes/capped.routes.ts\", \"old\": \".max(MAX_LINES).optional();\", \"new\": \".optional();\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/capped.json"
+check '--uncovered takes a break that moves the cap as cover' 0 'every added branch line has a break'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
