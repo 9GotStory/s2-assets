@@ -20,7 +20,9 @@ if [[ ${1:-} == --remove-images ]]; then
   remove_images=true
 fi
 
-scan_dir=$(mktemp -d)
+# On disk unless TMPDIR says where: the two image archives filled the per-user quota of /tmp, a tmpfs, and the scan
+# stopped with "disk quota exceeded" before any other job of all.sh ran (#342 retro item 1).
+scan_dir=$(mktemp -d -p "${TMPDIR:-/var/tmp}")
 finish() {
   local status=$?
   rm -rf "$scan_dir"
