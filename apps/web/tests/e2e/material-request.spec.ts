@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
-import { delaySessionCheck } from './support/session-check.ts';
+import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as crypto from 'node:crypto';
@@ -319,6 +319,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     const choicesUrl = /\/stock-material-choices\?/;
     await page.route(choicesUrl, (route: any) => route.fulfill({ status: 500, body: '{}' }));
     await page.locator('#compatible-stock-material-add-action').click();
+    await endSessionDelay(page);
     // One action at a time.
     await expect(page.locator('#compatible-stock-material-add-action')).toHaveCount(0);
     await expect(page.locator('#compatible-stock-material-choices-error')).toContainText('เกิดข้อผิดพลาดในการโหลดรายการวัสดุ');
@@ -1093,6 +1094,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     // Ending one of two current ones shows no count; ending the last one does (#209 start decision 3).
     await page.locator(`[data-testid="compatible-stock-material-end-${endedId}"]`).click();
     await expect(page.locator('[data-testid="compatible-stock-material-end-notice"]')).toBeVisible();
+    await endSessionDelay(page);
     await expect(page.locator('[data-testid="compatible-stock-material-end-pending-count"]')).toHaveCount(0);
     await page.locator('#compatible-stock-material-end-submit').click();
     await expect(page.locator(`[data-testid="compatible-stock-material-row-${endedId}"]`)).toContainText('เลิกแล้ว');
@@ -1273,6 +1275,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await page.locator('#unit-name').fill(bar);
     await page.locator('#unit-add-submit').click();
     await expect(page.locator('#catalog-list-unit')).toContainText(bar);
+    await endSessionDelay(page);
     const barId: string = (await pool.query('SELECT id FROM units WHERE name = $1', [bar])).rows[0].id;
     await page.goto(`${targetBaseUrl}/requestable-materials/new`);
     await page.locator('#requestable-material-name').fill('ปากกาไวท์บอร์ด');
