@@ -301,6 +301,90 @@ const REFUSAL_BODY_HALF = [
   },
 ];
 
+// #342 retro item 2 (decision 7992819192): a test that asserts a 4xx by its status and reads nothing of the refusal's
+// body, which REFUSAL_BODY_HALF cannot see. It reads the whole test: one `code`, `message` or `error` anywhere in it lets
+// every status in it through, and so do the `candidates` of a Duplicate Candidate warning, whose body holds no code. A test
+// made by it.each goes unseen.
+const REFUSAL_BODY_READ = '/^(code|message|error|candidates)$/';
+const REFUSAL_STATUS_ALONE = {
+  selector: `CallExpression[callee.name=/^(it|test)$/] > :function > BlockStatement:not(:has(Property[key.name=${REFUSAL_BODY_READ}])):not(:has(MemberExpression[property.name=${REFUSAL_BODY_READ}])) CallExpression[callee.property.name=/^(toBe|toEqual)$/][callee.object.callee.name='expect']:has(Identifier[name='statusCode']):has(Literal[value>=400][value<500])`,
+  message: "Assert the refusal's code and message beside its status: a status alone stays green when another rule or the error handler answers it (CODING_STANDARDS.md, #342 retro).",
+};
+
+// Integration files from before REFUSAL_STATUS_ALONE (#342 retro).
+const REFUSAL_STATUS_ALONE_EXEMPT = [
+  'apps/api/tests/integration/acquisition.routes.test.ts',
+  'apps/api/tests/integration/asset-verification.test.ts',
+  'apps/api/tests/integration/asset.routes.test.ts',
+  'apps/api/tests/integration/assignment-conflict.test.ts',
+  'apps/api/tests/integration/assignment-correction.test.ts',
+  'apps/api/tests/integration/authorization.test.ts',
+  'apps/api/tests/integration/bulk-reassignment.test.ts',
+  'apps/api/tests/integration/catalog-list-maintenance.test.ts',
+  'apps/api/tests/integration/catalog-list.test.ts',
+  'apps/api/tests/integration/compatible-stock-material.test.ts',
+  'apps/api/tests/integration/due-date-extension.test.ts',
+  'apps/api/tests/integration/evidence.routes.test.ts',
+  'apps/api/tests/integration/initial-assignment.test.ts',
+  'apps/api/tests/integration/loan-asset-list.test.ts',
+  'apps/api/tests/integration/loan-conflict.test.ts',
+  'apps/api/tests/integration/loan-correction.test.ts',
+  'apps/api/tests/integration/loan-list.test.ts',
+  'apps/api/tests/integration/loan-return.test.ts',
+  'apps/api/tests/integration/loan.test.ts',
+  'apps/api/tests/integration/material-issue-void-order.test.ts',
+  'apps/api/tests/integration/material-receipt-void-order.test.ts',
+  'apps/api/tests/integration/material-receipt-void.test.ts',
+  'apps/api/tests/integration/material-receipt.test.ts',
+  'apps/api/tests/integration/material-request-cancel.test.ts',
+  'apps/api/tests/integration/material-request-decision.test.ts',
+  'apps/api/tests/integration/material-request.test.ts',
+  'apps/api/tests/integration/material-return-order.test.ts',
+  'apps/api/tests/integration/material-return-void-order.test.ts',
+  'apps/api/tests/integration/material-return-without-request-order.test.ts',
+  'apps/api/tests/integration/not-returned.test.ts',
+  'apps/api/tests/integration/opening-balance-adjustment-holder-order.test.ts',
+  'apps/api/tests/integration/opening-balance-correction-order.test.ts',
+  'apps/api/tests/integration/opening-balance-correction.test.ts',
+  'apps/api/tests/integration/opening-balance-replacement-holder-order.test.ts',
+  'apps/api/tests/integration/opening-balance-return-holder.test.ts',
+  'apps/api/tests/integration/opening-balance.test.ts',
+  'apps/api/tests/integration/reassignment-from-verification.test.ts',
+  'apps/api/tests/integration/reassignment.test.ts',
+  'apps/api/tests/integration/reference-context.test.ts',
+  'apps/api/tests/integration/repair-asset-list.test.ts',
+  'apps/api/tests/integration/repair-conflict.test.ts',
+  'apps/api/tests/integration/repair-correction.test.ts',
+  'apps/api/tests/integration/repair-list.test.ts',
+  'apps/api/tests/integration/repair-outcome.test.ts',
+  'apps/api/tests/integration/repair-source-verification.test.ts',
+  'apps/api/tests/integration/repair-source.test.ts',
+  'apps/api/tests/integration/repair.test.ts',
+  'apps/api/tests/integration/replacement-order.test.ts',
+  'apps/api/tests/integration/replacement-read.test.ts',
+  'apps/api/tests/integration/requestable-material-inactive.test.ts',
+  'apps/api/tests/integration/requestable-material-rename-details.test.ts',
+  'apps/api/tests/integration/requestable-material.test.ts',
+  'apps/api/tests/integration/retirement-conflict.test.ts',
+  'apps/api/tests/integration/retirement-correction.test.ts',
+  'apps/api/tests/integration/retirement-guards.test.ts',
+  'apps/api/tests/integration/retirement.test.ts',
+  'apps/api/tests/integration/source-party-type-lists.test.ts',
+  'apps/api/tests/integration/stock-adjustment-order.test.ts',
+  'apps/api/tests/integration/stock-material-brand-category.test.ts',
+  'apps/api/tests/integration/stock-material-duplicate-correction.test.ts',
+  'apps/api/tests/integration/stock-material-inactive.test.ts',
+  'apps/api/tests/integration/stock-material-units.test.ts',
+  'apps/api/tests/integration/stock-material.test.ts',
+  'apps/api/tests/integration/stock-movements.test.ts',
+  'apps/api/tests/integration/unit-list.test.ts',
+  'apps/api/tests/integration/verification-correction.test.ts',
+  'apps/api/tests/integration/verification-discrepancy.test.ts',
+  'apps/api/tests/integration/verification-late-addition.test.ts',
+  'apps/api/tests/integration/verification-round-lifecycle.test.ts',
+  'apps/api/tests/integration/verification-round.test.ts',
+];
+
 // Integration files from before REFUSAL_BODY_HALF (#206 retro).
 const REFUSAL_BODY_HALF_EXEMPT = [
   'apps/api/tests/integration/asset-verification.test.ts',
@@ -349,6 +433,11 @@ const REFUSAL_BODY_HALF_EXEMPT = [
   'apps/api/tests/integration/verification-round-lifecycle.test.ts',
   'apps/api/tests/integration/verification-round.test.ts',
 ];
+
+// A later block replaces no-restricted-syntax whole, so the blocks on the integration files share these.
+const integrationRule = (...guards) => ({
+  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, ABSENCE_OF_A_NUMBER, ...guards],
+});
 
 export default tseslint.config(
   {
@@ -551,48 +640,31 @@ export default tseslint.config(
     rules: { 'no-restricted-syntax': ['error', ...E2E_GUARDS] },
   },
   {
-    // Every integration file; the block after it adds REFUSAL_BODY_HALF to those not exempt.
+    // Every integration file. The three blocks after it add REFUSAL_BODY_HALF (#206 retro) and REFUSAL_STATUS_ALONE
+    // (#342 retro) to the files each rule does not exempt: the files on its list come from before it, and a ticket that
+    // touches one takes it off the list.
     files: ['apps/api/tests/integration/**/*.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        AFTER_ALL_TIMEOUT,
-        REFUSAL_LOOP_NAMES_NO_RULE,
-        REFUSAL_MESSAGE_ANY,
-        ABSENCE_OF_A_NUMBER,
-      ],
-    },
+    rules: integrationRule(),
   },
   {
-    // #206 retro: the files listed in REFUSAL_BODY_HALF_EXEMPT come from before the rule; a ticket that touches one
-    // takes it off the list.
     files: ['apps/api/tests/integration/**/*.ts'],
     ignores: REFUSAL_BODY_HALF_EXEMPT,
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        AFTER_ALL_TIMEOUT,
-        REFUSAL_LOOP_NAMES_NO_RULE,
-        REFUSAL_MESSAGE_ANY,
-        ABSENCE_OF_A_NUMBER,
-        ...REFUSAL_BODY_HALF,
-      ],
-    },
+    rules: integrationRule(...REFUSAL_BODY_HALF),
   },
   {
-    // The helpers that set tests up: the block above, and HELPER_STATUS_WITHOUT_BODY.
+    files: ['apps/api/tests/integration/**/*.ts'],
+    ignores: REFUSAL_STATUS_ALONE_EXEMPT,
+    rules: integrationRule(REFUSAL_STATUS_ALONE),
+  },
+  {
+    files: ['apps/api/tests/integration/**/*.ts'],
+    ignores: [...REFUSAL_BODY_HALF_EXEMPT, ...REFUSAL_STATUS_ALONE_EXEMPT],
+    rules: integrationRule(...REFUSAL_BODY_HALF, REFUSAL_STATUS_ALONE),
+  },
+  {
+    // The helpers that set tests up, which hold no test of their own.
     files: ['apps/api/tests/integration/support/**/*.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        AFTER_ALL_TIMEOUT,
-        REFUSAL_LOOP_NAMES_NO_RULE,
-        REFUSAL_MESSAGE_ANY,
-        ABSENCE_OF_A_NUMBER,
-        ...REFUSAL_BODY_HALF,
-        HELPER_STATUS_WITHOUT_BODY,
-      ],
-    },
+    rules: integrationRule(...REFUSAL_BODY_HALF, HELPER_STATUS_WITHOUT_BODY),
   },
   {
     files: ['**/tests/**', '**/tests/**/*', '**/*.test.ts', '**/*.spec.ts'],
