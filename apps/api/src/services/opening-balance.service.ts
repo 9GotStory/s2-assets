@@ -657,7 +657,6 @@ export class OpeningBalanceService {
           movements,
           openingBalances: await openingBalancesInEffectOf(client, sentIds),
           receipts: await materialReceiptsInEffectOf(client, sentIds),
-          issues: await materialIssuesInEffectOf(client, materialIds),
           returns: await materialReturnsInEffectOf(client, sentIds),
           receiptsOnOrBefore: await materialReceiptsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           issuesOnOrBefore: await materialIssuesInEffectOnOrBefore(client, sentIds, facts.as_of_date),

@@ -11,7 +11,8 @@ import type { InEffectStockAdjustment } from './stock-adjustment-read.service.ts
 // a Material Request of the lowest Return Number that names the Stock Material in a Return Line in effect, Usable or not
 // (#332 Q29). F013-T5 (#337 R12): else the Replacement of the lowest Replacement Number with a Replacement Line in effect
 // naming it. F013-T8 (#340 R13): else the Stock Adjustment of the lowest Adjustment Number with an Adjustment Line in
-// effect naming it, เพิ่ม or ลด (#332 Q11, Q29).
+// effect naming it, เพิ่ม or ลด (#332 Q11, Q29). F013-T10 (#341): a correction names no Material Issue here, since one no
+// longer refuses its new or changed line; a confirm still does.
 
 // Exactly one of the six, under the field a refusal's problem carries it in.
 export type InEffectHolder =
@@ -59,7 +60,7 @@ export const firstHolder = (
  * What a refusal's message says holds the Stock Material: "Opening Balance <n>", "Material Receipt <n>", "Material
  * Issue <n>", "Replacement <n>" or "Stock Adjustment <n>".
  */
-export const holderLine = (holder: Exclude<InEffectHolder, { in_effect_material_return: InEffectMaterialReturn }>): string => {
+const holderLine = (holder: Exclude<InEffectHolder, { in_effect_material_return: InEffectMaterialReturn }>): string => {
   if ('in_effect_opening_balance' in holder) {
     return `Opening Balance ${holder.in_effect_opening_balance.opening_balance_number}`;
   }

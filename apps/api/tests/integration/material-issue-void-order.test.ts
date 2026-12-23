@@ -299,20 +299,26 @@ describe('Material Issue void order (Seam A - F013-T6)', () => {
   });
 
   describe('an Opening Balance write behind a void that releases its Stock Material (L13–L15)', () => {
-    it('L13: an Opening Balance correction of a line the Material Issue held waits for its void and then corrects it', async () => {
+    // F013-T10 (#341): the Material Issue refuses the correction by the stock it handed over, no longer by holding the line.
+    it('L13: an Opening Balance correction to less than the Material Issue handed over waits for its void and then corrects it', async () => {
       const stockMaterial = await inReams();
       const balance = await openingBalances.confirmed([openingBalances.line(stockMaterial, ream, '10')]);
-      const { id, itemId } = await allowedFor(stockMaterial, '1');
-      const { material_issue_id: issueId } = await issued(id, [[itemId, stockMaterial, '1']]);
+      const { id, itemId } = await allowedFor(stockMaterial, '4');
+      const { material_issue_id: issueId } = await issued(id, [[itemId, stockMaterial, '4']]);
       const correction = openingBalances.correctionAsRead(await openingBalances.openingBalanceOf(balance.id));
-      correction.lines[0].quantity = '12';
-      expect((await openingBalances.correct(balance.id, correction)).statusCode).toBe(409);
+      correction.lines[0].quantity = '3';
+      const { name } = await materials.materialOf(stockMaterial);
+      expect((await openingBalances.correct(balance.id, correction)).json()).toMatchObject({
+        statusCode: 409,
+        code: 'INSUFFICIENT_STOCK',
+        message: `The write would leave Current Stock below nothing: ${name} short by 1 รีม`,
+      });
 
       const [first, res] = await inTurn('stock_materials', stockMaterial, () => voidIssue(issueId, { version: 1 }), () => openingBalances.correct(balance.id, correction));
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
       expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
-      expect((await materials.materialOf(stockMaterial)).current_stock).toBe('12');
+      expect((await materials.materialOf(stockMaterial)).current_stock).toBe('3');
     });
 
     it('L14: an Opening Balance correction moving the As-of Date onto the Issue Date waits for its void and then corrects it', async () => {

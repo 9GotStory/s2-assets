@@ -1424,7 +1424,8 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     return { clear, glue, receiptId, balanceId };
   };
 
-  test('Journey F012-T8.1 (J3): after a Material Issue, the Supply Officer corrects the line of the Opening Balance of that Stock Material and is refused with a link to the Issue Number, which opens the Material Issue page; a line added for a Stock Material a Material Receipt holds links its Material Receipt alone', async ({
+  // F013-T10 (#341 SQ2): the quantity, which the Material Issue refused until then, is corrected.
+  test('Journey F012-T8.1 (J3): after a Material Issue, the Supply Officer moves the ยอด ณ วันที่ of the Opening Balance of that Stock Material onto the Issue Date and is refused with a link to the Issue Number, which opens the Material Issue page; a line added for a Stock Material a Material Receipt holds links its Material Receipt alone; the quantity corrected with the ยอด ณ วันที่ as it was is saved and moves คงเหลือ', async ({
     page,
     context,
   }) => {
@@ -1439,8 +1440,9 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
 
     await switchActor(page, context, officerUserId);
     await page.goto(`${targetBaseUrl}/opening-balances/${tapeBalanceId}/correct`);
-    // เทปกาว (คลัง), 4 ม้วน of it handed over, counted 12 ม้วน; เทปใส (คลัง), which a Material Receipt and a Material
-    // Issue hold, added as a third line.
+    // เทปกาว (คลัง), 4 ม้วน of it handed over today, counted 12 ม้วน as of today; เทปใส (คลัง), which a Material Receipt
+    // holds and a Material Issue handed out, added as a third line.
+    await page.locator('#opening-balance-as-of-date').fill(bangkokToday());
     await page.locator('#opening-balance-line-0-quantity').fill('12');
     await page.locator('#opening-balance-stock-material-search').fill('เทปใส (คลัง)');
     await page.locator('#opening-balance-stock-material-search-submit').click();
@@ -1453,7 +1455,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(problems).toHaveCount(2);
     await expect(problems.nth(0)).toContainText('รายการที่ 1: ');
     await expect(problems.nth(0).locator('a')).toHaveText([`เลขที่จ่าย ${glueIssue.issue_number}`]);
-    // The Material Receipt comes before the Material Issue that also holds เทปใส (คลัง) (Q14): no Issue link.
+    // What holds เทปใส (คลัง) is its Material Receipt: no Issue link.
     await expect(problems.nth(1)).toContainText('รายการที่ 3: ');
     await expect(problems.nth(1).locator('a')).toHaveText([`เลขที่รับ ${receiptNumber}`]);
 
@@ -1464,6 +1466,25 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     // Nothing was written: the Opening Balance still counts 10 ม้วน of เทปกาว (คลัง), and only two lines.
     const lines = (await pool.query('SELECT trim_scale(quantity)::text AS quantity FROM opening_balance_lines WHERE opening_balance_id = $1 ORDER BY position', [tapeBalanceId])).rows;
     expect(lines.map(({ quantity }) => quantity)).toEqual(['10', '1']);
+
+    // With the ยอด ณ วันที่ as it was, 12 ม้วน is saved: คงเหลือ is 12 less the 4 handed over.
+    await page.goto(`${targetBaseUrl}/opening-balances/${tapeBalanceId}`);
+    await page.locator('#opening-balance-correct-action').click();
+    await expect(page.locator('#opening-balance-as-of-date')).toHaveValue('2026-09-30');
+    await page.locator('#opening-balance-line-0-quantity').fill('12');
+    await page.locator('#opening-balance-correction-reason').fill('นับเทปกาวใหม่');
+    await page.locator('#opening-balance-correction-submit').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/opening-balances/${tapeBalanceId}`);
+    await expect(page.locator('[data-testid="opening-balance-line-0"]')).toContainText('+12 ม้วน (12 ม้วน × 1) ณ 30 กันยายน 2569');
+    await page.goto(`${targetBaseUrl}/stock-materials/${glue}`);
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toHaveText('8 ม้วน');
+
+    // Journey F012-T7.2 reads the fixture with 10 ม้วน, whether it runs after this one or alone.
+    await page.goto(`${targetBaseUrl}/opening-balances/${tapeBalanceId}/correct`);
+    await page.locator('#opening-balance-line-0-quantity').fill('10');
+    await page.locator('#opening-balance-correction-reason').fill('นับเทปกาวถูกแล้วแต่แรก');
+    await page.locator('#opening-balance-correction-submit').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/opening-balances/${tapeBalanceId}`);
   });
 
   test('Journey F012-T7.1 (J3): after a Material Issue, the Supply Officer voids the Material Receipt whose stock was handed out and is refused with each Stock Material\'s คงเหลือ and the shortfall; the Material Receipt stays รับแล้ว', async ({
