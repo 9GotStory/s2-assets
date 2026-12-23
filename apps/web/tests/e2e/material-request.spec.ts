@@ -600,10 +600,9 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('#material-request-number')).toHaveText(requestNumber);
   });
 
-  test('Journey F009-T4.2: the Requester\'s pages say when they are loading, fail closed when a read fails and offer it again, say what is refused, page "คำขอของฉัน", answer another person\'s Material Request as not found, refuse the Supply Officer, and sign out when the session ends', async ({ page, context }) => {
+  test('Journey F009-T4.2: "คำขอของฉัน" and a Material Request\'s page say when they are loading, fail closed when a read fails and offer it again, page the list, and answer another person\'s Material Request as not found', async ({ page, context }) => {
     const requesterId = (await pool.query(`SELECT id FROM users WHERE username = 'requester_request'`)).rows[0].id;
     const paperId = (await pool.query(`SELECT id FROM requestable_materials WHERE name = 'กระดาษ A4'`)).rows[0].id;
-    const envelopeId = (await pool.query(`SELECT id FROM requestable_materials WHERE name = 'ซองจดหมายขอเบิก'`)).rows[0].id;
     const firstId = (await pool.query('SELECT id FROM material_requests WHERE requested_by = $1', [requesterId])).rows[0].id;
     const firstNumber = (await pool.query('SELECT request_number::text FROM material_requests WHERE id = $1', [firstId])).rows[0].request_number;
     // 25 more, so that "คำขอของฉัน" takes two pages; and another Requester's, which this one cannot read (#202 P5).
@@ -618,14 +617,6 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
       { requested_items: [{ requestable_material_id: paperId, requested_quantity: '1' }] },
       { retryToken: crypto.randomUUID() }
     );
-    // 11 offered Requestable Materials of one name, more than the picker's 10: the offered search is paged (#206). They
-    // sort after ซองจดหมายขอเบิก, so the first page still holds the two this journey chooses.
-    const requestables = new RequestableMaterialService({ db: pool });
-    const envelopeStockId = (await pool.query('SELECT stock_material_id FROM compatible_stock_materials WHERE requestable_material_id = $1 AND is_current', [envelopeId])).rows[0].stock_material_id;
-    for (let n = 1; n <= 11; n++) {
-      const { requestable_material_id: id } = await requestables.create(officerUserId, { name: `หมวดขอเบิก ${n}`, request_unit_id: reamId, whole_number_only: true }, { retryToken: crypto.randomUUID() });
-      await requestables.addCompatibleStockMaterial(officerUserId, id, { stock_material_id: envelopeStockId, expected_version: 1 }, { retryToken: crypto.randomUUID() });
-    }
     // React Query reads again on the window's visibilitychange, which a page coming back to view sends.
     const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
 
@@ -726,7 +717,23 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await page.goto(`${targetBaseUrl}/material-requests/not-a-material-request`);
     await expect(page.locator('#material-request-error')).toHaveText('ไม่พบคำขอเบิกที่ระบุ');
     await expect(page.locator('#material-request-retry')).toHaveCount(0);
+  });
 
+  test('Journey F009-T4.3: "สร้างคำขอเบิก" says when it is loading, when a read fails and what is refused, and the Requester\'s pages sign out when the session ends and refuse the Supply Officer', async ({ page, context }) => {
+    const requesterId = (await pool.query(`SELECT id FROM users WHERE username = 'requester_request'`)).rows[0].id;
+    const envelopeId = (await pool.query(`SELECT id FROM requestable_materials WHERE name = 'ซองจดหมายขอเบิก'`)).rows[0].id;
+    // The Material Request Journey F009-T4.1 saved.
+    const firstId = (await pool.query(`SELECT id FROM material_requests WHERE note = 'ใช้ในงานประชุม'`)).rows[0].id;
+    // 11 offered Requestable Materials of one name, more than the picker's 10: the offered search is paged (#206). They
+    // sort after ซองจดหมายขอเบิก, so the first page still holds the two this journey chooses.
+    const requestables = new RequestableMaterialService({ db: pool });
+    const envelopeStockId = (await pool.query('SELECT stock_material_id FROM compatible_stock_materials WHERE requestable_material_id = $1 AND is_current', [envelopeId])).rows[0].stock_material_id;
+    for (let n = 1; n <= 11; n++) {
+      const { requestable_material_id: id } = await requestables.create(officerUserId, { name: `หมวดขอเบิก ${n}`, request_unit_id: reamId, whole_number_only: true }, { retryToken: crypto.randomUUID() });
+      await requestables.addCompatibleStockMaterial(officerUserId, id, { stock_material_id: envelopeStockId, expected_version: 1 }, { retryToken: crypto.randomUUID() });
+    }
+
+    await loginAs(context, requesterId);
     // "สร้างคำขอเบิก" says it is loading, and a failed read of the offered list says so.
     const grantUrl = /\/offered-requestable-materials\?limit=1$/;
     let releaseGrant = () => {};
@@ -1094,10 +1101,10 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     // Ending one of two current ones shows no count; ending the last one does (#209 start decision 3).
     await page.locator(`[data-testid="compatible-stock-material-end-${endedId}"]`).click();
     await expect(page.locator('[data-testid="compatible-stock-material-end-notice"]')).toBeVisible();
-    await endSessionDelay(page);
     await expect(page.locator('[data-testid="compatible-stock-material-end-pending-count"]')).toHaveCount(0);
     await page.locator('#compatible-stock-material-end-submit').click();
     await expect(page.locator(`[data-testid="compatible-stock-material-row-${endedId}"]`)).toContainText('เลิกแล้ว');
+    await endSessionDelay(page);
     await page.locator(`[data-testid="compatible-stock-material-end-${lastId}"]`).click();
     await expect(page.locator('[data-testid="compatible-stock-material-end-pending-count"]')).toHaveText(pendingLine);
     await page.locator('#compatible-stock-material-end-cancel').click();
