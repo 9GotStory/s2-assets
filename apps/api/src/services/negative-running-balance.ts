@@ -72,13 +72,13 @@ export class NegativeRunningBalanceError extends Error {
 export async function refuseNewNegativeRunningBalance(
   client: pg.PoolClient,
   stockMaterialIds: string[],
-  { reversed, recorded }: PlannedStockChange,
+  change: PlannedStockChange,
   acknowledged: boolean
 ): Promise<void> {
   if (acknowledged) {
     return;
   }
-  const balances = await newNegativeRunningBalancesInListOrder(client, stockMaterialIds, reversed, recorded);
+  const balances = await newNegativeRunningBalancesInListOrder(client, stockMaterialIds, change);
   if (balances.length > 0) {
     throw new NegativeRunningBalanceError(balances);
   }

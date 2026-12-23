@@ -3262,6 +3262,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // and that date, and saves nothing; the summary is locked while the warning stands.
     await page.goto(`${targetBaseUrl}/material-requests/${id}?from=all`);
     await page.locator('#material-request-issue-action').click();
+    await expect(page).toHaveURL(new RegExp(`/material-requests/${id}/issue\\?from=all$`));
     await page.locator('#issue-quantity-0-0').fill('6');
     await page.locator('#material-issue-date').fill(yesterday);
     await page.locator('#material-issue-review').click();
@@ -3270,6 +3271,8 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await submit.click();
     const warning = page.locator('[data-testid="negative-running-balance-warning"]');
     await expect(warning.locator('> div').first()).toHaveText('การบันทึกนี้จะทำให้คงเหลือติดลบย้อนหลัง');
+    // Under the summary's save button (#342 R6).
+    await expect(page.locator(':has(> #material-issue-submit) ~ [data-testid="negative-running-balance-warning"]')).toHaveCount(1);
     await expect(warning.locator('li')).toHaveText([`กระดาษ A3 (คลัง) ตั้งแต่วันที่ ${thai(yesterday)}`]);
     await expect(warning.locator('> div').nth(1)).toHaveText('ตรวจวันที่และจำนวนให้ตรงกับที่เกิดขึ้นจริง ถ้าถูกต้องแล้วให้ยืนยันอีกครั้ง');
     await expect(warning.getByRole('button')).toHaveText(['ยืนยันอีกครั้ง', 'กลับไปแก้ไข']);
@@ -3309,10 +3312,10 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(issueRow.locator('td').nth(5)).toHaveText('-1 รีมคงเหลือติดลบย้อนหลัง');
     await expect(rowMarks).toHaveText(['คงเหลือติดลบย้อนหลัง']);
 
-    // The list: its row carries the mark with the first date, and the filter keeps the marked rows alone, beside the
-    // status filter: กระดาษ A4 (คลัง), which has none, goes.
+    // The list: its row carries the mark, and the filter keeps the marked rows alone, beside the status filter:
+    // กระดาษ A4 (คลัง), which has none, goes.
     await page.goto(`${targetBaseUrl}/stock-materials?status=all`);
-    await expect(listMark).toHaveText(`คงเหลือติดลบย้อนหลัง ตั้งแต่วันที่ ${thai(yesterday)}`);
+    await expect(listMark).toHaveText('คงเหลือติดลบย้อนหลัง');
     await expect(page.locator(`[data-testid="stock-material-row-${storeId}"]`)).toBeVisible();
     await expect(page.locator('label[for="stock-material-negative-running-balance-filter"]')).toHaveText('คงเหลือติดลบย้อนหลัง');
     // A click, not check(): the URL renders in a transition, so the box reads unchecked right after the click.
@@ -3326,6 +3329,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // The Issue Date corrected to today, when it holds 6, is saved with no warning.
     await page.goto(`${targetBaseUrl}/material-issues/${issue.id}`);
     await page.locator('#material-issue-correct-action').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/material-issues/${issue.id}/correct`);
     await page.locator('#material-issue-correct-date').fill(bangkokToday());
     await page.locator('#material-issue-correct-reason').fill('ลงวันที่จ่ายผิด');
     await page.locator('#material-issue-correct-review').click();

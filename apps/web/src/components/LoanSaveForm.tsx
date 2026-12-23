@@ -291,15 +291,6 @@ export const LoanSaveForm: React.FC<LoanSaveFormProps> = ({
         />
       )}
 
-      {negativeBalanceWarning && (
-        <NegativeRunningBalanceWarning
-          balances={negativeBalanceWarning.balances}
-          // The refused warning stored nothing, so the same token carries the confirmed request (#342 R5).
-          onConfirm={() => void send({ ...negativeBalanceWarning.request, acknowledge_negative_running_balance: true })}
-          onBack={() => setNegativeBalanceWarning(null)}
-        />
-      )}
-
       {children(isLocked)}
 
       <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -321,6 +312,16 @@ export const LoanSaveForm: React.FC<LoanSaveFormProps> = ({
           {dismissLabel}
         </button>
       </div>
+
+      {/* Under the save button that was answered with it (#342 R6): on a summary, a void form and a correction form alike. */}
+      {negativeBalanceWarning && (
+        <NegativeRunningBalanceWarning
+          balances={negativeBalanceWarning.balances}
+          // The refused warning stored nothing, so the same token carries the confirmed request (#342 R5).
+          onConfirm={() => void send({ ...negativeBalanceWarning.request, acknowledge_negative_running_balance: true })}
+          onBack={() => setNegativeBalanceWarning(null)}
+        />
+      )}
     </form>
   );
 };

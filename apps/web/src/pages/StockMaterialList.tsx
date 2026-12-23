@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { thaiDate } from '../components/assignmentFacts';
 import { negativeBalanceBadgeStyle } from '../components/NegativeRunningBalanceWarning';
 import { fieldInputStyle } from '../components/ReferenceContextFields';
 import { useMaterialCategoryList } from '../components/materialQueries';
@@ -318,10 +317,10 @@ const StockMaterialListContent: React.FC = () => {
                                 {LOW_STOCK_LABEL}
                               </span>
                             )}
-                            {/* F013-T9 (#342 R1): with the first date that ends below nothing. */}
+                            {/* F013-T9 (#342 SQ5): the mark alone; the Stock Material page gives the first date. */}
                             {material.negative_running_balance_date !== null && (
                               <span data-testid={`stock-material-negative-running-balance-${material.id}`} style={negativeBalanceBadgeStyle}>
-                                {NEGATIVE_RUNNING_BALANCE_LABEL} ตั้งแต่วันที่ {thaiDate(material.negative_running_balance_date)}
+                                {NEGATIVE_RUNNING_BALANCE_LABEL}
                               </span>
                             )}
                           </td>

@@ -178,6 +178,8 @@ test.describe.serial('Negative Running Balance journeys: Real SPA -> Composed AP
     await page.locator('#material-receipt-void-submit').click();
     await expect(warning.locator('> div').first()).toHaveText('การบันทึกนี้จะทำให้คงเหลือติดลบย้อนหลัง');
     await expect(warning.locator('li')).toHaveText([`กระดาษโน้ต (คลัง) ตั้งแต่วันที่ ${thai(daysAgo(3))}`]);
+    // Under the void form's own save button (#342 R6).
+    await expect(page.locator(':has(> #material-receipt-void-submit) ~ [data-testid="negative-running-balance-warning"]')).toHaveCount(1);
     await expect(page.locator('#material-receipt-void-reason')).toBeDisabled();
     await expect(page.locator('#material-receipt-void-submit')).toBeDisabled();
     await expect(page.locator('[data-testid="material-receipt-void-shortfalls"]')).toHaveCount(0);
@@ -196,6 +198,7 @@ test.describe.serial('Negative Running Balance journeys: Real SPA -> Composed AP
     await page.goto(`${targetBaseUrl}/stock-materials/${notesId}`);
     await expect(currentStock).toContainText('6 รีม');
     await page.locator('#stock-material-adjust').click();
+    await expect(page).toHaveURL(new RegExp(`/stock-adjustments/new\\?stock_material_id=${notesId}$`));
     await page.locator('#adjustment-line-direction-0').selectOption('DECREASE');
     await page.locator('#adjustment-line-quantity-0').fill('1');
     await page.locator('#stock-adjustment-date').fill(daysAgo(4));
@@ -233,9 +236,9 @@ test.describe.serial('Negative Running Balance journeys: Real SPA -> Composed AP
     await expect(movements.locator('td:nth-child(6)')).toHaveText(['10 รีม', '0 รีม', '-1 รีมคงเหลือติดลบย้อนหลัง', '-5 รีมคงเหลือติดลบย้อนหลัง', '5 รีม']);
     await expect(page.locator('#stock-material-adjust')).toHaveCount(0);
 
-    // The list marks its row with the first date and not กระดาษกาว (คลัง)'s; the filter keeps the marked row alone.
+    // The list marks its row and not กระดาษกาว (คลัง)'s; the filter keeps the marked row alone.
     await page.goto(`${targetBaseUrl}/stock-materials`);
-    await expect(page.locator(`[data-testid="stock-material-negative-running-balance-${notesId}"]`)).toHaveText(`คงเหลือติดลบย้อนหลัง ตั้งแต่วันที่ ${thai(daysAgo(4))}`);
+    await expect(page.locator(`[data-testid="stock-material-negative-running-balance-${notesId}"]`)).toHaveText('คงเหลือติดลบย้อนหลัง');
     await expect(page.locator(`[data-testid="stock-material-row-${glueId}"]`)).toBeVisible();
     await expect(page.locator(`[data-testid="stock-material-negative-running-balance-${glueId}"]`)).toHaveCount(0);
     // A click, not check(): the URL renders in a transition, so the box reads unchecked right after the click.

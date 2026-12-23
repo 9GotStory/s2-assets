@@ -255,7 +255,8 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
       const needless = await adjust([[id, 'DECREASE', '6', ream]], { extra: ACKNOWLEDGED });
 
       expect(denied.json()).toEqual(warned([{ id, name, date: daysAgo(3) }]));
-      expect([malformed.statusCode, needless.statusCode]).toEqual([400, 201]);
+      expect(malformed.json()).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED', message: expect.stringContaining('acknowledge_negative_running_balance') });
+      expect(needless.statusCode, needless.body).toBe(201);
     });
   });
 
@@ -367,6 +368,22 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
 
       expect(res.statusCode, res.body).toBe(200);
       expect((await stockOf(id)).material).toMatchObject({ current_stock: '12', negative_running_balance_date: null });
+    });
+
+    it('names a Stock Material once when two of its lines together make a date below nothing', async () => {
+      const pack = await materials.unitNamed('กล่อง');
+      const id = await materials.created({ base_unit: { unit_id: ream, whole_number_only: false }, alternate_units: [{ unit_id: pack, conversion_factor: '2', whole_number_only: false }] });
+      const { name } = (await stockOf(id)).material;
+      const { id: receipt } = await receipts.received([receipts.line(id, ream, '6'), receipts.line(id, pack, '2')], { received_date: daysAgo(5) });
+      await adjusted([[id, 'DECREASE', '7', ream]], { date: daysAgo(3) });
+      await received(id, '10', 1);
+      const asRead = receipts.correctionAsRead(await receipts.receiptOf(receipt));
+
+      // Three days ago holds 3 รีม. The line of รีม lowered from 6 to 4 takes 2, and the line of กล่อง lowered from 2 to 1
+      // takes 2 more: either alone leaves that date at 1, the two together at -1.
+      const res = await receipts.correct(receipt, { ...asRead, lines: asRead.lines.map((line: any) => ({ ...line, quantity: line.unit_id === pack ? '1' : '4' })) });
+
+      expect(res.json()).toEqual(warned([{ id, name, date: daysAgo(3) }]));
     });
   });
 
@@ -713,7 +730,10 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
       const plain = await adjust([[id, 'DECREASE', '6', ream]], { date: daysAgo(3), actor: readonly });
       const acknowledged = await adjust([[id, 'DECREASE', '6', ream]], { date: daysAgo(3), actor: readonly, extra: ACKNOWLEDGED });
 
-      expect([plain.statusCode, acknowledged.statusCode]).toEqual([403, 403]);
+      for (const res of [plain, acknowledged]) {
+        expect(res.statusCode).toBe(403);
+        expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
+      }
       expect(await stockOf(id)).toEqual(before);
     });
   });

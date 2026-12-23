@@ -587,7 +587,10 @@ A Running Balance below nothing at an earlier date while today's Current Stock i
 because a record dated in the past was entered later. Stock never really goes below nothing, so it
 means some record's date or quantity is wrong or a record is missing. It is shown for someone to
 check and goes away once a correction fixes whichever record was wrong; the system never guesses
-which one.
+which one. It is counted by date: a date is below nothing when the Running Balance after its last
+Stock Movement is, and the Stock Material's first such date is the one shown with it. A write that
+would make a date below nothing that is not so now is warned about and saved only once the person
+confirms "ยืนยันอีกครั้ง"; the system never refuses it (ADR 0006).
 
 **Fiscal Year** (ปีงบประมาณ):
 The period from 1 October to 30 September that a Stock Movement's Effective Date, or a Material

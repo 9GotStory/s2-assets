@@ -26,10 +26,10 @@ export interface NegativeRunningBalanceWarningProps {
  * F013-T9 (#342): the Negative Running Balance warning (คงเหลือติดลบย้อนหลัง) a stock write was refused with
  * (NEGATIVE_RUNNING_BALANCE): each Stock Material with the first date the write would make below nothing (#332 Q10,
  * Q18, P6; start decision 7975462297, SQ5). Nothing is saved until the Supply Officer confirms again: the system shows
- * it and never refuses for it (ADR 0006).
+ * it and never refuses for it (ADR 0006). It sits under the form's save button (R6).
  */
 export const NegativeRunningBalanceWarning: React.FC<NegativeRunningBalanceWarningProps> = ({ balances, onConfirm, onBack }) => (
-  <div role="alert" data-testid="negative-running-balance-warning" style={conflictBoxStyle}>
+  <div role="alert" data-testid="negative-running-balance-warning" style={{ ...conflictBoxStyle, marginTop: '1rem', marginBottom: 0 }}>
     <div style={{ fontWeight: 600 }}>การบันทึกนี้จะทำให้{NEGATIVE_RUNNING_BALANCE_LABEL}</div>
     <ul data-testid="negative-running-balance-list" style={{ margin: '0.5rem 0', paddingLeft: '1.25rem' }}>
       {balances.map(({ stock_material_id: id, name, first_date: date }) => (

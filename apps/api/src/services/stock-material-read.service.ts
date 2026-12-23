@@ -4,6 +4,7 @@ import { joinCatalogListEntry, joinUnitEntry, type NamedListEntry, type StockMat
 import { comparedName } from './compared-name.ts';
 import { firstNegativeRunningBalanceDateOf, firstNewNegativeRunningBalanceDateOf, lowStock, stockFiguresOf } from './current-stock.ts';
 import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
+import type { NewNegativeRunningBalance, PlannedStockChange } from './negative-running-balance.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
 
 // One row of the Stock Material list (#175 Q15).
@@ -277,9 +278,8 @@ export async function currentStocksInListOrder(client: pg.PoolClient, ids: strin
 export async function newNegativeRunningBalancesInListOrder(
   client: pg.PoolClient,
   ids: string[],
-  reversed: string[],
-  recorded: { stock_material_id: string; effective_date: string; base_quantity: string }[]
-): Promise<{ stock_material_id: string; name: string; first_date: string }[]> {
+  { reversed, recorded }: PlannedStockChange
+): Promise<NewNegativeRunningBalance[]> {
   const firstDate = firstNewNegativeRunningBalanceDateOf('m.id', {
     reversed: '$2::uuid[]',
     stockMaterialIds: '$3::uuid[]',

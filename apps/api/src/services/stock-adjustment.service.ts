@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeText } from './assignment.service.ts';
-import { refuseNewNegativeRunningBalance } from './negative-running-balance.ts';
+import { refuseNewNegativeRunningBalance, voidChangeOf } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -368,7 +368,7 @@ export class StockAdjustmentService {
         units
       );
       // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
-      await refuseNewNegativeRunningBalance(client, [...names.keys()], { reversed: voiding.map(({ stock_movement_id: movementId }) => movementId!), recorded: [] }, acknowledged);
+      await refuseNewNegativeRunningBalance(client, [...names.keys()], voidChangeOf(voiding), acknowledged);
 
       for (const { stock_movement_id: movementId } of voiding) {
         await reverseStockMovement(client, movementId!, actorId);

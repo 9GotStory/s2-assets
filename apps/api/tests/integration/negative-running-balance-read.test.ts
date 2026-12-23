@@ -153,6 +153,7 @@ describe('Negative Running Balance, read (Seam A - F013-T9)', () => {
     ]);
     expect(await datesOf('negative_running_balance=true&minimum_stock=set')).toEqual([[belowWithMinimum, daysAgo(4)]]);
     expect((await api.get(readonly, `/stock-materials?search=${encodeURIComponent(tag)}&negative_running_balance=true`)).json().total_count).toBe(2);
-    expect((await api.get(readonly, '/stock-materials?negative_running_balance=false')).statusCode).toBe(400);
+    const refused = await api.get(readonly, '/stock-materials?negative_running_balance=false');
+    expect(refused.json()).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED', message: expect.stringContaining('negative_running_balance') });
   });
 });
