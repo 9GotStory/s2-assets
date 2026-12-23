@@ -75,7 +75,10 @@
 # so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205). A run in which
 # tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake.
 # Run it again, or name the test that covers the line. A web break whose named journeys did not run, after
-# an earlier journey of its serial spec failed, is RED EARLIER: name that earlier journey (#335 retro).
+# an earlier journey of its serial spec failed, is RED EARLIER: name that earlier journey (#335 retro). When that
+# earlier journey is of the ticket the break names (the same "F013-T8" before the last number), the break is RED and
+# its row names the journey that failed: in #340, 13 breaks ran again only to name another journey of T8 (#340 retro,
+# decision 7973144256).
 #
 # A web break names its journey in "red", as "Journey F010-T7.2:", and --uncovered and --batch refuse one
 # that names none: a serial spec stops at its first failure, so a flake before the break's journey read
@@ -136,7 +139,10 @@
 # (#271 retro). It lists each line added under apps/*/src or packages/*/src that sorts (an SQL `ORDER BY` or Kysely's
 # `.orderBy(`) when no break covers it: a stated order ("lowest Return Number first") goes red only under a break that
 # reverses it, and no branch line marks it. In #338 `ORDER BY r.return_number` had no break, and only the Spec review
-# found it (#338 retro, decision 7898938880). It also lists each break whose old text, its edits applied in order, does not occur
+# found it (#338 retro, decision 7898938880). It lists each line added under apps/api/src/routes that caps a shape
+# (zod's `.max(` or `.min(`) when no break covers it: a cap goes red only under a break that moves or removes it. In
+# #340 the cap of a void's `line_ids` had no break, and its test stayed green without it, as the rule under the lock
+# answered the same status (#340 retro, decision 7973144256). It also lists each break whose old text, its edits applied in order, does not occur
 # exactly once, which --batch would answer with ERROR. A JSX line added under apps/web/src that renders on a
 # condition (`{<condition> && (` or `{<condition> && <`) also needs a break whose new text opens `{true &&`, which
 # renders it always, besides the breaks that drop each operand: it then goes red only in a journey that looks for it
@@ -300,6 +306,8 @@ INDEXED = re.compile(r'\[\$\{')
 CAPABILITY = re.compile(r'\b(?:requireCapability|requireAnyCapability|hasCapability)\(|\bviewer\.may[A-Z]\w*')
 # A line that sorts: an SQL ORDER BY or Kysely's orderBy (#338 retro).
 ORDER = re.compile(r'\bORDER BY\b|\.orderBy\(')
+# A cap of a route's shape: zod's .max( or .min( (#340 retro).
+CAP = re.compile(r'\.(?:max|min)\(')
 path, line, uncovered, added_lines = None, 0, [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
@@ -329,6 +337,8 @@ for raw in diff.splitlines():
             uncovered.append(f'{path}:{line}: a capability no break swaps: {stripped[:120]}')
         if '/src/' in path and ORDER.search(stripped) and not COMMENT.match(stripped) and not covered:
             uncovered.append(f'{path}:{line}: an order no break reverses: {stripped[:120]}')
+        if path.startswith('apps/api/src/routes/') and CAP.search(stripped) and not COMMENT.match(stripped) and not covered:
+            uncovered.append(f'{path}:{line}: a cap no break moves: {stripped[:120]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
@@ -619,6 +629,9 @@ def without_grep(test):
             kept.append(arg)
     return kept if cut else None
 
+# The ticket a journey's name carries: "F013-T8" of "Journey F013-T8.2:" (#340 retro).
+TICKET = re.compile(r'\b(F\d+-T\d+)\.\d')
+
 def run_breaks(applier):
     rows, worst = [], 0
     for b in breaks:
@@ -646,7 +659,12 @@ def run_breaks(applier):
         # A journey of a serial spec after one that failed never runs: the break went red earlier (#335 retro).
         ran = [m.group(1).strip() for m in re.finditer(r'^\s*✓\s+(.*)$', out, re.M)]
         earlier = bool(passed and failed) and bool(re.search(r'\be2e\.sh\b', ' '.join(b['test']))) and not any(name in test for name in passed for test in ran)
-        if earlier:
+        # An earlier journey of the ticket the break names caught it: RED, and the row names that journey (#340 retro).
+        tickets = {m.group(1) for name in b.get('red', []) for m in [TICKET.search(name)] if m}
+        own = earlier and len(tickets) == 1 and bool(failed) and next(iter(tickets)) + '.' in failed[0]
+        if own:
+            result = 'RED'
+        elif earlier:
             result = 'RED EARLIER'
         elif passed:
             # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
@@ -674,6 +692,8 @@ def run_breaks(applier):
             detail = f'not "{says}", but {errors[0] if errors else "no Error: line"}'
         elif result == 'RED ELSEWHERE':
             detail = f'not {", ".join(passed)}, but {failed[0]}'
+        elif own:
+            detail = f'{failed[0]}: an earlier journey of the ticket of {", ".join(passed)}, which did not run'
         elif result == 'RED EARLIER':
             detail = f'{", ".join(passed)} did not run: the serial spec stopped at {failed[0]}; name that journey in "red"'
         elif passed:
