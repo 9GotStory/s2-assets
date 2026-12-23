@@ -570,13 +570,20 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
       await handedOver(paper.id);
       await handedOver(glue.id);
 
+      const change = (payload: any) => {
+        payload.lines[0].quantity = '11';
+        payload.lines.push(openingBalances.line(glue.id, ream, '1'));
+      };
+      const problems = [heldByReceipt('lines[0].stock_material_id', paper, paperReceipt), heldByReceipt('lines[1].stock_material_id', glue, glueReceipt)];
+      await expectRefused(openingBalance.id, change, problems);
+      // And the Material Receipt alone when the As-of Date moves onto the Issue Date too.
       await expectRefused(
         openingBalance.id,
         (payload) => {
-          payload.lines[0].quantity = '11';
-          payload.lines.push(openingBalances.line(glue.id, ream, '1'));
+          change(payload);
+          payload.as_of_date = today();
         },
-        [heldByReceipt('lines[0].stock_material_id', paper, paperReceipt), heldByReceipt('lines[1].stock_material_id', glue, glueReceipt)]
+        problems
       );
     });
 
