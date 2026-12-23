@@ -11,7 +11,7 @@
 #   - "says": the round a break is aimed at, and the table's Error: column (#287 retro);
 #   - a RED whose first Error: line is a 500 the break's "says" does not name (#275 retro);
 #   - the Runs column: how many of the runs Playwright's or Vitest's summary counts failed, and an empty cell when the
-#     test printed no summary (#293 retro);
+#     test printed no summary (#293 retro); and the host's load a web run started at (#341 retro);
 #   - a web break green under its -g run over its whole spec, RED BEYOND -g; a break --changed-since keeps for a
 #     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro);
 #   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro);
@@ -73,6 +73,8 @@ stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Ob
 # summary lines (#293 retro). Each also prints a line that a pattern crossing a line break would count: a logged
 # "1 failed …" at column 0 after a blank line, and a line of only "Tests" before a "9 failed …".
 stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
+# Fails as a journey does in a run that e2e.sh started on a busy host (#341 retro).
+stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.40 after 2 minutes; starting, so a journey may run past its 30 s\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n"; exit 1'
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
 stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
@@ -157,6 +159,7 @@ breaks crash "[$(crash_of crash-500 "$tmp/crash.sh"),
 breaks crash-green "[$(crash_of crash-green "$tmp/green-500.sh")]"
 breaks runs "[$(says_of runs-playwright 'the alert' "$tmp/repeats.sh" 'Journey T1:'),
   $(says_of runs-green 'the alert' "$tmp/repeats-green.sh" 'Journey T1:'),
+  $(says_of runs-loaded 'the alert' "$tmp/loaded.sh" 'Journey T1:'),
   $(crash_of runs-vitest "$tmp/vitest-count.sh")]"
 
 note() { echo "${0##*/}: $*"; }
@@ -262,8 +265,9 @@ check_left_behind 'a RED by a 500'
 run --batch "$tmp/crash-green.json"
 check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
 run --batch "$tmp/runs.json"
-check 'Runs counts the failed runs from the summary (#293 retro)' 1 \
+check 'Runs counts the failed runs from the summary (#293 retro), and names the load of a busy host (#341 retro)' 1 \
   '| runs-playwright | RED | 3 of 10 failed | ' '| runs-green | STAYED GREEN | 0 of 10 failed | ' \
+  '| runs-loaded | RED | 1 of 1 failed, host load 12.40 | ' \
   '| runs-vitest | RED | 1 of 40 failed | '
 check_left_behind 'Runs'
 

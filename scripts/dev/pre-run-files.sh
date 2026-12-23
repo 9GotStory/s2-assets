@@ -8,6 +8,9 @@
 # function defined there (const, let or function), its body the lines up to the next definition at its indent or less,
 # and a helper that calls such a helper holds the pattern too. In #309 a grep of the route missed two files that
 # Cancelled through material-request-helpers.ts's cancelItem and cancelRequest (review P1, retro decision 7470430272).
+# A call counts only in a file that imports the support file defining the helper, directly or through another support
+# file: by name alone, "correct", "received" and "voided" of the Opening Balance and stock helpers listed 29 files of
+# 71 in #341, Assignment, Loan and Repair tests among them (#341 retro, decision 8012877045).
 #
 # A pattern in a file of apps/api/src/services (import and comment lines aside), such as a response field a read
 # service builds, also lists the files that call a GET route of each route file importing that service directly: the
@@ -24,7 +27,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 if [ "$#" -eq 0 ]; then
-  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 fi
 
@@ -79,16 +82,31 @@ def helpers(path):
         out.append((name, own))
     return out
 
-bodies = []
-if os.path.isdir(support):
-    for file in sorted(os.listdir(support)):
-        if file.endswith('.ts'):
-            bodies.extend(helpers(os.path.join(support, file)))
+IMPORT = re.compile(r'''from\s+['"](?:[^'"]*/)?([^'"/]+?)(?:\.ts)?['"]''')
+supports = {file: open(os.path.join(support, file), encoding='utf-8').read() for file in ts_files(support)}
 
-matched = {name for name, body in bodies if any(p.search(line) for p in patterns for line in body)}
+def support_imports(text):
+    """The support files a file's text reaches: those it imports, by file name, and those they import."""
+    reached, left = set(), [text]
+    while left:
+        for found in IMPORT.finditer(left.pop()):
+            file = found.group(1) + '.ts'
+            if file in supports and file not in reached:
+                reached.add(file)
+                left.append(supports[file])
+    return reached
+
+def calls_of(files):
+    """The pattern of a call of a matched helper defined in one of `files`, or None when they define none."""
+    names = sorted({name for file, name in matched if file in files})
+    return re.compile(r'\b(?:' + '|'.join(map(re.escape, names)) + r')\(') if names else None
+
+bodies = [(file, name, body) for file in supports for name, body in helpers(os.path.join(support, file))]
+matched = {(file, name) for file, name, body in bodies if any(p.search(line) for p in patterns for line in body)}
 while True:
-    calls = re.compile(r'\b(?:' + '|'.join(map(re.escape, sorted(matched))) + r')\(') if matched else None
-    more = {name for name, body in bodies if calls and name not in matched and any(calls.search(line) for line in body)}
+    calls = {file: calls_of({file} | support_imports(text)) for file, text in supports.items()}
+    more = {(file, name) for file, name, body in bodies
+            if calls[file] and (file, name) not in matched and any(calls[file].search(line) for line in body)}
     if not more:
         break
     matched |= more
@@ -101,7 +119,8 @@ for directory, subdirs, files in os.walk(root):
             continue
         path = os.path.join(directory, file)
         text = open(path, encoding='utf-8').read()
-        if any(p.search(text) for p in patterns) or (calls and calls.search(text)):
+        calls_here = calls_of(support_imports(text))
+        if any(p.search(text) for p in patterns) or (calls_here and calls_here.search(text)):
             listed.append(os.path.relpath(path, root))
 for path in sorted(listed):
     print(f'tests/integration/{path}')

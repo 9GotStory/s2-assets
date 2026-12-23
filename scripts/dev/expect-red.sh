@@ -111,6 +111,11 @@
 # the rounds that failed while those journeys passed. In #293 each break's count was read from logs teed by hand (#293
 # retro, decisions 7397505937 and 7398043501).
 #
+# e2e.sh waits up to 10 minutes for a quiet host, all that a foreground call has. On a busy host run web breaks with
+# E2E_QUIET_MINUTES=2 (e2e.sh): a run that then starts at a load of 6 or more says so in its Runs column, as "1 of 1
+# failed, host load 12.40". The load alone can fail a journey, so that RED counts beside a pass of the same journey
+# with nothing broken, run the same way (#341 retro, decision 8012877045).
+#
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
 # test.describe.serial whose later journeys build on what earlier ones left, so the pattern also matches
@@ -609,11 +614,13 @@ note(f"running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {bre
 def runs_of(out):
     """How many of the test runs the test's summary counts failed, as "3 of 10 failed": Playwright ends with lines such as
     "  3 failed" and "  7 passed (2.0s)", Vitest with "Tests  3 failed | 7 passed (10)". Empty when it printed neither.
+    Then the host's load, when e2e.sh started at one that can fail a journey by itself (#341 retro).
     The patterns match within one line: \\s would also match a line break."""
     lines = re.findall(r'^[ \t]+\d+ (?:failed|passed)', out, re.M) or re.findall(r'^[ \t]*Tests[ \t].*$', out, re.M)
     failed = sum(int(n) for line in lines for n in re.findall(r'(\d+) failed', line))
     passed = sum(int(n) for line in lines for n in re.findall(r'(\d+) passed', line))
-    return f'{failed} of {failed + passed} failed' if lines else ''
+    load = re.search(r"the host's load is still ([\d.]+) after ", out)
+    return ', '.join(([f'{failed} of {failed + passed} failed'] if lines else []) + ([f'host load {load.group(1)}'] if load else []))
 
 def without_grep(test):
     """The test command with its -g, --grep or --grep= taken out, or None when it has none."""

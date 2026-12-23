@@ -9,7 +9,8 @@
 #           E2E_PASSWORD name. Only CI starts that stack.
 #
 # Locally, eslint first checks the files changed from HEAD. A failure exits 1 before the journeys start.
-# E2E_LINT=off skips that check. The journeys then wait until the host's load is below 6, for 10 minutes at most.
+# E2E_LINT=off skips that check. The journeys then wait until the host's load is below 6, for 10 minutes at most, or
+# for E2E_QUIET_MINUTES: a whole number, 0 to start at once. A run that starts at a load of 6 or more says so.
 #
 # The run happens in a copy of the tree at E2E_WORKSPACE (default ~/.cache/s2-assets-e2e), because the
 # repository's node_modules hold the tooling image's Alpine builds and the browser runner is glibc.
@@ -86,11 +87,14 @@ fi
 
 # Waits until the host's one-minute load is below 6. Another project's jobs held it at 12 to 16 in #339, where a
 # different journey ran past its 30 s in each run. After 10 minutes the journeys start all the same, and say so.
+# E2E_QUIET_MINUTES shortens the wait for a run that has 10 minutes in all, as expect-red.sh's batches do; in #341 a
+# web break was run with a stand-in LOADAVG instead, and nothing said so (#341 retro, decision 8012877045).
 wait_for_quiet_host() {
-  local load waited=0
+  local load waited=0 minutes=${E2E_QUIET_MINUTES:-10}
+  [[ $minutes =~ ^[0-9]+$ ]] || { note "E2E_QUIET_MINUTES is a whole number of minutes, not \"$minutes\"" >&2; exit 2; }
   while read -r load _ <"${LOADAVG:-/proc/loadavg}" && ((${load%.*} >= 6)); do
-    if ((waited >= 600)); then
-      note "the host's load is still $load after 10 minutes; starting, so a journey may run past its 30 s"
+    if ((waited >= 10#$minutes * 60)); then
+      note "the host's load is still $load after $((10#$minutes)) minutes; starting, so a journey may run past its 30 s"
       return
     fi
     ((waited % 60)) || note "the host's load is $load; waiting for it to fall below 6"
