@@ -210,6 +210,8 @@ export interface StockLedgerRow extends StockMovementRow {
   source: StockMovementSource;
   // The stock right after it, in the Base Unit (P3).
   balance: string;
+  // F013-T9 (#342 SQ1): คงเหลือติดลบย้อนหลัง, on the last row of a date that ends below nothing.
+  negative_running_balance: boolean;
 }
 
 export interface StockLedgerFilters {
@@ -283,7 +285,7 @@ export class StockMovementReadService {
             counted AS (SELECT count(*)::int AS total_count FROM filtered),
             years AS (SELECT ${fiscalYearsOf('effective_date')} AS fiscal_years FROM ledger),
             paged AS (SELECT * FROM filtered ORDER BY position LIMIT $${values.length - 1} OFFSET $${values.length})
-       SELECT c.total_count, y.fiscal_years, ${stockMovementColumns('p')}, trim_scale(p.balance)::text AS balance,
+       SELECT c.total_count, y.fiscal_years, ${stockMovementColumns('p')}, trim_scale(p.balance)::text AS balance, p.negative_running_balance,
               ob.id AS opening_balance_id, ob.opening_balance_number::text AS opening_balance_number,
               mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number, mi.id AS material_issue_id, mi.issue_number::text AS issue_number,
               mrt.id AS material_return_id, mrt.return_number::text AS return_number, rpl.id AS replacement_id, rpl.replacement_number::text AS replacement_number,
@@ -312,6 +314,7 @@ export class StockMovementReadService {
         ...stockMovementOf(row),
         source: sourceOf(row, mayViewMaterialRequests),
         balance: row.balance,
+        negative_running_balance: row.negative_running_balance,
       }));
     return {
       items,

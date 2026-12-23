@@ -45,12 +45,24 @@ export const lowStock = (figures: string, minimumStock: string): string =>
  * Movement is always the stock taken back. The window spans every Stock Movement of the Stock Material, so a filter
  * over the rows keeps each balance the whole ledger's: the ledger never restarts at a new year (MSL-09; #235 start
  * decision 4).
+ * F013-T9 (#342 SQ1): and `negative_running_balance`, holding on the last Stock Movement of an Effective Date when the
+ * balance after it is below nothing: the Negative Running Balance (คงเหลือติดลบย้อนหลัง, #332 P4, ADR 0006) is counted by
+ * date, so the Reversal a correction records before its new Stock Movement, and a Stock Movement reversed on its own
+ * date, mark nothing.
  */
 export const stockLedgerOf = (stockMaterialId: string): string =>
-  `(SELECT sl.*, sum(sl.base_quantity) OVER timeline AS balance, row_number() OVER timeline AS position
+  `(SELECT sl.*, sum(sl.base_quantity) OVER timeline AS balance, row_number() OVER timeline AS position,
+           (sum(sl.base_quantity) OVER timeline < 0 AND lead(sl.effective_date) OVER timeline IS DISTINCT FROM sl.effective_date) AS negative_running_balance
     FROM stock_movements sl
     WHERE sl.stock_material_id = ${stockMaterialId}
     WINDOW timeline AS (ORDER BY sl.effective_date, sl.recorded_at, sl.kind <> 'REVERSAL', sl.id))`;
+
+/**
+ * F013-T9 (#342 SQ1, R1): a scalar subquery giving the first Effective Date at which the Stock Material whose id is the
+ * SQL expression `stockMaterialId` has a Negative Running Balance, as text, or NULL when it has none (#332 P4).
+ */
+export const firstNegativeRunningBalanceDateOf = (stockMaterialId: string): string =>
+  `(SELECT min(nb.effective_date)::text FROM ${stockLedgerOf(stockMaterialId)} nb WHERE nb.negative_running_balance)`;
 
 /**
  * F010-T4 (#235): SQL giving, as an integer, the Fiscal Year (ปีงบประมาณ) of the date expression `date`: the period from
