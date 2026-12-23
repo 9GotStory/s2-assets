@@ -178,12 +178,17 @@ start lists it under "No pair" with the comment that exempts it, and the review 
 F009-T7 (#209), a Material Request create queued behind a reactivate was exempt (comment 7090131450), yet
 the Standards review raised it as a hard finding and it went back to the Product Owner.
 
-## A journey step waits for the URL it changes
+## A journey step waits for the URL it changes, and for what a read brings
 
 A journey step that changes the URL, such as a filter link or a select that navigates, waits for that
 URL with `toHaveURL` before the next step acts: a page acts on the URL it last showed. In F006-T3
 (#128), a Location chosen right after the "ทั้งหมด" Discrepancy link kept the Discrepancy filter the
 link had just removed.
+
+The same holds for what a read brings: a step whose effect shows only after a read answers waits for
+that effect before the next step acts. In F013-T8 (#340), a journey chose a Stock Material and pressed
+the review at once; the line shows after the Stock Material's Units are read, and under load the review
+met a form with no line.
 
 ## A journey's fixture states the fact it needs
 
