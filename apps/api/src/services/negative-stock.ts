@@ -41,7 +41,7 @@ export class InsufficientStockError extends Error {
 
 // The lines of a correction's plan, as stock-line-correction.ts gives them for a Material Receipt and an Opening Balance,
 // with the recorded lines it voids.
-type PlannedLines = Pick<StockLinePlan<RecordedStockLine, CorrectedStockLine>, 'kept' | 'added'> & { voided: RecordedStockLine[] };
+export type PlannedLines = Pick<StockLinePlan<RecordedStockLine, CorrectedStockLine>, 'kept' | 'added'> & { voided: RecordedStockLine[] };
 
 /**
  * What voiding the recorded lines `lines` does to stock: it reverses the Stock Movement in effect of each, read as

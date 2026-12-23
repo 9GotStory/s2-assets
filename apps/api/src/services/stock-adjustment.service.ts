@@ -74,6 +74,8 @@ export interface VoidAdjustmentInput {
   expected_version: number;
   reason: string;
   line_ids?: string[];
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // What a void answers: the Stock Adjustment and the version a later write expects.
@@ -310,7 +312,9 @@ export class StockAdjustmentService {
       return lineId;
     });
     const payload = { stock_adjustment_id: id, expected_version: input.expected_version, reason, line_ids: lineIds };
-    return commitOnce(this.db, { actorId, operation: 'stock-adjustment:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'stock-adjustment:void', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       const locked = (await client.query('SELECT version, is_voided, adjustment_number::text AS adjustment_number FROM stock_adjustments WHERE id = $1 FOR UPDATE', [id])).rows[0];
       if (locked === undefined) {
         throw new NotFoundError('Stock Adjustment not found');
@@ -363,6 +367,8 @@ export class StockAdjustmentService {
         { reversed: voiding.map((line) => ({ stock_material_id: line.stock_material_id, base_quantity: movements.get(line.stock_movement_id!)!.base_quantity })), recorded: [] },
         units
       );
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, [...names.keys()], { reversed: voiding.map(({ stock_movement_id: movementId }) => movementId!), recorded: [] }, acknowledged);
 
       for (const { stock_movement_id: movementId } of voiding) {
         await reverseStockMovement(client, movementId!, actorId);

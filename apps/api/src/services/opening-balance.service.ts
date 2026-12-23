@@ -16,6 +16,7 @@ import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { stockOf, type RecordedStockLine } from './stock-line-correction.ts';
 import { asStored, draftQuantityOf, QUANTITY_REFUSALS, uuidOf, uuidOrNull } from './stock-line-input.ts';
+import { correctionChangeOf, refuseNewNegativeRunningBalance, voidChangeOf } from './negative-running-balance.ts';
 import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lockedStockMaterialsForStock, stockMaterialSummariesOf, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
@@ -72,11 +73,15 @@ export interface OpeningBalanceCorrectionInput extends ExpectedVersionInput {
   lines: OpeningBalanceCorrectionLineInput[];
   voided_line_ids?: string[];
   reason: string;
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // F010-T7 (#238): the void of a whole Opening Balance: a reason and the version the request read.
 export interface OpeningBalanceVoidInput extends ExpectedVersionInput {
   reason: string;
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // #231 P7: a correction's or a void's reason is at most 2000 characters.
@@ -580,7 +585,9 @@ export class OpeningBalanceService {
   async correct(actorId: string, id: string, input: OpeningBalanceCorrectionInput, { retryToken }: { retryToken: string }): Promise<OpeningBalanceVersion> {
     const facts = normalizeCorrection(input);
     const payload = { opening_balance_id: id, expected_version: input.expected_version, ...facts };
-    return commitOnce(this.db, { actorId, operation: 'opening-balance:correct', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'opening-balance:correct', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // 1. The Opening Balance, its header and lines.
       await lockedConfirmed(client, id, input.expected_version);
       const header = (
@@ -672,6 +679,8 @@ export class OpeningBalanceService {
       // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
       // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, SQ2).
       await refuseNegativeStock(client, stockEffectsOf(plan, movements), units);
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, materialIds, correctionChangeOf(plan, facts.as_of_date), acknowledged);
 
       const { version } = (
         await client.query('UPDATE opening_balances SET as_of_date = $2, source = $3, note = $4, version = version + 1 WHERE id = $1 RETURNING version', [
@@ -754,7 +763,9 @@ export class OpeningBalanceService {
   async void(actorId: string, id: string, input: OpeningBalanceVoidInput, { retryToken }: { retryToken: string }): Promise<OpeningBalanceVersion> {
     const reason = reasonOf(input.reason);
     const payload = { opening_balance_id: id, expected_version: input.expected_version, reason };
-    return commitOnce(this.db, { actorId, operation: 'opening-balance:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'opening-balance:void', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // 1. The Opening Balance, its number and its lines in effect: a confirmed one has at least one.
       await lockedConfirmed(client, id, input.expected_version);
       const { opening_balance_number: number } = (await client.query('SELECT opening_balance_number::text AS opening_balance_number FROM opening_balances WHERE id = $1', [id])).rows[0];
@@ -773,6 +784,8 @@ export class OpeningBalanceService {
         { reversed: voidEffectsOf(lines, movements), recorded: [] },
         units
       );
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, materialIds, voidChangeOf(lines), acknowledged);
 
       for (const { stock_movement_id: movementId } of lines) {
         await reverseStockMovement(client, movementId!, actorId);

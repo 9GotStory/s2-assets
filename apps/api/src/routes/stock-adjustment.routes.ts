@@ -46,6 +46,8 @@ const VoidAdjustmentSchema = z
     expected_version: z.number().int().positive(),
     reason: z.string(),
     line_ids: z.array(z.string()).max(MAX_ADJUSTMENT_LINES).optional(),
+    // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+    acknowledge_negative_running_balance: z.boolean().optional(),
     retry_token: z.string().optional(),
   })
   .strict();

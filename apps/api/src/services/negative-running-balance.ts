@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import type { PlannedLines } from './negative-stock.ts';
 import { newNegativeRunningBalancesInListOrder } from './stock-material-read.service.ts';
 
 // F013-T9 (#342): the Negative Running Balance warning (คงเหลือติดลบย้อนหลัง; #332 Q10, Q18, P6; ADR 0006) of the writes
@@ -20,6 +21,28 @@ export interface PlannedStockChange {
   reversed: string[];
   recorded: PlannedStockMovement[];
 }
+
+/**
+ * What voiding the recorded lines `lines` is about to do to stock: it reverses the Stock Movement in effect of each.
+ */
+export const voidChangeOf = (lines: { stock_movement_id: string | null }[]): PlannedStockChange => ({
+  reversed: lines.map(({ stock_movement_id: movementId }) => movementId!),
+  recorded: [],
+});
+
+/**
+ * What the correction `plan` of a Material Receipt or an Opening Balance is about to do to stock, as `stockEffectsOf`
+ * (negative-stock.ts) reads it: it reverses the Stock Movement of each line whose stock effect changes and of each line
+ * it voids, and records the new one of each such line and of each line it adds, on `effectiveDate`, the record's date as
+ * corrected.
+ */
+export const correctionChangeOf = (plan: PlannedLines, effectiveDate: string): PlannedStockChange => {
+  const moved = plan.kept.filter(({ movement }) => movement !== null);
+  return {
+    reversed: voidChangeOf([...moved.map(({ recorded }) => recorded), ...plan.voided]).reversed,
+    recorded: [...moved, ...plan.added].map(({ line, movement }) => ({ stock_material_id: line.stock_material_id, effective_date: effectiveDate, base_quantity: movement!.base_quantity })),
+  };
+};
 
 // A Stock Material the write would give a Negative Running Balance, with the first date it would make below nothing.
 export interface NewNegativeRunningBalance {
