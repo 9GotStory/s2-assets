@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { DuplicateCandidateWarning } from './DuplicateCandidateWarning';
 import { ConflictWarning } from './LoanConflicts';
-import type { DuplicateCandidatesFound } from './materialFacts';
+import type { DuplicateCandidatesFound, NewNegativeRunningBalance } from './materialFacts';
+import { NegativeRunningBalanceWarning } from './NegativeRunningBalanceWarning';
 import type { WarnedLoanConflict } from './loanFacts';
 import type { WarnedRepairConflict } from './repairFacts';
 import type { RetirementConflict } from './retirementFacts';
@@ -72,6 +73,13 @@ interface PendingDuplicateCandidates {
   found: DuplicateCandidatesFound;
 }
 
+// F013-T9 (#342): the Stock Materials a stock write would give a Negative Running Balance, and the request they were
+// found for.
+interface PendingNegativeRunningBalances {
+  request: SaveRequest;
+  balances: NewNegativeRunningBalance[];
+}
+
 const recoveryButtonStyle: React.CSSProperties = {
   marginLeft: '1rem',
   padding: '0.375rem 0.75rem',
@@ -90,7 +98,8 @@ const recoveryButtonStyle: React.CSSProperties = {
  * fact. A stale save is refused until the latest facts are read. A save that would create Loan Conflicts,
  * Repair Conflicts or Retirement Conflicts waits for confirmation, with the fields locked so that what is confirmed is the
  * request warned about, under the same retry token (#74 Q20, #98 Q17); so does a Stock Material write with Duplicate
- * Candidates, until "เป็นคนละรายการ" (F008-T5, #181).
+ * Candidates, until "เป็นคนละรายการ" (F008-T5, #181), and a stock write that would make an earlier date below nothing,
+ * until "ยืนยันอีกครั้ง" (F013-T9, #342).
  */
 export const LoanSaveForm: React.FC<LoanSaveFormProps> = ({
   idPrefix,
@@ -117,10 +126,11 @@ export const LoanSaveForm: React.FC<LoanSaveFormProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [conflictWarning, setConflictWarning] = useState<PendingConflicts | null>(null);
   const [duplicateWarning, setDuplicateWarning] = useState<PendingDuplicateCandidates | null>(null);
+  const [negativeBalanceWarning, setNegativeBalanceWarning] = useState<PendingNegativeRunningBalances | null>(null);
   // The request whose outcome is unknown.
   const uncertainRef = useRef<SaveRequest | null>(null);
 
-  const isLocked = isSubmitting || failure?.next === 'retry' || conflictWarning !== null || duplicateWarning !== null;
+  const isLocked = isSubmitting || failure?.next === 'retry' || conflictWarning !== null || duplicateWarning !== null || negativeBalanceWarning !== null;
 
   const send = async (request: SaveRequest) => {
     setIsSubmitting(true);
@@ -128,6 +138,7 @@ export const LoanSaveForm: React.FC<LoanSaveFormProps> = ({
     setRefused(null);
     setConflictWarning(null);
     setDuplicateWarning(null);
+    setNegativeBalanceWarning(null);
     uncertainRef.current = request;
 
     let res: Response;
@@ -175,6 +186,10 @@ export const LoanSaveForm: React.FC<LoanSaveFormProps> = ({
       }
       if (body?.code === 'DUPLICATE_CANDIDATES_FOUND') {
         setDuplicateWarning({ request, found: { candidates: body.candidates, total_count: body.total_count } });
+        return;
+      }
+      if (body?.code === 'NEGATIVE_RUNNING_BALANCE') {
+        setNegativeBalanceWarning({ request, balances: body.negative_running_balances });
         return;
       }
       if (body?.code === 'STALE_BEFORE_CONFLICT' && onRefresh) {
@@ -273,6 +288,15 @@ export const LoanSaveForm: React.FC<LoanSaveFormProps> = ({
           // The refused warning stored nothing, so the same token carries the confirmed request (#175 P4).
           onConfirm={() => void send({ ...duplicateWarning.request, explicit_continuation: true })}
           onBack={() => setDuplicateWarning(null)}
+        />
+      )}
+
+      {negativeBalanceWarning && (
+        <NegativeRunningBalanceWarning
+          balances={negativeBalanceWarning.balances}
+          // The refused warning stored nothing, so the same token carries the confirmed request (#342 R5).
+          onConfirm={() => void send({ ...negativeBalanceWarning.request, acknowledge_negative_running_balance: true })}
+          onBack={() => setNegativeBalanceWarning(null)}
         />
       )}
 

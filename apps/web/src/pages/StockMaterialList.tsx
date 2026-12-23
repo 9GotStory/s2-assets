@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { thaiDate } from '../components/assignmentFacts';
+import { negativeBalanceBadgeStyle } from '../components/NegativeRunningBalanceWarning';
 import { fieldInputStyle } from '../components/ReferenceContextFields';
 import { useMaterialCategoryList } from '../components/materialQueries';
 import {
@@ -16,6 +18,7 @@ import {
   MINIMUM_STOCK_NOT_SET_LABEL,
   MINIMUM_STOCK_SET_LABEL,
   MODEL_LABEL,
+  NEGATIVE_RUNNING_BALANCE_LABEL,
   NO_MATERIAL_CATEGORY_LABEL,
   SPECIFICATION_LABEL,
   STOCK_MATERIAL_LABEL,
@@ -47,11 +50,13 @@ const StockMaterialListContent: React.FC = () => {
   const status = params.get('status') ?? '';
   // "true" for the Low Stock ones only, or empty for every one (F010-T2, #231 Q14).
   const lowStock = params.get('low_stock') === 'true';
+  // "true" for those with a Negative Running Balance only, or empty for every one (F013-T9, #342 R1).
+  const negativeRunningBalance = params.get('negative_running_balance') === 'true';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const [searchInput, setSearchInput] = useState(search);
 
   const materials = useQuery<MaterialList, Error & { status?: number }>({
-    queryKey: ['stock-materials', search, materialCategoryId, minimumStock, status, lowStock, offset],
+    queryKey: ['stock-materials', search, materialCategoryId, minimumStock, status, lowStock, negativeRunningBalance, offset],
     queryFn: async ({ signal }) => {
       const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (search.trim() !== '') {
@@ -68,6 +73,9 @@ const StockMaterialListContent: React.FC = () => {
       }
       if (lowStock) {
         query.set('low_stock', 'true');
+      }
+      if (negativeRunningBalance) {
+        query.set('negative_running_balance', 'true');
       }
       const res = await fetch(`/stock-materials?${query}`, { credentials: 'include', signal });
       if (!res.ok) {
@@ -96,7 +104,15 @@ const StockMaterialListContent: React.FC = () => {
   const list = materials.isError ? undefined : materials.data;
   const isForbidden = materials.error?.status === 403;
 
-  const goTo = (next: { search?: string; materialCategoryId?: string; minimumStock?: string; status?: string; lowStock?: boolean; offset?: number }) => {
+  const goTo = (next: {
+    search?: string;
+    materialCategoryId?: string;
+    minimumStock?: string;
+    status?: string;
+    lowStock?: boolean;
+    negativeRunningBalance?: boolean;
+    offset?: number;
+  }) => {
     const query = new URLSearchParams();
     const nextSearch = (next.search ?? search).trim();
     if (nextSearch !== '') {
@@ -116,6 +132,9 @@ const StockMaterialListContent: React.FC = () => {
     }
     if (next.lowStock ?? lowStock) {
       query.set('low_stock', 'true');
+    }
+    if (next.negativeRunningBalance ?? negativeRunningBalance) {
+      query.set('negative_running_balance', 'true');
     }
     if (next.offset) {
       query.set('offset', String(next.offset));
@@ -233,6 +252,15 @@ const StockMaterialListContent: React.FC = () => {
                 <input id="stock-material-low-stock-filter" type="checkbox" checked={lowStock} onChange={(e) => goTo({ lowStock: e.target.checked, offset: 0 })} />
                 {LOW_STOCK_LABEL}
               </label>
+              <label htmlFor="stock-material-negative-running-balance-filter" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem', color: '#374151' }}>
+                <input
+                  id="stock-material-negative-running-balance-filter"
+                  type="checkbox"
+                  checked={negativeRunningBalance}
+                  onChange={(e) => goTo({ negativeRunningBalance: e.target.checked, offset: 0 })}
+                />
+                {NEGATIVE_RUNNING_BALANCE_LABEL}
+              </label>
             </div>
 
             <section aria-label={STOCK_MATERIAL_LABEL} id="stock-material-list-region">
@@ -241,7 +269,7 @@ const StockMaterialListContent: React.FC = () => {
                   id="stock-material-list-empty"
                   style={{ padding: '3rem 1rem', textAlign: 'center', backgroundColor: '#f9fafb', borderRadius: '6px', border: '1px dashed #d1d5db', color: '#6b7280', fontSize: '0.9375rem' }}
                 >
-                  {search.trim() === '' && materialCategoryId === '' && minimumStock === '' && status === '' && !lowStock ? 'ยังไม่มีวัสดุ' : 'ไม่พบวัสดุที่ค้นหา'}
+                  {search.trim() === '' && materialCategoryId === '' && minimumStock === '' && status === '' && !lowStock && !negativeRunningBalance ? 'ยังไม่มีวัสดุ' : 'ไม่พบวัสดุที่ค้นหา'}
                 </div>
               ) : (
                 <div style={{ overflowX: 'auto' }}>
@@ -288,6 +316,12 @@ const StockMaterialListContent: React.FC = () => {
                                 style={{ marginLeft: '0.5rem', padding: '0.125rem 0.5rem', backgroundColor: '#fee2e2', color: '#991b1b', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' }}
                               >
                                 {LOW_STOCK_LABEL}
+                              </span>
+                            )}
+                            {/* F013-T9 (#342 R1): with the first date that ends below nothing. */}
+                            {material.negative_running_balance_date !== null && (
+                              <span data-testid={`stock-material-negative-running-balance-${material.id}`} style={negativeBalanceBadgeStyle}>
+                                {NEGATIVE_RUNNING_BALANCE_LABEL} ตั้งแต่วันที่ {thaiDate(material.negative_running_balance_date)}
                               </span>
                             )}
                           </td>
