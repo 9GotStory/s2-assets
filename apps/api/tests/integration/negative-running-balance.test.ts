@@ -3,8 +3,13 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { bangkokDate } from '../../src/services/assignment.service.ts';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { materialHelpers } from './support/material-helpers.ts';
+import { materialIssueHelpers } from './support/material-issue-helpers.ts';
 import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
+import { materialRequestHelpers } from './support/material-request-helpers.ts';
+import { materialReturnHelpers } from './support/material-return-helpers.ts';
 import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
+import { replacementHelpers, type ReplacementLine } from './support/replacement-helpers.ts';
+import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
 import { stockAdjustmentHelpers, type AdjustmentLine } from './support/stock-adjustment-helpers.ts';
 
 const DAY = 86_400_000;
@@ -16,6 +21,7 @@ const DAY = 86_400_000;
 // acknowledgement is saved.
 describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
   let api: ApiHarness;
+  let requester: Actor;
   let officer: Actor;
   let readonly: Actor;
   let ream: string;
@@ -30,6 +36,11 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
   const { adjust, adjusted, voidAdjustment } = stockAdjustmentHelpers(() => ({ api, officer, adjustmentDate: today() }));
+  const { item, created, requestOf, allow } = materialRequestHelpers(() => ({ api, requester, officer, reader: readonly, requestUnit: ream }));
+  const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
+  const { issue, issued, materialIssueOf, voidIssue, correctIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
+  const { givenBack, takenBack, returnContextOf, voidReturn } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
+  const { replace, replaced, voidReplacement } = replacementHelpers(() => ({ api, officer, replacementDate: today() }));
 
   // A Stock Material counted in รีม: its id and name.
   const stockMaterial = async (name = `กระดาษ ${crypto.randomUUID().slice(0, 8)}`) => ({
@@ -86,6 +97,7 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
 
   beforeAll(async () => {
     api = await startApiHarness({ clock });
+    requester = await api.actor('requester_negative_balance', 'REQUESTER');
     officer = await api.actor('officer_negative_balance', 'SUPPLY_OFFICER');
     readonly = await api.actor('readonly_negative_balance', 'READ_ONLY');
     ream = await materials.unitNamed('รีม');
@@ -418,6 +430,219 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
       const res = await voidOpeningBalance(openingBalance, {});
 
       expect(res.statusCode, res.body).toBe(200);
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '10', negative_running_balance_date: null });
+    });
+  });
+
+  describe('a void of a Material Return', () => {
+    it('is refused when taking back what came back Usable makes a later date below nothing, and saved with the acknowledgement', async () => {
+      const { id, name } = await stockMaterial();
+      const { material_return_id: returned } = await takenBack('ห้องประชุม', [[id, true, '5', ream]], { returnDate: daysAgo(5) });
+      await adjusted([[id, 'DECREASE', '4', ream]], { date: daysAgo(3) });
+      await received(id, '10', 1);
+
+      await warnedThenSaved((extra, token) => voidReturn(returned, { version: 1, token, extra }), { stockMaterial: id, balances: [{ id, name, date: daysAgo(3) }], status: 200 });
+
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '6', negative_running_balance_date: daysAgo(3) });
+    });
+
+    it('is saved without the acknowledgement for a line that came back Unusable, which moved no stock', async () => {
+      const { id } = await stockMaterial();
+      await received(id, '3', 6);
+      const { material_return_id: returned } = await takenBack('ห้องประชุม', [[id, false, '5', ream]], { returnDate: daysAgo(5) });
+
+      const res = await voidReturn(returned);
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '3', negative_running_balance_date: null });
+    });
+  });
+
+  // A Stock Material that a Requestable Material asked for in รีม offers.
+  const offeredStockMaterial = async () => {
+    const material = await stockMaterial();
+    const requestable = await requestableIn(ream);
+    expect((await add(requestable, material.id)).statusCode).toBe(200);
+    return { ...material, requestable };
+  };
+
+  // A Material Request of one Requested Item asking for `asked` รีม of `requestable`, ให้จ่าย from the Stock Material
+  // `stockMaterialId`: its id and the Requested Item's. The Material Request is made ten days before the application's
+  // today.
+  const allowed = async (requestable: string, stockMaterialId: string, asked: string) => {
+    const { material_request_id: requestId } = await created([item(requestable, asked)]);
+    const itemId = (await requestOf(requestId)).requested_items[0].id as string;
+    expect((await allow(requestId, itemId, [[stockMaterialId, asked]])).statusCode).toBe(200);
+    return { requestId, itemId };
+  };
+
+  // A Stock Material that received 4 รีม nine days ago, all handed over eight days ago, 2 of them come back ใช้ต่อไม่ได้
+  // seven days ago in the Material Return `returned` with the Return Line `returnLine`, and 10 more received yesterday:
+  // from eight days ago to yesterday it has nothing.
+  const returnedUnusable = async () => {
+    const material = await offeredStockMaterial();
+    await received(material.id, '4', 9);
+    const { requestId, itemId } = await allowed(material.requestable, material.id, '4');
+    const { material_issue_id: issueId } = await issued(requestId, [[itemId, material.id, '4']], { issueDate: daysAgo(8) });
+    const issueLine = (await returnContextOf(requestId)).issue_lines.find(({ material_issue_id: found }: any) => found === issueId).id as string;
+    const { material_return_id: returned } = await givenBack(requestId, [[issueLine, false, '2', ream]], { returnDate: daysAgo(7) });
+    const returnLine = (await api.get(officer, `/material-returns/${returned}`)).json().lines[0].id as string;
+    await received(material.id, '10', 1);
+    return { ...material, requestId, returned, returnLine };
+  };
+
+  describe('a Material Issue', () => {
+    it('is refused when it is dated before the stock it hands over came in, uses up no Issue Number, and is saved with the acknowledgement; one dated where there is stock needs none', async () => {
+      const first = await offeredStockMaterial();
+      await received(first.id, '10', 1);
+      const earlier = await allowed(first.requestable, first.id, '1');
+      const { issue_number: last } = await issued(earlier.requestId, [[earlier.itemId, first.id, '1']]);
+      expect((await stockOf(first.id)).material).toMatchObject({ current_stock: '9', negative_running_balance_date: null });
+      const { id, name, requestable } = await offeredStockMaterial();
+      await received(id, '10', 1);
+      const { requestId, itemId } = await allowed(requestable, id, '6');
+      const { version } = await requestOf(requestId, officer);
+
+      const saved = await warnedThenSaved((extra, token) => issue(requestId, [[itemId, id, '6']], { issueDate: daysAgo(3), version, token, extra }), {
+        stockMaterial: id,
+        balances: [{ id, name, date: daysAgo(3) }],
+        status: 201,
+      });
+
+      expect(saved.issue_number).toBe(String(Number(last) + 1));
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '4', negative_running_balance_date: daysAgo(3) });
+    });
+  });
+
+  describe('an Issue Correction', () => {
+    it('is refused when an earlier Issue Date makes that date below nothing and saved with the acknowledgement; a correction back to a date with stock needs none and the mark is gone', async () => {
+      const { id, name, requestable } = await offeredStockMaterial();
+      await received(id, '10', 1);
+      const { requestId, itemId } = await allowed(requestable, id, '6');
+      const { material_issue_id: issueId } = await issued(requestId, [[itemId, id, '6']]);
+
+      await warnedThenSaved((extra, token) => correctIssue(issueId, { header: { issue_date: daysAgo(3) }, version: 1, token, extra }), {
+        stockMaterial: id,
+        balances: [{ id, name, date: daysAgo(3) }],
+        status: 200,
+      });
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '4', negative_running_balance_date: daysAgo(3) });
+
+      const back = await correctIssue(issueId, { header: { issue_date: today() } });
+
+      expect(back.statusCode, back.body).toBe(200);
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '4', negative_running_balance_date: null });
+    });
+
+    // A Stock Material that received 4 รีม five days ago, all handed over three days ago in the Material Issue `issueId`
+    // with the Issue Line `lineId` on a Material Request asking for 6, and 10 more received yesterday; `other`, a second
+    // Compatible Stock Material, received 10 รีม yesterday alone.
+    const issuedInThePast = async () => {
+      const material = await offeredStockMaterial();
+      const other = await stockMaterial();
+      expect((await add(material.requestable, other.id)).statusCode).toBe(200);
+      await received(material.id, '4', 5);
+      await received(material.id, '10', 1);
+      await received(other.id, '10', 1);
+      const { requestId, itemId } = await allowed(material.requestable, material.id, '6');
+      const { material_issue_id: issueId } = await issued(requestId, [[itemId, material.id, '4']], { issueDate: daysAgo(3) });
+      const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
+      return { ...material, other, itemId, issueId, lineId };
+    };
+
+    it('is refused when a larger quantity makes its date below nothing', async () => {
+      const { id, name, issueId, lineId } = await issuedInThePast();
+
+      const res = await correctIssue(issueId, { lines: [[lineId, id, ream, '6']] });
+
+      expect(res.json()).toEqual(warned([{ id, name, date: daysAgo(3) }]));
+    });
+
+    it('is refused for the Stock Material a line changes to, not for the one it gives back to', async () => {
+      const { other, issueId, lineId } = await issuedInThePast();
+
+      const res = await correctIssue(issueId, { lines: [[lineId, other.id, ream, '4']] });
+
+      expect(res.json()).toEqual(warned([{ id: other.id, name: other.name, date: daysAgo(3) }]));
+    });
+
+    it('is refused for the Stock Material of a line it adds', async () => {
+      const { other, itemId, issueId } = await issuedInThePast();
+
+      const res = await correctIssue(issueId, { addedLines: [[itemId, other.id, ream, '2']] });
+
+      expect(res.json()).toEqual(warned([{ id: other.id, name: other.name, date: daysAgo(3) }]));
+    });
+  });
+
+  describe('a void of a Material Issue', () => {
+    it('takes the acknowledgement although it only gives stock back: saved without it, the mark gone, and its token carries the acknowledgement it was sent with (R3, R5)', async () => {
+      const { id, requestable } = await offeredStockMaterial();
+      await received(id, '10', 1);
+      const [one, two] = [await allowed(requestable, id, '3'), await allowed(requestable, id, '3')];
+      const { material_issue_id: plain } = await issued(one.requestId, [[one.itemId, id, '3']], { issueDate: daysAgo(3), extra: ACKNOWLEDGED });
+      const { material_issue_id: acknowledged } = await issued(two.requestId, [[two.itemId, id, '3']], { issueDate: daysAgo(2), extra: ACKNOWLEDGED });
+      const token = crypto.randomUUID();
+
+      const first = await voidIssue(plain);
+      const second = await voidIssue(acknowledged, { version: 1, token, extra: ACKNOWLEDGED });
+      const reused = await voidIssue(acknowledged, { version: 1, token });
+
+      expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+      expect(reused.json()).toMatchObject({
+        statusCode: 409,
+        code: 'RETRY_TOKEN_PAYLOAD_MISMATCH',
+        message: 'Retry token reused with different payload is rejected without writes',
+      });
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '10', negative_running_balance_date: null });
+    });
+  });
+
+  describe('a Replacement', () => {
+    it('is refused when what it hands out makes its date below nothing, uses up no Replacement Number, and is saved with the acknowledgement', async () => {
+      const first = await returnedUnusable();
+      const { replacement_number: last } = await replaced(first.returned, [[first.returnLine, first.id, '1', ream]]);
+      const { id, name, requestId, returned, returnLine } = await returnedUnusable();
+      const { version } = await requestOf(requestId, officer);
+
+      const saved = await warnedThenSaved((extra, token) => replace(returned, [[returnLine, id, '1', ream]], { replacementDate: daysAgo(5), version, token, extra }), {
+        stockMaterial: id,
+        balances: [{ id, name, date: daysAgo(5) }],
+        status: 201,
+      });
+
+      expect(saved.replacement_number).toBe(String(Number(last) + 1));
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '9', negative_running_balance_date: daysAgo(5) });
+    });
+
+    it('is saved without the acknowledgement when it is dated where there is stock', async () => {
+      const { id, returned, returnLine } = await returnedUnusable();
+
+      const res = await replace(returned, [[returnLine, id, '1', ream]], { replacementDate: daysAgo(1) });
+
+      expect(res.statusCode, res.body).toBe(201);
+      expect((await stockOf(id)).material).toMatchObject({ current_stock: '9', negative_running_balance_date: null });
+    });
+  });
+
+  describe('a void of a Replacement', () => {
+    it('takes the acknowledgement although it only gives stock back: saved without it, the mark gone, and its token carries the acknowledgement it was sent with (R3, R5)', async () => {
+      const { id, returned, returnLine } = await returnedUnusable();
+      const lines: ReplacementLine[] = [[returnLine, id, '1', ream]];
+      const { replacement_id: plain } = await replaced(returned, lines, { replacementDate: daysAgo(5), extra: ACKNOWLEDGED });
+      const { replacement_id: acknowledged } = await replaced(returned, lines, { replacementDate: daysAgo(4), extra: ACKNOWLEDGED });
+      const token = crypto.randomUUID();
+
+      const first = await voidReplacement(plain);
+      const second = await voidReplacement(acknowledged, { version: 1, token, extra: ACKNOWLEDGED });
+      const reused = await voidReplacement(acknowledged, { version: 1, token });
+
+      expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+      expect(reused.json()).toMatchObject({
+        statusCode: 409,
+        code: 'RETRY_TOKEN_PAYLOAD_MISMATCH',
+        message: 'Retry token reused with different payload is rejected without writes',
+      });
       expect((await stockOf(id)).material).toMatchObject({ current_stock: '10', negative_running_balance_date: null });
     });
   });

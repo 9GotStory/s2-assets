@@ -9,6 +9,7 @@ import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './openin
 import { replacementsHoldingReturnLines, type NamedReplacement } from './replacement-read.service.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
+import { refuseNewNegativeRunningBalance, voidChangeOf } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
@@ -102,6 +103,8 @@ export interface VoidReturnInput {
   expected_version: number;
   reason: string;
   line_ids?: string[];
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // P8: a void's reason is at most 2000 characters.
@@ -664,7 +667,9 @@ export class MaterialReturnService {
       return lineId;
     });
     const payload = { material_return_id: id, expected_version: input.expected_version, reason, line_ids: lineIds };
-    return commitOnce(this.db, { actorId, operation: 'material-return:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'material-return:void', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       const locked = (await client.query('SELECT version, is_voided, material_request_id, return_number::text AS return_number FROM material_returns WHERE id = $1 FOR UPDATE', [id])).rows[0];
       if (locked === undefined) {
         throw new NotFoundError('Material Return not found');
@@ -733,6 +738,8 @@ export class MaterialReturnService {
         { reversed: usable.map((line) => ({ stock_material_id: line.stock_material_id, base_quantity: movements.get(line.stock_movement_id!)!.base_quantity })), recorded: [] },
         units
       );
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, stockMaterialIds, voidChangeOf(usable), acknowledged);
 
       for (const { stock_movement_id: movementId } of usable) {
         await reverseStockMovement(client, movementId!, actorId);

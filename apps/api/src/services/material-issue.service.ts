@@ -10,6 +10,7 @@ import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './openin
 import { requestableMaterialForDecision, type RequestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { materialReturnsHoldingIssueLines, returnsOfIssueLines, type InEffectMaterialReturn } from './material-return-read.service.ts';
 import { eachReturnOnce, planIssueCorrection, type HeldProblem, type IssueCorrectionFacts } from './material-issue-correction.ts';
+import { refuseNewNegativeRunningBalance } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
@@ -43,6 +44,8 @@ export interface RecordIssueInput {
   recipient_name?: string | null;
   note?: string | null;
   lines: IssueLineInput[];
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // What a recorded Material Issue answers (R3).
@@ -92,6 +95,9 @@ export interface VoidIssueInput {
   expected_version: number;
   reason: string;
   line_ids?: string[];
+  // F013-T9 (#342 R3, R5): taken as on every write that takes stock out or takes back what added it; a void of a
+  // Material Issue only gives stock back, so it makes no date below nothing and is never refused for one.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // P8: a void's reason is at most 2000 characters.
@@ -146,6 +152,8 @@ export interface CorrectIssueInput {
   note?: string | null;
   lines?: { line_id: string; stock_material_id: string; unit_id: string; quantity: string; recalculate?: boolean }[];
   added_lines?: { requested_item_id: string; stock_material_id: string; unit_id: string; quantity: string }[];
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // What an Issue Correction answers: the Material Issue and the version a later write expects (R1).
@@ -365,7 +373,9 @@ export class MaterialIssueService {
       // The Unit as given, null when absent: the write alone knows the Request Unit (#307 R15).
       lines: lines.map(({ requested_item_id, stock_material_id, quantity, unit_id }) => ({ requested_item_id, stock_material_id, quantity: fingerprintQuantity(quantity), unit_id })),
     };
-    return commitOnce(this.db, { actorId, operation: 'material-issue:record', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'material-issue:record', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       const lockedRequest = await lockedMaterialRequest(client, requestId);
       if (!lockedRequest) {
         throw new NotFoundError('Material Request not found');
@@ -475,6 +485,14 @@ export class MaterialIssueService {
       if (problems.length > 0) {
         throw new MaterialIssueNotIssuableError(problems);
       }
+      // F013-T9 (#342 R4): and no earlier date newly below nothing without the acknowledgement, before anything is
+      // written, so that a refused Material Issue uses up no Issue Number.
+      await refuseNewNegativeRunningBalance(
+        client,
+        [...lockedStockMaterials.keys()],
+        { reversed: [], recorded: issuable.map(({ stock_material_id, base_quantity }) => ({ stock_material_id, effective_date: header.issue_date, base_quantity: `-${base_quantity}` })) },
+        acknowledged
+      );
 
       const issue = await client.query(
         `INSERT INTO material_issues (material_request_id, issue_date, recipient_name, note, recorded_by) VALUES ($1, $2, $3, $4, $5)
@@ -539,7 +557,8 @@ export class MaterialIssueService {
       return lineId;
     });
     const payload = { material_issue_id: id, expected_version: input.expected_version, reason, line_ids: lineIds };
-    return commitOnce(this.db, { actorId, operation: 'material-issue:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'material-issue:void', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       const locked = (await client.query('SELECT version, is_voided, material_request_id, issue_number::text AS issue_number FROM material_issues WHERE id = $1 FOR UPDATE', [id])).rows[0];
       if (locked === undefined) {
         throw new NotFoundError('Material Issue not found');
@@ -639,7 +658,9 @@ export class MaterialIssueService {
       lines: facts.lines.map((line) => ({ ...line, quantity: fingerprintQuantity(line.quantity) })),
       added_lines: facts.added_lines.map((line) => ({ ...line, quantity: fingerprintQuantity(line.quantity) })),
     };
-    return commitOnce(this.db, { actorId, operation: 'material-issue:correct', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'material-issue:correct', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       const locked = (await client.query('SELECT version, is_voided, material_request_id FROM material_issues WHERE id = $1 FOR UPDATE', [id])).rows[0];
       if (locked === undefined) {
         throw new NotFoundError('Material Issue not found');
@@ -736,6 +757,17 @@ export class MaterialIssueService {
           recorded: [...plan.changed, ...plan.added].map(({ after }) => ({ stock_material_id: after.stock_material_id, base_quantity: `-${after.base_quantity}` })),
         },
         units
+      );
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement: each new Stock Movement is on
+      // the Issue Date as corrected.
+      await refuseNewNegativeRunningBalance(
+        client,
+        stockMaterialIds,
+        {
+          reversed: plan.changed.map(({ recorded: line }) => line.stock_movement_id!),
+          recorded: [...plan.changed, ...plan.added].map(({ after }) => ({ stock_material_id: after.stock_material_id, effective_date: facts.issue_date, base_quantity: `-${after.base_quantity}` })),
+        },
+        acknowledged
       );
 
       const { version } = (

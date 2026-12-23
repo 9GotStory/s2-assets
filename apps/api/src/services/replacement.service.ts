@@ -5,6 +5,7 @@ import { formatDecimal, SCALE, scaledOfStored } from './exact-decimal.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
 import { materialRequestForIssue } from './material-request-issuable.ts';
 import { materialReturnForReplacement, type ReturnLineForReplacement } from './material-return-read.service.ts';
+import { refuseNewNegativeRunningBalance } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { requestableMaterialForDecision, type RequestableMaterialForDecision } from './requestable-material-for-decision.ts';
@@ -50,6 +51,8 @@ export interface RecordReplacementInput {
   reason?: string | null;
   note?: string | null;
   lines: ReplacementLineInput[];
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // What a recorded Replacement answers (R1).
@@ -90,6 +93,9 @@ export interface VoidReplacementInput {
   expected_version: number;
   reason: string;
   line_ids?: string[];
+  // F013-T9 (#342 R3, R5): taken as on every write that takes stock out or takes back what added it; a void of a
+  // Replacement only gives stock back, so it makes no date below nothing and is never refused for one.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // What a void answers: the Replacement and the version a later write expects.
@@ -352,7 +358,9 @@ export class ReplacementService {
       ...header,
       lines: lines.map(({ material_return_line_id, stock_material_id, quantity, unit_id }) => ({ material_return_line_id, stock_material_id, quantity: fingerprintQuantity(quantity), unit_id })),
     };
-    return commitOnce(this.db, { actorId, operation: 'replacement:record', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'replacement:record', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // The Material Return FOR SHARE before its Material Request, as a Material Return void locks them: the Replacement's
       // foreign key would otherwise wait on a void that waits on the Material Request it holds (L17).
       const found = await materialReturnForReplacement(client, returnId, { locked: true });
@@ -488,6 +496,14 @@ export class ReplacementService {
       }
       // Today's Current Stock of each Stock Material, read under its lock, must not end below nothing (R4, MSL-04).
       await refuseNegativeStock(client, { reversed: replaceable.map(({ stock_material_id, base_quantity }) => ({ stock_material_id, base_quantity })), recorded: [] }, units);
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement, before anything is written, so
+      // that a refused Replacement uses up no Replacement Number.
+      await refuseNewNegativeRunningBalance(
+        client,
+        [...lockedStockMaterials.keys()],
+        { reversed: [], recorded: replaceable.map(({ stock_material_id, base_quantity }) => ({ stock_material_id, effective_date: header.replacement_date, base_quantity: `-${base_quantity}` })) },
+        acknowledged
+      );
 
       const recorded = await client.query(
         `INSERT INTO replacements (material_return_id, material_request_id, replacement_date, recipient_name, reason, note, recorded_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -581,7 +597,8 @@ export class ReplacementService {
       return lineId;
     });
     const payload = { replacement_id: id, expected_version: input.expected_version, reason, line_ids: lineIds };
-    return commitOnce(this.db, { actorId, operation: 'replacement:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'replacement:void', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       const locked = (
         await client.query(
           'SELECT version, is_voided, material_request_id, material_return_id, replacement_number::text AS replacement_number FROM replacements WHERE id = $1 FOR UPDATE',

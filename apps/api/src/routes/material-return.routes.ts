@@ -6,6 +6,7 @@ import { errorBody, parseWrite } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialReturnReadService } from '../services/material-return-read.service.ts';
 import { HeldByLaterRecordError, MaterialReturnNotReturnableError, MaterialReturnVoidedError, type MaterialReturnService } from '../services/material-return.service.ts';
+import { NegativeRunningBalanceError } from '../services/negative-running-balance.ts';
 import { InsufficientStockError } from '../services/negative-stock.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
@@ -63,12 +64,18 @@ const VoidReturnSchema = z
     expected_version: z.number().int().positive(),
     reason: z.string(),
     line_ids: z.array(z.string()).max(MAX_RETURN_LINES).optional(),
+    // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+    acknowledge_negative_running_balance: z.boolean().optional(),
     retry_token: z.string().optional(),
   })
   .strict();
 
 // The answer to a refused Material Return, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
+  // F013-T9 (#342 R2): the Stock Materials a void would give a Negative Running Balance, each with the first date.
+  if (err instanceof NegativeRunningBalanceError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), negative_running_balances: err.negative_running_balances };
+  }
   // F013-T4 (#336 R5): the Stock Materials a void would leave below nothing (#304 P6).
   if (err instanceof InsufficientStockError) {
     return { ...errorBody(err.statusCode, err.code, err.message), shortfalls: err.shortfalls };
