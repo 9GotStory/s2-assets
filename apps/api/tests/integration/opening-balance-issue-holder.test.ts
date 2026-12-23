@@ -8,15 +8,18 @@ import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
 import { materialRequestHelpers } from './support/material-request-helpers.ts';
 import { materialReturnHelpers } from './support/material-return-helpers.ts';
 import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
+import { replacementHelpers } from './support/replacement-helpers.ts';
 import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
+import { stockAdjustmentHelpers } from './support/stock-adjustment-helpers.ts';
 
 const DAY = 86_400_000;
 
-// F012-T8 (#312): the Material Issue as the third holder an Opening Balance confirmation or correction names (#255 Q28;
-// #304 Q13, Q14), and an As-of Date kept before the Issue Date of every Material Issue in effect (Q4, Q14), through the
-// composed application with real PostgreSQL (Seam A; start decision 7503732674, R1–R6, SQ1, SQ2). Every state comes
-// through the API but two, each planted in the database and said so in its test (SQ2; decision 7503946411).
-describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () => {
+// F012-T8 (#312): the Material Issue as the third holder an Opening Balance confirmation names (#255 Q28; #304 Q13), and
+// an As-of Date kept before the Issue Date of every Material Issue in effect (Q4, Q14), through the composed application
+// with real PostgreSQL (Seam A; start decision 7503732674, R1–R6, SQ1, SQ2). Every state comes through the API but one,
+// planted in the database and said so in its test (SQ2; decision 7503946411). F013-T10 (#341): a correction, which a
+// Material Issue no longer refuses (#332 Q11; start decision 8001415070).
+describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-T10)', () => {
   let api: ApiHarness;
   let requester: Actor;
   let officer: Actor;
@@ -33,8 +36,10 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
   const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
-  const { issued, voidIssue } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
-  const { takenBack } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
+  const { issued, voidIssue, materialIssueOf } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
+  const { givenBack, takenBack, materialReturnOf } = materialReturnHelpers(() => ({ api, officer, returnDate: today() }));
+  const { replaced } = replacementHelpers(() => ({ api, officer, replacementDate: today() }));
+  const { adjusted } = stockAdjustmentHelpers(() => ({ api, officer, adjustmentDate: today() }));
 
   const tableCount = async (table: string): Promise<number> => (await api.pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n;
   const counts = async () => ({
@@ -60,12 +65,42 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
     return { id, requestedItem };
   };
 
-  // Hands over `quantity` รีม of `material` on `issueDate`: the Material Issue as `{ id, number }`.
+  // Hands over `quantity` รีม of `material` on `issueDate`: the Material Issue as `{ id, number }`, with its Material
+  // Request and its Issue Line.
   const handedOver = async (material: string, quantity = '1', issueDate = today()) => {
     const request = await allowed(material, quantity);
     const { material_issue_id: id, issue_number: number } = await issued(request.id, [[request.requestedItem, material, quantity]], { issueDate });
-    return { id, number };
+    return { id, number, requestId: request.id, lineId: (await materialIssueOf(id)).lines[0].id as string };
   };
+
+  // A Stock Material that `issues` Material Issues of today alone hold, `issue` the first of them: 3 รีม each of its
+  // Opening Balance handed over and come back ใช้ต่อได้ on the same Material Request, then that Opening Balance voided.
+  // It has nothing left.
+  const issuedWithoutBalance = async (issues = 1) => {
+    const material = await stockMaterial();
+    const openingBalance = await openingBalances.confirmed([openingBalances.line(material.id, ream, String(3 * issues))]);
+    const issue = await handedOver(material.id, '3');
+    const handedOut = [issue];
+    while (handedOut.length < issues) {
+      handedOut.push(await handedOver(material.id, '3'));
+    }
+    for (const { requestId, lineId } of handedOut) {
+      await givenBack(requestId, [[lineId, true, '3', ream]]);
+    }
+    const voided = await openingBalances.voidOpeningBalance(openingBalance.id, (await openingBalances.openingBalanceOf(openingBalance.id)).version);
+    expect(voided.statusCode, voided.body).toBe(200);
+    expect(await currentStockOf(material.id)).toBe('0');
+    return { ...material, issue };
+  };
+
+  const currentStockOf = async (material: string): Promise<string> => (await materials.materialOf(material)).current_stock;
+
+  // The Stock Movements of the line at `position` of the Opening Balance `id`, oldest first: each "quantity × factor =
+  // Base Quantity", or a Reversal's Base Quantity alone.
+  const movementsOfLine = async (id: string, position: number): Promise<string[]> =>
+    (await openingBalances.openingBalanceOf(id)).lines[position].stock_movements.map(({ kind, original_quantity: quantity, conversion_factor: factor, base_quantity: base }: any) =>
+      kind === 'REVERSAL' ? base : `${quantity} × ${factor} = ${base}`
+    );
 
   // The problem naming the Material Issue `issue` as what holds the Stock Material `material` of the line `field`.
   const heldByIssue = (field: string, material: { name: string }, issue: { id: string; number: string }) => ({
@@ -84,13 +119,6 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
     field,
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Opening Balance ${openingBalance.number}`,
     in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number },
-  });
-
-  // SQ1: the problem of a line moved off `material`, which the Material Issue `issue` holds.
-  const movedOffIssue = (field: string, material: { name: string }, issue: { id: string; number: string }) => ({
-    field,
-    message: `${field} moves the line off ${material.name}, a Stock Material with a Stock Movement in effect, from Material Issue ${issue.number}`,
-    in_effect_material_issue: { material_issue_id: issue.id, issue_number: issue.number },
   });
 
   // The Units write of `material` with its ห่อ counting `factor` รีม, answered 200.
@@ -114,6 +142,11 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
     const payload = openingBalances.correctionAsRead(await openingBalances.openingBalanceOf(id));
     change(payload);
     return openingBalances.correct(id, payload);
+  };
+
+  const expectCorrected = async (id: string, change: (payload: any) => void) => {
+    const res = await correction(id, change);
+    expect(res.statusCode, res.body).toBe(200);
   };
 
   // A correction refused as NOT_CORRECTABLE for exactly `problems`, with nothing written.
@@ -140,41 +173,149 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
     await api?.close();
   });
 
-  describe('a correction of a line on a Stock Material with a Material Issue in effect (Q14, R3)', () => {
-    it('refuses a quantity changed, naming the Material Issue with its id, and writes nothing', async () => {
+  // F013-T10 (#341; #332 Q11, story 87): a new or changed line on a Stock Material with a Material Issue in effect is
+  // accepted under the negative-stock rule and the Negative Running Balance warning, which Feature 012 refused (#304 Q14).
+  describe('a correction of a line on a Stock Material with a Material Issue in effect (F013-T10)', () => {
+    it('accepts a quantity changed, with a Reversal of its Stock Movement and a new one', async () => {
       const paper = await stockMaterial();
       const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
-      const issue = await handedOver(paper.id);
+      await handedOver(paper.id);
 
-      await expectRefused(openingBalance.id, (payload) => (payload.lines[0].quantity = '12'), [heldByIssue('lines[0].stock_material_id', paper, issue)]);
+      await expectCorrected(openingBalance.id, (payload) => (payload.lines[0].quantity = '12'));
+
+      expect(await movementsOfLine(openingBalance.id, 0)).toEqual(['10 × 1 = 10', '-10', '12 × 1 = 12']);
+      expect(await currentStockOf(paper.id)).toBe('11');
     });
 
-    it('refuses a Unit changed and a recalculate that finds another factor, each naming its Material Issue', async () => {
+    it('accepts a Unit changed, and a recalculate that finds another factor', async () => {
       const paper = await stockMaterial();
       const pens = await stockMaterial();
       const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, pack, '5'), openingBalances.line(pens.id, pack, '5')]);
-      const paperIssue = await handedOver(paper.id);
-      const pensIssue = await handedOver(pens.id);
+      await handedOver(paper.id);
+      await handedOver(pens.id);
       await packChanged(pens.id, '3');
 
-      await expectRefused(
-        openingBalance.id,
-        (payload) => {
-          Object.assign(payload.lines[0], { unit_id: ream, quantity: '10' });
-          payload.lines[1].recalculate = true;
-        },
-        [heldByIssue('lines[0].stock_material_id', paper, paperIssue), heldByIssue('lines[1].stock_material_id', pens, pensIssue)]
-      );
+      await expectCorrected(openingBalance.id, (payload) => {
+        Object.assign(payload.lines[0], { unit_id: ream, quantity: '8' });
+        payload.lines[1].recalculate = true;
+      });
+
+      expect(await movementsOfLine(openingBalance.id, 0)).toEqual(['5 × 2 = 10', '-10', '8 × 1 = 8']);
+      expect(await movementsOfLine(openingBalance.id, 1)).toEqual(['5 × 2 = 10', '-10', '5 × 3 = 15']);
+      expect([await currentStockOf(paper.id), await currentStockOf(pens.id)]).toEqual(['7', '14']);
     });
 
-    it('refuses a line moved off a Stock Material with a Material Issue in effect, naming it on that line (SQ1)', async () => {
+    it('accepts a line moved off it while a later Material Receipt covers what was handed over to exactly nothing', async () => {
       const paper = await stockMaterial();
-      const other = await stockMaterial();
       const free = await stockMaterial();
-      const openingBalance = await openingBalances.confirmed([openingBalances.line(other.id, ream, '1'), openingBalances.line(paper.id, ream, '10')]);
-      const issue = await handedOver(paper.id);
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
+      await receipts.received([receipts.line(paper.id, ream, '3')]);
+      await handedOver(paper.id, '3');
 
-      await expectRefused(openingBalance.id, (payload) => (payload.lines[1].stock_material_id = free.id), [movedOffIssue('lines[1].stock_material_id', paper, issue)]);
+      await expectCorrected(openingBalance.id, (payload) => (payload.lines[0].stock_material_id = free.id));
+
+      expect([await currentStockOf(paper.id), await currentStockOf(free.id)]).toEqual(['0', '10']);
+    });
+
+    it('accepts a line added for it, and a line moved onto it, once no Opening Balance holds it', async () => {
+      const [paper, glue] = [await issuedWithoutBalance(), await issuedWithoutBalance()];
+      const [other, another] = [await stockMaterial(), await stockMaterial()];
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(other.id, ream, '1'), openingBalances.line(another.id, ream, '1')]);
+
+      await expectCorrected(openingBalance.id, (payload) => {
+        payload.lines[1].stock_material_id = glue.id;
+        payload.lines.push(openingBalances.line(paper.id, ream, '5'));
+      });
+
+      expect(await movementsOfLine(openingBalance.id, 1)).toEqual(['1 × 1 = 1', '-1', '1 × 1 = 1']);
+      expect(await movementsOfLine(openingBalance.id, 2)).toEqual(['5 × 1 = 5']);
+      expect([await currentStockOf(paper.id), await currentStockOf(glue.id)]).toEqual(['5', '1']);
+    });
+
+    // The negative-stock rule (#332 Q11): the Stock Material opened at 10 รีม, 4 of them handed over, so 6 are left.
+    describe('below nothing', () => {
+      const openedAndIssued = async (unit = ream, quantity = '10') => {
+        const paper = await stockMaterial();
+        const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, unit, quantity)]);
+        await handedOver(paper.id, '4');
+        return { paper, openingBalance };
+      };
+      // A correction refused with INSUFFICIENT_STOCK: `taken` of the 6 รีม of `material` left, `shortfall` too many;
+      // nothing written.
+      const expectShort = async (id: string, change: (payload: any) => void, material: { id: string; name: string }, taken: string, shortfall: string) => {
+        const balance = await openingBalances.openingBalanceOf(id);
+        const before = await counts();
+        const res = await correction(id, change);
+        expect(res.json()).toEqual({
+          statusCode: 409,
+          code: 'INSUFFICIENT_STOCK',
+          error: 'INSUFFICIENT_STOCK',
+          message: `The write would leave Current Stock below nothing: ${material.name} short by ${shortfall} รีม`,
+          shortfalls: [{ stock_material_id: material.id, name: material.name, current_stock: '6', taken, shortfall, base_unit: { unit_id: ream, name: 'รีม' } }],
+        });
+        expect(await counts()).toEqual(before);
+        expect(await openingBalances.openingBalanceOf(id)).toEqual(balance);
+      };
+
+      it('refuses a quantity lowered below what was handed over with the figures, and accepts it at exactly nothing', async () => {
+        const { paper, openingBalance } = await openedAndIssued();
+
+        await expectShort(openingBalance.id, (payload) => (payload.lines[0].quantity = '3.5'), paper, '6.5', '0.5');
+        await expectCorrected(openingBalance.id, (payload) => (payload.lines[0].quantity = '4'));
+
+        expect(await currentStockOf(paper.id)).toBe('0');
+      });
+
+      it('refuses a Unit changed to one that counts less, and a line moved to another Stock Material', async () => {
+        const free = await stockMaterial();
+        const { paper, openingBalance } = await openedAndIssued(pack, '5');
+
+        await expectShort(openingBalance.id, (payload) => Object.assign(payload.lines[0], { unit_id: ream, quantity: '3' }), paper, '7', '1');
+        await expectShort(openingBalance.id, (payload) => (payload.lines[0].stock_material_id = free.id), paper, '10', '4');
+      });
+
+      it('refuses a recalculate that finds a lower factor', async () => {
+        const { paper, openingBalance } = await openedAndIssued(pack, '5');
+        await packChanged(paper.id, '0.5');
+
+        await expectShort(openingBalance.id, (payload) => (payload.lines[0].recalculate = true), paper, '7.5', '1.5');
+      });
+    });
+
+    // #342 SQ6, handed forward to this ticket: 10 รีม opened, 8 handed over, 5 of them back ใช้ต่อได้ the next day.
+    it('warns of a quantity that makes a date below nothing, saves it with the acknowledgement, and saves one that keeps every date at or above nothing without it (#332 story 87)', async () => {
+      const paper = await stockMaterial();
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
+      const issueDate = today();
+      const issue = await handedOver(paper.id, '8');
+      ahead += DAY;
+      try {
+        await givenBack(issue.requestId, [[issue.lineId, true, '5', ream]], { returnDate: today() });
+
+        await expectCorrected(openingBalance.id, (payload) => (payload.lines[0].quantity = '8'));
+        expect(await materials.materialOf(paper.id)).toMatchObject({ current_stock: '5', negative_running_balance_date: null });
+
+        const balance = await openingBalances.openingBalanceOf(openingBalance.id);
+        const before = await counts();
+        const refused = await correction(openingBalance.id, (payload) => (payload.lines[0].quantity = '7'));
+        expect(refused.json()).toEqual({
+          statusCode: 409,
+          code: 'NEGATIVE_RUNNING_BALANCE',
+          error: 'NEGATIVE_RUNNING_BALANCE',
+          message: `The write would make the Running Balance go below nothing at an earlier date: ${paper.name} from ${issueDate}`,
+          negative_running_balances: [{ stock_material_id: paper.id, name: paper.name, first_date: issueDate }],
+        });
+        expect(await counts()).toEqual(before);
+        expect(await openingBalances.openingBalanceOf(openingBalance.id)).toEqual(balance);
+
+        await expectCorrected(openingBalance.id, (payload) => {
+          payload.lines[0].quantity = '7';
+          payload.acknowledge_negative_running_balance = true;
+        });
+        expect(await materials.materialOf(paper.id)).toMatchObject({ current_stock: '4', negative_running_balance_date: issueDate });
+      } finally {
+        ahead -= DAY;
+      }
     });
 
     it('accepts a correction that leaves such a line as it was: another field, its note, and a recalculate finding the factor recorded', async () => {
@@ -250,33 +391,10 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
       await expectNotConfirmable(paper, (field) => heldByBalance(field, paper, holder));
     });
 
-    // The one state of Q13: no write through the API can leave a Stock Material held by a Material Issue alone, because
-    // the negative-stock rule refuses the void that would do it. This test puts that state into the database directly,
-    // after 5 รีม were handed over: the Material Receipt voided as its void writes it (a Reversal, the line let go of
-    // its Stock Movement and marked voided, the version raised), with no history entry (SQ2).
-    it('names the Material Issue of the lowest Issue Number when only Material Issues hold it (planted state)', async () => {
-      const paper = await stockMaterial();
-      const receipt = await receipts.received([receipts.line(paper.id, ream, '10')]);
-      const first = await handedOver(paper.id, '3');
-      await handedOver(paper.id, '2');
-      await api.pool.query(
-        `WITH reversed AS (
-           INSERT INTO stock_movements (stock_material_id, kind, material_receipt_line_id, reverses_stock_movement_id, effective_date,
-                                        original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
-           SELECT stock_material_id, 'REVERSAL', material_receipt_line_id, id, effective_date,
-                  original_quantity, original_unit_id, base_unit_id, conversion_factor, -base_quantity, recorded_by
-           FROM stock_movements WHERE stock_material_id = $1 AND kind = 'MATERIAL_RECEIPT'
-           RETURNING material_receipt_line_id),
-         voided AS (
-           UPDATE material_receipt_lines SET stock_movement_id = NULL, is_voided = true WHERE id IN (SELECT material_receipt_line_id FROM reversed)
-           RETURNING material_receipt_id)
-         UPDATE material_receipts SET version = version + 1 WHERE id IN (SELECT material_receipt_id FROM voided)`,
-        [paper.id]
-      );
-      expect((await receipts.receiptOf(receipt.id)).lines[0]).toMatchObject({ is_voided: true });
-      expect((await materials.materialOf(paper.id)).current_stock).toBe('-5');
+    it('names the Material Issue of the lowest Issue Number when only Material Issues hold it', async () => {
+      const paper = await issuedWithoutBalance(2);
 
-      await expectNotConfirmable(paper, (field) => heldByIssue(field, paper, first));
+      await expectNotConfirmable(paper, (field) => heldByIssue(field, paper, paper.issue));
     });
 
     // No write through the API leaves a Stock Movement in effect that no Opening Balance, Material Receipt or Material
@@ -322,6 +440,37 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
       expect((await openingBalances.openingBalanceOf(openingBalance.id)).as_of_date).toBe(dayBefore(today()));
     });
 
+    // F013-T10 (#341 SQ1): a new or changed line, which the Material Issue no longer refuses, keeps the same rule.
+    it('refuses a line added, one moved onto its Stock Material and one whose quantity changes with the As-of Date, each on the Issue Date, and accepts them the day before', async () => {
+      const [added, movedOnto] = [await issuedWithoutBalance(), await issuedWithoutBalance()];
+      const [paper, other] = [await stockMaterial(), await stockMaterial()];
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10'), openingBalances.line(other.id, ream, '1')]);
+      const issue = await handedOver(paper.id);
+      const asOf = (date: string) => (payload: any) => {
+        payload.as_of_date = date;
+        payload.lines[0].quantity = '12';
+        payload.lines[1].stock_material_id = movedOnto.id;
+        payload.lines.push(openingBalances.line(added.id, ream, '1'));
+      };
+
+      await expectRefused(openingBalance.id, asOf(today()), [
+        notBeforeIssue('lines[0].stock_material_id', paper, issue, today()),
+        notBeforeIssue('lines[1].stock_material_id', movedOnto, movedOnto.issue, today()),
+        notBeforeIssue('lines[2].stock_material_id', added, added.issue, today()),
+      ]);
+      await expectCorrected(openingBalance.id, asOf(dayBefore(today())));
+    });
+
+    it('refuses a line added to an Opening Balance whose As-of Date stays on the Issue Date', async () => {
+      const added = await issuedWithoutBalance();
+      const other = await stockMaterial();
+      const openingBalance = await openingBalances.confirmed([openingBalances.line(other.id, ream, '1')], { as_of_date: today() });
+
+      await expectRefused(openingBalance.id, (payload) => payload.lines.push(openingBalances.line(added.id, ream, '1')), [
+        notBeforeIssue('lines[1].stock_material_id', added, added.issue, today()),
+      ]);
+    });
+
     it('names the Material Issue of the earliest Issue Date, though another has the lower Issue Number', async () => {
       const paper = await stockMaterial();
       const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
@@ -363,7 +512,39 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
     });
   });
 
-  describe('the holder a correction names: another Opening Balance, then a Material Receipt, then a Material Issue (Q14, R3)', () => {
+  describe('the holder a correction names with a Material Issue in effect too, which is none itself (F013-T10 R2)', () => {
+    it('names the Material Return without a Material Request, the Replacement and the Stock Adjustment that hold a changed line', async () => {
+      const [paper, pens, glue] = [await stockMaterial(), await stockMaterial(), await stockMaterial()];
+      const openingBalance = await openingBalances.confirmed([paper, pens, glue].map(({ id }) => openingBalances.line(id, ream, '10')));
+      await handedOver(paper.id);
+      const { material_return_id: returnId, return_number: returnNumber } = await takenBack('คืนจากงานก่อนใช้ระบบ', [[paper.id, true, '1', ream]]);
+      const pensIssue = await handedOver(pens.id, '2');
+      const { material_return_id: brokenId } = await givenBack(pensIssue.requestId, [[pensIssue.lineId, false, '2', ream]]);
+      const { replacement_id: replacementId, replacement_number: replacementNumber } = await replaced(brokenId, [[(await materialReturnOf(brokenId)).lines[0].id, pens.id, '1', ream]]);
+      await handedOver(glue.id);
+      const { stock_adjustment_id: adjustmentId, adjustment_number: adjustmentNumber } = await adjusted([[glue.id, 'DECREASE', '1', ream]]);
+      const inEffectFrom = (field: string, material: { name: string }, holder: string) => ({
+        field,
+        message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from ${holder}`,
+      });
+
+      await expectRefused(openingBalance.id, (payload) => payload.lines.forEach((line: any) => (line.quantity = '12')), [
+        {
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id names ${paper.name}, a Stock Material named by Material Return ${returnNumber} in effect`,
+          in_effect_material_return: { material_return_id: returnId, return_number: returnNumber },
+        },
+        {
+          ...inEffectFrom('lines[1].stock_material_id', pens, `Replacement ${replacementNumber}`),
+          in_effect_replacement: { replacement_id: replacementId, replacement_number: replacementNumber },
+        },
+        {
+          ...inEffectFrom('lines[2].stock_material_id', glue, `Stock Adjustment ${adjustmentNumber}`),
+          in_effect_stock_adjustment: { stock_adjustment_id: adjustmentId, adjustment_number: adjustmentNumber },
+        },
+      ]);
+    });
+
     it('names the Material Receipt over the Material Issue, for a new line and for a changed one', async () => {
       const paper = await stockMaterial();
       const glue = await stockMaterial();
@@ -373,13 +554,20 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
       await handedOver(paper.id);
       await handedOver(glue.id);
 
+      const change = (payload: any) => {
+        payload.lines[0].quantity = '11';
+        payload.lines.push(openingBalances.line(glue.id, ream, '1'));
+      };
+      const problems = [heldByReceipt('lines[0].stock_material_id', paper, paperReceipt), heldByReceipt('lines[1].stock_material_id', glue, glueReceipt)];
+      await expectRefused(openingBalance.id, change, problems);
+      // And the Material Receipt alone when the As-of Date moves onto the Issue Date too.
       await expectRefused(
         openingBalance.id,
         (payload) => {
-          payload.lines[0].quantity = '11';
-          payload.lines.push(openingBalances.line(glue.id, ream, '1'));
+          change(payload);
+          payload.as_of_date = today();
         },
-        [heldByReceipt('lines[0].stock_material_id', paper, paperReceipt), heldByReceipt('lines[1].stock_material_id', glue, glueReceipt)]
+        problems
       );
     });
 
@@ -407,19 +595,6 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8)', () 
 
   // F013-T6 (#338 R6, #332 P3): a voided Material Issue, whose Stock Movements are reversed, holds nothing.
   describe('a voided Material Issue holds nothing (F013-T6 R6)', () => {
-    it('accepts a changed line once the Material Issue that held its Stock Material is voided', async () => {
-      const paper = await stockMaterial();
-      const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
-      const issue = await handedOver(paper.id);
-      await expectRefused(openingBalance.id, (payload) => (payload.lines[0].quantity = '12'), [heldByIssue('lines[0].stock_material_id', paper, issue)]);
-
-      expect((await voidIssue(issue.id, { version: 1 })).statusCode).toBe(200);
-
-      const res = await correction(openingBalance.id, (payload) => (payload.lines[0].quantity = '12'));
-      expect(res.statusCode, res.body).toBe(200);
-      expect((await materials.materialOf(paper.id)).current_stock).toBe('12');
-    });
-
     it('accepts the As-of Date moved onto the Issue Date of a voided Material Issue', async () => {
       const paper = await stockMaterial();
       const openingBalance = await openingBalances.confirmed([openingBalances.line(paper.id, ream, '10')]);
