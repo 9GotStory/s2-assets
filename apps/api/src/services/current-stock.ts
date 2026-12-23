@@ -50,12 +50,52 @@ export const lowStock = (figures: string, minimumStock: string): string =>
  * date, so the Reversal a correction records before its new Stock Movement, and a Stock Movement reversed on its own
  * date, mark nothing.
  */
-export const stockLedgerOf = (stockMaterialId: string): string =>
-  `(SELECT sl.*, sum(sl.base_quantity) OVER timeline AS balance, row_number() OVER timeline AS position,
+export const stockLedgerOf = (stockMaterialId: string): string => stockLedgerOver('stock_movements', stockMaterialId);
+
+// The ledger of `stockLedgerOf` over the relation `movements`, which holds the columns of stock_movements that the
+// timeline reads. A function declaration, so that `stockLedgerOf` above keeps its place beside its description.
+function stockLedgerOver(movements: string, stockMaterialId: string): string {
+  return `(SELECT sl.*, sum(sl.base_quantity) OVER timeline AS balance, row_number() OVER timeline AS position,
            (sum(sl.base_quantity) OVER timeline < 0 AND lead(sl.effective_date) OVER timeline IS DISTINCT FROM sl.effective_date) AS negative_running_balance
-    FROM stock_movements sl
+    FROM ${movements} sl
     WHERE sl.stock_material_id = ${stockMaterialId}
     WINDOW timeline AS (ORDER BY sl.effective_date, sl.recorded_at, sl.kind <> 'REVERSAL', sl.id))`;
+}
+
+/**
+ * F013-T9 (#342 SQ1, R4): what a write is about to do to stock, as SQL parameters: `reversed`, a uuid[] of the Stock
+ * Movements it reverses, and the Stock Movements it records as three arrays of one length, `stockMaterialIds` (uuid[]),
+ * `effectiveDates` (date[]) and `baseQuantities` (numeric[], signed).
+ */
+export interface PlannedStockMovementParams {
+  reversed: string;
+  stockMaterialIds: string;
+  effectiveDates: string;
+  baseQuantities: string;
+}
+
+// The Stock Movements as they will be once the write of `planned` is saved: those there are, a Reversal of each it
+// reverses on that movement's Effective Date, and each it records, recorded now.
+const stockMovementsAfter = ({ reversed, stockMaterialIds, effectiveDates, baseQuantities }: PlannedStockMovementParams): string =>
+  `(SELECT id, stock_material_id, kind::text AS kind, effective_date, recorded_at, base_quantity FROM stock_movements
+    UNION ALL
+    SELECT gen_random_uuid(), rv.stock_material_id, 'REVERSAL', rv.effective_date, now(), -rv.base_quantity FROM stock_movements rv WHERE rv.id = ANY(${reversed})
+    UNION ALL
+    SELECT gen_random_uuid(), pl.stock_material_id, 'PLANNED', pl.effective_date, now(), pl.base_quantity
+    FROM unnest(${stockMaterialIds}, ${effectiveDates}, ${baseQuantities}) AS pl (stock_material_id, effective_date, base_quantity))`;
+
+/**
+ * F013-T9 (#342 SQ1): a scalar subquery giving, as text, the first Effective Date that the write of `planned` would make
+ * below nothing for the Stock Material whose id is the SQL expression `stockMaterialId`, or NULL when it makes none
+ * (#332 Q10, Q18). A date counts when the ledger after the write marks it and the ledger now does not hold it below
+ * nothing: the balance now on a date is the one after the last Stock Movement on or before it, so a date with no Stock
+ * Movement yet takes the balance carried into it.
+ */
+export const firstNewNegativeRunningBalanceDateOf = (stockMaterialId: string, planned: PlannedStockMovementParams): string =>
+  `(SELECT min(af.effective_date)::text
+    FROM ${stockLedgerOver(stockMovementsAfter(planned), stockMaterialId)} af
+    WHERE af.negative_running_balance
+      AND NOT coalesce((SELECT nw.negative_running_balance FROM ${stockLedgerOf(stockMaterialId)} nw WHERE nw.effective_date <= af.effective_date ORDER BY nw.position DESC LIMIT 1), false))`;
 
 /**
  * F013-T9 (#342 SQ1, R1): a scalar subquery giving the first Effective Date at which the Stock Material whose id is the

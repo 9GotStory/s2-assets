@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeText } from './assignment.service.ts';
+import { refuseNewNegativeRunningBalance } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
 import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -35,6 +36,8 @@ export interface RecordAdjustmentInput {
   reason: string | null;
   evidence_note?: string | null;
   lines: AdjustmentLineInput[];
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // What a recorded Stock Adjustment answers (R1).
@@ -163,7 +166,9 @@ export class StockAdjustmentService {
       ...header,
       lines: lines.map(({ stock_material_id, direction, quantity, unit_id }) => ({ stock_material_id, direction, quantity: fingerprintQuantity(quantity), unit_id })),
     };
-    return commitOnce(this.db, { actorId, operation: 'stock-adjustment:record', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'stock-adjustment:record', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // The Stock Materials it names, locked before anything they decide is read (P5).
       const names = await lockedStockMaterialsForStock(client, [...new Set(lines.map(({ stock_material_id: id }) => id))].sort());
       const units = new Map<string, StockMaterialUnit[]>();
@@ -232,6 +237,14 @@ export class StockAdjustmentService {
       // Today's Current Stock of each Stock Material a ลด takes from, read under its lock, must not end below nothing
       // (R6, MSL-04).
       await refuseNegativeStock(client, { reversed: [], recorded: taken.map(({ stock_material_id, base_quantity }) => ({ stock_material_id, base_quantity })) }, units);
+      // F013-T9 (#342 R4): and no earlier date newly below nothing without the acknowledgement, before anything is
+      // written, so that a refused Stock Adjustment uses up no Adjustment Number.
+      await refuseNewNegativeRunningBalance(
+        client,
+        [...names.keys()],
+        { reversed: [], recorded: taken.map(({ stock_material_id, base_quantity }) => ({ stock_material_id, effective_date: header.adjustment_date, base_quantity })) },
+        acknowledged
+      );
 
       const recorded = await client.query(
         `INSERT INTO stock_adjustments (adjustment_date, reason, evidence_note, recorded_by) VALUES ($1, $2, $3, $4)

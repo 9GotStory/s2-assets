@@ -2,7 +2,7 @@ import pg from 'pg';
 import { containsPattern } from './asset-lookups.ts';
 import { joinCatalogListEntry, joinUnitEntry, type NamedListEntry, type StockMaterialListKind } from './catalog-list-entries.ts';
 import { comparedName } from './compared-name.ts';
-import { firstNegativeRunningBalanceDateOf, lowStock, stockFiguresOf } from './current-stock.ts';
+import { firstNegativeRunningBalanceDateOf, firstNewNegativeRunningBalanceDateOf, lowStock, stockFiguresOf } from './current-stock.ts';
 import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
 
@@ -267,6 +267,39 @@ export async function currentStocksInListOrder(client: pg.PoolClient, ids: strin
     [ids]
   );
   return res.rows;
+}
+
+/**
+ * F013-T9 (#342 SQ1, R2): of the Stock Materials `ids`, each that a write would give a Negative Running Balance, with its
+ * name and the first date the write would make below nothing, by name as the list orders them, from the one SQL source
+ * (current-stock.ts). The write reverses the Stock Movements `reversed` and records `recorded`.
+ */
+export async function newNegativeRunningBalancesInListOrder(
+  client: pg.PoolClient,
+  ids: string[],
+  reversed: string[],
+  recorded: { stock_material_id: string; effective_date: string; base_quantity: string }[]
+): Promise<{ stock_material_id: string; name: string; first_date: string }[]> {
+  const firstDate = firstNewNegativeRunningBalanceDateOf('m.id', {
+    reversed: '$2::uuid[]',
+    stockMaterialIds: '$3::uuid[]',
+    effectiveDates: '$4::date[]',
+    baseQuantities: '$5::numeric[]',
+  });
+  const res = await client.query(
+    `SELECT m.id AS stock_material_id, m.name, ${firstDate} AS first_date
+     FROM stock_materials m
+     WHERE m.id = ANY($1::uuid[])
+     ORDER BY lower(m.name) ASC, m.id ASC`,
+    [
+      ids,
+      reversed,
+      recorded.map(({ stock_material_id: id }) => id),
+      recorded.map(({ effective_date: date }) => date),
+      recorded.map(({ base_quantity: quantity }) => quantity),
+    ]
+  );
+  return res.rows.filter(({ first_date: date }: { first_date: string | null }) => date !== null);
 }
 
 // How many Stock Materials name each entry of a list: a Unit as the Base Unit or an Alternate Unit, a Brand or a
