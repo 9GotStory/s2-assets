@@ -43,8 +43,9 @@ const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/mig
 // Officer voids the Material Receipt whose stock was handed out and is refused with คงเหลือ and the shortfall; Journey
 // F012-T7.2 sees the same refusal on the Receipt Correction form, an Opening Balance's void and its correction form.
 // F012-T8 (#312, start decision 7503732674 SQ3): Journey J3 gains its step (T8.1), before T7's: after a Material Issue,
-// a Supply Officer corrects the line of the Opening Balance of that Stock Material and is refused with a link to the
-// Issue Number, which opens the Material Issue page.
+// a Supply Officer moves the As-of Date of the Opening Balance of that Stock Material onto the Issue Date and is refused
+// with a link to the Issue Number, which opens the Material Issue page; with the date as it was, the quantity is
+// corrected (F013-T10, #341 start decision 8001415070 SQ2).
 test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let container: StartedPostgreSqlContainer;
   let pool: pg.Pool;

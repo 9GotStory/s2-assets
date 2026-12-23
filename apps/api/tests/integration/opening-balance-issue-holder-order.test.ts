@@ -15,9 +15,9 @@ const DAY = 86_400_000;
 // F012-T8 (#312): the order of an Opening Balance correction against a Material Issue of the same Stock Material (Q22;
 // start decision 7503732674, lock plan O1–O3; F013-T10, #341 start decision 8001415070, O1 and O3–O5). Each test holds
 // the Stock Material's row lock, queues a write of a Material Issue and then the correction behind it on independent
-// connections, and expects the correction to read what that write left: before it, the correction would pass. An Opening Balance confirm behind a Material Issue names an Opening
-// Balance or a Material Receipt in either order, and a Material Issue behind an Opening Balance correction is T1's rule:
-// neither is a pair here (SQ4).
+// connections, and expects the correction to read what that write left: before it, the correction would pass. An Opening
+// Balance confirm behind a Material Issue names an Opening Balance or a Material Receipt in either order, and a Material
+// Issue behind an Opening Balance correction is T1's rule: neither is a pair here (SQ4).
 describe('Opening Balance holders with a Material Issue, order (Seam A - F012-T8, F013-T10)', () => {
   let api: ApiHarness;
   let requester: Actor;

@@ -63,18 +63,18 @@ export interface BalanceCorrectionReads extends StockLineReads<RecordedStockLine
   // Balance in effect. A line added or moved to another Stock Material may have one (F013-T10, #341 SQ1).
   issuesOnOrBefore: Map<string, DatedMaterialIssue>;
   // F013-T3 (#335 R8): and the earliest such Material Return dated on or before it (#332 Q6). While the As-of Date stays,
-  // there is none: one is dated after the As-of Date of the Opening Balance in effect.
+  // a line on the Stock Material it had has none: one is dated after the As-of Date of the Opening Balance in effect.
   returnsOnOrBefore: Map<string, DatedMaterialReturn>;
   // F013-T5 (#337 R12): of each Stock Material a line sends: the Replacement of the lowest Replacement Number with a
   // Replacement Line in effect naming it, and the earliest such Replacement dated on or before the As-of Date as sent.
-  // While the As-of Date stays, there is none: a Replacement is dated after the As-of Date of the Opening Balance in
-  // effect (SQ3).
+  // While the As-of Date stays, a line on the Stock Material it had has none: a Replacement is dated after the As-of Date
+  // of the Opening Balance in effect (SQ3).
   replacements: Map<string, NamedReplacement>;
   replacementsOnOrBefore: Map<string, DatedReplacement>;
   // F013-T8 (#340 R13): of each Stock Material a line sends: the Stock Adjustment of the lowest Adjustment Number with an
   // Adjustment Line in effect naming it, and the earliest such Stock Adjustment dated on or before the As-of Date as
-  // sent. While the As-of Date stays, there is none: a Stock Adjustment is dated after the As-of Date of the Opening
-  // Balance in effect (#332 Q8).
+  // sent. While the As-of Date stays, a line on the Stock Material it had has none: a Stock Adjustment is dated after the
+  // As-of Date of the Opening Balance in effect (#332 Q8).
   stockAdjustments: Map<string, InEffectStockAdjustment>;
   stockAdjustmentsOnOrBefore: Map<string, DatedStockAdjustment>;
   // Today in Asia/Bangkok.

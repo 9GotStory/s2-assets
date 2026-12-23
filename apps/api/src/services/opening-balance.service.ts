@@ -125,7 +125,7 @@ export interface ConfirmProblem {
   // decision 3).
   in_effect_material_receipt?: InEffectMaterialReceipt;
   // F012-T8 (#312): or, when neither holds one, the Material Issue of the lowest Issue Number whose line it comes from
-  // (#304 Q13, Q14).
+  // (#304 Q13). A correction names the earliest one its As-of Date must come before (#304 Q14; F013-T10, #332 Q11).
   in_effect_material_issue?: InEffectMaterialIssue;
   // F013-T3 (#335 R8, SQ1): or, when none of those holds one, the Material Return without a Material Request of the
   // lowest Return Number that names it in a Return Line in effect, Usable or not (#332 Q29).

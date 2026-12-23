@@ -16,9 +16,9 @@ const DAY = 86_400_000;
 
 // F012-T8 (#312): the Material Issue as the third holder an Opening Balance confirmation names (#255 Q28; #304 Q13), and
 // an As-of Date kept before the Issue Date of every Material Issue in effect (Q4, Q14), through the composed application
-// with real PostgreSQL (Seam A; start decision 7503732674, R1–R6, SQ1, SQ2). Every state comes through the API but two,
-// each planted in the database and said so in its test (SQ2; decision 7503946411). F013-T10 (#341): a correction, which
-// a Material Issue no longer refuses (#332 Q11; start decision 8001415070).
+// with real PostgreSQL (Seam A; start decision 7503732674, R1–R6, SQ1, SQ2). Every state comes through the API but one,
+// planted in the database and said so in its test (SQ2; decision 7503946411). F013-T10 (#341): a correction, which a
+// Material Issue no longer refuses (#332 Q11; start decision 8001415070).
 describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-T10)', () => {
   let api: ApiHarness;
   let requester: Actor;
@@ -73,13 +73,20 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
     return { id, number, requestId: request.id, lineId: (await materialIssueOf(id)).lines[0].id as string };
   };
 
-  // A Stock Material whose Material Issue `issue` of today is all that holds it: 3 รีม of its Opening Balance handed over
-  // and come back ใช้ต่อได้ on the same Material Request, then that Opening Balance voided. It has nothing left.
-  const issuedWithoutBalance = async () => {
+  // A Stock Material that `issues` Material Issues of today alone hold, `issue` the first of them: 3 รีม each of its
+  // Opening Balance handed over and come back ใช้ต่อได้ on the same Material Request, then that Opening Balance voided.
+  // It has nothing left.
+  const issuedWithoutBalance = async (issues = 1) => {
     const material = await stockMaterial();
-    const openingBalance = await openingBalances.confirmed([openingBalances.line(material.id, ream, '3')]);
+    const openingBalance = await openingBalances.confirmed([openingBalances.line(material.id, ream, String(3 * issues))]);
     const issue = await handedOver(material.id, '3');
-    await givenBack(issue.requestId, [[issue.lineId, true, '3', ream]]);
+    const handedOut = [issue];
+    while (handedOut.length < issues) {
+      handedOut.push(await handedOver(material.id, '3'));
+    }
+    for (const { requestId, lineId } of handedOut) {
+      await givenBack(requestId, [[lineId, true, '3', ream]]);
+    }
     const voided = await openingBalances.voidOpeningBalance(openingBalance.id, (await openingBalances.openingBalanceOf(openingBalance.id)).version);
     expect(voided.statusCode, voided.body).toBe(200);
     expect(await currentStockOf(material.id)).toBe('0');
@@ -384,33 +391,10 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
       await expectNotConfirmable(paper, (field) => heldByBalance(field, paper, holder));
     });
 
-    // The one state of Q13: no write through the API can leave a Stock Material held by a Material Issue alone, because
-    // the negative-stock rule refuses the void that would do it. This test puts that state into the database directly,
-    // after 5 รีม were handed over: the Material Receipt voided as its void writes it (a Reversal, the line let go of
-    // its Stock Movement and marked voided, the version raised), with no history entry (SQ2).
-    it('names the Material Issue of the lowest Issue Number when only Material Issues hold it (planted state)', async () => {
-      const paper = await stockMaterial();
-      const receipt = await receipts.received([receipts.line(paper.id, ream, '10')]);
-      const first = await handedOver(paper.id, '3');
-      await handedOver(paper.id, '2');
-      await api.pool.query(
-        `WITH reversed AS (
-           INSERT INTO stock_movements (stock_material_id, kind, material_receipt_line_id, reverses_stock_movement_id, effective_date,
-                                        original_quantity, original_unit_id, base_unit_id, conversion_factor, base_quantity, recorded_by)
-           SELECT stock_material_id, 'REVERSAL', material_receipt_line_id, id, effective_date,
-                  original_quantity, original_unit_id, base_unit_id, conversion_factor, -base_quantity, recorded_by
-           FROM stock_movements WHERE stock_material_id = $1 AND kind = 'MATERIAL_RECEIPT'
-           RETURNING material_receipt_line_id),
-         voided AS (
-           UPDATE material_receipt_lines SET stock_movement_id = NULL, is_voided = true WHERE id IN (SELECT material_receipt_line_id FROM reversed)
-           RETURNING material_receipt_id)
-         UPDATE material_receipts SET version = version + 1 WHERE id IN (SELECT material_receipt_id FROM voided)`,
-        [paper.id]
-      );
-      expect((await receipts.receiptOf(receipt.id)).lines[0]).toMatchObject({ is_voided: true });
-      expect((await materials.materialOf(paper.id)).current_stock).toBe('-5');
+    it('names the Material Issue of the lowest Issue Number when only Material Issues hold it', async () => {
+      const paper = await issuedWithoutBalance(2);
 
-      await expectNotConfirmable(paper, (field) => heldByIssue(field, paper, first));
+      await expectNotConfirmable(paper, (field) => heldByIssue(field, paper, paper.issue));
     });
 
     // No write through the API leaves a Stock Movement in effect that no Opening Balance, Material Receipt or Material
