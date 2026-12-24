@@ -83,7 +83,7 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
     const { statusCode, ...body } = refusal;
     expect(res.statusCode).toBe(statusCode);
     expect(res.json()).toMatchObject(body);
-    // Exactly the problems named, with no code (#367), and none for an invalid request.
+    // Exactly the problems named, and none for an invalid request no form can send (#368).
     expect(res.json().problems).toEqual(refusal.problems);
     expect(await counts()).toEqual(before);
     expect(await receiptOf(id)).toEqual(receipt);
@@ -98,8 +98,14 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
     problems,
   });
 
-  // A correction refused with Feature 002's validation shape and the message `message`.
-  const invalid = (message: string) => ({ statusCode: 400, code: 'VALIDATION_FAILED', message });
+  // A correction refused with Feature 002's validation shape and the message `message`; one the form can cause carries
+  // `problem` beside it, as its one problem (#368).
+  const invalid = (message: string, problem?: { field: string | null; code: string; [figure: string]: unknown }) => ({
+    statusCode: 400,
+    code: 'VALIDATION_FAILED',
+    message,
+    ...(problem && { problems: [{ ...problem, message }] }),
+  });
 
   beforeAll(async () => {
     api = await startApiHarness({ clock: () => now });
@@ -611,9 +617,9 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           payload.lines.push(line(glue.id, glue.box, '1'));
         },
         notCorrectable([
-          { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' },
-          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material' },
-          { field: 'lines[2].unit_id', message: 'lines[2].unit_id names a Unit that is not active on its Stock Material' },
+          { field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' },
+          { field: 'lines[1].unit_id', code: 'INACTIVE_UNIT', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material' },
+          { field: 'lines[2].unit_id', code: 'INACTIVE_UNIT', message: 'lines[2].unit_id names a Unit that is not active on its Stock Material' },
         ])
       );
     });
@@ -635,10 +641,10 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           payload.lines.push(line(glue.id, glue.ream, '0.5'));
         },
         notCorrectable([
-          { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' },
-          { field: 'lines[1].quantity', message: 'lines[1].quantity must be a whole number in its Unit' },
-          { field: 'lines[2].quantity', message: 'lines[2].quantity must be a whole number in its Unit' },
-          { field: 'lines[3].quantity', message: 'lines[3].quantity must be a whole number in its Unit' },
+          { field: 'lines[0].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[0].quantity must be a whole number in its Unit' },
+          { field: 'lines[1].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[1].quantity must be a whole number in its Unit' },
+          { field: 'lines[2].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[2].quantity must be a whole number in its Unit' },
+          { field: 'lines[3].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[3].quantity must be a whole number in its Unit' },
         ])
       );
     });
@@ -651,7 +657,7 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
         (payload) => {
           payload.received_date = '2026-11-25';
         },
-        notCorrectable([{ field: 'received_date', message: 'received_date must not be after today (2026-11-24, Asia/Bangkok)' }])
+        notCorrectable([{ field: 'received_date', code: 'AFTER_TODAY', today: '2026-11-24', message: 'received_date must not be after today (2026-11-24, Asia/Bangkok)' }])
       );
       await corrected(id, (payload) => {
         payload.received_date = '2026-11-24';
@@ -666,8 +672,11 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
       const other = await stocked();
       const { id } = await received([line(paper.id, paper.ream, '1'), line(other.id, other.ream, '1')]);
       const ob = { opening_balance_id: opening.id, opening_balance_number: opening.number, as_of_date: '2026-10-31' };
-      const asOf = (index: number, name: string) => ({
+      const asOf = (index: number, { id: materialId, name }: { id: string; name: string }) => ({
         field: `lines[${index}].stock_material_id`,
+        code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+        date_field: 'received_date',
+        stock_material: { id: materialId, name },
         message: `lines[${index}].stock_material_id names ${name}, whose Opening Balance ${opening.number} is as of 2026-10-31: received_date must be after it`,
         in_effect_opening_balance: ob,
       });
@@ -676,7 +685,7 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
         (payload) => {
           payload.received_date = '2026-10-31';
         },
-        notCorrectable([asOf(0, paper.name)])
+        notCorrectable([asOf(0, paper)])
       );
       await expectRefused(
         id,
@@ -685,7 +694,7 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           Object.assign(payload.lines[1], { stock_material_id: pens.id, unit_id: pens.ream });
           payload.lines.push(line(glue.id, glue.ream, '1'));
         },
-        notCorrectable([asOf(0, paper.name), asOf(1, pens.name), asOf(2, glue.name)])
+        notCorrectable([asOf(0, paper), asOf(1, pens), asOf(2, glue)])
       );
       await corrected(id, (payload) => {
         Object.assign(payload.lines[1], { stock_material_id: pens.id, unit_id: pens.ream });
@@ -707,8 +716,8 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           Object.assign(payload, { source_party_id: party, source_type_id: type });
         },
         notCorrectable([
-          { field: 'source_party_id', message: `source_party_id names ${partyName}, a Source Party that is Inactive` },
-          { field: 'source_type_id', message: `source_type_id names ${typeName}, a Source Type that is Inactive` },
+          { field: 'source_party_id', code: 'INACTIVE_LIST_ENTRY', list_entry: { id: party, name: partyName }, message: `source_party_id names ${partyName}, a Source Party that is Inactive` },
+          { field: 'source_type_id', code: 'INACTIVE_LIST_ENTRY', list_entry: { id: type, name: typeName }, message: `source_type_id names ${typeName}, a Source Type that is Inactive` },
         ])
       );
     });
@@ -716,7 +725,7 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
     it('refuses a correction that changes nothing, a quantity written another way and a recalculate at the factor recorded included (story 36; start decision 3)', async () => {
       const paper = await stocked();
       const { id } = await received([line(paper.id, paper.box, '2', { unit_price: '10' })]);
-      const nothing = invalid('This Receipt Correction changes nothing');
+      const nothing = invalid('This Receipt Correction changes nothing', { field: null, code: 'CHANGES_NOTHING' });
       await expectRefused(id, () => undefined, nothing);
       await expectRefused(
         id,
@@ -734,6 +743,8 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
       const lines = (await receiptOf(id)).lines;
       const repeats = (index: number, position: number) => ({
         field: `lines[${index}].unit_id`,
+        code: 'STOCK_MATERIAL_AND_UNIT_OF_VOIDED_LINE',
+        recorded_position: position,
         message: `lines[${index}].unit_id repeats the Stock Material and Unit of the voided Receipt Line at position ${position}`,
       });
       await expectRefused(
@@ -769,7 +780,7 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           payload.lines = [];
           payload.voided_line_ids = [only.id];
         },
-        invalid('lines must keep at least one line not voided: void the whole Material Receipt instead')
+        invalid('lines must keep at least one line not voided: void the whole Material Receipt instead', { field: 'lines', code: 'EVERY_LINE_VOIDED' })
       );
       await corrected(id, (payload) => {
         payload.lines = [line(pens.id, pens.ream, '2')];
@@ -791,21 +802,22 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           payload.voided_line_ids = [lines[0].id];
           payload.lines.push(line(extra.id, extra.ream, '1'));
         },
-        invalid('lines must hold at most 50 lines, voided ones included')
+        invalid('lines must hold at most 50 lines, voided ones included', { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 50 })
       );
     }, 60_000);
   });
 
   describe('refusals by shape (#231 P5, P7)', () => {
-    it('needs a nonblank reason of at most 2000 characters', async () => {
+    it('needs a nonblank reason of at most 2000 characters with no control character', async () => {
       const paper = await stocked();
       const { id } = await received([line(paper.id, paper.ream, '2')]);
       const fixed = (reason: unknown) => (payload: any) => {
         Object.assign(payload, { reason });
         payload.lines[0].quantity = '3';
       };
-      await expectRefused(id, fixed('   '), invalid('reason must not be blank'));
-      await expectRefused(id, fixed('ก'.repeat(2001)), invalid('reason must be at most 2000 characters'));
+      await expectRefused(id, fixed('   '), invalid('reason must not be blank', { field: 'reason', code: 'REQUIRED' }));
+      await expectRefused(id, fixed('ก'.repeat(2001)), invalid('reason must be at most 2000 characters', { field: 'reason', code: 'TOO_LONG', max_length: 2000 }));
+      await expectRefused(id, fixed('นับผิด\u0007'), invalid('reason must not contain control characters', { field: 'reason', code: 'CONTROL_CHARACTERS' }));
       await expectRefused(
         id,
         (payload) => {
@@ -855,17 +867,17 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
       await expectRefused(id, (payload) => payload.lines.push(line(pens.id, paper.box, '1')), invalid('lines[1].unit_id must name a Unit of its Stock Material'));
       await expectRefused(id, (payload) => (payload.source_party_id = crypto.randomUUID()), invalid('source_party_id must name a Source Party'));
       await expectRefused(id, (payload) => (payload.source_type_id = crypto.randomUUID()), invalid('source_type_id must name a Source Type'));
-      await expectRefused(id, (payload) => payload.lines.push(line(paper.id, paper.ream, '1')), invalid('lines[1].unit_id repeats the Stock Material and Unit of lines[0]'));
-      await expectRefused(id, (payload) => (payload.received_date = '2026-02-30'), invalid('received_date must be a date (YYYY-MM-DD)'));
+      await expectRefused(id, (payload) => payload.lines.push(line(paper.id, paper.ream, '1')), invalid('lines[1].unit_id repeats the Stock Material and Unit of lines[0]', { field: 'lines[1].unit_id', code: 'REPEATED_STOCK_MATERIAL_AND_UNIT', repeated_line: 0 }));
+      await expectRefused(id, (payload) => (payload.received_date = '2026-02-30'), invalid('received_date must be a date (YYYY-MM-DD)', { field: 'received_date', code: 'NOT_A_DATE' }));
       await expectRefused(id, (payload) => (payload.lines[0].line_id = 'not-a-uuid'), invalid('lines[0].line_id must be a valid UUID'));
       await expectRefused(id, (payload) => (payload.lines[0].stock_material_id = 'not-a-uuid'), invalid('lines[0].stock_material_id must be a valid UUID'));
       await expectRefused(id, (payload) => (payload.lines[0].unit_id = 'not-a-uuid'), invalid('lines[0].unit_id must be a valid UUID'));
       await expectRefused(id, (payload) => (payload.voided_line_ids = ['not-a-uuid']), invalid('voided_line_ids[0] must be a valid UUID'));
-      await expectRefused(id, (payload) => (payload.lines[0].quantity = '0'), invalid('lines[0].quantity must be greater than 0'));
-      await expectRefused(id, (payload) => (payload.lines[0].unit_price = '-1'), invalid('lines[0].unit_price must be at least 0'));
-      await expectRefused(id, (payload) => (payload.lines[0].note = 'ก'.repeat(501)), invalid('lines[0].note must be at most 500 characters'));
-      await expectRefused(id, (payload) => (payload.receipt_reference = 'ก'.repeat(501)), invalid('receipt_reference must be at most 500 characters'));
-      await expectRefused(id, (payload) => (payload.note = 'ก'.repeat(2001)), invalid('note must be at most 2000 characters'));
+      await expectRefused(id, (payload) => (payload.lines[0].quantity = '0'), invalid('lines[0].quantity must be greater than 0', { field: 'lines[0].quantity', code: 'NOT_GREATER_THAN_ZERO' }));
+      await expectRefused(id, (payload) => (payload.lines[0].unit_price = '-1'), invalid('lines[0].unit_price must be at least 0', { field: 'lines[0].unit_price', code: 'LESS_THAN_ZERO' }));
+      await expectRefused(id, (payload) => (payload.lines[0].note = 'ก'.repeat(501)), invalid('lines[0].note must be at most 500 characters', { field: 'lines[0].note', code: 'TOO_LONG', max_length: 500 }));
+      await expectRefused(id, (payload) => (payload.receipt_reference = 'ก'.repeat(501)), invalid('receipt_reference must be at most 500 characters', { field: 'receipt_reference', code: 'TOO_LONG', max_length: 500 }));
+      await expectRefused(id, (payload) => (payload.note = 'ก'.repeat(2001)), invalid('note must be at most 2000 characters', { field: 'note', code: 'TOO_LONG', max_length: 2000 }));
       await expectRefused(id, (payload) => (payload.source_party_id = 'not-a-uuid'), invalid('source_party_id must be a valid UUID'));
     });
 

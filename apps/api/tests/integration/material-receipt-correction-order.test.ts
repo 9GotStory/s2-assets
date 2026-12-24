@@ -157,7 +157,7 @@ describe('Receipt Correction write order (Seam A - F010-T6)', () => {
         () => untilWaiting('stock_materials', 2)
       );
       expect(units.statusCode).toBe(200);
-      expectRefusedFor(res, { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' });
+      expectRefusedFor(res, { field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' });
     });
 
     it('recalculates only after a Units write changes the Conversion Factor, then takes the new one (Q29)', async () => {
@@ -184,7 +184,7 @@ describe('Receipt Correction write order (Seam A - F010-T6)', () => {
         () => untilWaiting('stock_materials', 2)
       );
       expect(units.statusCode).toBe(200);
-      expectRefusedFor(res, { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' });
+      expectRefusedFor(res, { field: 'lines[0].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[0].quantity must be a whole number in its Unit' });
     });
 
     it('adds a line of a Stock Material with no Stock Movement only after a Units write changes its Base Unit, then snapshots the new one', async () => {
@@ -239,6 +239,9 @@ describe('Receipt Correction write order (Seam A - F010-T6)', () => {
       const number = won.json().opening_balance_number;
       expectRefusedFor(res, {
         field: 'lines[1].stock_material_id',
+        code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+        date_field: 'received_date',
+        stock_material: { id: pens.id, name: pens.name },
         message: `lines[1].stock_material_id names ${pens.name}, whose Opening Balance ${number} is as of 2026-11-01: received_date must be after it`,
         in_effect_opening_balance: { opening_balance_id: opening, opening_balance_number: number, as_of_date: '2026-11-01' },
       });
@@ -369,7 +372,7 @@ describe('Receipt Correction write order (Seam A - F010-T6)', () => {
         () => [correct(id, { ...payload, [field]: entry })],
         () => untilWaiting(table, 1, 'FOR SHARE')
       );
-      expectRefusedFor(res, { field, message: `${field} names ${name}, a ${concept} that is Inactive` });
+      expectRefusedFor(res, { field, code: 'INACTIVE_LIST_ENTRY', list_entry: { id: entry, name }, message: `${field} names ${name}, a ${concept} that is Inactive` });
     });
 
     it(`chooses a ${concept} only after it is reactivated, then corrects`, async () => {

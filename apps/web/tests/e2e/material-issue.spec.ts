@@ -1512,11 +1512,11 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     const { receiptId: tapeReceiptId, balanceId: tapeBalanceId } = await tapeFixture();
     await switchActor(page, context, officerUserId);
 
-    // Any other refusal shows as before, with no list: a correction that changes nothing.
+    // Any other refusal shows its own reason, with no shortfall: a correction that changes nothing.
     await page.goto(`${targetBaseUrl}/material-receipts/${tapeReceiptId}/correct`);
     await page.locator('#material-receipt-correction-reason').fill('นับเทปใสผิด');
     await page.locator('#material-receipt-correction-submit').click();
-    await expect(page.locator('[data-testid="material-receipt-correction-form-error"]')).toContainText('This Receipt Correction changes nothing');
+    await expect(page.locator('[data-testid="material-receipt-correction-problems"] li')).toHaveText(['ยังไม่มีการแก้ไขใดให้บันทึก']);
     await expect(page.locator('[data-testid="material-receipt-correction-shortfalls"]')).toHaveCount(0);
 
     // A Receipt Correction lowering เทปใส (คลัง) to 3 ม้วน, below the 4 handed over.

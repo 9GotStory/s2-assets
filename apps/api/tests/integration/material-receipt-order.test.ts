@@ -120,7 +120,7 @@ describe('Material Receipt write order (Seam A - F010-T3)', () => {
         () => untilWaiting('stock_materials', 2)
       );
       expect(units.statusCode).toBe(200);
-      expectRefusedFor(res, { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' });
+      expectRefusedFor(res, { field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' });
     });
 
     it('confirms only after a Units write changes its Conversion Factor, then snapshots the new one', async () => {
@@ -146,7 +146,7 @@ describe('Material Receipt write order (Seam A - F010-T3)', () => {
         () => untilWaiting('stock_materials', 2)
       );
       expect(units.statusCode).toBe(200);
-      expectRefusedFor(res, { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' });
+      expectRefusedFor(res, { field: 'lines[0].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[0].quantity must be a whole number in its Unit' });
     });
 
     it('confirms only after a Units write changes the Base Unit, then snapshots the new Base Unit and factor (#231 story 62)', async () => {
@@ -202,6 +202,9 @@ describe('Material Receipt write order (Seam A - F010-T3)', () => {
       const number = won.json().opening_balance_number;
       expectRefusedFor(res, {
         field: 'lines[0].stock_material_id',
+        code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+        date_field: 'received_date',
+        stock_material: { id: paper.id, name: paper.name },
         message: `lines[0].stock_material_id names ${paper.name}, whose Opening Balance ${number} is as of 2026-10-31: received_date must be after it`,
         in_effect_opening_balance: { opening_balance_id: opening, opening_balance_number: number, as_of_date: '2026-10-31' },
       });
@@ -239,7 +242,7 @@ describe('Material Receipt write order (Seam A - F010-T3)', () => {
         () => [confirm(id, 1)],
         () => untilWaiting(table, 1, 'FOR SHARE')
       );
-      expectRefusedFor(res, { field, message: `${field} names ${name}, a ${concept} that is Inactive` });
+      expectRefusedFor(res, { field, code: 'INACTIVE_LIST_ENTRY', list_entry: { id: entry, name }, message: `${field} names ${name}, a ${concept} that is Inactive` });
     });
 
     it(`confirms only after the ${concept} is reactivated, then confirms`, async () => {

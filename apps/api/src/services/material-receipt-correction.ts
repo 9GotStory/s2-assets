@@ -1,5 +1,5 @@
-import type { ReceiptConfirmProblem } from './material-receipt.service.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import type { RefusalProblem } from './refusal-reason.ts';
 import {
   planStockLines,
   type AddedStockLine,
@@ -72,7 +72,7 @@ export type KeptLine = KeptStockLine<RecordedLine, CorrectionLine>;
 export type AddedLine = AddedStockLine<CorrectionLine>;
 
 export interface CorrectionPlan {
-  problems: ReceiptConfirmProblem[];
+  problems: RefusalProblem[];
   kept: KeptLine[];
   added: AddedLine[];
   voided: RecordedLine[];
@@ -96,13 +96,37 @@ export const lineFactsOf = (
   base_quantity: stock.base_quantity,
 });
 
+// What a confirm and a correction refuse alike (#368): a Received Date after today, a Source Party or Source Type chosen
+// that is Inactive, and the line `line`, `lines[<i>]`, of a Stock Material whose Opening Balance in effect is as of the
+// Received Date or later (Q21).
+export const receivedAfterToday = (today: string): RefusalProblem => ({
+  field: 'received_date',
+  code: 'AFTER_TODAY',
+  today,
+  message: `received_date must not be after today (${today}, Asia/Bangkok)`,
+});
+export const inactiveListEntry = (field: 'source_party_id' | 'source_type_id', { id, name }: ListEntryRead): RefusalProblem => ({
+  field,
+  code: 'INACTIVE_LIST_ENTRY',
+  list_entry: { id, name },
+  message: `${field} names ${name}, a ${field === 'source_party_id' ? 'Source Party' : 'Source Type'} that is Inactive`,
+});
+export const receivedNotAfterOpeningBalance = (line: string, material: { id: string; name: string }, openingBalance: InEffectOpeningBalance): RefusalProblem => ({
+  field: `${line}.stock_material_id`,
+  code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+  date_field: 'received_date',
+  stock_material: material,
+  message: `${line}.stock_material_id names ${material.name}, whose Opening Balance ${openingBalance.opening_balance_number} is as of ${openingBalance.as_of_date}: received_date must be after it`,
+  in_effect_opening_balance: openingBalance,
+});
+
 /**
  * The Receipt Correction of the Material Receipt read as `reads`, sending `facts`: new lines take the ids `newLineIds`.
  * Its lines are worked out as every stock record's are (stock-line-correction.ts); the Received Date, the Stock
  * Material and Unit pair of a voided line, the As-of Date rule (Q21) and the Source Party and Source Type are its own.
  */
 export function planCorrection(facts: CorrectionFacts, reads: CorrectionReads, newLineIds: string[]): CorrectionPlan {
-  const problems: ReceiptConfirmProblem[] = [];
+  const problems: RefusalProblem[] = [];
   const dateChanged = facts.received_date !== reads.header.received_date;
 
   // A voided line keeps its Stock Material and Unit pair: no line takes it again (start decision 1; review decision 2,
@@ -111,28 +135,28 @@ export function planCorrection(facts: CorrectionFacts, reads: CorrectionReads, n
   facts.lines.forEach((line, index) => {
     const holder = voidedPairs.get(pairKey(line));
     if (holder !== undefined) {
-      problems.push({ field: `lines[${index}].unit_id`, message: `lines[${index}].unit_id repeats the Stock Material and Unit of the voided Receipt Line at position ${holder.position}` });
+      problems.push({
+        field: `lines[${index}].unit_id`,
+        code: 'STOCK_MATERIAL_AND_UNIT_OF_VOIDED_LINE',
+        recorded_position: holder.position,
+        message: `lines[${index}].unit_id repeats the Stock Material and Unit of the voided Receipt Line at position ${holder.position}`,
+      });
     }
   });
 
   const { problems: lineProblems, kept, added, entries } = planStockLines(facts.lines, reads, dateChanged, newLineIds, (line, stock) => lineFactsOf(reads, line, stock));
-  // Without the codes the shared plan gives: a Receipt Correction answers as before until #368 gives it all of them.
-  problems.push(...lineProblems.map(({ field, message }) => ({ field, message })));
+  problems.push(...lineProblems);
 
   if (facts.received_date > reads.today) {
-    problems.push({ field: 'received_date', message: `received_date must not be after today (${reads.today}, Asia/Bangkok)` });
+    problems.push(receivedAfterToday(reads.today));
   }
   // Q21, on every date a new Stock Movement takes.
   const stocked = [...kept.filter(({ movement }) => movement !== null).map(({ line }) => line), ...added.map(({ line }) => line)];
   for (const line of stocked) {
     const openingBalance = reads.openingBalances.get(line.stock_material_id);
     if (openingBalance !== undefined && facts.received_date <= openingBalance.as_of_date) {
-      const field = `lines[${facts.lines.indexOf(line)}]`;
-      problems.push({
-        field: `${field}.stock_material_id`,
-        message: `${field}.stock_material_id names ${reads.names.get(line.stock_material_id)!}, whose Opening Balance ${openingBalance.opening_balance_number} is as of ${openingBalance.as_of_date}: received_date must be after it`,
-        in_effect_opening_balance: openingBalance,
-      });
+      const material = { id: line.stock_material_id, name: reads.names.get(line.stock_material_id)! };
+      problems.push(receivedNotAfterOpeningBalance(`lines[${facts.lines.indexOf(line)}]`, material, openingBalance));
     }
   }
 
@@ -141,15 +165,15 @@ export function planCorrection(facts: CorrectionFacts, reads: CorrectionReads, n
   if (dateChanged) {
     changes.push({ field: 'received_date', before: reads.header.received_date, after: facts.received_date });
   }
-  for (const [field, read, concept] of [
-    ['source_party', reads.sourceParty, 'Source Party'],
-    ['source_type', reads.sourceType, 'Source Type'],
+  for (const [field, read] of [
+    ['source_party', reads.sourceParty],
+    ['source_type', reads.sourceType],
   ] as const) {
     if (read === null) {
       continue;
     }
     if (read.after !== null && !read.after.is_active) {
-      problems.push({ field: `${field}_id`, message: `${field}_id names ${read.after.name}, a ${concept} that is Inactive` });
+      problems.push(inactiveListEntry(`${field}_id`, read.after));
     }
     const named = (entry: ListEntryRead | null) => (entry === null ? null : { id: entry.id, name: entry.name });
     changes.push({ field, before: named(read.before), after: named(read.after) });

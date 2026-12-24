@@ -130,6 +130,10 @@ const refusalOf = (err: unknown) => {
   if (err instanceof StaleBeforeConflictError || err instanceof MaterialReceiptNotDraftError || err instanceof MaterialReceiptNotReceivedError || err instanceof MaterialReceiptVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
+  // #368: a 400 a form can cause carries its one problem, shaped as a confirm's.
+  if (err instanceof ValidationError && err.problem !== undefined) {
+    return { ...errorBody(err.statusCode, err.code, err.message), problems: [{ ...err.problem, message: err.message }] };
+  }
   if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
