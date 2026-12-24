@@ -1,10 +1,18 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import type { ValidationError } from '../services/validation-error.ts';
 
 // Feature 002's deterministic error shape: a refusal a route replies with itself. Anything thrown past the
 // route answers error-handler.ts's envelope instead, { error: { code, message, request_id, details } },
 // as a 403 or a 500 does.
 export const errorBody = (statusCode: number, code: string, message: string) => ({ statusCode, code, error: code, message });
+
+// #365: the answer to a 400 of a material form's write. One the form can cause carries its one problem, shaped as a
+// confirm's `problems`.
+export const validationErrorBody = ({ statusCode, code, message, problem }: ValidationError) => ({
+  ...errorBody(statusCode, code, message),
+  ...(problem !== undefined && { problems: [{ ...problem, message }] }),
+});
 
 // #74 Q20, #98 Q17: the conflicts a warning listed that the user confirms, each by its other side, a
 // LoanItem or a Repair Record.

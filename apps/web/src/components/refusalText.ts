@@ -27,7 +27,7 @@ interface ReasonFigures {
   REPEATED_STOCK_MATERIAL_AND_UNIT: { repeated_line: number };
   STOCK_MATERIAL_AND_UNIT_OF_VOIDED_LINE: { recorded_position: number };
   INACTIVE_LIST_ENTRY: { list_entry: { name: string } };
-  DATE_NOT_AFTER_OPENING_BALANCE: { date_field: string; stock_material: { name: string }; in_effect_opening_balance: { opening_balance_id: string; opening_balance_number: string; as_of_date: string } };
+  DATE_NOT_AFTER_OPENING_BALANCE: { date_field: string; stock_material: { name: string }; in_effect_opening_balance: { as_of_date: string } };
   EVERY_LINE_VOIDED: unknown;
   CHANGES_NOTHING: unknown;
   INACTIVE_UNIT: unknown;
@@ -97,7 +97,8 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   INACTIVE_UNIT: () => `${UNIT_LABEL}ที่เลือกหยุดใช้กับวัสดุนี้แล้ว`,
   UNKNOWN_UNIT: () => `วัสดุนี้ไม่มี${UNIT_LABEL}ที่เลือก`,
   UNKNOWN_CONVERSION_FACTOR: () => `${UNIT_LABEL}ที่เลือกยังไม่มีอัตราแปลง`,
-  NOT_A_DECIMAL: (_, field) => `${field}ต้องเป็นตัวเลข`,
+  // The pages show amounts with commas, and the API takes none (#368 review decision RQ1).
+  NOT_A_DECIMAL: (_, field) => `${field}ต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)`,
   TOO_MANY_DECIMAL_PLACES: (_, field) => `${field}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`,
   OUT_OF_RANGE: (_, field) => `${field}มากเกินไป`,
   NOT_GREATER_THAN_ZERO: (_, field) => `${field}ต้องมากกว่า 0`,

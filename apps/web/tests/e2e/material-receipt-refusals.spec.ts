@@ -34,6 +34,7 @@ test.describe.serial('Material Receipt refusals in Thai: Real SPA -> Composed AP
   let sessionService: SessionService;
 
   let officerUserId: string;
+  let otherOfficerUserId: string;
   let reamId: string;
   let boxId: string;
 
@@ -114,9 +115,13 @@ test.describe.serial('Material Receipt refusals in Thai: Real SPA -> Composed AP
     const fastifyPort = match ? parseInt(match[1], 10) : 3000;
 
     const passwordHash = await UserService.hashPassword('Password123!');
-    const res = await pool.query('INSERT INTO users (username, password_hash, is_active) VALUES ($1, $2, true) RETURNING id', ['officer_receipt_refusal', passwordHash]);
-    officerUserId = res.rows[0].id;
-    await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)', [officerUserId, 'SUPPLY_OFFICER']);
+    const supplyOfficer = async (username: string) => {
+      const res = await pool.query('INSERT INTO users (username, password_hash, is_active) VALUES ($1, $2, true) RETURNING id', [username, passwordHash]);
+      await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)', [res.rows[0].id, 'SUPPLY_OFFICER']);
+      return res.rows[0].id as string;
+    };
+    officerUserId = await supplyOfficer('officer_receipt_refusal');
+    otherOfficerUserId = await supplyOfficer('officer_receipt_other');
     reamId = (await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'รีม' }, retry())).id;
     boxId = (await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'กล่อง' }, retry())).id;
 
@@ -179,7 +184,7 @@ test.describe.serial('Material Receipt refusals in Thai: Real SPA -> Composed AP
     // A Draft form numbers no line, so a line's reason names its Stock Material.
     for (const [typed, reason] of [
       ['0', 'จำนวนต้องมากกว่า 0'],
-      ['สิบ', 'จำนวนต้องเป็นตัวเลข'],
+      ['สิบ', 'จำนวนต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)'],
       ['1.23456', 'จำนวนมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง'],
       ['100000000000000', 'จำนวนมากเกินไป'],
     ]) {
@@ -190,7 +195,8 @@ test.describe.serial('Material Receipt refusals in Thai: Real SPA -> Composed AP
     await quantity.fill('5');
     for (const [typed, reason] of [
       ['-0.5', 'ราคาต่อหน่วยต้องไม่น้อยกว่า 0'],
-      ['สิบบาท', 'ราคาต่อหน่วยต้องเป็นตัวเลข'],
+      ['สิบบาท', 'ราคาต่อหน่วยต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)'],
+      ['1,500.00', 'ราคาต่อหน่วยต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)'],
       ['1.23456', 'ราคาต่อหน่วยมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง'],
       ['100000000000000', 'ราคาต่อหน่วยมากเกินไป'],
     ]) {
@@ -243,7 +249,7 @@ test.describe.serial('Material Receipt refusals in Thai: Real SPA -> Composed AP
     await editing.goto(`${draftUrl}/edit`);
     await expect(editing.locator('#material-receipt-line-0-quantity')).toHaveValue('5');
     await page.locator('#material-receipt-confirm-action').click();
-    await new MaterialReceiptService({ db: pool }).remove(officerUserId, draftId, { expected_version: 1 }, retry());
+    await new MaterialReceiptService({ db: pool }).remove(otherOfficerUserId, draftId, { expected_version: 1 }, retry());
     const gone = 'ไม่พบรายการรับวัสดุนี้แล้ว อาจมีผู้ลบร่างไปแล้ว';
     await page.locator('#material-receipt-confirm-submit').click();
     await expect(page.locator('[data-testid="material-receipt-confirm-refused"]')).toHaveText(gone);

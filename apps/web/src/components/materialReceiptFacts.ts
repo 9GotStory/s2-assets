@@ -98,7 +98,7 @@ export const MATERIAL_RECEIPT_FIELD_LABELS: Record<string, string> = {
   quantity: 'จำนวน',
   unit_price: UNIT_PRICE_LABEL,
 };
-// #368: a Draft another officer removed while its form or its confirm was open (start decision 8031607808, SQ2).
+// #368: a Draft another officer removed while its form, or its confirm or ลบร่าง, was open (start decision 8031607808, SQ2).
 export const MATERIAL_RECEIPT_GONE = `ไม่พบ${MATERIAL_RECEIPT_LABEL}นี้แล้ว อาจมีผู้ลบร่างไปแล้ว`;
 export const CONFIRM_RECEIPT_LABEL = 'ยืนยันรับวัสดุ';
 // glossary: no entry — the action that starts a Draft, made of the term รายการรับวัสดุ (Material Receipt)

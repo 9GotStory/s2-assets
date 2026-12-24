@@ -41,7 +41,7 @@ export type RefusalReason =
   | { code: 'INACTIVE_LIST_ENTRY'; list_entry: { id: string; name: string } }
   // The record's date, in its field `date_field`, is on or before the As-of Date of the Stock Material's Opening Balance
   // in effect.
-  | { code: 'DATE_NOT_AFTER_OPENING_BALANCE'; date_field: string; stock_material: { id: string; name: string }; in_effect_opening_balance: InEffectOpeningBalance }
+  | { code: 'DATE_NOT_AFTER_OPENING_BALANCE'; date_field: 'received_date'; stock_material: { id: string; name: string }; in_effect_opening_balance: InEffectOpeningBalance }
   // Another record in effect holds the Stock Material.
   | ({ code: 'STOCK_MATERIAL_HELD' } & HeldStockMaterial)
   // The As-of Date is on or after `record_date`, the date of a record in effect of the Stock Material.
