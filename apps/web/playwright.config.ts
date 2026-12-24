@@ -15,7 +15,9 @@ const baseURL = process.env.E2E_BASE_URL || undefined;
 
 export default defineConfig({
   testDir: './tests/e2e',
-  timeout: 30000,
+  // A journey of 16 to 25 s runs past 30 s on a loaded host, with nothing wrong in it (#342 and #367 retros). What
+  // hangs still fails sooner, within the action and assertion timeouts below.
+  timeout: 60_000,
   expect: {
     timeout: 5000,
   },

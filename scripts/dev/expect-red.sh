@@ -56,7 +56,8 @@
 # --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of
 # n runs of consecutive breaks, so a batch runs in parts or again from where a stopped one left off. Run a
 # batch longer than 10 minutes as parts, each a foreground call of its own: left in the background, a
-# batch of 220 breaks was stopped at break 173 by Claude Code's low-memory reaper (#237 retro).
+# batch of 220 breaks was stopped at break 173 by Claude Code's low-memory reaper (#237 retro). A run started in a
+# working tree that another run is breaking waits for it to end, and says so (hold_tree, #367 retro).
 #
 # --worktree runs the batch in a detached worktree of HEAD under ~/.cache/s2-assets-expect-red, so the
 # working tree stays free for edits and readers while it runs: in #235 a batch of 82 breaks held the tree
@@ -170,6 +171,26 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 note() { echo "${0##*/}: $*" >&2; }
+
+# hold_tree: waits until no other run breaks files in this working tree, then holds it until this run ends. A batch
+# holds it for the breaks it runs, each of which finds the lock's path in EXPECT_RED_HOLDS. A batch with --worktree
+# breaks nothing here, so it takes no lock. In #367 a batch went on in the background past its foreground call's 10
+# minutes, the next started, and each restored files over the other's: two breaks read STAYED GREEN that were RED alone
+# (#367 retro, decision 8028261936).
+hold_tree() {
+  local lock holder
+  lock=$(git rev-parse --absolute-git-dir)/expect-red.lock
+  [[ ${EXPECT_RED_HOLDS-} != "$lock" ]] || return 0
+  # Opened read-write, not with >, so that a run that waits does not empty the line naming the holder.
+  exec 8<>"$lock"
+  if ! flock --nonblock 8; then
+    holder=$(head -n 1 "$lock") || true
+    note "waiting for another run to give back this working tree: ${holder:-one that has not named itself yet}"
+    flock 8
+  fi
+  printf 'pid %s, since %s UTC\n' "$$" "$(LC_ALL=C date -u +%H:%M:%S)" >"$lock"
+  export EXPECT_RED_HOLDS=$lock
+}
 
 # journey_problems <breaks.json>: prints one line for each web break whose "red" names no journey title of the specs
 # its test names (every spec under apps/web/tests/e2e when it names none), or whose -g selects none of the journeys
@@ -449,6 +470,7 @@ if [[ ${1-} == --batch ]]; then
     note "name a journey title in \"red\" and select it with -g, a test title with -t: $journeys"
     exit 2
   fi
+  [[ " ${*:3} " == *' --worktree '* ]] || hold_tree
   scripts/dev/memory-note.sh expect-red.sh
   exec python3 -I - "$0" "${@:2}" <<'EOF'
 import hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
@@ -796,6 +818,7 @@ while (($#)) && [[ $1 != -- ]]; do
 done
 ((${#edits[@]})) && (($# >= 2)) || usage
 shift
+hold_tree
 
 # One backup per file named, restored however the run ends.
 backups=$(mktemp -d)
@@ -831,8 +854,9 @@ EOF
 broken=${files[*]}
 note "broke $broken; running: $*"
 status=0
-# e2e.sh lints the changed files first, and a break may break a rule: only the journeys decide a web break.
-E2E_LINT=off "$@" || status=$?
+# e2e.sh lints the changed files first, and a break may break a rule: only the journeys decide a web break. The lock's
+# descriptor stays out of the test, so that nothing it leaves running holds the tree.
+E2E_LINT=off "$@" 8>&- || status=$?
 if ((status == 0)); then
   note "GREEN: the test command passed with $broken broken, so it does not cover this change"
   exit 1

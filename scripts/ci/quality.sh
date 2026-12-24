@@ -4,7 +4,7 @@
 #   scripts/ci/quality.sh [--quick] [--base <rev>] [--remove-images]
 #
 # The steps: build the tooling image and assert its Node and pnpm; install the frozen lockfile; lint and
-# scripts/check-aria-labels.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
+# scripts/check-aria-labels.sh and scripts/check-refusal-codes.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
 # scripts/dev/test-verify-merge.sh, scripts/dev/test-merge-pr.sh, scripts/dev/test-await-ci.sh, scripts/dev/test-pre-run-files.sh,
 # scripts/dev/test-check-glossary.sh,
 # scripts/ci/test-other-containers.sh, scripts/ci/test-quiet-host.sh and
@@ -79,6 +79,7 @@ in_tooling pnpm install --frozen-lockfile
 note "lint"
 in_tooling pnpm run lint
 scripts/check-aria-labels.sh
+scripts/check-refusal-codes.sh
 note "typecheck"
 in_tooling pnpm run typecheck
 # The quick run takes them too: a unit test can pin a shape the change touches, as Case 12 of
