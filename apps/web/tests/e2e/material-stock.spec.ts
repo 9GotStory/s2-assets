@@ -526,7 +526,6 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
   });
 
   test('Journey F010-T4.1: the Supply Officer follows the Stock Material in รายการเคลื่อนไหว, its ยอดตั้งต้น and a รับวัสดุ row with the balance after each, by ปีงบประมาณ and a page at a time, and finds the Material Receipt by its ปีงบประมาณ', async ({ page, context }) => {
-    test.setTimeout(60_000);
     const { tag, ream, reamUnitId, boxUnitId, materialId } = j1;
     const receipts = new MaterialReceiptService({ db: pool });
     const receive = async (stockMaterialId: string, receivedDate: string, unitId: string, quantity: string, reference = `ใบส่งของ J1 ${tag}`) => {
@@ -1023,7 +1022,6 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
 
 
   test('Journey F010-T7.1: the Supply Officer voids J2’s Material Receipt whole with a reason: every line shows ยกเลิกแล้ว, กลับรายการ comes in รายการเคลื่อนไหว, and the list shows and filters it as ยกเลิกแล้ว', async ({ page, context }) => {
-    test.setTimeout(60_000);
     const { pen, box, receiptId, receiptNumber } = j2;
     // Journey F010-T6.1 left J2's Material Receipt with its two lines of pencils, 2 กล่อง and 1 ด้าม, as of
     // 2026-10-21, its ด้าม line voided; the pencils' Opening Balance holds 3 ด้าม, 16 ด้าม in all.

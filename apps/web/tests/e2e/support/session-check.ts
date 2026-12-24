@@ -5,8 +5,8 @@ import type { Page, Route } from '@playwright/test';
 // The session answers late, so that a page shows its facts before the CSRF token arrives: a write action waits for the
 // token, or a quick save would be refused as if the grant were gone (#135).
 //
-// Every page load then waits 3 s, against a test's 30 s budget: end the delay once the first form has shown it waits.
-// Journey F010-T2.1 ran past the budget with the delay left on (#233).
+// Every page load then waits 3 s of the test's timeout: end the delay once the first form has shown it waits.
+// Journey F010-T2.1 ran past the timeout, 30 s then, with the delay left on (#233).
 
 const SESSION_CHECK = '**/auth/session-check';
 

@@ -4,6 +4,7 @@
 #   - the selection of --changed-since, with --only and --part;
 #   - --worktree's refusals, isolation and removal;
 #   - a stop by INT, TERM or HUP, during a break and during the checkout;
+#   - a run started beside a batch: it waits in the batch's working tree, and not beside a batch in a worktree (#367 retro);
 #   - a worktree that cannot be checked out, or cannot be removed, in each of the removal's outcomes;
 #   - the scope of --uncovered: an e2e support helper, and a change that adds no line in it;
 #   - the order tests --uncovered lists: one that holds through a helper of its file, one from before the base, and one
@@ -74,7 +75,7 @@ stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Ob
 # "1 failed …" at column 0 after a blank line, and a line of only "Tests" before a "9 failed …".
 stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
 # Fails as a journey does in a run that e2e.sh started on a busy host (#341 retro).
-stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.40 after 2 minutes; starting, so a journey may run past its 30 s\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n"; exit 1'
+stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.40 after 2 minutes; starting, so a journey may run past its timeout\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n"; exit 1'
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
 stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
@@ -384,6 +385,47 @@ run --batch "$tmp/isolation.json" --worktree
 check '--worktree breaks the worktree, not the tree' 1 "Breaks run at HEAD $(git rev-parse --short HEAD), in a worktree:" \
   '| W-red | RED |' '| W-green | STAYED GREEN |' 'removed the worktree'
 check_left_behind '--worktree'
+
+# Each run below starts while a batch is breaking README.md (#367 retro). In the batch's working tree it waits for the
+# batch, then breaks a restored file: unheld, it fails on the text the batch has replaced. Beside a batch in a worktree
+# of its own it does not wait. The stand-in of the batch ends on the INT.
+# held_run <waits|ends> <the batch's options, one word> <expect-red.sh arguments...>
+held_run() {
+  local holder waiter='' want=$1 options=$2
+  shift 2
+  rm -f -- "$tmp/ready"
+  # shellcheck disable=SC2086 # no option is no argument
+  scripts/dev/expect-red.sh --batch "$tmp/slow.json" $options >/dev/null 2>&1 &
+  holder=$!
+  for _ in {1..300}; do
+    [[ -e $tmp/ready ]] && break
+    sleep 0.1
+  done
+  scripts/dev/expect-red.sh "$@" >"$tmp/out" 2>"$tmp/err" &
+  waiter=$!
+  for _ in {1..300}; do
+    if [[ $want == waits ]]; then
+      grep -q 'waiting for another run' "$tmp/err" && break
+    fi
+    kill -0 "$waiter" 2>/dev/null || break
+    sleep 0.1
+  done
+  ended=$(kill -0 "$waiter" 2>/dev/null && echo running || echo ended)
+  kill -s INT "$holder" 2>/dev/null || true
+  wait "$holder" || true
+  status=0
+  wait "$waiter" || status=$?
+  echo "$ended when the batch stopped" >>"$tmp/err"
+}
+held_run waits '' --batch "$tmp/quick.json"
+check 'a batch waits for one that is breaking its working tree' 1 'waiting for another run to give back this working tree: pid ' \
+  'running when the batch stopped' '| quick | STAYED GREEN |'
+held_run waits '' README.md 'the old line of README.md' BROKEN -- true
+check 'a single break waits for a batch in its working tree' 1 'waiting for another run to give back this working tree: pid ' \
+  'running when the batch stopped' 'GREEN: the test command passed'
+held_run ends --worktree --batch "$tmp/quick.json"
+check 'a batch in a worktree of its own holds no other run' 1 'ended when the batch stopped' '| quick | STAYED GREEN |' '!waiting for another run'
+check_left_behind 'runs beside a batch leave nothing behind'
 
 signal_batch INT --batch "$tmp/slow.json"
 check 'Ctrl-C in place waits for the break to restore its file' 130 'stopped by SIGINT' '!| Break |' '!after: breaking'

@@ -46,14 +46,14 @@ check 'a load of 6 waits, and starts once it is below' \
 # A line a minute for the ten minutes, then the start.
 waiting=$(for _ in {1..10}; do echo "the host's load is 14.20; waiting for it to fall below 6"; done)
 check 'a load that stays starts after 10 minutes, saying so' \
-  "$waiting"$'\nthe host\'s load is still 14.20 after 10 minutes; starting, so a journey may run past its 30 s\nslept 60' '14.20 1 1 1/9 1'
+  "$waiting"$'\nthe host\'s load is still 14.20 after 10 minutes; starting, so a journey may run past its timeout\nslept 60' '14.20 1 1 1/9 1'
 # E2E_QUIET_MINUTES (#341 retro).
 export E2E_QUIET_MINUTES=2
 check 'E2E_QUIET_MINUTES=2 starts after 2 minutes, saying so' \
-  "$(head -2 <<<"$waiting")"$'\nthe host\'s load is still 14.20 after 2 minutes; starting, so a journey may run past its 30 s\nslept 12' '14.20 1 1 1/9 1'
+  "$(head -2 <<<"$waiting")"$'\nthe host\'s load is still 14.20 after 2 minutes; starting, so a journey may run past its timeout\nslept 12' '14.20 1 1 1/9 1'
 E2E_QUIET_MINUTES=0
 check 'E2E_QUIET_MINUTES=0 starts at once, saying the load' \
-  $'the host\'s load is still 14.20 after 0 minutes; starting, so a journey may run past its 30 s\nslept 0' '14.20 1 1 1/9 1'
+  $'the host\'s load is still 14.20 after 0 minutes; starting, so a journey may run past its timeout\nslept 0' '14.20 1 1 1/9 1'
 E2E_QUIET_MINUTES=off
 check 'an E2E_QUIET_MINUTES that is no number is refused' \
   'E2E_QUIET_MINUTES is a whole number of minutes, not "off" (exit 2)' '1.00 1 1 1/9 1'

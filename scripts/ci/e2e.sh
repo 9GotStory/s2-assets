@@ -86,7 +86,7 @@ if [[ ${E2E_LINT:-on} != off && ${GITHUB_ACTIONS:-} != true ]]; then
 fi
 
 # Waits until the host's one-minute load is below 6. Another project's jobs held it at 12 to 16 in #339, where a
-# different journey ran past its 30 s in each run. After 10 minutes the journeys start all the same, and say so.
+# different journey ran past its timeout, 30 s then, in each run. After 10 minutes the journeys start all the same, and say so.
 # E2E_QUIET_MINUTES shortens the wait for a run that has 10 minutes in all, as expect-red.sh's batches do; in #341 a
 # web break was run with a stand-in LOADAVG instead, and nothing said so (#341 retro, decision 8012877045).
 wait_for_quiet_host() {
@@ -94,7 +94,7 @@ wait_for_quiet_host() {
   [[ $minutes =~ ^[0-9]+$ ]] || { note "E2E_QUIET_MINUTES is a whole number of minutes, not \"$minutes\"" >&2; exit 2; }
   while read -r load _ <"${LOADAVG:-/proc/loadavg}" && ((${load%.*} >= 6)); do
     if ((waited >= 10#$minutes * 60)); then
-      note "the host's load is still $load after $((10#$minutes)) minutes; starting, so a journey may run past its 30 s"
+      note "the host's load is still $load after $((10#$minutes)) minutes; starting, so a journey may run past its timeout"
       return
     fi
     ((waited % 60)) || note "the host's load is $load; waiting for it to fall below 6"
