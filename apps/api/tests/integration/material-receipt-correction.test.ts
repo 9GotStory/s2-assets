@@ -83,6 +83,8 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
     const { statusCode, ...body } = refusal;
     expect(res.statusCode).toBe(statusCode);
     expect(res.json()).toMatchObject(body);
+    // Exactly the problems named, with no code (#367), and none for an invalid request.
+    expect(res.json().problems).toEqual(refusal.problems);
     expect(await counts()).toEqual(before);
     expect(await receiptOf(id)).toEqual(receipt);
     return res.json();

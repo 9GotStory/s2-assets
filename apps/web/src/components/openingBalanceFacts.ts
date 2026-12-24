@@ -1,6 +1,8 @@
 // F010-T2 (#233): what the Opening Balance (ยอดตั้งต้น) pages show and send, and their labels (GLOSSARY.md, Material
 // Stock; #231 Q13, Q20, Q24, Q25).
 
+import { UNIT_LABEL } from './materialFacts';
+
 // F010-T7 (#238): a confirmed one whose whole Opening Balance is voided (ยกเลิกรายการ) is ยกเลิกแล้ว.
 export type OpeningBalanceState = 'DRAFT' | 'CONFIRMED' | 'VOIDED';
 
@@ -105,28 +107,19 @@ export interface BalanceCorrectionFacts {
   )[];
 }
 
-// A confirm refused, each failing rule named by its field (#231 Q25).
-export interface ConfirmProblem {
-  field: string;
-  message: string;
-  in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string };
-  // F010-T3 (#234 start decision 3): or the Material Receipt holding it.
-  in_effect_material_receipt?: { material_receipt_id: string; receipt_number: string };
-  // F012-T8 (#312): or, when neither holds it, the Material Issue of the lowest Issue Number (#304 Q13). A
-  // correction names the earliest one its As-of Date must come before (#304 Q14; F013-T10, #332 Q11).
-  in_effect_material_issue?: { material_issue_id: string; issue_number: string };
-  // F013-T3 (#335 R8, R15): or, when none of those holds it, the Material Return without a Material Request of the lowest
-  // Return Number naming it.
-  in_effect_material_return?: { material_return_id: string; return_number: string };
-  // F013-T5 (#337 R12): or, when none of those holds it, the Replacement of the lowest Replacement Number naming it.
-  in_effect_replacement?: { replacement_id: string; replacement_number: string };
-  // F013-T8 (#340 R13): or, when none of those holds it, the Stock Adjustment of the lowest Adjustment Number naming it.
-  in_effect_stock_adjustment?: { stock_adjustment_id: string; adjustment_number: string };
-}
-
 export const OPENING_BALANCE_LABEL = 'ยอดตั้งต้น';
 export const AS_OF_DATE_LABEL = 'ยอด ณ วันที่';
 export const OPENING_BALANCE_SOURCE_LABEL = 'ที่มาของยอด';
+// #367: the fields a refusal names, a line's included, as the Opening Balance pages call them.
+export const OPENING_BALANCE_FIELD_LABELS: Record<string, string> = {
+  as_of_date: AS_OF_DATE_LABEL,
+  source: OPENING_BALANCE_SOURCE_LABEL,
+  note: 'หมายเหตุ',
+  unit_id: UNIT_LABEL,
+  quantity: 'จำนวน',
+};
+// #367: a Draft another officer removed while its form or its confirm was open (start decision 8018123373, SQ2).
+export const OPENING_BALANCE_GONE = `ไม่พบ${OPENING_BALANCE_LABEL}นี้แล้ว อาจมีผู้ลบร่างไปแล้ว`;
 export const CONFIRM_OPENING_BALANCE_LABEL = 'ยืนยันยอดตั้งต้น';
 export const STOCK_MOVEMENT_LABEL = 'รายการเคลื่อนไหว';
 // glossary: no entry — the action that starts a Draft, made of the term ยอดตั้งต้น (Opening Balance)

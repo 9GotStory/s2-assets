@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
-import { InEffectHolderLink } from '../components/InEffectHolderLink';
+import { refusalProblems } from '../components/RefusalProblems';
+import type { RefusalNames } from '../components/refusalText';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { BASE_UNIT_LABEL, CONVERSION_FACTOR_LABEL, INACTIVE_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL } from '../components/materialFacts';
@@ -13,6 +14,8 @@ import {
   AS_OF_DATE_LABEL,
   CONFIRM_OPENING_BALANCE_LABEL,
   EDIT_DRAFT_LABEL,
+  OPENING_BALANCE_FIELD_LABELS,
+  OPENING_BALANCE_GONE,
   OPENING_BALANCE_HISTORY_KIND_LABELS,
   OPENING_BALANCE_LABEL,
   OPENING_BALANCE_SOURCE_LABEL,
@@ -22,7 +25,6 @@ import {
   openingBalanceNumberLine,
   type BalanceCorrectionChange,
   type BalanceCorrectionFacts,
-  type ConfirmProblem,
   type OpeningBalanceDetail as BalanceDetail,
 } from '../components/openingBalanceFacts';
 
@@ -69,10 +71,11 @@ const correctionLines = (facts: BalanceCorrectionFacts): string[] => [
   ),
 ];
 
-// A refusal names a line by its place, `lines[<i>]`: the page names it by its number in the table (ลำดับ).
-const problemLine = (problem: ConfirmProblem): string => {
-  const line = /^lines\[(\d+)\]/.exec(problem.field);
-  return line === null ? problem.message : `รายการที่ ${Number(line[1]) + 1}: ${problem.message}`;
+// #367: what a refused confirm or void calls its fields, and a line by its number in the table (ลำดับ).
+const REFUSAL_NAMES: RefusalNames = {
+  fields: { ...OPENING_BALANCE_FIELD_LABELS, reason: 'เหตุผลที่ยกเลิก' },
+  line: (index) => `รายการที่ ${index + 1}`,
+  record: OPENING_BALANCE_LABEL,
 };
 
 const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
@@ -221,7 +224,10 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 csrfToken={csrfToken}
                 requestError={() => (reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null)}
                 requestBody={() => ({ expected_version: detail.version, reason })}
-                refusedList={(body) => stockShortfallRefusal(body, 'opening-balance-void-shortfalls')}
+                refusedList={(body) =>
+                  refusalProblems(body, REFUSAL_NAMES, `ยัง${VOID_LINE_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`, 'opening-balance-void-problems') ??
+                  stockShortfallRefusal(body, 'opening-balance-void-shortfalls')
+                }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
                 refusedMessage={`ไม่สามารถ${VOID_LINE_LABEL}ได้`}
                 staleMessage={`มีผู้แก้ไข${OPENING_BALANCE_LABEL}นี้ไปแล้ว กรุณาโหลดใหม่`}
@@ -257,19 +263,9 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 requestError={() => null}
                 requestBody={() => ({ expected_version: detail.version })}
                 refusedList={(body) =>
-                  body?.code === 'NOT_CONFIRMABLE' && Array.isArray(body.problems) ? (
-                    <>
-                      <p style={{ margin: '0 0 0.5rem 0' }}>ยังยืนยันไม่ได้ กรุณาแก้ไขร่างตามรายการนี้</p>
-                      <ul data-testid="opening-balance-confirm-problems" style={{ margin: 0, paddingLeft: '1.25rem' }}>
-                        {(body.problems as ConfirmProblem[]).map((problem, index) => (
-                          <li key={index}>
-                            {problemLine(problem)}
-                            <InEffectHolderLink problem={problem} />
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  ) : null
+                  body?.code === 'NOT_FOUND'
+                    ? OPENING_BALANCE_GONE
+                    : refusalProblems(body, REFUSAL_NAMES, 'ยังยืนยันไม่ได้ กรุณาแก้ไขร่างตามรายการนี้', 'opening-balance-confirm-problems')
                 }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
                 refusedMessage={acting === 'confirm' ? `ไม่สามารถ${CONFIRM_OPENING_BALANCE_LABEL}ได้` : `ไม่สามารถ${REMOVE_DRAFT_LABEL}ได้`}

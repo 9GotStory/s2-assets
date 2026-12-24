@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
-import { InEffectHolderLink } from '../components/InEffectHolderLink';
+import { refusalProblems } from '../components/RefusalProblems';
+import type { RefusalNames } from '../components/refusalText';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { CONVERSION_FACTOR_LABEL, conversionLine, INACTIVE_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type StockMaterialDetail, type StockMaterialList } from '../components/materialFacts';
@@ -12,10 +13,11 @@ import {
   ADD_OPENING_BALANCE_LABEL,
   AS_OF_DATE_LABEL,
   EDIT_DRAFT_LABEL,
+  OPENING_BALANCE_FIELD_LABELS,
+  OPENING_BALANCE_GONE,
   OPENING_BALANCE_LABEL,
   OPENING_BALANCE_SOURCE_LABEL,
   SAVE_DRAFT_LABEL,
-  type ConfirmProblem,
   type OpeningBalanceDetail,
   type OpeningBalanceLine,
   type OpeningBalanceList,
@@ -66,12 +68,6 @@ const factorLine = (line: DraftLine): string | null => {
   return conversionLine(unit.name, factor, line.base_name);
 };
 
-// A refusal names a line by its place in the request, `lines[<i>]`: the form names it by its number (ลำดับ).
-const problemLine = (problem: ConfirmProblem, positions: number[]): string => {
-  const line = /^lines\[(\d+)\]/.exec(problem.field);
-  return line === null ? problem.message : `รายการที่ ${positions[Number(line[1])] + 1}: ${problem.message}`;
-};
-
 // A read that fails with its HTTP status.
 const readJson = async <T,>(path: string, signal?: AbortSignal): Promise<T> => {
   const res = await fetch(path, { credentials: 'include', signal });
@@ -115,11 +111,13 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
   const [includeInactive, setIncludeInactive] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   // F010-T7 (#238), in a correction: its reason, the lines voided before it, shown and never sent, the line whose Stock
-  // Material a search replaces, and the place of each line sent, which a refusal names.
+  // Material a search replaces.
   const [reason, setReason] = useState('');
   const [voidedBefore, setVoidedBefore] = useState<OpeningBalanceLine[]>([]);
   const [replacing, setReplacing] = useState<number | null>(null);
-  const sentPositions = useRef<number[]>([]);
+  // What a refusal calls each line sent, in order: its number (ลำดับ) in a correction, its Stock Material in a Draft,
+  // whose form numbers no line (#367).
+  const sentLines = useRef<string[]>([]);
 
   // A new Draft asks the list whether the viewer may write; an existing one is read whole, its lines with their Units.
   const grant = useQuery<OpeningBalanceList, Error & { status?: number }>({
@@ -228,7 +226,7 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
   // the reason.
   const correction = () => {
     const kept = lines.filter((line) => !line.voided);
-    sentPositions.current = kept.map((line) => positions[lines.indexOf(line)]);
+    sentLines.current = kept.map((line) => `รายการที่ ${positions[lines.indexOf(line)] + 1}`);
     return {
       expected_version: version,
       as_of_date: asOfDate,
@@ -247,6 +245,27 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
       voided_line_ids: lines.filter((line) => line.voided).map((line) => line.line_id),
       reason,
     };
+  };
+  const draft = () => {
+    sentLines.current = lines.map((line) => line.name);
+    return {
+      ...(id === null ? {} : { expected_version: version }),
+      as_of_date: asOfDate === '' ? null : asOfDate,
+      // The API trims free text and saves a blank one as none.
+      source,
+      note,
+      lines: lines.map((line) => ({
+        stock_material_id: line.stock_material_id,
+        unit_id: line.unit_id === '' ? null : line.unit_id,
+        quantity: line.quantity.trim() === '' ? null : line.quantity.trim(),
+        note: line.note,
+      })),
+    };
+  };
+  const refusalNames: RefusalNames = {
+    fields: { ...OPENING_BALANCE_FIELD_LABELS, reason: 'เหตุผลที่แก้ไข' },
+    line: (index) => sentLines.current[index],
+    record: OPENING_BALANCE_LABEL,
   };
   return (
     <main style={{ minHeight: '100vh', backgroundColor: '#f3f4f6', padding: '1rem', fontFamily: 'system-ui, -apple-system, sans-serif', boxSizing: 'border-box' }}>
@@ -287,42 +306,18 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
               }
               return reason.trim() === '' ? 'กรุณากรอกเหตุผลที่แก้ไข' : null;
             }}
-            requestBody={() =>
-              correcting
-                ? correction()
-                : {
-                    ...(id === null ? {} : { expected_version: version }),
-                    as_of_date: asOfDate === '' ? null : asOfDate,
-                    // The API trims free text and saves a blank one as none.
-                    source,
-                    note,
-                    lines: lines.map((line) => ({
-                      stock_material_id: line.stock_material_id,
-                      unit_id: line.unit_id === '' ? null : line.unit_id,
-                      quantity: line.quantity.trim() === '' ? null : line.quantity.trim(),
-                      note: line.note,
-                    })),
-                  }
-            }
-            // A correction refused names every failing rule, a line's by its number (#231 Q25); a Draft's save is never
-            // refused with problems.
-            // F012-T7 (#311): or the Stock Materials it would leave below nothing (#231 P11).
+            requestBody={() => (correcting ? correction() : draft())}
+            // A refusal names every failing rule (#231 Q25), in Thai (#367); or a Draft removed meanwhile.
+            // F012-T7 (#311): or the Stock Materials a correction would leave below nothing (#231 P11).
             refusedList={(body) =>
-              Array.isArray(body?.problems) ? (
-                <>
-                  <p style={{ margin: '0 0 0.5rem 0' }}>ยังบันทึกการแก้ไขไม่ได้ กรุณาแก้ตามรายการนี้</p>
-                  <ul data-testid="opening-balance-correction-problems" style={{ margin: 0, paddingLeft: '1.25rem' }}>
-                    {(body!.problems as ConfirmProblem[]).map((problem, index) => (
-                      <li key={index}>
-                        {problemLine(problem, sentPositions.current)}
-                        <InEffectHolderLink problem={problem} />
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : (
-                stockShortfallRefusal(body, 'opening-balance-correction-shortfalls')
-              )
+              body?.code === 'NOT_FOUND'
+                ? OPENING_BALANCE_GONE
+                : (refusalProblems(
+                    body,
+                    refusalNames,
+                    `ยัง${correcting ? 'บันทึกการแก้ไข' : SAVE_DRAFT_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`,
+                    `opening-balance-${correcting ? 'correction' : 'draft'}-problems`
+                  ) ?? stockShortfallRefusal(body, 'opening-balance-correction-shortfalls'))
             }
             forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
             refusedMessage={`ไม่สามารถบันทึก${OPENING_BALANCE_LABEL}ได้`}

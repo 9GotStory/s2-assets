@@ -206,10 +206,10 @@ export function normalizeText(value: unknown, field: string, maxLength: number, 
   }
   const text = value.trim();
   if (text.length > maxLength) {
-    throw new ValidationError(`${field} must be at most ${maxLength} characters${label}`);
+    throw new ValidationError(`${field} must be at most ${maxLength} characters${label}`, { field, code: 'TOO_LONG', max_length: maxLength });
   }
   if (hasDisallowedControlChars(text)) {
-    throw new ValidationError(`${field} must not contain control characters${label}`);
+    throw new ValidationError(`${field} must not contain control characters${label}`, { field, code: 'CONTROL_CHARACTERS' });
   }
   return text.length > 0 ? text : null;
 }

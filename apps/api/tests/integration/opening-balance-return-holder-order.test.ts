@@ -56,8 +56,10 @@ describe('Opening Balance holders with a Material Return without a Material Requ
   });
 
   // The problem naming the Material Return `materialReturn` as what holds `material` on the line `field` (SQ1).
-  const heldByReturn = (field: string, material: { name: string }, materialReturn: { material_return_id: string; return_number: string }) => ({
+  const heldByReturn = (field: string, material: { id: string; name: string }, materialReturn: { material_return_id: string; return_number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material named by Material Return ${materialReturn.return_number} in effect`,
     in_effect_material_return: materialReturn,
   });
@@ -114,6 +116,9 @@ describe('Opening Balance holders with a Material Return without a Material Requ
     expect(res.json()).toEqual(
       refused('NOT_CORRECTABLE', {
         field: 'lines[0].stock_material_id',
+        code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+        stock_material: { id: paper.id, name: paper.name },
+        record_date: returnDate,
         message: `lines[0].stock_material_id names ${paper.name}, whose Material Return ${number} of ${returnDate} is in effect: as_of_date must be before it`,
         in_effect_material_return: { material_return_id: id, return_number: number },
       })

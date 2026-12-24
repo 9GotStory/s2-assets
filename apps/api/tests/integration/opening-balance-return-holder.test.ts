@@ -71,30 +71,41 @@ describe('Opening Balance holders with a Material Return without a Material Requ
 
   // The problem naming the Material Return `materialReturn` as what holds the Stock Material `material` of the line
   // `field` (SQ1: named by it, whatever its lines move).
-  const heldByReturn = (field: string, material: { name: string }, materialReturn: { id: string; number: string }) => ({
+  const heldByReturn = (field: string, material: { id: string; name: string }, materialReturn: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material named by Material Return ${materialReturn.number} in effect`,
     in_effect_material_return: { material_return_id: materialReturn.id, return_number: materialReturn.number },
   });
-  const heldByIssue = (field: string, material: { name: string }, issue: { id: string; number: string }) => ({
+  const heldByIssue = (field: string, material: { id: string; name: string }, issue: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Material Issue ${issue.number}`,
     in_effect_material_issue: { material_issue_id: issue.id, issue_number: issue.number },
   });
-  const heldByReceipt = (field: string, material: { name: string }, receipt: { id: string; number: string }) => ({
+  const heldByReceipt = (field: string, material: { id: string; name: string }, receipt: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${receipt.number}`,
     in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
   });
-  const heldByBalance = (field: string, material: { name: string }, openingBalance: { id: string; number: string }) => ({
+  const heldByBalance = (field: string, material: { id: string; name: string }, openingBalance: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Opening Balance ${openingBalance.number}`,
     in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number },
   });
 
   // R8: the problem of an As-of Date moved onto or after the Material Return Date `date` of `materialReturn`.
-  const returnOnAsOf = (field: string, material: { name: string }, materialReturn: { id: string; number: string }, date: string) => ({
+  const returnOnAsOf = (field: string, material: { id: string; name: string }, materialReturn: { id: string; number: string }, date: string) => ({
     field,
+    code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+    stock_material: { id: material.id, name: material.name },
+    record_date: date,
     message: `${field} names ${material.name}, whose Material Return ${materialReturn.number} of ${date} is in effect: as_of_date must be before it`,
     in_effect_material_return: { material_return_id: materialReturn.id, return_number: materialReturn.number },
   });
@@ -220,11 +231,17 @@ describe('Opening Balance holders with a Material Return without a Material Requ
       await expectRefused(balance.id, (payload) => (payload.as_of_date = today()), [
         {
           field: 'lines[0].stock_material_id',
+          code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+          stock_material: paper,
+          record_date: '2026-11-01',
           message: `lines[0].stock_material_id names ${paper.name}, whose Material Receipt ${receipt.number} of 2026-11-01 is in effect: as_of_date must be before it`,
           in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
         },
         {
           field: 'lines[0].stock_material_id',
+          code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+          stock_material: paper,
+          record_date: today(),
           message: `lines[0].stock_material_id names ${paper.name}, whose Material Issue ${issue.number} of ${today()} is in effect: as_of_date must be before it`,
           in_effect_material_issue: { material_issue_id: issue.id, issue_number: issue.number },
         },
@@ -244,6 +261,9 @@ describe('Opening Balance holders with a Material Return without a Material Requ
       await expectRefused(balance.id, (payload) => (payload.as_of_date = today()), [
         {
           field: 'lines[0].stock_material_id',
+          code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+          stock_material: paper,
+          record_date: today(),
           message: `lines[0].stock_material_id names ${paper.name}, whose Material Issue ${issue.number} of ${today()} is in effect: as_of_date must be before it`,
           in_effect_material_issue: { material_issue_id: issue.id, issue_number: issue.number },
         },

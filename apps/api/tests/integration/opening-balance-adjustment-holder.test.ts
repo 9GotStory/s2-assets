@@ -50,14 +50,19 @@ describe('Opening Balance holders with a Stock Adjustment (Seam A - F013-T8)', (
   };
 
   // The problem naming the Stock Adjustment `adjustment` as what holds the Stock Material `material` of the line `field`.
-  const heldByAdjustment = (field: string, material: { name: string }, adjustment: { id: string; number: string }) => ({
+  const heldByAdjustment = (field: string, material: { id: string; name: string }, adjustment: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Stock Adjustment ${adjustment.number}`,
     in_effect_stock_adjustment: { stock_adjustment_id: adjustment.id, adjustment_number: adjustment.number },
   });
   // The problem of an As-of Date moved onto or after the date `date` of `adjustment`.
-  const adjustmentOnAsOf = (field: string, material: { name: string }, adjustment: { id: string; number: string }, date: string) => ({
+  const adjustmentOnAsOf = (field: string, material: { id: string; name: string }, adjustment: { id: string; number: string }, date: string) => ({
     field,
+    code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+    stock_material: { id: material.id, name: material.name },
+    record_date: date,
     message: `${field} names ${material.name}, whose Stock Adjustment ${adjustment.number} of ${date} is in effect: as_of_date must be before it`,
     in_effect_stock_adjustment: { stock_adjustment_id: adjustment.id, adjustment_number: adjustment.number },
   });
@@ -166,6 +171,8 @@ describe('Opening Balance holders with a Stock Adjustment (Seam A - F013-T8)', (
       await expectNotConfirmable(await draftOf([paper]), [
         {
           field: 'lines[0].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: paper,
           message: `lines[0].stock_material_id names ${paper.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${receipt.number}`,
           in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
         },

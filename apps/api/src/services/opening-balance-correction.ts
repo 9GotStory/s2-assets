@@ -1,9 +1,9 @@
 import type { DatedMaterialIssue } from './material-issue-read.service.ts';
 import type { DatedMaterialReceipt, InEffectMaterialReceipt } from './material-receipt-read.service.ts';
 import type { DatedMaterialReturn, InEffectMaterialReturn } from './material-return-read.service.ts';
-import { firstHolder, heldBy } from './opening-balance-holders.ts';
+import { firstHolder, heldBy, type InEffectHolder } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
-import type { ConfirmProblem } from './opening-balance.service.ts';
+import type { RefusalProblem } from './refusal-reason.ts';
 import type { DatedReplacement, NamedReplacement } from './replacement-read.service.ts';
 import type { DatedStockAdjustment, InEffectStockAdjustment } from './stock-adjustment-read.service.ts';
 import {
@@ -82,7 +82,7 @@ export interface BalanceCorrectionReads extends StockLineReads<RecordedStockLine
 }
 
 export interface BalanceCorrectionPlan {
-  problems: ConfirmProblem[];
+  problems: RefusalProblem[];
   kept: KeptStockLine<RecordedStockLine, CorrectedStockLine>[];
   added: AddedStockLine<CorrectedStockLine>[];
   voided: RecordedStockLine[];
@@ -107,9 +107,8 @@ export const balanceLineFactsOf = (
 
 /** The correction of the Opening Balance read as `reads`, sending `facts`: new lines take the ids `newLineIds`. */
 export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: BalanceCorrectionReads, newLineIds: string[]): BalanceCorrectionPlan {
-  const problems: ConfirmProblem[] = [];
+  const problems: RefusalProblem[] = [];
   const dateChanged = facts.as_of_date !== reads.header.as_of_date;
-  const nameOf = (stockMaterialId: string) => reads.names.get(stockMaterialId)!;
 
   // Start decision 3: a line takes no Stock Material another line of this Opening Balance holds, voided or not.
   facts.lines.forEach((line, index) => {
@@ -117,6 +116,8 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
     if (holder !== undefined) {
       problems.push({
         field: `lines[${index}].stock_material_id`,
+        code: 'STOCK_MATERIAL_OF_RECORDED_LINE',
+        recorded_position: holder.position,
         message: `lines[${index}].stock_material_id repeats the Stock Material of the Opening Balance line at position ${holder.position}`,
       });
     }
@@ -126,26 +127,33 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
   problems.push(...lineProblems);
 
   if (facts.source === null) {
-    problems.push({ field: 'source', message: 'source is required' });
+    problems.push({ field: 'source', code: 'REQUIRED', message: 'source is required' });
   }
   if (facts.as_of_date > reads.today) {
-    problems.push({ field: 'as_of_date', message: `as_of_date must not be after today (${reads.today}, Asia/Bangkok)` });
+    problems.push({ field: 'as_of_date', code: 'AFTER_TODAY', today: reads.today, message: `as_of_date must not be after today (${reads.today}, Asia/Bangkok)` });
   }
   const changed = new Set(kept.filter(({ ownChange }) => ownChange).map(({ recorded }) => recorded.id));
   facts.lines.forEach((line, index) => {
     const field = `lines[${index}].stock_material_id`;
     const recorded = reads.recorded[index];
+    const material = { id: line.stock_material_id, name: reads.names.get(line.stock_material_id)! };
+    // The As-of Date is not before `date`, the date of the record in effect `named` (such as "Material Issue 3").
+    const refuseDate = (named: string, date: string, record: InEffectHolder) =>
+      problems.push({
+        field,
+        code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+        stock_material: material,
+        record_date: date,
+        message: `${field} names ${material.name}, whose ${named} of ${date} is in effect: as_of_date must be before it`,
+        ...record,
+      });
     // F012-T8 (#312): the As-of Date stays before every Material Issue in effect of the line's Stock Material (#304 Q4,
     // Q14; start decision R5).
     const keepBeforeIssues = () => {
       const issue = reads.issuesOnOrBefore.get(line.stock_material_id);
       if (issue !== undefined) {
         const { material_issue_id: materialIssueId, issue_number: number } = issue;
-        problems.push({
-          field,
-          message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Issue ${number} of ${issue.issue_date} is in effect: as_of_date must be before it`,
-          in_effect_material_issue: { material_issue_id: materialIssueId, issue_number: number },
-        });
+        refuseDate(`Material Issue ${number}`, issue.issue_date, { in_effect_material_issue: { material_issue_id: materialIssueId, issue_number: number } });
       }
     };
     if (recorded === undefined || changed.has(recorded.id)) {
@@ -163,7 +171,7 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
         reads.stockAdjustments.get(line.stock_material_id)
       );
       if (holder !== undefined) {
-        problems.push({ field, message: `${field} names ${nameOf(line.stock_material_id)}, ${heldBy(holder)}`, ...holder });
+        problems.push({ field, code: 'STOCK_MATERIAL_HELD', stock_material: material, message: `${field} names ${material.name}, ${heldBy(holder)}`, ...holder });
       } else {
         keepBeforeIssues();
       }
@@ -173,42 +181,26 @@ export function planBalanceCorrection(facts: BalanceCorrectionFacts, reads: Bala
     const receipt = reads.receiptsOnOrBefore.get(line.stock_material_id);
     if (receipt !== undefined) {
       const { material_receipt_id: materialReceiptId, receipt_number: number } = receipt;
-      problems.push({
-        field,
-        message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Receipt ${number} of ${receipt.received_date} is in effect: as_of_date must be before it`,
-        in_effect_material_receipt: { material_receipt_id: materialReceiptId, receipt_number: number },
-      });
+      refuseDate(`Material Receipt ${number}`, receipt.received_date, { in_effect_material_receipt: { material_receipt_id: materialReceiptId, receipt_number: number } });
     }
     keepBeforeIssues();
     // F013-T3 (#335 R8): and before every Material Return without a Material Request in effect naming it (#332 Q6, Q29).
     const materialReturn = reads.returnsOnOrBefore.get(line.stock_material_id);
     if (materialReturn !== undefined) {
       const { material_return_id: materialReturnId, return_number: number } = materialReturn;
-      problems.push({
-        field,
-        message: `${field} names ${nameOf(line.stock_material_id)}, whose Material Return ${number} of ${materialReturn.return_date} is in effect: as_of_date must be before it`,
-        in_effect_material_return: { material_return_id: materialReturnId, return_number: number },
-      });
+      refuseDate(`Material Return ${number}`, materialReturn.return_date, { in_effect_material_return: { material_return_id: materialReturnId, return_number: number } });
     }
     // F013-T5 (#337 R12): and before every Replacement in effect naming it (#332 Q29).
     const replacement = reads.replacementsOnOrBefore.get(line.stock_material_id);
     if (replacement !== undefined) {
       const { replacement_id: replacementId, replacement_number: number } = replacement;
-      problems.push({
-        field,
-        message: `${field} names ${nameOf(line.stock_material_id)}, whose Replacement ${number} of ${replacement.replacement_date} is in effect: as_of_date must be before it`,
-        in_effect_replacement: { replacement_id: replacementId, replacement_number: number },
-      });
+      refuseDate(`Replacement ${number}`, replacement.replacement_date, { in_effect_replacement: { replacement_id: replacementId, replacement_number: number } });
     }
     // F013-T8 (#340 R13): and before every Stock Adjustment in effect naming it (#332 Q8, Q29).
     const stockAdjustment = reads.stockAdjustmentsOnOrBefore.get(line.stock_material_id);
     if (stockAdjustment !== undefined) {
       const { stock_adjustment_id: stockAdjustmentId, adjustment_number: number } = stockAdjustment;
-      problems.push({
-        field,
-        message: `${field} names ${nameOf(line.stock_material_id)}, whose Stock Adjustment ${number} of ${stockAdjustment.adjustment_date} is in effect: as_of_date must be before it`,
-        in_effect_stock_adjustment: { stock_adjustment_id: stockAdjustmentId, adjustment_number: number },
-      });
+      refuseDate(`Stock Adjustment ${number}`, stockAdjustment.adjustment_date, { in_effect_stock_adjustment: { stock_adjustment_id: stockAdjustmentId, adjustment_number: number } });
     }
   });
 

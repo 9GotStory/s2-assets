@@ -50,13 +50,20 @@ describe('Opening Balance holders with a Stock Adjustment, order (Seam A - F013-
     return payload;
   };
 
-  // The refusal `code` of an Opening Balance write for the one problem `message` naming the Stock Adjustment `adjustment`.
-  const refused = (code: 'NOT_CONFIRMABLE' | 'NOT_CORRECTABLE', field: string, message: string, adjustment: { stock_adjustment_id: string; adjustment_number: string }) => ({
+  // The refusal `code` of an Opening Balance write for the one problem `message` of `reason`, naming the Stock Adjustment
+  // `adjustment`.
+  const refused = (
+    code: 'NOT_CONFIRMABLE' | 'NOT_CORRECTABLE',
+    field: string,
+    reason: { code: string; stock_material: { id: string; name: string }; record_date?: string },
+    message: string,
+    adjustment: { stock_adjustment_id: string; adjustment_number: string }
+  ) => ({
     statusCode: 409,
     code,
     error: code,
     message: `The Opening Balance cannot be ${code === 'NOT_CONFIRMABLE' ? 'confirmed' : 'corrected'}: ${message}`,
-    problems: [{ field, message, in_effect_stock_adjustment: { stock_adjustment_id: adjustment.stock_adjustment_id, adjustment_number: adjustment.adjustment_number } }],
+    problems: [{ field, ...reason, message, in_effect_stock_adjustment: { stock_adjustment_id: adjustment.stock_adjustment_id, adjustment_number: adjustment.adjustment_number } }],
   });
 
   beforeAll(async () => {
@@ -79,7 +86,7 @@ describe('Opening Balance holders with a Stock Adjustment, order (Seam A - F013-
     expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
     const field = 'lines[0].stock_material_id';
     expect(res.json()).toEqual(
-      refused('NOT_CONFIRMABLE', field, `${field} names ${paper.name}, a Stock Material with a Stock Movement in effect, from Stock Adjustment ${first.json().adjustment_number}`, first.json())
+      refused('NOT_CONFIRMABLE', field, { code: 'STOCK_MATERIAL_HELD', stock_material: paper }, `${field} names ${paper.name}, a Stock Material with a Stock Movement in effect, from Stock Adjustment ${first.json().adjustment_number}`, first.json())
     );
   });
 
@@ -94,7 +101,7 @@ describe('Opening Balance holders with a Stock Adjustment, order (Seam A - F013-
     expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
     const field = 'lines[1].stock_material_id';
     expect(res.json()).toEqual(
-      refused('NOT_CORRECTABLE', field, `${field} names ${paper.name}, a Stock Material with a Stock Movement in effect, from Stock Adjustment ${first.json().adjustment_number}`, first.json())
+      refused('NOT_CORRECTABLE', field, { code: 'STOCK_MATERIAL_HELD', stock_material: paper }, `${field} names ${paper.name}, a Stock Material with a Stock Movement in effect, from Stock Adjustment ${first.json().adjustment_number}`, first.json())
     );
   });
 
@@ -108,7 +115,7 @@ describe('Opening Balance holders with a Stock Adjustment, order (Seam A - F013-
     expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
     const field = 'lines[0].stock_material_id';
     expect(res.json()).toEqual(
-      refused('NOT_CORRECTABLE', field, `${field} names ${paper.name}, whose Stock Adjustment ${first.json().adjustment_number} of ${today()} is in effect: as_of_date must be before it`, first.json())
+      refused('NOT_CORRECTABLE', field, { code: 'AS_OF_DATE_NOT_BEFORE_RECORD', stock_material: paper, record_date: today() }, `${field} names ${paper.name}, whose Stock Adjustment ${first.json().adjustment_number} of ${today()} is in effect: as_of_date must be before it`, first.json())
     );
   });
 
