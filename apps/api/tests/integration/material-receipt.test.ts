@@ -187,6 +187,12 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
         'lines[2].unit_id repeats the Stock Material and Unit of lines[0]',
         { field: 'lines[2].unit_id', code: 'REPEATED_STOCK_MATERIAL_AND_UNIT', repeated_line: 0 }
       );
+      // The line repeated is named by its own place, not always the first.
+      await expectDraftRefused(
+        () => createDraft({ lines: [line(pens.id, pens.box, '1'), line(paper.id, paper.box, '1'), line(paper.id, paper.box, '2')] }),
+        'lines[2].unit_id repeats the Stock Material and Unit of lines[1]',
+        { field: 'lines[2].unit_id', code: 'REPEATED_STOCK_MATERIAL_AND_UNIT', repeated_line: 1 }
+      );
     });
 
     it('saves 50 lines, each a different Stock Material and Unit pair, and refuses a 51st', async () => {
