@@ -466,6 +466,8 @@ describe('Receipt Correction write order (Seam A - F010-T6)', () => {
       expect(refused.json().problems).toEqual([
         {
           field: 'lines[0].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: { id: pens.id, name: pens.name },
           message: expect.stringContaining(`from Material Receipt ${number}`),
           in_effect_material_receipt: { material_receipt_id: id, receipt_number: number },
         },

@@ -354,7 +354,15 @@ describe('Material Receipt write order (Seam A - F010-T3)', () => {
       const message = `lines[0].stock_material_id names ${paper.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${number}`;
       expect(res.statusCode).toBe(409);
       expect(res.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${message}` });
-      expect(res.json().problems).toEqual([{ field: 'lines[0].stock_material_id', message, in_effect_material_receipt: { material_receipt_id: id, receipt_number: number } }]);
+      expect(res.json().problems).toEqual([
+        {
+          field: 'lines[0].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: { id: paper.id, name: paper.name },
+          message,
+          in_effect_material_receipt: { material_receipt_id: id, receipt_number: number },
+        },
+      ]);
       expect((await materialOf(paper.id)).current_stock).toBe('10');
     });
   });
