@@ -56,7 +56,8 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
     const before = await counts();
     const res = await send();
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message });
+    // The whole answer: the shared quantity and text rules' code reaches the Opening Balance's routes alone (#367).
+    expect(res.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message });
     expect(await counts()).toEqual(before);
   };
 
@@ -537,7 +538,15 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       expect(res.statusCode).toBe(409);
       const message = `lines[0].stock_material_id names ${paper.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${first.number}`;
       expect(res.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${message}` });
-      expect(res.json().problems).toEqual([{ field: 'lines[0].stock_material_id', message, in_effect_material_receipt: { material_receipt_id: first.id, receipt_number: first.number } }]);
+      expect(res.json().problems).toEqual([
+        {
+          field: 'lines[0].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: { id: paper.id, name: paper.name },
+          message,
+          in_effect_material_receipt: { material_receipt_id: first.id, receipt_number: first.number },
+        },
+      ]);
       expect((await materialOf(paper.id)).current_stock).toBe('7');
     });
 

@@ -3,13 +3,13 @@ import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
 import { stockFiguresOf } from './current-stock.ts';
-import { materialIssuesInEffectOf, materialIssuesInEffectOnOrBefore, type InEffectMaterialIssue } from './material-issue-read.service.ts';
-import { materialReceiptsInEffectOf, materialReceiptsInEffectOnOrBefore, type InEffectMaterialReceipt } from './material-receipt-read.service.ts';
+import { materialIssuesInEffectOf, materialIssuesInEffectOnOrBefore } from './material-issue-read.service.ts';
+import { materialReceiptsInEffectOf, materialReceiptsInEffectOnOrBefore } from './material-receipt-read.service.ts';
 import { balanceLineFactsOf, planBalanceCorrection, type BalanceCorrectionFacts } from './opening-balance-correction.ts';
-import { materialReturnsInEffectOf, materialReturnsInEffectOnOrBefore, type InEffectMaterialReturn } from './material-return-read.service.ts';
+import { materialReturnsInEffectOf, materialReturnsInEffectOnOrBefore } from './material-return-read.service.ts';
 import { firstHolder, heldBy, type InEffectHolder } from './opening-balance-holders.ts';
-import { replacementsInEffectOf, replacementsInEffectOnOrBefore, type NamedReplacement } from './replacement-read.service.ts';
-import { stockAdjustmentsInEffectOf, stockAdjustmentsInEffectOnOrBefore, type InEffectStockAdjustment } from './stock-adjustment-read.service.ts';
+import { replacementsInEffectOf, replacementsInEffectOnOrBefore } from './replacement-read.service.ts';
+import { stockAdjustmentsInEffectOf, stockAdjustmentsInEffectOnOrBefore } from './stock-adjustment-read.service.ts';
 import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import { openingBalanceState, type OpeningBalanceState } from './opening-balance-state.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -20,6 +20,7 @@ import { correctionChangeOf, refuseNewNegativeRunningBalance, voidChangeOf } fro
 import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lockedStockMaterialsForStock, stockMaterialSummariesOf, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
+import type { RefusalProblem } from './refusal-reason.ts';
 import { ValidationError } from './validation-error.ts';
 
 // #231 Q25, P7: an Opening Balance holds 0 to 50 lines; its source is at most 500 characters, its note at most 2000,
@@ -115,29 +116,6 @@ export class OpeningBalanceNotDraftError extends Error {
   }
 }
 
-// One reason a confirm is refused, named by its field: `as_of_date`, `source`, `lines`, or `lines[<i>].<field>`.
-export interface ConfirmProblem {
-  field: string;
-  message: string;
-  // For a Stock Material with a Stock Movement in effect from an Opening Balance line: that Opening Balance (story 40).
-  in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string };
-  // Or, for one from a Receipt Line: the Material Receipt of the lowest Receipt Number that holds one (#234 start
-  // decision 3).
-  in_effect_material_receipt?: InEffectMaterialReceipt;
-  // F012-T8 (#312): or, when neither holds one, the Material Issue of the lowest Issue Number whose line it comes from
-  // (#304 Q13). A correction names the earliest one its As-of Date must come before (#304 Q14; F013-T10, #332 Q11).
-  in_effect_material_issue?: InEffectMaterialIssue;
-  // F013-T3 (#335 R8, SQ1): or, when none of those holds one, the Material Return without a Material Request of the
-  // lowest Return Number that names it in a Return Line in effect, Usable or not (#332 Q29).
-  in_effect_material_return?: InEffectMaterialReturn;
-  // F013-T5 (#337 R12): or, when none of those holds one, the Replacement of the lowest Replacement Number with a
-  // Replacement Line in effect naming it (#332 Q29).
-  in_effect_replacement?: NamedReplacement;
-  // F013-T8 (#340 R13): or, when none of those holds one, the Stock Adjustment of the lowest Adjustment Number with an
-  // Adjustment Line in effect naming it (#332 Q11, Q29).
-  in_effect_stock_adjustment?: InEffectStockAdjustment;
-}
-
 /** F010-T7 (#238): a correction or a void of an Opening Balance that is still a Draft, at the version it has. */
 export class OpeningBalanceNotConfirmedError extends Error {
   statusCode = 409;
@@ -172,9 +150,9 @@ export class OpeningBalanceVoidedError extends Error {
 export class OpeningBalanceNotCorrectableError extends Error {
   statusCode = 409;
   code = 'NOT_CORRECTABLE';
-  problems: ConfirmProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: ConfirmProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Opening Balance cannot be corrected: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'OpeningBalanceNotCorrectableError';
     this.problems = problems;
@@ -185,26 +163,35 @@ export class OpeningBalanceNotCorrectableError extends Error {
 export class OpeningBalanceNotConfirmableError extends Error {
   statusCode = 409;
   code = 'NOT_CONFIRMABLE';
-  problems: ConfirmProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: ConfirmProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Opening Balance cannot be confirmed: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'OpeningBalanceNotConfirmableError';
     this.problems = problems;
   }
 }
 
+// What a Draft's save and a correction refuse alike.
+const notADate = () => new ValidationError('as_of_date must be a date (YYYY-MM-DD)', { field: 'as_of_date', code: 'NOT_A_DATE' });
+const repeatedStockMaterial = (line: string, earlier: number) =>
+  new ValidationError(`${line}.stock_material_id repeats the Stock Material of lines[${earlier}]`, {
+    field: `${line}.stock_material_id`,
+    code: 'REPEATED_STOCK_MATERIAL',
+    repeated_line: earlier,
+  });
+
 // A Draft's facts once validated, before any lock. The retry fingerprint covers these.
 const normalizeDraft = (input: OpeningBalanceDraftInput) => {
   let asOfDate: string | null = null;
   if (input.as_of_date !== undefined && input.as_of_date !== null) {
     if (!isCalendarDate(input.as_of_date)) {
-      throw new ValidationError('as_of_date must be a date (YYYY-MM-DD)');
+      throw notADate();
     }
     asOfDate = input.as_of_date;
   }
   if (input.lines.length > MAX_OPENING_BALANCE_LINES) {
-    throw new ValidationError(`lines must hold at most ${MAX_OPENING_BALANCE_LINES} lines`);
+    throw new ValidationError(`lines must hold at most ${MAX_OPENING_BALANCE_LINES} lines`, { field: 'lines', code: 'TOO_MANY_LINES', max_lines: MAX_OPENING_BALANCE_LINES });
   }
   const positions = new Map<string, number>();
   const lines = input.lines.map((line, position) => {
@@ -213,7 +200,7 @@ const normalizeDraft = (input: OpeningBalanceDraftInput) => {
     const stockMaterialId = uuidOf(line.stock_material_id, `${field}.stock_material_id`);
     const earlier = positions.get(stockMaterialId);
     if (earlier !== undefined) {
-      throw new ValidationError(`${field}.stock_material_id repeats the Stock Material of lines[${earlier}]`);
+      throw repeatedStockMaterial(field, earlier);
     }
     positions.set(stockMaterialId, position);
     return {
@@ -237,7 +224,7 @@ type DraftFacts = ReturnType<typeof normalizeDraft>;
 const reasonOf = (value: string): string => {
   const reason = normalizeText(value, 'reason', OPENING_BALANCE_REASON_MAX_LENGTH, '');
   if (reason === null) {
-    throw new ValidationError('reason must not be blank');
+    throw new ValidationError('reason must not be blank', { field: 'reason', code: 'REQUIRED' });
   }
   return reason;
 };
@@ -247,7 +234,7 @@ const reasonOf = (value: string): string => {
 const normalizeCorrection = (input: OpeningBalanceCorrectionInput): BalanceCorrectionFacts => {
   const reason = reasonOf(input.reason);
   if (!isCalendarDate(input.as_of_date)) {
-    throw new ValidationError('as_of_date must be a date (YYYY-MM-DD)');
+    throw notADate();
   }
   const lineIds = new Map<string, number>();
   const materials = new Map<string, number>();
@@ -265,7 +252,7 @@ const normalizeCorrection = (input: OpeningBalanceCorrectionInput): BalanceCorre
     const stockMaterialId = uuidOf(line.stock_material_id, `${field}.stock_material_id`);
     const earlier = materials.get(stockMaterialId);
     if (earlier !== undefined) {
-      throw new ValidationError(`${field}.stock_material_id repeats the Stock Material of lines[${earlier}]`);
+      throw repeatedStockMaterial(field, earlier);
     }
     materials.set(stockMaterialId, index);
     return {
@@ -484,42 +471,48 @@ export class OpeningBalanceService {
       const units = new Map(await Promise.all(lines.map(async ({ stock_material_id }) => [stock_material_id, await stockMaterialUnitsOf(client, stock_material_id, { locked: true })] as const)));
       const inEffect = await this.inEffectHolders(client, lines);
 
-      const problems: ConfirmProblem[] = [];
+      const problems: RefusalProblem[] = [];
       const today = bangkokDate(this.clock());
       if (header.as_of_date === null) {
-        problems.push({ field: 'as_of_date', message: 'as_of_date is required' });
+        problems.push({ field: 'as_of_date', code: 'REQUIRED', message: 'as_of_date is required' });
       } else if (header.as_of_date > today) {
-        problems.push({ field: 'as_of_date', message: `as_of_date must not be after today (${today}, Asia/Bangkok)` });
+        problems.push({ field: 'as_of_date', code: 'AFTER_TODAY', today, message: `as_of_date must not be after today (${today}, Asia/Bangkok)` });
       }
       if (header.source === null) {
-        problems.push({ field: 'source', message: 'source is required' });
+        problems.push({ field: 'source', code: 'REQUIRED', message: 'source is required' });
       }
       if (lines.length === 0) {
-        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+        problems.push({ field: 'lines', code: 'NO_LINE', message: 'lines must hold at least one line' });
       }
       const movements = lines.map((line) => {
         const field = `lines[${line.position}]`;
         const holder = inEffect.get(line.stock_material_id);
         if (holder !== undefined) {
-          const named = `${field}.stock_material_id names ${names.get(line.stock_material_id)!}`;
-          problems.push({ field: `${field}.stock_material_id`, message: `${named}, ${heldBy(holder)}`, ...holder });
+          const material = { id: line.stock_material_id, name: names.get(line.stock_material_id)! };
+          problems.push({
+            field: `${field}.stock_material_id`,
+            code: 'STOCK_MATERIAL_HELD',
+            stock_material: material,
+            message: `${field}.stock_material_id names ${material.name}, ${heldBy(holder)}`,
+            ...holder,
+          });
         }
         if (line.unit_id === null) {
-          problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id is required` });
+          problems.push({ field: `${field}.unit_id`, code: 'REQUIRED', message: `${field}.unit_id is required` });
         }
         if (line.quantity === null) {
-          problems.push({ field: `${field}.quantity`, message: `${field}.quantity is required` });
+          problems.push({ field: `${field}.quantity`, code: 'REQUIRED', message: `${field}.quantity is required` });
         }
         if (line.unit_id === null || line.quantity === null) {
           return null;
         }
         const materialUnits = units.get(line.stock_material_id)!;
         if (materialUnits.some(({ unit_id, is_active }) => unit_id === line.unit_id && !is_active)) {
-          problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id names a Unit that is not active on its Stock Material` });
+          problems.push({ field: `${field}.unit_id`, code: 'INACTIVE_UNIT', message: `${field}.unit_id names a Unit that is not active on its Stock Material` });
         }
         const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
         if (!normalized.ok) {
-          problems.push({ field: `${field}.quantity`, message: `${field}.quantity ${QUANTITY_REFUSALS[normalized.reason]}` });
+          problems.push({ field: `${field}.quantity`, code: normalized.reason, message: `${field}.quantity ${QUANTITY_REFUSALS[normalized.reason]}` });
           return null;
         }
         return { line, normalized };
@@ -615,11 +608,15 @@ export class OpeningBalanceService {
       }
       // #237 start decision 2, as T6: voiding the whole Opening Balance is its own write.
       if (facts.lines.length === 0) {
-        throw new ValidationError('lines must keep at least one line not voided: void the whole Opening Balance instead');
+        throw new ValidationError('lines must keep at least one line not voided: void the whole Opening Balance instead', { field: 'lines', code: 'EVERY_LINE_VOIDED' });
       }
       const added = facts.lines.filter(({ line_id: lineId }) => lineId === null).length;
       if (recordedLines.length + added > MAX_OPENING_BALANCE_LINES) {
-        throw new ValidationError(`lines must hold at most ${MAX_OPENING_BALANCE_LINES} lines, voided ones included`);
+        throw new ValidationError(`lines must hold at most ${MAX_OPENING_BALANCE_LINES} lines, voided ones included`, {
+          field: 'lines',
+          code: 'TOO_MANY_LINES',
+          max_lines: MAX_OPENING_BALANCE_LINES,
+        });
       }
 
       // 2. Every Stock Material its lines name before and after, by id; 3. their Units' list entries, each read in a
@@ -673,7 +670,7 @@ export class OpeningBalanceService {
         throw new OpeningBalanceNotCorrectableError(plan.problems);
       }
       if (plan.history === null) {
-        throw new ValidationError('This correction changes nothing');
+        throw new ValidationError('This correction changes nothing', { field: null, code: 'CHANGES_NOTHING' });
       }
       // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
       // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, SQ2).

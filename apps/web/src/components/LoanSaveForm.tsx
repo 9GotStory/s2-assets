@@ -21,7 +21,7 @@ export interface LoanSaveFormProps {
   // Why this request cannot be sent, or null when it can. The server decides again.
   requestError: () => string | null;
   requestBody: () => Record<string, unknown>;
-  // What a refusal naming Assets or items shows, or null for any other refusal.
+  // What the form itself shows for a refusal, such as the items it names, or null to show the API's message.
   refusedList: (body: any) => React.ReactNode;
   forbiddenMessage: string;
   refusedMessage: string;

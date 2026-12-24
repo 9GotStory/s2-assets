@@ -128,6 +128,9 @@ describe('Opening Balance holders with a Material Issue, order (Seam A - F012-T8
     expect(res.json()).toEqual(
       notCorrectable({
         field: 'lines[0].stock_material_id',
+        code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+        stock_material: { id: paper.id, name: paper.name },
+        record_date: today(),
         message: `lines[0].stock_material_id names ${paper.name}, whose Material Issue ${number} of ${today()} is in effect: as_of_date must be before it`,
         in_effect_material_issue: { material_issue_id: issueId, issue_number: number },
       })
@@ -194,6 +197,9 @@ describe('Opening Balance holders with a Material Issue, order (Seam A - F012-T8
     expect(res.json()).toEqual(
       notCorrectable({
         field: 'lines[1].stock_material_id',
+        code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+        stock_material: { id: paper.id, name: paper.name },
+        record_date: yesterday(),
         message: `lines[1].stock_material_id names ${paper.name}, whose Material Issue ${number} of ${yesterday()} is in effect: as_of_date must be before it`,
         in_effect_material_issue: { material_issue_id: issueId, issue_number: number },
       })

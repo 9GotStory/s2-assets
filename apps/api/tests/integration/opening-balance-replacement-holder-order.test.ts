@@ -129,6 +129,8 @@ describe('Opening Balance holders with a Replacement, in order (Seam A - F013-T5
       problems: [
         {
           field: 'lines[0].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: paper,
           message,
           in_effect_replacement: { replacement_id: id, replacement_number: number },
         },
@@ -167,6 +169,9 @@ describe('Opening Balance holders with a Replacement, in order (Seam A - F013-T5
       problems: [
         {
           field: 'lines[0].stock_material_id',
+          code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+          stock_material: paper,
+          record_date: today(),
           message,
           in_effect_replacement: { replacement_id: id, replacement_number: number },
         },

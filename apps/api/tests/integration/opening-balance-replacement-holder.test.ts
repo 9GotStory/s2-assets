@@ -74,14 +74,19 @@ describe('Opening Balance holders with a Replacement (Seam A - F013-T5)', () => 
   };
 
   // The problem naming the Replacement `replacement` as what holds the Stock Material `material` of the line `field`.
-  const heldByReplacement = (field: string, material: { name: string }, replacement: { id: string; number: string }) => ({
+  const heldByReplacement = (field: string, material: { id: string; name: string }, replacement: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Replacement ${replacement.number}`,
     in_effect_replacement: { replacement_id: replacement.id, replacement_number: replacement.number },
   });
   // R12: the problem of an As-of Date moved onto or after the Replacement Date `date` of `replacement`.
-  const replacementOnAsOf = (field: string, material: { name: string }, replacement: { id: string; number: string }, date: string) => ({
+  const replacementOnAsOf = (field: string, material: { id: string; name: string }, replacement: { id: string; number: string }, date: string) => ({
     field,
+    code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+    stock_material: { id: material.id, name: material.name },
+    record_date: date,
     message: `${field} names ${material.name}, whose Replacement ${replacement.number} of ${date} is in effect: as_of_date must be before it`,
     in_effect_replacement: { replacement_id: replacement.id, replacement_number: replacement.number },
   });
@@ -177,6 +182,8 @@ describe('Opening Balance holders with a Replacement (Seam A - F013-T5)', () => 
         [
           {
             field: 'lines[0].stock_material_id',
+            code: 'STOCK_MATERIAL_HELD',
+            stock_material: paper,
             message: `lines[0].stock_material_id names ${paper.name}, a Stock Material named by Material Return ${returnNumber} in effect`,
             in_effect_material_return: { material_return_id: returnId, return_number: returnNumber },
           },
@@ -217,6 +224,8 @@ describe('Opening Balance holders with a Replacement (Seam A - F013-T5)', () => 
         [
           {
             field: 'lines[0].stock_material_id',
+            code: 'STOCK_MATERIAL_HELD',
+            stock_material: paper,
             message: `lines[0].stock_material_id names ${paper.name}, a Stock Material with a Stock Movement in effect, from Stock Adjustment ${adjustmentNumber}`,
             in_effect_stock_adjustment: { stock_adjustment_id: adjustmentId, adjustment_number: adjustmentNumber },
           },

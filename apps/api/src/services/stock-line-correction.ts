@@ -1,4 +1,5 @@
 import { normalizeQuantity, type NormalizedQuantity } from './base-quantity.ts';
+import type { RefusalProblem } from './refusal-reason.ts';
 import { QUANTITY_REFUSALS } from './stock-line-input.ts';
 import type { StockMaterialUnit } from './stock-material-read.service.ts';
 import type { StockMovementInEffect } from './stock-movements.ts';
@@ -34,12 +35,6 @@ export interface CorrectedStockLine {
   recalculate: boolean;
 }
 
-// One reason a correction is refused, named by its field.
-export interface LineProblem {
-  field: string;
-  message: string;
-}
-
 // What the correction read under the lock order of its lines.
 export interface StockLineReads<R extends RecordedStockLine> {
   // For each line the correction sends, its recorded line, or undefined for a new one.
@@ -73,7 +68,7 @@ export interface AddedStockLine<S> {
 }
 
 export interface StockLinePlan<R, S> {
-  problems: LineProblem[];
+  problems: RefusalProblem[];
   kept: KeptStockLine<R, S>[];
   added: AddedStockLine<S>[];
   // The history entry's line entries: ADDED, CHANGED and VOIDED.
@@ -106,20 +101,20 @@ export function planStockLines<R extends RecordedStockLine, S extends CorrectedS
   newLineIds: string[],
   factsOf: (line: R | S, stock: LineStock) => Record<string, unknown>
 ): StockLinePlan<R, S> {
-  const problems: LineProblem[] = [];
+  const problems: RefusalProblem[] = [];
 
   // Today's factor of an active Unit, or the problems that refuse it.
   const atTodaysFactor = (field: string, line: S): NormalizedQuantity | null => {
     const units = reads.units.get(line.stock_material_id)!;
     if (units.some(({ unit_id, is_active }) => unit_id === line.unit_id && !is_active)) {
-      problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id names a Unit that is not active on its Stock Material` });
+      problems.push({ field: `${field}.unit_id`, code: 'INACTIVE_UNIT', message: `${field}.unit_id names a Unit that is not active on its Stock Material` });
     }
     return normalized(field, units, line);
   };
   const normalized = (field: string, units: readonly StockMaterialUnit[], line: S): NormalizedQuantity | null => {
     const result = normalizeQuantity(units, line.unit_id, line.quantity);
     if (!result.ok) {
-      problems.push({ field: `${field}.quantity`, message: `${field}.quantity ${QUANTITY_REFUSALS[result.reason]}` });
+      problems.push({ field: `${field}.quantity`, code: result.reason, message: `${field}.quantity ${QUANTITY_REFUSALS[result.reason]}` });
       return null;
     }
     return result;

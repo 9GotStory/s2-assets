@@ -103,20 +103,26 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
     );
 
   // The problem naming the Material Issue `issue` as what holds the Stock Material `material` of the line `field`.
-  const heldByIssue = (field: string, material: { name: string }, issue: { id: string; number: string }) => ({
+  const heldByIssue = (field: string, material: { id: string; name: string }, issue: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Material Issue ${issue.number}`,
     in_effect_material_issue: { material_issue_id: issue.id, issue_number: issue.number },
   });
 
   // The problem naming the Material Receipt `receipt`, or the Opening Balance `openingBalance`, as Feature 010 does.
-  const heldByReceipt = (field: string, material: { name: string }, receipt: { id: string; number: string }) => ({
+  const heldByReceipt = (field: string, material: { id: string; name: string }, receipt: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${receipt.number}`,
     in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
   });
-  const heldByBalance = (field: string, material: { name: string }, openingBalance: { id: string; number: string }) => ({
+  const heldByBalance = (field: string, material: { id: string; name: string }, openingBalance: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Opening Balance ${openingBalance.number}`,
     in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number },
   });
@@ -421,8 +427,11 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
 
   describe('an As-of Date kept before the Issue Date of every Material Issue in effect (Q4, Q14, R5)', () => {
     // The problem of an As-of Date not before the Issue Date of the Material Issue `issue`.
-    const notBeforeIssue = (field: string, material: { name: string }, issue: { id: string; number: string }, issueDate: string) => ({
+    const notBeforeIssue = (field: string, material: { id: string; name: string }, issue: { id: string; number: string }, issueDate: string) => ({
       field,
+      code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+      stock_material: { id: material.id, name: material.name },
+      record_date: issueDate,
       message: `${field} names ${material.name}, whose Material Issue ${issue.number} of ${issueDate} is in effect: as_of_date must be before it`,
       in_effect_material_issue: { material_issue_id: issue.id, issue_number: issue.number },
     });
@@ -504,6 +513,9 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
       await expectRefused(openingBalance.id, (payload) => (payload.as_of_date = today()), [
         {
           field: 'lines[0].stock_material_id',
+          code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+          stock_material: paper,
+          record_date: '2026-10-01',
           message: `lines[0].stock_material_id names ${paper.name}, whose Material Receipt ${receipt.number} of 2026-10-01 is in effect: as_of_date must be before it`,
           in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
         },
@@ -523,14 +535,18 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
       const { replacement_id: replacementId, replacement_number: replacementNumber } = await replaced(brokenId, [[(await materialReturnOf(brokenId)).lines[0].id, pens.id, '1', ream]]);
       await handedOver(glue.id);
       const { stock_adjustment_id: adjustmentId, adjustment_number: adjustmentNumber } = await adjusted([[glue.id, 'DECREASE', '1', ream]]);
-      const inEffectFrom = (field: string, material: { name: string }, holder: string) => ({
+      const inEffectFrom = (field: string, material: { id: string; name: string }, holder: string) => ({
         field,
+        code: 'STOCK_MATERIAL_HELD',
+        stock_material: material,
         message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from ${holder}`,
       });
 
       await expectRefused(openingBalance.id, (payload) => payload.lines.forEach((line: any) => (line.quantity = '12')), [
         {
           field: 'lines[0].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: paper,
           message: `lines[0].stock_material_id names ${paper.name}, a Stock Material named by Material Return ${returnNumber} in effect`,
           in_effect_material_return: { material_return_id: returnId, return_number: returnNumber },
         },
@@ -629,6 +645,8 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
       expect(next.json().problems).toEqual([
         {
           field: 'lines[0].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: paper,
           message: `lines[0].stock_material_id names ${paper.name}, a Stock Material named by Material Return ${returnNumber} in effect`,
           in_effect_material_return: { material_return_id: returnId, return_number: returnNumber },
         },

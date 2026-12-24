@@ -185,7 +185,7 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await page.locator('#opening-balance-confirm-action').click();
     await page.locator('#opening-balance-confirm-submit').click();
     const problems = page.locator('[data-testid="opening-balance-confirm-problems"] li');
-    await expect(problems).toHaveText(['source is required', 'รายการที่ 1: lines[0].quantity is required']);
+    await expect(problems).toHaveText(['ยังไม่ได้ระบุที่มาของยอด', 'รายการที่ 1: ยังไม่ได้ระบุจำนวน']);
     await page.locator('#opening-balance-confirm-cancel').click();
     await expect(page.getByRole('heading', { level: 1, name: 'ยอดตั้งต้น ร่าง' })).toBeVisible();
     j1 = { tag, name, ream, reamUnitId: reamUnit.id, boxUnitId: boxUnit.id, materialId, draftUrl: page.url() };
@@ -1207,9 +1207,9 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await page.locator('#opening-balance-correction-reason').fill('นับใหม่ได้ 8 รีม');
     await submit.click();
     await expect(problems).toHaveText([
-      'source is required',
-      `รายการที่ 1: lines[0].stock_material_id names ${name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${receiptNumber} (เลขที่รับ ${receiptNumber})`,
-      `รายการที่ 2: lines[1].stock_material_id names ${tape}, a Stock Material with a Stock Movement in effect, from Opening Balance ${tapeBalance.number} (เลขที่ยอดตั้งต้น ${tapeBalance.number})`,
+      'ยังไม่ได้ระบุที่มาของยอด',
+      `รายการที่ 1: ${name} มีรายการที่มีผลอยู่แล้วจากรายการรับวัสดุ (เลขที่รับ ${receiptNumber})`,
+      `รายการที่ 2: ${tape} มีรายการที่มีผลอยู่แล้วจากยอดตั้งต้น (เลขที่ยอดตั้งต้น ${tapeBalance.number})`,
     ]);
     await expect(problems.nth(1).getByRole('link')).toHaveAttribute('href', `/material-receipts/${receiptId}`);
     await expect(problems.nth(2).getByRole('link')).toHaveAttribute('href', `/opening-balances/${tapeBalance.id}`);
@@ -1221,7 +1221,7 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await page.locator('#opening-balance-as-of-date').fill('2026-10-01');
     await submit.click();
     await expect(problems).toHaveText([
-      `รายการที่ 1: lines[0].stock_material_id names ${name}, whose Material Receipt ${receiptNumber} of 2026-10-01 is in effect: as_of_date must be before it (เลขที่รับ ${receiptNumber})`,
+      `รายการที่ 1: ยอด ณ วันที่ต้องก่อน 1 ตุลาคม 2569 เพราะ ${name} มีรายการจากรายการรับวัสดุในวันนั้น (เลขที่รับ ${receiptNumber})`,
     ]);
 
     // ยอด ณ วันที่ before it saves, with the folders added at today's อัตราแปลง: every line moves to that date.

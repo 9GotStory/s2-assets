@@ -48,17 +48,19 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
     opening_balance_history: await tableCount('opening_balance_history'),
   });
 
-  // A Draft save refused with Feature 002's validation shape, its message `message`, and nothing saved.
-  const expectDraftRefused = async (send: () => Promise<{ statusCode: number; json: () => any }>, message: string) => {
+  // A Draft save refused with Feature 002's validation shape, its message `message`, and nothing saved. One the form can
+  // cause carries `problem` beside that message, as its one problem (#367); a malformed request carries none.
+  const expectDraftRefused = async (send: () => Promise<{ statusCode: number; json: () => any }>, message: string, problem?: { field: string; code: string; [figure: string]: unknown }) => {
     const before = await counts();
     const res = await send();
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message });
+    expect(res.json().problems).toEqual(problem && [{ ...problem, message }]);
     expect(await counts()).toEqual(before);
   };
 
   // A confirm of the Draft `id` refused with exactly `problems`, and the Draft left as it was.
-  const expectNotConfirmable = async (id: string, problems: { field: string; message: string }[]) => {
+  const expectNotConfirmable = async (id: string, problems: { field: string; code: string; message: string; [figure: string]: unknown }[]) => {
     const before = await counts();
     const res = await confirm(id, 1);
     expect(res.statusCode).toBe(409);
@@ -164,24 +166,24 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       expect(res.statusCode).toBe(201);
       expect((await openingBalanceOf(res.json().opening_balance_id)).lines).toHaveLength(50);
       ids.push(await created({ base_unit: { unit_id: ream } }));
-      await expectDraftRefused(() => createDraft({ lines: ids.map((id) => line(id, ream, '1')) }), 'lines must hold at most 50 lines');
+      await expectDraftRefused(() => createDraft({ lines: ids.map((id) => line(id, ream, '1')) }), 'lines must hold at most 50 lines', { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 50 });
     });
 
     it('refuses an As-of Date that is not a date', async () => {
-      await expectDraftRefused(() => createDraft({ as_of_date: '2026-02-30', lines: [] }), 'as_of_date must be a date (YYYY-MM-DD)');
+      await expectDraftRefused(() => createDraft({ as_of_date: '2026-02-30', lines: [] }), 'as_of_date must be a date (YYYY-MM-DD)', { field: 'as_of_date', code: 'NOT_A_DATE' });
     });
 
     it('refuses a source over 500 characters or with a control character, and a note over 2000 characters (P7)', async () => {
       expect((await createDraft({ source: 'ก'.repeat(500), note: 'ข'.repeat(2000), lines: [] })).statusCode).toBe(201);
-      await expectDraftRefused(() => createDraft({ source: 'ก'.repeat(501), lines: [] }), 'source must be at most 500 characters');
-      await expectDraftRefused(() => createDraft({ source: 'สมุด\u0007', lines: [] }), 'source must not contain control characters');
-      await expectDraftRefused(() => createDraft({ note: 'ข'.repeat(2001), lines: [] }), 'note must be at most 2000 characters');
+      await expectDraftRefused(() => createDraft({ source: 'ก'.repeat(501), lines: [] }), 'source must be at most 500 characters', { field: 'source', code: 'TOO_LONG', max_length: 500 });
+      await expectDraftRefused(() => createDraft({ source: 'สมุด\u0007', lines: [] }), 'source must not contain control characters', { field: 'source', code: 'CONTROL_CHARACTERS' });
+      await expectDraftRefused(() => createDraft({ note: 'ข'.repeat(2001), lines: [] }), 'note must be at most 2000 characters', { field: 'note', code: 'TOO_LONG', max_length: 2000 });
     });
 
     it('refuses a line note over 500 characters', async () => {
       const paper = await stocked();
       expect((await createDraft({ lines: [line(paper.id, null, null, { note: 'ก'.repeat(500) })] })).statusCode).toBe(201);
-      await expectDraftRefused(() => createDraft({ lines: [line(paper.id, null, null, { note: 'ก'.repeat(501) })] }), 'lines[0].note must be at most 500 characters');
+      await expectDraftRefused(() => createDraft({ lines: [line(paper.id, null, null, { note: 'ก'.repeat(501) })] }), 'lines[0].note must be at most 500 characters', { field: 'lines[0].note', code: 'TOO_LONG', max_length: 500 });
     });
 
     it('refuses a quantity that is not a decimal, has more than four decimal places, is too large, or is not greater than 0, naming its line', async () => {
@@ -189,11 +191,12 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       const pens = await stocked();
       const second = (quantity: string) => createDraft({ lines: [line(pens.id, pens.ream, '1'), line(paper.id, paper.ream, quantity)] });
       expect((await second('0.0001')).statusCode).toBe(201);
-      await expectDraftRefused(() => second('สอง'), 'lines[1].quantity must be a decimal number');
-      await expectDraftRefused(() => second('1.00001'), 'lines[1].quantity must have at most four decimal places');
-      await expectDraftRefused(() => second('100000000000000'), 'lines[1].quantity is too large');
-      await expectDraftRefused(() => second('0'), 'lines[1].quantity must be greater than 0');
-      await expectDraftRefused(() => second('-1'), 'lines[1].quantity must be greater than 0');
+      const quantity = (code: string) => ({ field: 'lines[1].quantity', code });
+      await expectDraftRefused(() => second('สอง'), 'lines[1].quantity must be a decimal number', quantity('NOT_A_DECIMAL'));
+      await expectDraftRefused(() => second('1.00001'), 'lines[1].quantity must have at most four decimal places', quantity('TOO_MANY_DECIMAL_PLACES'));
+      await expectDraftRefused(() => second('100000000000000'), 'lines[1].quantity is too large', quantity('OUT_OF_RANGE'));
+      await expectDraftRefused(() => second('0'), 'lines[1].quantity must be greater than 0', quantity('NOT_GREATER_THAN_ZERO'));
+      await expectDraftRefused(() => second('-1'), 'lines[1].quantity must be greater than 0', quantity('NOT_GREATER_THAN_ZERO'));
     });
 
     it('refuses a line naming no Stock Material, a Stock Material twice, or a Unit its Stock Material does not have', async () => {
@@ -201,7 +204,11 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       const pens = await stocked();
       await expectDraftRefused(() => createDraft({ lines: [line('กระดาษ', null, null)] }), 'lines[0].stock_material_id must be a valid UUID');
       await expectDraftRefused(() => createDraft({ lines: [line(paper.id, 'รีม', null)] }), 'lines[0].unit_id must be a valid UUID');
-      await expectDraftRefused(() => createDraft({ lines: [line(paper.id, null, null), line(pens.id, null, null), line(paper.id.toUpperCase(), null, null)] }), 'lines[2].stock_material_id repeats the Stock Material of lines[0]');
+      await expectDraftRefused(() => createDraft({ lines: [line(pens.id, null, null), line(paper.id, null, null), line(paper.id.toUpperCase(), null, null)] }), 'lines[2].stock_material_id repeats the Stock Material of lines[1]', {
+        field: 'lines[2].stock_material_id',
+        code: 'REPEATED_STOCK_MATERIAL',
+        repeated_line: 1,
+      });
       await expectDraftRefused(() => createDraft({ lines: [line(pens.id, null, null), line(crypto.randomUUID(), null, null)] }), 'lines[1].stock_material_id must name a Stock Material');
       await expectDraftRefused(() => createDraft({ lines: [line(pens.id, pens.ream, null), line(paper.id, pens.ream, null)] }), 'lines[1].unit_id must name a Unit of its Stock Material');
     });
@@ -369,27 +376,27 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
 
     it('refuses a Draft with no line', async () => {
       const id = await draft(complete([]));
-      await expectNotConfirmable(id, [{ field: 'lines', message: 'lines must hold at least one line' }]);
+      await expectNotConfirmable(id, [{ field: 'lines', code: 'NO_LINE', message: 'lines must hold at least one line' }]);
     });
 
     it('refuses a Draft with no As-of Date, or one after today in Asia/Bangkok', async () => {
       const paper = await stocked();
-      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { as_of_date: null })), [{ field: 'as_of_date', message: 'as_of_date is required' }]);
+      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { as_of_date: null })), [{ field: 'as_of_date', code: 'REQUIRED', message: 'as_of_date is required' }]);
       await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { as_of_date: '2026-11-25' })), [
-        { field: 'as_of_date', message: 'as_of_date must not be after today (2026-11-24, Asia/Bangkok)' },
+        { field: 'as_of_date', code: 'AFTER_TODAY', today: '2026-11-24', message: 'as_of_date must not be after today (2026-11-24, Asia/Bangkok)' },
       ]);
     });
 
     it('refuses a Draft with no source', async () => {
       const paper = await stocked();
-      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { source: null })), [{ field: 'source', message: 'source is required' }]);
+      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { source: null })), [{ field: 'source', code: 'REQUIRED', message: 'source is required' }]);
     });
 
     it('refuses a line with no Unit, or with no quantity, naming it', async () => {
       const paper = await stocked();
       const pens = await stocked();
-      await expectNotConfirmable(await draft(complete([line(pens.id, pens.ream, '1'), line(paper.id, null, '1')])), [{ field: 'lines[1].unit_id', message: 'lines[1].unit_id is required' }]);
-      await expectNotConfirmable(await draft(complete([line(pens.id, pens.ream, '1'), line(paper.id, paper.ream, null)])), [{ field: 'lines[1].quantity', message: 'lines[1].quantity is required' }]);
+      await expectNotConfirmable(await draft(complete([line(pens.id, pens.ream, '1'), line(paper.id, null, '1')])), [{ field: 'lines[1].unit_id', code: 'REQUIRED', message: 'lines[1].unit_id is required' }]);
+      await expectNotConfirmable(await draft(complete([line(pens.id, pens.ream, '1'), line(paper.id, paper.ream, null)])), [{ field: 'lines[1].quantity', code: 'REQUIRED', message: 'lines[1].quantity is required' }]);
     });
 
     it('refuses a line in a Unit its Stock Material no longer uses (#233 start decision 2)', async () => {
@@ -398,7 +405,7 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       const page = await materialOf(paper.id);
       expect((await replaceUnits(paper.id, inOrder(unitsAsRead(page), [paper.box, false]))).statusCode).toBe(200);
 
-      await expectNotConfirmable(id, [{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]);
+      await expectNotConfirmable(id, [{ field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]);
 
       // Another Unit of the Stock Material being Inactive refuses nothing.
       const ink = await stocked();
@@ -419,17 +426,40 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
     it('refuses a fraction in a whole-number Unit, and a Base Quantity that is not whole or has more than four decimal places, naming the line', async () => {
       const paper = await stocked();
       const fraction = await draft(complete([line(paper.id, paper.ream, '1.5')]));
-      await expectNotConfirmable(fraction, [{ field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' }]);
+      await expectNotConfirmable(fraction, [{ field: 'lines[0].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[0].quantity must be a whole number in its Unit' }]);
 
       // A pack of 5 รีม counted with fractions, into a whole-number Base Unit: half a pack is 2.5 รีม.
       const sheet = await unitNamed();
       const half = await stocked({ alternate_units: [{ unit_id: sheet, conversion_factor: '5', whole_number_only: false }] });
       await expectNotConfirmable(await draft(complete([line(half.id, sheet, '0.5')])), [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' },
+        { field: 'lines[0].quantity', code: 'BASE_QUANTITY_NOT_WHOLE', message: 'lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' },
       ]);
       const tiny = await stocked({ wholeNumberOnly: false, alternate_units: [{ unit_id: sheet, conversion_factor: '0.0001', whole_number_only: false }] });
       await expectNotConfirmable(await draft(complete([line(tiny.id, sheet, '0.5')])), [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity with more than four decimal places' },
+        { field: 'lines[0].quantity', code: 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES', message: 'lines[0].quantity gives a Base Quantity with more than four decimal places' },
+      ]);
+      await expectNotConfirmable(await draft(complete([line(paper.id, paper.box, '99999999999999')])), [
+        { field: 'lines[0].quantity', code: 'BASE_QUANTITY_OUT_OF_RANGE', message: 'lines[0].quantity gives a Base Quantity that is too large' },
+      ]);
+    });
+
+    it('refuses a line in a Unit that a new Base Unit left without a Conversion Factor (#367)', async () => {
+      const paper = await stocked();
+      const id = await draft(complete([line(paper.id, paper.ream, '1')]));
+      const sheet = await unitNamed();
+      const res = await replaceUnits(paper.id, {
+        expected_version: (await materialOf(paper.id)).version,
+        base_unit: { unit_id: sheet, whole_number_only: true },
+        alternate_units: [
+          { unit_id: paper.ream, whole_number_only: true, is_active: false },
+          { unit_id: paper.box, whole_number_only: true, is_active: false },
+        ],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+
+      await expectNotConfirmable(id, [
+        { field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' },
+        { field: 'lines[0].quantity', code: 'UNKNOWN_CONVERSION_FACTOR', message: 'lines[0].quantity names a Unit without a Conversion Factor' },
       ]);
     });
 
@@ -444,7 +474,15 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       expect(res.statusCode).toBe(409);
       const message = `lines[1].stock_material_id names ${paper.name}, a Stock Material with a Stock Movement in effect, from Opening Balance ${first.number}`;
       expect(res.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${message}` });
-      expect(res.json().problems).toEqual([{ field: 'lines[1].stock_material_id', message, in_effect_opening_balance: { opening_balance_id: first.id, opening_balance_number: first.number } }]);
+      expect(res.json().problems).toEqual([
+        {
+          field: 'lines[1].stock_material_id',
+          code: 'STOCK_MATERIAL_HELD',
+          stock_material: { id: paper.id, name: paper.name },
+          message,
+          in_effect_opening_balance: { opening_balance_id: first.id, opening_balance_number: first.number },
+        },
+      ]);
       expect(await counts()).toEqual(before);
 
       expect((await replaceDraft(id, { ...complete([line(pens.id, pens.ream, '1')]), expected_version: 1 })).statusCode).toBe(200);
@@ -458,10 +496,10 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       const pens = await stocked();
       const id = await draft({ as_of_date: '2026-12-01', lines: [line(paper.id, null, '1'), line(pens.id, pens.ream, '0.5')] });
       await expectNotConfirmable(id, [
-        { field: 'as_of_date', message: 'as_of_date must not be after today (2026-11-24, Asia/Bangkok)' },
-        { field: 'source', message: 'source is required' },
-        { field: 'lines[0].unit_id', message: 'lines[0].unit_id is required' },
-        { field: 'lines[1].quantity', message: 'lines[1].quantity must be a whole number in its Unit' },
+        { field: 'as_of_date', code: 'AFTER_TODAY', today: '2026-11-24', message: 'as_of_date must not be after today (2026-11-24, Asia/Bangkok)' },
+        { field: 'source', code: 'REQUIRED', message: 'source is required' },
+        { field: 'lines[0].unit_id', code: 'REQUIRED', message: 'lines[0].unit_id is required' },
+        { field: 'lines[1].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[1].quantity must be a whole number in its Unit' },
       ]);
     });
 

@@ -57,10 +57,10 @@ export const pairKey = (line: { stock_material_id: string; unit_id: string }): s
 export const draftQuantityOf = (value: string, field: string): string => {
   const parsed = parseDecimal(value);
   if (!parsed.ok) {
-    throw new ValidationError(`${field} ${QUANTITY_REFUSALS[parsed.reason]}`);
+    throw new ValidationError(`${field} ${QUANTITY_REFUSALS[parsed.reason]}`, { field, code: parsed.reason });
   }
   if (parsed.scaled <= 0n) {
-    throw new ValidationError(`${field} ${QUANTITY_REFUSALS.NOT_GREATER_THAN_ZERO}`);
+    throw new ValidationError(`${field} ${QUANTITY_REFUSALS.NOT_GREATER_THAN_ZERO}`, { field, code: 'NOT_GREATER_THAN_ZERO' });
   }
   return value;
 };

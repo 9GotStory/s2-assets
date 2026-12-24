@@ -116,7 +116,8 @@ export function planCorrection(facts: CorrectionFacts, reads: CorrectionReads, n
   });
 
   const { problems: lineProblems, kept, added, entries } = planStockLines(facts.lines, reads, dateChanged, newLineIds, (line, stock) => lineFactsOf(reads, line, stock));
-  problems.push(...lineProblems);
+  // Without the codes the shared plan gives: a Receipt Correction answers as before until #368 gives it all of them.
+  problems.push(...lineProblems.map(({ field, message }) => ({ field, message })));
 
   if (facts.received_date > reads.today) {
     problems.push({ field: 'received_date', message: `received_date must not be after today (${reads.today}, Asia/Bangkok)` });

@@ -85,6 +85,8 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
     const { statusCode, ...body } = refusal;
     expect(res.statusCode).toBe(statusCode);
     expect(res.json()).toMatchObject(body);
+    // Exactly the problems named; none for a malformed request (#367).
+    expect(res.json().problems).toEqual(refusal.problems);
     expect(await counts()).toEqual(before);
     expect(await openingBalanceOf(id)).toEqual(balance);
     return res.json();
@@ -98,8 +100,21 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
     problems,
   });
 
-  // A correction refused with Feature 002's validation shape and the message `message`.
-  const invalid = (message: string) => ({ statusCode: 400, code: 'VALIDATION_FAILED', message });
+  // A correction refused with Feature 002's validation shape and the message `message`; one the form can cause carries
+  // `problem` beside it, as its one problem (#367).
+  const invalid = (message: string, problem?: { field: string | null; code: string; [figure: string]: unknown }) => ({
+    statusCode: 400,
+    code: 'VALIDATION_FAILED',
+    message,
+    ...(problem && { problems: [{ ...problem, message }] }),
+  });
+
+  // The reasons a correction and a void refuse, each with its message and problem.
+  const REASONS_REFUSED = [
+    { reason: ' ', message: 'reason must not be blank', problem: { field: 'reason', code: 'REQUIRED' } },
+    { reason: 'ก'.repeat(2001), message: 'reason must be at most 2000 characters', problem: { field: 'reason', code: 'TOO_LONG', max_length: 2000 } },
+    { reason: 'นับใหม่\u0007', message: 'reason must not contain control characters', problem: { field: 'reason', code: 'CONTROL_CHARACTERS' } },
+  ];
 
   beforeAll(async () => {
     api = await startApiHarness({ clock: () => now });
@@ -388,8 +403,10 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
       const pensReceipt = await receipts.received([receipts.line(pens.id, pens.ream, '1')], { received_date: '2026-10-01' });
       const glueReceipt = await receipts.received([receipts.line(glue.id, glue.ream, '1')], { received_date: '2026-10-01' });
       await boxChanged(pens.id, { conversion_factor: '12' });
-      const held = (field: string, material: { name: string }, receipt: { id: string; number: string }) => ({
+      const held = (field: string, material: { id: string; name: string }, receipt: { id: string; number: string }) => ({
         field,
+        code: 'STOCK_MATERIAL_HELD',
+        stock_material: { id: material.id, name: material.name },
         message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${receipt.number}`,
         in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
       });
@@ -429,8 +446,10 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
       const glue = await stocked();
       const { id } = await confirmed([line(paper.id, paper.ream, '2')]);
       const other = await confirmed([line(pens.id, pens.ream, '1'), line(glue.id, glue.ream, '1')]);
-      const held = (field: string, material: { name: string }) => ({
+      const held = (field: string, material: { id: string; name: string }) => ({
         field,
+        code: 'STOCK_MATERIAL_HELD',
+        stock_material: { id: material.id, name: material.name },
         message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Opening Balance ${other.number}`,
         in_effect_opening_balance: { opening_balance_id: other.id, opening_balance_number: other.number },
       });
@@ -473,7 +492,16 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
           (payload) => {
             payload.as_of_date = asOfDate;
           },
-          notCorrectable([{ field: 'lines[0].stock_material_id', message, in_effect_material_receipt: { material_receipt_id: early.id, receipt_number: early.number } }])
+          notCorrectable([
+            {
+              field: 'lines[0].stock_material_id',
+              code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+              stock_material: { id: paper.id, name: paper.name },
+              record_date: '2026-10-10',
+              message,
+              in_effect_material_receipt: { material_receipt_id: early.id, receipt_number: early.number },
+            },
+          ])
         );
       }
       await corrected(id, (payload) => {
@@ -504,7 +532,7 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
         (payload) => {
           payload.as_of_date = '2026-11-25';
         },
-        notCorrectable([{ field: 'as_of_date', message: 'as_of_date must not be after today (2026-11-24, Asia/Bangkok)' }])
+        notCorrectable([{ field: 'as_of_date', code: 'AFTER_TODAY', today: '2026-11-24', message: 'as_of_date must not be after today (2026-11-24, Asia/Bangkok)' }])
       );
       await corrected(id, (payload) => {
         payload.as_of_date = '2026-11-24';
@@ -541,10 +569,10 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
           payload.lines.push(line(glue.id, glue.ream, '1.5'));
         },
         notCorrectable([
-          { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' },
-          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material' },
-          { field: 'lines[2].quantity', message: 'lines[2].quantity must be a whole number in its Unit' },
-          { field: 'lines[3].quantity', message: 'lines[3].quantity must be a whole number in its Unit' },
+          { field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' },
+          { field: 'lines[1].unit_id', code: 'INACTIVE_UNIT', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material' },
+          { field: 'lines[2].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[2].quantity must be a whole number in its Unit' },
+          { field: 'lines[3].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[3].quantity must be a whole number in its Unit' },
         ])
       );
     });
@@ -557,7 +585,7 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
         (payload) => {
           payload.source = '  ';
         },
-        notCorrectable([{ field: 'source', message: 'source is required' }])
+        notCorrectable([{ field: 'source', code: 'REQUIRED', message: 'source is required' }])
       );
     });
 
@@ -569,7 +597,7 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
         (payload) => {
           Object.assign(payload.lines[0], { quantity: '2.00', recalculate: true });
         },
-        invalid('This correction changes nothing')
+        invalid('This correction changes nothing', { field: null, code: 'CHANGES_NOTHING' })
       );
     });
 
@@ -588,7 +616,14 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
         (payload) => {
           payload.lines.push(line(glue.id, glue.ream, '1'));
         },
-        notCorrectable([{ field: 'lines[2].stock_material_id', message: 'lines[2].stock_material_id repeats the Stock Material of the Opening Balance line at position 2' }])
+        notCorrectable([
+          {
+            field: 'lines[2].stock_material_id',
+            code: 'STOCK_MATERIAL_OF_RECORDED_LINE',
+            recorded_position: 2,
+            message: 'lines[2].stock_material_id repeats the Stock Material of the Opening Balance line at position 2',
+          },
+        ])
       );
       await expectRefused(
         id,
@@ -597,8 +632,18 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
           Object.assign(payload.lines[1], { stock_material_id: paper.id, unit_id: paper.ream });
         },
         notCorrectable([
-          { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id repeats the Stock Material of the Opening Balance line at position 1' },
-          { field: 'lines[1].stock_material_id', message: 'lines[1].stock_material_id repeats the Stock Material of the Opening Balance line at position 0' },
+          {
+            field: 'lines[0].stock_material_id',
+            code: 'STOCK_MATERIAL_OF_RECORDED_LINE',
+            recorded_position: 1,
+            message: 'lines[0].stock_material_id repeats the Stock Material of the Opening Balance line at position 1',
+          },
+          {
+            field: 'lines[1].stock_material_id',
+            code: 'STOCK_MATERIAL_OF_RECORDED_LINE',
+            recorded_position: 0,
+            message: 'lines[1].stock_material_id repeats the Stock Material of the Opening Balance line at position 0',
+          },
         ])
       );
     });
@@ -614,7 +659,7 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
           payload.lines = [];
           payload.voided_line_ids = [before.lines[0].id];
         },
-        invalid('lines must keep at least one line not voided: void the whole Opening Balance instead')
+        invalid('lines must keep at least one line not voided: void the whole Opening Balance instead', { field: 'lines', code: 'EVERY_LINE_VOIDED' })
       );
       await corrected(id, (payload) => {
         payload.lines = [line(pens.id, pens.ream, '1')];
@@ -636,7 +681,7 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
         (payload) => {
           payload.lines.push(line(materials[49].id, materials[49].ream, '1'), line(materials[0].id, materials[0].ream, '1'));
         },
-        invalid('lines must hold at most 50 lines, voided ones included')
+        invalid('lines must hold at most 50 lines, voided ones included', { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 50 })
       );
       await corrected(id, (payload) => {
         payload.lines.push(line(materials[49].id, materials[49].ream, '1'));
@@ -648,17 +693,14 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
     it('needs a nonblank reason of at most 2000 characters', async () => {
       const paper = await stocked();
       const { id } = await confirmed([line(paper.id, paper.ream, '2')]);
-      for (const [reason, message] of [
-        [' ', 'reason must not be blank'],
-        ['ก'.repeat(2001), 'reason must be at most 2000 characters'],
-      ]) {
+      for (const { reason, message, problem } of REASONS_REFUSED) {
         await expectRefused(
           id,
           (payload) => {
             Object.assign(payload, { reason });
             payload.lines[0].quantity = '3';
           },
-          invalid(message)
+          invalid(message, problem)
         );
       }
     });
@@ -709,13 +751,13 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
       }, invalid('lines[1].unit_id must name a Unit of its Stock Material'));
       await expectRefused(id, (payload) => {
         payload.lines.push(line(paper.id, paper.box, '1'));
-      }, invalid('lines[1].stock_material_id repeats the Stock Material of lines[0]'));
+      }, invalid('lines[1].stock_material_id repeats the Stock Material of lines[0]', { field: 'lines[1].stock_material_id', code: 'REPEATED_STOCK_MATERIAL', repeated_line: 0 }));
       await expectRefused(id, (payload) => {
         payload.as_of_date = '2026-02-30';
-      }, invalid('as_of_date must be a date (YYYY-MM-DD)'));
+      }, invalid('as_of_date must be a date (YYYY-MM-DD)', { field: 'as_of_date', code: 'NOT_A_DATE' }));
       await expectRefused(id, (payload) => {
         payload.lines[0].quantity = '0';
-      }, invalid('lines[0].quantity must be greater than 0'));
+      }, invalid('lines[0].quantity must be greater than 0', { field: 'lines[0].quantity', code: 'NOT_GREATER_THAN_ZERO' }));
       await expectRefused(id, (payload) => {
         payload.lines[0].unit_id = 'not-a-uuid';
       }, invalid('lines[0].unit_id must be a valid UUID'));
@@ -824,13 +866,11 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
       const stale = await voidOpeningBalance(id, 1);
       expect(stale.statusCode).toBe(409);
       expect(stale.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Opening Balance changed since it was read', current_values: { version: 2, state: 'CONFIRMED' } });
-      for (const [reason, message] of [
-        [' ', 'reason must not be blank'],
-        ['ก'.repeat(2001), 'reason must be at most 2000 characters'],
-      ]) {
+      for (const { reason, message, problem } of REASONS_REFUSED) {
         const res = await voidOpeningBalance(id, 2, reason);
         expect(res.statusCode).toBe(400);
         expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message });
+        expect(res.json().problems).toEqual([{ ...problem, message }]);
       }
       expect((await voidOpeningBalance(id, 2, 'ก'.repeat(2000))).statusCode).toBe(200);
       const voided = await openingBalanceOf(id);

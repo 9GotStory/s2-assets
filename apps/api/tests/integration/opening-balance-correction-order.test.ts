@@ -107,15 +107,19 @@ describe('Opening Balance correction and void write order (Seam A - F010-T7)', (
   };
 
   // The Q28 problem of `field`, naming the Stock Material `material` and the Material Receipt `receipt`.
-  const heldByReceipt = (field: string, material: { name: string }, receipt: { id: string; number: string }) => ({
+  const heldByReceipt = (field: string, material: { id: string; name: string }, receipt: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${receipt.number}`,
     in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
   });
 
   // The Q28 problem of `field`, naming the Stock Material `material` and the Opening Balance `balance`.
-  const heldByBalance = (field: string, material: { name: string }, balance: { id: string; number: string }) => ({
+  const heldByBalance = (field: string, material: { id: string; name: string }, balance: { id: string; number: string }) => ({
     field,
+    code: 'STOCK_MATERIAL_HELD',
+    stock_material: { id: material.id, name: material.name },
     message: `${field} names ${material.name}, a Stock Material with a Stock Movement in effect, from Opening Balance ${balance.number}`,
     in_effect_opening_balance: { opening_balance_id: balance.id, opening_balance_number: balance.number },
   });
@@ -222,7 +226,7 @@ describe('Opening Balance correction and void write order (Seam A - F010-T7)', (
       const write = await unitsChanged(paper.id, { is_active: false });
       const [units, res] = await behind('stock_materials', paper.id, () => replaceUnits(paper.id, write), () => correct(id, payload));
       expectOk(units);
-      expectNotCorrectable(res, [{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]);
+      expectNotCorrectable(res, [{ field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]);
     });
 
     it('recalculates only after a Units write changes the Conversion Factor, then takes the new one (Q29)', async () => {
@@ -240,7 +244,7 @@ describe('Opening Balance correction and void write order (Seam A - F010-T7)', (
       const write = await unitsChanged(paper.id, { whole_number_only: true });
       const [units, res] = await behind('stock_materials', paper.id, () => replaceUnits(paper.id, write), () => correct(id, payload));
       expectOk(units);
-      expectNotCorrectable(res, [{ field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' }]);
+      expectNotCorrectable(res, [{ field: 'lines[0].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[0].quantity must be a whole number in its Unit' }]);
     });
 
     it('adds a line of a Stock Material with no Stock Movement only after a Units write changes its Base Unit, then snapshots the new one', async () => {
@@ -405,10 +409,13 @@ describe('Opening Balance correction and void write order (Seam A - F010-T7)', (
       payload.as_of_date = '2026-10-10';
       return { paper, id, payload };
     };
-    const refusedBy = (res: Answer, paper: { name: string }, receipt: { id: string; number: string }, date: string) =>
+    const refusedBy = (res: Answer, paper: { id: string; name: string }, receipt: { id: string; number: string }, date: string) =>
       expectNotCorrectable(res, [
         {
           field: 'lines[0].stock_material_id',
+          code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+          stock_material: { id: paper.id, name: paper.name },
+          record_date: date,
           message: `lines[0].stock_material_id names ${paper.name}, whose Material Receipt ${receipt.number} of ${date} is in effect: as_of_date must be before it`,
           in_effect_material_receipt: { material_receipt_id: receipt.id, receipt_number: receipt.number },
         },
@@ -644,7 +651,7 @@ describe('Opening Balance correction and void write order (Seam A - F010-T7)', (
       expectOk(fixed);
       expect(res.statusCode).toBe(409);
       expect(res.json().problems).toEqual([
-        { field: 'lines[0].stock_material_id', message: expect.stringContaining(`from Opening Balance ${number}`), in_effect_opening_balance: { opening_balance_id: id, opening_balance_number: number } },
+        heldByBalance('lines[0].stock_material_id', pens, { id, number }),
       ]);
     });
 

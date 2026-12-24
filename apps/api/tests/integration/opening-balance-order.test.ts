@@ -45,7 +45,7 @@ describe('Opening Balance write order (Seam A - F010-T2)', () => {
   };
 
   // A confirm refused for the one problem `problem`.
-  const expectRefusedFor = (res: { statusCode: number; json: () => any }, problem: { field: string; message: string }) => {
+  const expectRefusedFor = (res: { statusCode: number; json: () => any }, problem: { field: string; code: string; message: string; [figure: string]: unknown }) => {
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${problem.message}` });
     expect(res.json().problems).toEqual([problem]);
@@ -118,9 +118,11 @@ describe('Opening Balance write order (Seam A - F010-T2)', () => {
       const number = won.json().opening_balance_number;
       expectRefusedFor(res, {
         field: 'lines[0].stock_material_id',
+        code: 'STOCK_MATERIAL_HELD',
+        stock_material: { id: paper.id, name: paper.name },
         message: `lines[0].stock_material_id names ${paper.name}, a Stock Material with a Stock Movement in effect, from Opening Balance ${number}`,
         in_effect_opening_balance: { opening_balance_id: first, opening_balance_number: number },
-      } as any);
+      });
       expect((await materialOf(paper.id)).current_stock).toBe('3');
     });
 
@@ -133,7 +135,7 @@ describe('Opening Balance write order (Seam A - F010-T2)', () => {
         () => untilWaiting('stock_materials', 2)
       );
       expect(units.statusCode).toBe(200);
-      expectRefusedFor(res, { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' });
+      expectRefusedFor(res, { field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' });
     });
 
     it('confirms only after a Units write changes its Conversion Factor, then snapshots the new one', async () => {
@@ -159,7 +161,7 @@ describe('Opening Balance write order (Seam A - F010-T2)', () => {
         () => untilWaiting('stock_materials', 2)
       );
       expect(units.statusCode).toBe(200);
-      expectRefusedFor(res, { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' });
+      expectRefusedFor(res, { field: 'lines[0].quantity', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[0].quantity must be a whole number in its Unit' });
     });
 
     it('confirms only after a Units write changes the Base Unit, then snapshots the new Base Unit and factor (#231 story 62)', async () => {
