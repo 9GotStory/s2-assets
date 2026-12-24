@@ -235,7 +235,9 @@ test.describe.serial('Opening Balance refusals in Thai: Real SPA -> Composed API
     await page.locator('#opening-balance-line-0-note').fill('ชั้น\u0007บน');
     await submit.click();
     await expect(problems).toHaveText([`${name}: หมายเหตุมีอักขระที่ใช้ไม่ได้`]);
+    // Put right, it saves, though its Unit is not chosen yet: a Draft may lack it.
     await page.locator('#opening-balance-line-0-note').fill('ชั้นบน');
+    await page.locator('#opening-balance-line-0-unit').selectOption('');
     await submit.click();
     await expect(page.getByRole('heading', { level: 1, name: 'ยอดตั้งต้น ร่าง' })).toBeVisible();
 

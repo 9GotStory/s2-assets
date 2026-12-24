@@ -204,7 +204,7 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       const pens = await stocked();
       await expectDraftRefused(() => createDraft({ lines: [line('กระดาษ', null, null)] }), 'lines[0].stock_material_id must be a valid UUID');
       await expectDraftRefused(() => createDraft({ lines: [line(paper.id, 'รีม', null)] }), 'lines[0].unit_id must be a valid UUID');
-      await expectDraftRefused(() => createDraft({ lines: [line(paper.id, null, null), line(pens.id, null, null), line(paper.id.toUpperCase(), null, null)] }), 'lines[2].stock_material_id repeats the Stock Material of lines[0]', {
+      await expectDraftRefused(() => createDraft({ lines: [line(pens.id, null, null), line(paper.id, null, null), line(paper.id.toUpperCase(), null, null)] }), 'lines[2].stock_material_id repeats the Stock Material of lines[1]', {
         field: 'lines[2].stock_material_id',
         code: 'REPEATED_STOCK_MATERIAL',
       });
