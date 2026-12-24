@@ -307,7 +307,8 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
               return reason.trim() === '' ? 'กรุณากรอกเหตุผลที่แก้ไข' : null;
             }}
             requestBody={() => (correcting ? correction() : draft())}
-            // A refusal names every failing rule (#231 Q25), in Thai (#367); or a Draft removed meanwhile.
+            // In Thai (#367): every failing rule of a correction (409, #231 Q25), or the first thing wrong with what was sent
+            // (400); or a Draft removed meanwhile.
             // F012-T7 (#311): or the Stock Materials a correction would leave below nothing (#231 P11).
             refusedList={(body) =>
               body?.code === 'NOT_FOUND'
@@ -577,7 +578,8 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
  * F010-T7 (#238): with `correcting`, the correction ("แก้ไขรายการที่บันทึกผิด") of a confirmed one, read back whole, as a
  * Receipt Correction is (T6): each recorded line may change its quantity, Unit, Stock Material or note, or be
  * recalculated (คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน), each showing the Conversion Factor it will be recorded at; lines may be
- * voided (ยกเลิกรายการ) or added; a reason is required; and a refusal names every failing rule (#231 Q18, Q25, Q29, P5).
+ * voided (ยกเลิกรายการ) or added; a reason is required; and what was sent, once well formed, is refused with every failing
+ * rule named (#231 Q18, Q25, Q29, P5).
  */
 export const OpeningBalanceForm: React.FC<{ correcting?: boolean }> = ({ correcting = false }) => {
   const { id = null } = useParams();

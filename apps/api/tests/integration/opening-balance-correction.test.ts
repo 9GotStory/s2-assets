@@ -751,7 +751,7 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
       }, invalid('lines[1].unit_id must name a Unit of its Stock Material'));
       await expectRefused(id, (payload) => {
         payload.lines.push(line(paper.id, paper.box, '1'));
-      }, invalid('lines[1].stock_material_id repeats the Stock Material of lines[0]', { field: 'lines[1].stock_material_id', code: 'REPEATED_STOCK_MATERIAL' }));
+      }, invalid('lines[1].stock_material_id repeats the Stock Material of lines[0]', { field: 'lines[1].stock_material_id', code: 'REPEATED_STOCK_MATERIAL', repeated_line: 0 }));
       await expectRefused(id, (payload) => {
         payload.as_of_date = '2026-02-30';
       }, invalid('as_of_date must be a date (YYYY-MM-DD)', { field: 'as_of_date', code: 'NOT_A_DATE' }));

@@ -18,6 +18,9 @@ export interface InEffectHolders {
   in_effect_stock_adjustment?: { stock_adjustment_id: string; adjustment_number: string };
 }
 
+// Exactly one of them: a kind the API adds is none of these, which the check on the reasons' texts refuses (#367).
+export type InEffectHolder = { [Field in keyof InEffectHolders]-?: Required<Pick<InEffectHolders, Field>> }[keyof InEffectHolders];
+
 // That record's kind, its page and its number, or null when the problem names none.
 export const holderOf = (problem: InEffectHolders): { kind: string; to: string; label: string } | null => {
   if (problem.in_effect_opening_balance) {

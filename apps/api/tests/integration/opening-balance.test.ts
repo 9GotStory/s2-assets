@@ -207,6 +207,7 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       await expectDraftRefused(() => createDraft({ lines: [line(pens.id, null, null), line(paper.id, null, null), line(paper.id.toUpperCase(), null, null)] }), 'lines[2].stock_material_id repeats the Stock Material of lines[1]', {
         field: 'lines[2].stock_material_id',
         code: 'REPEATED_STOCK_MATERIAL',
+        repeated_line: 1,
       });
       await expectDraftRefused(() => createDraft({ lines: [line(pens.id, null, null), line(crypto.randomUUID(), null, null)] }), 'lines[1].stock_material_id must name a Stock Material');
       await expectDraftRefused(() => createDraft({ lines: [line(pens.id, pens.ream, null), line(paper.id, pens.ream, null)] }), 'lines[1].unit_id must name a Unit of its Stock Material');
@@ -436,6 +437,29 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       const tiny = await stocked({ wholeNumberOnly: false, alternate_units: [{ unit_id: sheet, conversion_factor: '0.0001', whole_number_only: false }] });
       await expectNotConfirmable(await draft(complete([line(tiny.id, sheet, '0.5')])), [
         { field: 'lines[0].quantity', code: 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES', message: 'lines[0].quantity gives a Base Quantity with more than four decimal places' },
+      ]);
+      await expectNotConfirmable(await draft(complete([line(paper.id, paper.box, '99999999999999')])), [
+        { field: 'lines[0].quantity', code: 'BASE_QUANTITY_OUT_OF_RANGE', message: 'lines[0].quantity gives a Base Quantity that is too large' },
+      ]);
+    });
+
+    it('refuses a line in a Unit that a new Base Unit left without a Conversion Factor (#367)', async () => {
+      const paper = await stocked();
+      const id = await draft(complete([line(paper.id, paper.ream, '1')]));
+      const sheet = await unitNamed();
+      const res = await replaceUnits(paper.id, {
+        expected_version: (await materialOf(paper.id)).version,
+        base_unit: { unit_id: sheet, whole_number_only: true },
+        alternate_units: [
+          { unit_id: paper.ream, whole_number_only: true, is_active: false },
+          { unit_id: paper.box, whole_number_only: true, is_active: false },
+        ],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+
+      await expectNotConfirmable(id, [
+        { field: 'lines[0].unit_id', code: 'INACTIVE_UNIT', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' },
+        { field: 'lines[0].quantity', code: 'UNKNOWN_CONVERSION_FACTOR', message: 'lines[0].quantity names a Unit without a Conversion Factor' },
       ]);
     });
 

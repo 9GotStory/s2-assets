@@ -6,6 +6,9 @@ import type { InEffectHolder } from './opening-balance-holders.ts';
 // (apps/web/src/components/refusalText.ts): one added without it fails the typecheck of
 // apps/web/tests/e2e/support/refusal-reasons.ts. Types alone, so nothing imports it at run time.
 
+// The Stock Material a problem is about, and the record in effect that holds it.
+type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEffectHolder;
+
 export type RefusalReason =
   | {
       code:
@@ -15,8 +18,6 @@ export type RefusalReason =
         | 'REQUIRED'
         | 'NOT_A_DATE'
         | 'NO_LINE'
-        // Two lines of one request name the same Stock Material.
-        | 'REPEATED_STOCK_MATERIAL'
         // A correction that voids every line of its record.
         | 'EVERY_LINE_VOIDED'
         | 'CHANGES_NOTHING';
@@ -25,12 +26,14 @@ export type RefusalReason =
   | { code: 'TOO_MANY_LINES'; max_lines: number }
   // Today in Asia/Bangkok.
   | { code: 'AFTER_TODAY'; today: string }
+  // The Stock Material is the one of an earlier line of the request, at index `repeated_line` of its lines.
+  | { code: 'REPEATED_STOCK_MATERIAL'; repeated_line: number }
   // A line of a correction names the Stock Material of the recorded line at `recorded_position`, voided or not.
   | { code: 'STOCK_MATERIAL_OF_RECORDED_LINE'; recorded_position: number }
   // Another record in effect holds the Stock Material.
-  | ({ code: 'STOCK_MATERIAL_HELD'; stock_material: { id: string; name: string } } & InEffectHolder)
+  | ({ code: 'STOCK_MATERIAL_HELD' } & HeldStockMaterial)
   // The As-of Date is on or after `record_date`, the date of a record in effect of the Stock Material.
-  | ({ code: 'AS_OF_DATE_NOT_BEFORE_RECORD'; stock_material: { id: string; name: string }; record_date: string } & InEffectHolder);
+  | ({ code: 'AS_OF_DATE_NOT_BEFORE_RECORD'; record_date: string } & HeldStockMaterial);
 
 // One reason a write is refused, named by its field: a header field, `lines`, or `lines[<i>].<field>`.
 export type RefusalProblem = { field: string; message: string } & RefusalReason;

@@ -44,12 +44,9 @@ type Action = 'confirm' | 'remove';
 
 // F010-T7 (#238): the name of each field a correction records a change of.
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
-  as_of_date: AS_OF_DATE_LABEL,
-  source: OPENING_BALANCE_SOURCE_LABEL,
-  note: 'หมายเหตุ',
+  ...OPENING_BALANCE_FIELD_LABELS,
   stock_material: STOCK_MATERIAL_LABEL,
   unit: UNIT_LABEL,
-  quantity: 'จำนวน',
   conversion_factor: CONVERSION_FACTOR_LABEL,
   base_quantity: `จำนวน (${BASE_UNIT_LABEL})`,
 };

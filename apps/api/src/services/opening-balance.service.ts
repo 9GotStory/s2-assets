@@ -175,7 +175,11 @@ export class OpeningBalanceNotConfirmableError extends Error {
 // What a Draft's save and a correction refuse alike.
 const notADate = () => new ValidationError('as_of_date must be a date (YYYY-MM-DD)', { field: 'as_of_date', code: 'NOT_A_DATE' });
 const repeatedStockMaterial = (line: string, earlier: number) =>
-  new ValidationError(`${line}.stock_material_id repeats the Stock Material of lines[${earlier}]`, { field: `${line}.stock_material_id`, code: 'REPEATED_STOCK_MATERIAL' });
+  new ValidationError(`${line}.stock_material_id repeats the Stock Material of lines[${earlier}]`, {
+    field: `${line}.stock_material_id`,
+    code: 'REPEATED_STOCK_MATERIAL',
+    repeated_line: earlier,
+  });
 
 // A Draft's facts once validated, before any lock. The retry fingerprint covers these.
 const normalizeDraft = (input: OpeningBalanceDraftInput) => {

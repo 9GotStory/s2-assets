@@ -14,7 +14,7 @@ export const refusalProblems = (body: { problems?: RefusalProblem[] } | null, na
         {body.problems.map((problem, index) => (
           <li key={index}>
             {refusalText(problem, names)}
-            <InEffectHolderLink problem={problem as object} />
+            <InEffectHolderLink problem={problem} />
           </li>
         ))}
       </ul>

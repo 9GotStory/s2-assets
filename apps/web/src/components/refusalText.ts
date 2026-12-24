@@ -1,11 +1,14 @@
 import { thaiDate } from './assignmentFacts';
-import { holderOf, type InEffectHolders } from './inEffectHolder';
+import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
 import { BASE_UNIT_LABEL, UNIT_LABEL } from './materialFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 
 // #367 (#365): why a material write was refused, in Thai, from the problem's code and figures. The API's codes are in
 // apps/api/src/services/refusal-reason.ts; tests/e2e/support/refusal-reasons.ts fails the typecheck when one of them, or
 // one of its figures, is not here.
+
+// The Stock Material a problem is about, and the record in effect that holds it.
+type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEffectHolder;
 
 // Each code with the figures its text needs.
 interface ReasonFigures {
@@ -16,10 +19,10 @@ interface ReasonFigures {
   CONTROL_CHARACTERS: unknown;
   NO_LINE: unknown;
   TOO_MANY_LINES: { max_lines: number };
-  REPEATED_STOCK_MATERIAL: unknown;
+  REPEATED_STOCK_MATERIAL: { repeated_line: number };
   STOCK_MATERIAL_OF_RECORDED_LINE: { recorded_position: number };
-  STOCK_MATERIAL_HELD: { stock_material: { id: string; name: string } } & InEffectHolders;
-  AS_OF_DATE_NOT_BEFORE_RECORD: { stock_material: { id: string; name: string }; record_date: string } & InEffectHolders;
+  STOCK_MATERIAL_HELD: HeldStockMaterial;
+  AS_OF_DATE_NOT_BEFORE_RECORD: { record_date: string } & HeldStockMaterial;
   EVERY_LINE_VOIDED: unknown;
   CHANGES_NOTHING: unknown;
   INACTIVE_UNIT: unknown;
@@ -38,7 +41,7 @@ interface ReasonFigures {
 export type RefusalReason = { [Code in keyof ReasonFigures]: { code: Code } & ReasonFigures[Code] }[keyof ReasonFigures];
 
 // A problem as the API sends it: its field, null for the request as a whole, and the English message.
-export type RefusalProblem = { field: string | null; message: string } & RefusalReason;
+export type RefusalProblem = { field: string | null; message: string } & InEffectHolders & RefusalReason;
 
 // What a form or page calls the things a problem names.
 export interface RefusalNames {
@@ -50,7 +53,11 @@ export interface RefusalNames {
   record: string;
 }
 
-const TEXTS: { [Code in keyof ReasonFigures]: (figures: ReasonFigures[Code], field: string, names: RefusalNames) => string } = {
+// Each code's text, given what `names` calls the problem's field and its line; null when it names a kind of record not
+// known here.
+type ReasonText<Figures> = (figures: Figures, field: string, names: RefusalNames, line: string) => string | null;
+
+const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } = {
   REQUIRED: (_, field) => `ยังไม่ได้ระบุ${field}`,
   NOT_A_DATE: (_, field) => `${field}ยังไม่ได้ระบุหรือไม่ใช่วันที่ที่ถูกต้อง`,
   AFTER_TODAY: ({ today }, field) => `${field}ต้องไม่หลังวันนี้ (${thaiDate(today)})`,
@@ -58,12 +65,19 @@ const TEXTS: { [Code in keyof ReasonFigures]: (figures: ReasonFigures[Code], fie
   CONTROL_CHARACTERS: (_, field) => `${field}มีอักขระที่ใช้ไม่ได้`,
   NO_LINE: () => 'ต้องมีอย่างน้อย 1 รายการ',
   TOO_MANY_LINES: ({ max_lines }) => `มีรายการได้ไม่เกิน ${max_lines} รายการ`,
-  REPEATED_STOCK_MATERIAL: () => 'มีวัสดุนี้มากกว่า 1 รายการ',
+  // Where a line is called by its Stock Material, the line it repeats has the same name.
+  REPEATED_STOCK_MATERIAL: ({ repeated_line }, _field, names, line) =>
+    names.line(repeated_line) === line ? 'มีวัสดุนี้มากกว่า 1 รายการ' : `ใช้วัสดุเดียวกับ${names.line(repeated_line)}`,
   STOCK_MATERIAL_OF_RECORDED_LINE: ({ recorded_position }) => `รายการที่ ${recorded_position + 1} ที่บันทึกไว้ใช้วัสดุนี้อยู่`,
   // The record itself follows as a link (InEffectHolderLink).
-  STOCK_MATERIAL_HELD: (held) => `${held.stock_material.name} มีรายการที่มีผลอยู่แล้วจาก${holderOf(held)!.kind}`,
-  AS_OF_DATE_NOT_BEFORE_RECORD: (held, _, { fields }) =>
-    `${fields.as_of_date}ต้องก่อน ${thaiDate(held.record_date)} เพราะ ${held.stock_material.name} มีรายการจาก${holderOf(held)!.kind}ในวันนั้น`,
+  STOCK_MATERIAL_HELD: (held) => {
+    const holder = holderOf(held);
+    return holder && `${held.stock_material.name} มีรายการที่มีผลอยู่แล้วจาก${holder.kind}`;
+  },
+  AS_OF_DATE_NOT_BEFORE_RECORD: (held, _, { fields }) => {
+    const holder = holderOf(held);
+    return holder && `${fields.as_of_date}ต้องก่อน ${thaiDate(held.record_date)} เพราะ ${held.stock_material.name} มีรายการจาก${holder.kind}ในวันนั้น`;
+  },
   EVERY_LINE_VOIDED: (_figures, _field, { record }) => `ต้องเหลืออย่างน้อย 1 รายการที่ไม่ยกเลิก หากต้องการยกเลิกทั้งหมด ให้กด "${VOID_LINE_LABEL}" ในหน้า${record}แทน`,
   CHANGES_NOTHING: () => 'ยังไม่มีการแก้ไขใดให้บันทึก',
   INACTIVE_UNIT: () => `${UNIT_LABEL}ที่เลือกหยุดใช้กับวัสดุนี้แล้ว`,
@@ -79,12 +93,19 @@ const TEXTS: { [Code in keyof ReasonFigures]: (figures: ReasonFigures[Code], fie
   BASE_QUANTITY_NOT_WHOLE: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}ต้องเป็นจำนวนเต็ม`,
 };
 
-/** `problem` in Thai as `names` calls its line and field, or the API's message when its code has no text here. */
+/**
+ * `problem` in Thai as `names` calls its line and field, or the API's message when its code, or the kind of record it
+ * names, has no text here.
+ */
 export const refusalText = (problem: RefusalProblem, names: RefusalNames): string => {
   if (!Object.hasOwn(TEXTS, problem.code)) {
     return problem.message;
   }
-  const [, line, name] = /^(?:lines\[(\d+)\]\.)?(.*)$/.exec(problem.field ?? '')!;
-  const text = TEXTS[problem.code] as (figures: RefusalProblem, field: string, names: RefusalNames) => string;
-  return `${line === undefined ? '' : `${names.line(Number(line))}: `}${text(problem, names.fields[name], names)}`;
+  const [, index, name] = /^(?:lines\[(\d+)\]\.)?(.*)$/.exec(problem.field ?? '')!;
+  const line = index === undefined ? '' : names.line(Number(index));
+  const text = (TEXTS[problem.code] as ReasonText<RefusalProblem>)(problem, names.fields[name], names, line);
+  if (text === null) {
+    return problem.message;
+  }
+  return line === '' ? text : `${line}: ${text}`;
 };

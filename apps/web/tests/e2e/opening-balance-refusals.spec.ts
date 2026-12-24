@@ -513,10 +513,12 @@ test.describe.serial('Opening Balance refusals in Thai: Real SPA -> Composed API
     ]);
     await expectThaiAlone(refused);
 
-    // A reason with no Thai text here shows as the API words it, beside others the form words. The API sends those others
-    // only past what the form lets anyone type or choose, so this answer is made here.
+    // A reason, or a kind of record, with no Thai text here shows as the API words it, beside others the form words. The
+    // others need Units changed since, or what the form stops (one Stock Material on two lines, which only two quick clicks
+    // get past it), so this answer is made here.
     const correctUrl = `${targetBaseUrl}/opening-balances/${balanceId}/correct`;
     const unknown = 'lines[0].quantity is refused for a reason added later';
+    const unknownHolder = 'lines[0].stock_material_id names a Stock Material held by a kind of record added later';
     await page.route(correctUrl, (route) =>
       route.request().method() === 'POST'
         ? route.fulfill({
@@ -527,8 +529,24 @@ test.describe.serial('Opening Balance refusals in Thai: Real SPA -> Composed API
               message: unknown,
               problems: [
                 { field: 'lines[0].quantity', code: 'ADDED_LATER', message: unknown },
+                {
+                  field: 'lines[0].stock_material_id',
+                  code: 'STOCK_MATERIAL_HELD',
+                  stock_material: { id: spare, name: spareName },
+                  message: unknownHolder,
+                  in_effect_added_later: { added_later_id: spare },
+                },
+                {
+                  field: 'as_of_date',
+                  code: 'AS_OF_DATE_NOT_BEFORE_RECORD',
+                  stock_material: { id: spare, name: spareName },
+                  record_date: receiptDate,
+                  message: unknownHolder,
+                  in_effect_added_later: { added_later_id: spare },
+                },
                 { field: 'source', code: 'TOO_LONG', max_length: 500, message: 'source must be at most 500 characters' },
                 { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 50, message: 'lines must hold at most 50 lines' },
+                { field: 'lines[2].stock_material_id', code: 'REPEATED_STOCK_MATERIAL', repeated_line: 0, message: 'lines[2].stock_material_id repeats the Stock Material of lines[0]' },
                 { field: 'lines[1].quantity', code: 'UNKNOWN_UNIT', message: 'lines[1].quantity names a Unit its Stock Material does not have' },
                 { field: 'lines[2].quantity', code: 'UNKNOWN_CONVERSION_FACTOR', message: 'lines[2].quantity names a Unit without a Conversion Factor' },
               ],
@@ -539,8 +557,11 @@ test.describe.serial('Opening Balance refusals in Thai: Real SPA -> Composed API
     await submit.click();
     await expect(problems).toHaveText([
       unknown,
+      unknownHolder,
+      unknownHolder,
       'ที่มาของยอดยาวได้ไม่เกิน 500 ตัวอักษร',
       'มีรายการได้ไม่เกิน 50 รายการ',
+      'รายการที่ 4: ใช้วัสดุเดียวกับรายการที่ 2',
       'รายการที่ 3: วัสดุนี้ไม่มีหน่วยนับที่เลือก',
       'รายการที่ 4: หน่วยนับที่เลือกยังไม่มีอัตราแปลง',
     ]);
