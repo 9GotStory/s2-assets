@@ -602,6 +602,8 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       );
     });
 
+    // F013-T9 (#342 R8): with the Opening Balance voided, that day ends below nothing until the Material Receipt of the
+    // next: the Material Issue carries the Negative Running Balance acknowledgement.
     it('I30: waits for the Opening Balance in effect being voided and then issues on its As-of Date from a later Material Receipt', async () => {
       const stockMaterial = await stocked(null, null);
       const openingBalance = await openingBalances.confirmed([openingBalances.line(stockMaterial, ream, '10')], { as_of_date: requestDay() });
@@ -609,7 +611,9 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const { id, version, items } = await allowedRequest(stockMaterial, [['2', '2']]);
       const { version: openingVersion } = await openingBalances.openingBalanceOf(openingBalance.id);
 
-      const [voided, res] = await issueAfter('stock_materials', stockMaterial, () => openingBalances.voidOpeningBalance(openingBalance.id, openingVersion), issueAt(id, version, [[items[0], stockMaterial, '2']], requestDay()));
+      const [voided, res] = await issueAfter('stock_materials', stockMaterial, () => openingBalances.voidOpeningBalance(openingBalance.id, openingVersion), () =>
+        issue(id, [[items[0], stockMaterial, '2']], { version, issueDate: requestDay(), extra: { acknowledge_negative_running_balance: true } })
+      );
 
       expect(voided.statusCode).toBe(200);
       expect(res.statusCode).toBe(201);

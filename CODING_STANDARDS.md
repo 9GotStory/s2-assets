@@ -52,6 +52,14 @@ journeys opened was handed over in a Request Unit that was its Stock Material's 
 showed one number as the quantity, the Request Unit quantity and the Base Quantity, and swapping two
 of those columns stayed green until the Spec review asked for a Unit of 12.
 
+## A journey reads the headings of a table the reading lists
+
+A table whose columns the start reading or the specification lists, in order, has a journey step that asserts its
+`thead` cells in that order, in the glossary's words, so a column dropped, moved or headed in other words goes red.
+In F013-T2 (#334) R8 listed a Material Return page's line columns; the build dropped จำนวน (หน่วยที่ขอ) and headed
+the เลขที่จ่าย column "การจ่ายวัสดุ", and no journey read a heading: the reading map found the first, the Spec
+review the second.
+
 ## A refusal test sends a request only its rule refuses
 
 Each refused request breaks the rule under test and nothing else, so the test goes red when that
@@ -73,7 +81,9 @@ route's own answer goes. In F009-T2 (#204), `refusalOf` without its NotFoundErro
 message asserted alone in an integration file (`REFUSAL_BODY_HALF` in `eslint.config.mjs`, #206); the files
 from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches one. The message asserted is
 its text, or the part a helper checks, never `expect.any(String)`: `REFUSAL_MESSAGE_ANY` flags it beside any code in
-every integration file (#309 retro: a 403's any-string message passed in #309's review S1).
+every integration file (#309 retro: a 403's any-string message passed in #309's review S1). A test that asserts a 4xx
+and reads nothing of its body is flagged by `REFUSAL_STATUS_ALONE` (#342 retro); one read of a `code` or a `message` lets
+the whole test through, so the review still checks each refusal in it.
 
 A retry-token mismatch case replays the token with one field of the payload changed, one case per field
 the fingerprint covers, so each case goes red when that field leaves the fingerprint. In F009-T5 (#207),
@@ -87,6 +97,14 @@ decided case can store a new state, a Seam A test refuses each other write that 
 state. The database no longer refuses it, so only the service does. In F008-T3 (#178), migration 0026
 let a Conversion Factor be unknown so that a Base Unit change could leave one; the Units write also let
 a factor be blanked with the Base Unit unchanged, and only the Spec review found it.
+
+## A quantity path has a test one past what its column stores
+
+A route that takes a quantity, and every quantity it derives (the Base Quantity, the count in the
+Request Unit), has a Seam A test whose value comes to one past what `NUMERIC(18, 4)` holds, so the
+answer is the rule's refusal, not a 500. In F013-T7 (#339), a refactor counted the Request Unit again
+from its formatted text; a count past 10^14 read as undefined in recording and in the correction, and
+only the second review round found it.
 
 ## An order test of a paged list splits a tie across a page break
 
@@ -162,12 +180,17 @@ start lists it under "No pair" with the comment that exempts it, and the review 
 F009-T7 (#209), a Material Request create queued behind a reactivate was exempt (comment 7090131450), yet
 the Standards review raised it as a hard finding and it went back to the Product Owner.
 
-## A journey step waits for the URL it changes
+## A journey step waits for the URL it changes, and for what a read brings
 
 A journey step that changes the URL, such as a filter link or a select that navigates, waits for that
 URL with `toHaveURL` before the next step acts: a page acts on the URL it last showed. In F006-T3
 (#128), a Location chosen right after the "ทั้งหมด" Discrepancy link kept the Discrepancy filter the
 link had just removed.
+
+The same holds for what a read brings: a step whose effect shows only after a read answers waits for
+that effect before the next step acts. In F013-T8 (#340), a journey chose a Stock Material and pressed
+the review at once; the line shows after the Stock Material's Units are read, and under load the review
+met a form with no line.
 
 ## A journey's fixture states the fact it needs
 
@@ -261,6 +284,15 @@ as the table `loan_periods`.
 A page's write goes through `apps/web/src/components/LoanSaveForm.tsx`, whatever it writes: the retry
 token, the CSRF header, the stale and refused answers and the retry after an unknown outcome live there,
 as the Stock Material and Opening Balance forms show (#233 retro). Its name dates from Feature 004.
+
+## A changed rule takes its comments with it
+
+When a change lifts or alters a rule, every comment that states the old rule changes too, in files the
+diff does not touch as well: a holder list, a field's type, a test's header, a "no write through the API
+can …". Review searches `apps` and `packages` for the rule's words and its refusal field, and reads each
+comment against the new code. In F013-T10 (#341) a Material Issue stopped holding a line an Opening
+Balance correction changes. Comments in six files still said otherwise, and one kept a test on a state
+planted in the database that the API could reach.
 
 ## A derived condition has one SQL source
 

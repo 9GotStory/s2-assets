@@ -3,19 +3,27 @@ import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite } from './write-request.ts';
-import { isValidUuid } from '../services/capability.service.ts';
+import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialIssueReadService } from '../services/material-issue-read.service.ts';
-import { MaterialIssueNotIssuableError, type MaterialIssueService } from '../services/material-issue.service.ts';
+import {
+  MAX_ISSUE_LINES,
+  MaterialIssueHeldError,
+  MaterialIssueNotCorrectableError,
+  MaterialIssueNotIssuableError,
+  MaterialIssueVoidedError,
+  type MaterialIssueService,
+} from '../services/material-issue.service.ts';
+import { NegativeRunningBalanceError } from '../services/negative-running-balance.ts';
+import { InsufficientStockError } from '../services/negative-stock.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
 export interface MaterialIssueRoutesOptions {
   materialIssueService: MaterialIssueService;
   materialIssueReadService: MaterialIssueReadService;
+  capabilityService: CapabilityService;
 }
 
-// P11: a Material Issue holds at most 200 Issue Lines.
-const MAX_ISSUE_LINES = 200;
 
 // F012-T1 (#305 R3): a Material Issue at the version of the Material Request the form read, with its Issue Date,
 // ผู้รับวัสดุ, note and lines, each a Requested Item, a Stock Material and a quantity as a decimal string (#175 P1).
@@ -30,6 +38,45 @@ const RecordIssueSchema = z
     lines: z
       .array(z.object({ requested_item_id: z.string(), stock_material_id: z.string(), quantity: z.string(), unit_id: z.string().nullable().optional() }).strict())
       .max(MAX_ISSUE_LINES),
+    // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+    acknowledge_negative_running_balance: z.boolean().optional(),
+    retry_token: z.string().optional(),
+  })
+  .strict();
+
+// F013-T6 (#338 R1): the void of a Material Issue: the version it read, a reason and the Issue Lines it voids, none for
+// the whole Material Issue.
+const VoidIssueSchema = z
+  .object({
+    expected_version: z.number().int().positive(),
+    reason: z.string(),
+    line_ids: z.array(z.string()).max(MAX_ISSUE_LINES).optional(),
+    // F013-T9 (#342 R3): taken as on every write that takes stock out or takes back what added it.
+    acknowledge_negative_running_balance: z.boolean().optional(),
+    retry_token: z.string().optional(),
+  })
+  .strict();
+
+// F013-T7 (#339 R2): an Issue Correction: the version it read, a reason, the Material Issue's header as it should be, the
+// Issue Lines it changes and the lines it adds, each quantity a decimal string (#175 P1). Only the request's shape
+// answers 400; every rule on what a line holds answers NOT_CORRECTABLE.
+const CorrectIssueSchema = z
+  .object({
+    expected_version: z.number().int().positive(),
+    reason: z.string(),
+    issue_date: z.string(),
+    recipient_name: z.string().nullable().optional(),
+    note: z.string().nullable().optional(),
+    lines: z
+      .array(z.object({ line_id: z.string(), stock_material_id: z.string(), unit_id: z.string(), quantity: z.string(), recalculate: z.boolean().optional() }).strict())
+      .max(MAX_ISSUE_LINES)
+      .optional(),
+    added_lines: z
+      .array(z.object({ requested_item_id: z.string(), stock_material_id: z.string(), unit_id: z.string(), quantity: z.string() }).strict())
+      .max(MAX_ISSUE_LINES)
+      .optional(),
+    // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+    acknowledge_negative_running_balance: z.boolean().optional(),
     retry_token: z.string().optional(),
   })
   .strict();
@@ -39,13 +86,28 @@ const MaterialIssueListQuerySchema = z.object(pageQueryFields).strict();
 
 // The answer to a refused Material Issue, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
-  // Refused with the current state and the version it expected, as a decide is (#304 P6).
-  if (err instanceof StaleBeforeConflictError) {
+  // Refused with the current state and the version it expected, as a decide is (#304 P6); F013-T6 (#338 R4): a void of
+  // what is voided too.
+  if (err instanceof StaleBeforeConflictError || err instanceof MaterialIssueVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
-  // Every problem at once, each naming its line and field, in the shape of NOT_DECIDABLE (P6).
-  if (err instanceof MaterialIssueNotIssuableError) {
+  // F013-T6 (#338 R4): each Material Return in effect that names a line it would void; F013-T7 (#339 R6): a correction's
+  // also each rule it breaks on its field, which a void's answer leaves out.
+  if (err instanceof MaterialIssueHeldError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), held_by: err.held_by, problems: err.problems };
+  }
+  // Every problem at once, each naming its line and field, in the shape of NOT_DECIDABLE (P6); F013-T7 (#339 R5): a
+  // correction's too.
+  if (err instanceof MaterialIssueNotIssuableError || err instanceof MaterialIssueNotCorrectableError) {
     return { ...errorBody(err.statusCode, err.code, err.message), problems: err.problems };
+  }
+  // F013-T7 (#339 R7): the Stock Materials a correction would leave below nothing (#304 P6).
+  if (err instanceof InsufficientStockError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), shortfalls: err.shortfalls };
+  }
+  // F013-T9 (#342 R2): the Stock Materials it would give a Negative Running Balance, each with the first date.
+  if (err instanceof NegativeRunningBalanceError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), negative_running_balances: err.negative_running_balances };
   }
   if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
     return errorBody(err.statusCode, err.code, err.message);
@@ -58,7 +120,7 @@ const refusalOf = (err: unknown) => {
  * (#304 Q3, Q5, P7, P9).
  */
 export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions> = async (fastify, options) => {
-  const { materialIssueService, materialIssueReadService } = options;
+  const { materialIssueService, materialIssueReadService, capabilityService } = options;
 
   /**
    * POST /material-requests/:id/material-issues
@@ -111,6 +173,28 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
   });
 
   /**
+   * GET /material-issues/:id/correction-context
+   * F013-T7 (#339 R12): what the Issue Correction form ("แก้ไขรายการที่บันทึกผิด") shows, read in one snapshot.
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.get('/material-issues/:id/correction-context', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Issue ID must be a valid UUID string'));
+    }
+    try {
+      return reply.status(200).send(await materialIssueService.correctionContext(id.trim().toLowerCase()));
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
+  });
+
+  /**
    * GET /material-issues
    * F012-T2 (#306 R1): "จ่ายวัสดุ", every Material Issue, newest first, a page at a time, with no filter (#304 Q19, Q24).
    * Protected: requires 'material-request:view' capability (Supply Officer, Administrator)
@@ -128,7 +212,8 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
   /**
    * GET /material-issues/:id
    * F012-T2 (#306 R2): a Material Issue's page: its Issue Number, Issue Date, Material Request, Requester, ผู้รับวัสดุ, note,
-   * who recorded it and when, and each Issue Line (#304 Q19, Q24, P7).
+   * who recorded it and when, and each Issue Line (#304 Q19, Q24, P7). F013-T2 (#334 R5): with `can_return`, whether the
+   * caller holds material-issue:record and so is offered "รับคืนวัสดุ" (#332 Q19); a failed lookup fails closed.
    * Protected: requires 'material-request:view' capability (Supply Officer, Administrator)
    */
   fastify.get('/material-issues/:id', { preHandler: [requireCapability('material-request:view')] }, async (request, reply) => {
@@ -141,6 +226,63 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
     if (!materialIssue) {
       return reply.status(404).send(errorBody(404, 'NOT_FOUND', 'Material Issue not found'));
     }
-    return reply.status(200).send(materialIssue);
+    // F013-T6 (#338 R11, SQ6): "ยกเลิกรายการ" and "รับคืนวัสดุ" while it is not voided: nothing of a voided one can come back.
+    // F013-T7 (#339 R13): "แก้ไขรายการที่บันทึกผิด" too.
+    const mayRecord = !materialIssue.is_voided && (await capabilityService.hasCapability(request.user!.id, 'material-issue:record'));
+    return reply.status(200).send({ ...materialIssue, can_return: mayRecord, can_void: mayRecord, can_correct: mayRecord });
+  });
+
+  /**
+   * POST /material-issues/:id/void
+   * F013-T6 (#338 R1): voids ("ยกเลิกรายการ") the Issue Lines it names, or the whole Material Issue when it names none,
+   * with a reason, at the version the request read, and answers 200 with the version it leaves (#332 Q13, P7).
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.post('/material-issues/:id/void', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Issue ID must be a valid UUID string'));
+    }
+    const parsed = parseWrite(VoidIssueSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    try {
+      return reply.status(200).send(await materialIssueService.void(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
+  });
+
+  /**
+   * POST /material-issues/:id/correct
+   * F013-T7 (#339 R1): an Issue Correction ("แก้ไขรายการที่บันทึกผิด") with a reason, at the version the request read,
+   * and answers 200 with the version it leaves (#332 Q13, P7).
+   * Protected: requires 'material-issue:record' capability (Supply Officer)
+   */
+  fastify.post('/material-issues/:id/correct', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(errorBody(400, 'INVALID_ID', 'Material Issue ID must be a valid UUID string'));
+    }
+    const parsed = parseWrite(CorrectIssueSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    try {
+      return reply.status(200).send(await materialIssueService.correct(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
   });
 };

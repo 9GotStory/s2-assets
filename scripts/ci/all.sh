@@ -31,7 +31,8 @@ while (($#)); do
   esac
 done
 scripts/dev/memory-note.sh all.sh
-log_dir=$(mktemp -d -t s2-assets-ci.XXXXXX)
+# On disk unless TMPDIR says where, as security-scan.sh's archives are (#342 retro item 1).
+log_dir=$(mktemp -d -p "${TMPDIR:-/var/tmp}" s2-assets-ci.XXXXXX)
 
 # HEAD, and the tree that `git add -A` would commit on it, staged in a scratch index. Prints nothing
 # when a step fails: a command substitution runs without errexit, so each step is chained.

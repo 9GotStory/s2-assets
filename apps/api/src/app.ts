@@ -29,6 +29,9 @@ import { requestableMaterialRoutes } from './routes/requestable-material.routes.
 import { materialRequestRoutes } from './routes/material-request.routes.ts';
 import { materialRequestDecisionRoutes } from './routes/material-request-decision.routes.ts';
 import { materialIssueRoutes } from './routes/material-issue.routes.ts';
+import { materialReturnRoutes } from './routes/material-return.routes.ts';
+import { replacementRoutes } from './routes/replacement.routes.ts';
+import { stockAdjustmentRoutes } from './routes/stock-adjustment.routes.ts';
 import { materialReceiptRoutes } from './routes/material-receipt.routes.ts';
 import { stockMovementRoutes } from './routes/stock-movement.routes.ts';
 import { openingBalanceRoutes } from './routes/opening-balance.routes.ts';
@@ -64,6 +67,12 @@ import { MaterialRequestService } from './services/material-request.service.ts';
 import { MaterialRequestDecisionService } from './services/material-request-decision.service.ts';
 import { MaterialIssueService } from './services/material-issue.service.ts';
 import { MaterialIssueReadService } from './services/material-issue-read.service.ts';
+import { MaterialReturnService } from './services/material-return.service.ts';
+import { MaterialReturnReadService } from './services/material-return-read.service.ts';
+import { ReplacementService } from './services/replacement.service.ts';
+import { ReplacementReadService } from './services/replacement-read.service.ts';
+import { StockAdjustmentService } from './services/stock-adjustment.service.ts';
+import { StockAdjustmentReadService } from './services/stock-adjustment-read.service.ts';
 import { MaterialReceiptReadService } from './services/material-receipt-read.service.ts';
 import { StockMovementReadService } from './services/stock-movements.ts';
 import { MaterialReceiptService } from './services/material-receipt.service.ts';
@@ -371,6 +380,26 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     await app.register(materialIssueRoutes, {
       materialIssueService: new MaterialIssueService({ db: dbClient, clock: options.clock }),
       materialIssueReadService: new MaterialIssueReadService({ db: dbClient }),
+      capabilityService,
+    });
+    // F013-T1 (#333): the Supply Officer's Material Returns against a Material Request; F013-T2 (#334): their list and page;
+    // F013-T3 (#335): a Material Return without a Material Request
+    await app.register(materialReturnRoutes, {
+      materialReturnService: new MaterialReturnService({ db: dbClient, clock: options.clock }),
+      materialReturnReadService: new MaterialReturnReadService({ db: dbClient }),
+      capabilityService,
+    });
+    // F013-T5 (#337): the Supply Officer's Replacements from a Material Return, their form, page and void
+    await app.register(replacementRoutes, {
+      replacementService: new ReplacementService({ db: dbClient, clock: options.clock }),
+      replacementReadService: new ReplacementReadService({ db: dbClient }),
+      capabilityService,
+    });
+    // F013-T8 (#340): the Supply Officer's Stock Adjustments and their void, and the list and page of material:view
+    await app.register(stockAdjustmentRoutes, {
+      stockAdjustmentService: new StockAdjustmentService({ db: dbClient, clock: options.clock }),
+      stockAdjustmentReadService: new StockAdjustmentReadService({ db: dbClient }),
+      capabilityService,
     });
     // F010-T2 (#233): the Opening Balances
     await app.register(openingBalanceRoutes, {

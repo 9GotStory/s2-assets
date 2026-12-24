@@ -11,7 +11,12 @@
 #   - "says": the round a break is aimed at, and the table's Error: column (#287 retro);
 #   - a RED whose first Error: line is a 500 the break's "says" does not name (#275 retro);
 #   - the Runs column: how many of the runs Playwright's or Vitest's summary counts failed, and an empty cell when the
-#     test printed no summary (#293 retro).
+#     test printed no summary (#293 retro); and the host's load a web run started at (#341 retro);
+#   - a web break green under its -g run over its whole spec, RED BEYOND -g; a break --changed-since keeps for a
+#     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro);
+#   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro);
+#   - a cap of a route's shape (.max(, .min() --uncovered asks a break of, and a RED by an earlier journey of the ticket
+#     a break names (#340 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -37,6 +42,14 @@ stand_in() {
   chmod +x "$1"
 }
 stand_in "$repo/scripts/ci/integration.sh" 'exit 1'
+# A spec whose Journey W2 fails: a run that names -g or --grep=, or all-green, passes, and one that names always-red
+# fails at Journey W1 (#333 retro).
+stand_in "$repo/scripts/ci/e2e.sh" 'case " $* " in *" always-red "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n"; exit 1;; esac
+case " $* " in *" t21-red "*) printf "  ✓  1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3: another ticket (1.0s)\n  ✘  2 [chromium] › tests/e2e/f.spec.ts › Journey F001-T2.1: the ticket, first (1.0s)\n"; exit 1;; esac
+case " $* " in *" t13-red "*) printf "  ✘  1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3: another ticket (1.0s)\n"; exit 1;; esac
+case " $* " in *" w2-passed "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n  ✓  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1;; esac
+case " $* " in *" -g "*|*" --grep="*|*" all-green "*) exit 0;; esac
+printf "  ✘  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1'
 stand_in "$tmp/failing-hooks/post-checkout" 'echo "post-checkout refused" >&2; exit 1'
 # The two slow stand-ins write $tmp/ready once a stop can come: the checkout has begun, or the test has set its trap.
 stand_in "$tmp/slow-hooks/post-checkout" ": >'$tmp/ready'; sleep 2"
@@ -60,6 +73,8 @@ stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Ob
 # summary lines (#293 retro). Each also prints a line that a pattern crossing a line break would count: a logged
 # "1 failed …" at column 0 after a blank line, and a line of only "Tests" before a "9 failed …".
 stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
+# Fails as a journey does in a run that e2e.sh started on a busy host (#341 retro).
+stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.40 after 2 minutes; starting, so a journey may run past its 30 s\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n"; exit 1'
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
 stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
@@ -77,6 +92,19 @@ done
 # An order test from before the change, which --uncovered leaves out (#271 retro).
 printf '%s\n' "it('C9: an order test from before', async () => {" '  await whileHolding(decide, cancel);' '});' \
   >apps/api/tests/integration/old-order.test.ts
+# The journeys a web break's "red" and -g name (#334 retro).
+mkdir -p apps/web/tests/e2e
+printf '%s\n' "test.describe.serial('W journeys', () => {" "  test('Journey W1: the step', async () => {});" \
+  "  test('Journey W2: the later step\\'s title', async () => {});" '});' >apps/web/tests/e2e/w.spec.ts
+# Journeys named by their ticket, as the journeys of a feature are (#340 retro).
+printf '%s\n' "test.describe.serial('F001 journeys', () => {" "  test('Journey F001-T1.3: another ticket', async () => {});" \
+  "  test('Journey F001-T2.1: the ticket, first', async () => {});" "  test('Journey F001-T2.2: the ticket, second', async () => {});" \
+  '});' >apps/web/tests/e2e/f.spec.ts
+# The tests a Vitest break's -t names (#335 retro); same.test.ts holds a title that names a file, which
+# S-pattern-value's -t selects.
+printf '%s\n' "describe('T rules', () => {" "  it('T1: the rule holds', async () => {});" \
+  "  it(" "    'T2: another\\'s rule'," '    async () => {}' '  );' '});' >apps/api/tests/integration/t.test.ts
+echo "it('tests/integration/changed.test.ts, a title that names a file', () => {});" >>apps/api/tests/integration/same.test.ts
 git add -A
 git commit -q -m base
 base=$(git rev-parse HEAD)
@@ -131,6 +159,7 @@ breaks crash "[$(crash_of crash-500 "$tmp/crash.sh"),
 breaks crash-green "[$(crash_of crash-green "$tmp/green-500.sh")]"
 breaks runs "[$(says_of runs-playwright 'the alert' "$tmp/repeats.sh" 'Journey T1:'),
   $(says_of runs-green 'the alert' "$tmp/repeats-green.sh" 'Journey T1:'),
+  $(says_of runs-loaded 'the alert' "$tmp/loaded.sh" 'Journey T1:'),
   $(crash_of runs-vitest "$tmp/vitest-count.sh")]"
 
 note() { echo "${0##*/}: $*"; }
@@ -236,8 +265,9 @@ check_left_behind 'a RED by a 500'
 run --batch "$tmp/crash-green.json"
 check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
 run --batch "$tmp/runs.json"
-check 'Runs counts the failed runs from the summary (#293 retro)' 1 \
+check 'Runs counts the failed runs from the summary (#293 retro), and names the load of a busy host (#341 retro)' 1 \
   '| runs-playwright | RED | 3 of 10 failed | ' '| runs-green | STAYED GREEN | 0 of 10 failed | ' \
+  '| runs-loaded | RED | 1 of 1 failed, host load 12.40 | ' \
   '| runs-vitest | RED | 1 of 40 failed | '
 check_left_behind 'Runs'
 
@@ -248,6 +278,101 @@ check '--changed-since keeps a break for its file, an edit, its test file, a tes
 check_left_behind '--changed-since'
 run --batch "$tmp/select.json" --changed-since "$base" --only '^S-(file|edits|test)$' --part 2/3
 check '--changed-since with --only and --part' 0 'running 1 of the 7 breaks: S-edits to S-edits'
+# A batch records each break it ran, and --changed-since keeps one whose definition changed since, its files unchanged:
+# in #333 seven corrected "says" were skipped (#333 retro, decision 7552541275).
+breaks redefined "[$(break_of D-same a.txt $unchanged_test), $(break_of D-again a.txt $unchanged_test)]"
+run --batch "$tmp/redefined.json"
+check 'a batch records the breaks it ran' 0 '| D-same | RED |' '| D-again | RED |'
+sed -i 's/"name": "D-again", "file": "a.txt", "old": "the old line of a.txt", "new": "BROKEN"/"name": "D-again", "file": "a.txt", "old": "the old line of a.txt", "new": "BROKEN AGAIN"/' "$tmp/redefined.json"
+run --batch "$tmp/redefined.json" --changed-since HEAD
+check '--changed-since keeps a break redefined since its last batch' 0 'kept 1 of the 2 breaks and skipped 1' \
+  'redefined since their last batch: D-again' 'skipped: D-same' '| D-again | RED |' '!| D-same |'
+# A web break green under its -g runs its whole spec once more, and is RED BEYOND -g when a journey its -g left out
+# fails: in #333 a break covered by T1.3 ran -g F013-T1\.1 alone (#333 retro, decision 7552541275).
+web_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", *t], "red": ["Journey W1:"]}))' "$@"
+}
+breaks beyond "[$(web_of B-beyond tests/e2e/w.spec.ts -g 'Journey W1'), $(web_of B-grep-option tests/e2e/w.spec.ts '--grep=Journey W1'),
+  $(web_of B-green-wide tests/e2e/w.spec.ts -g 'Journey W1' all-green), $(web_of B-green-plain all-green),
+  $(web_of B-red tests/e2e/w.spec.ts -g 'Journey W1' always-red), $(break_of B-not-web README.md true -g x)]"
+run --batch "$tmp/beyond.json"
+check 'a web break green under its -g runs its whole spec' 1 \
+  '| B-red | RED |' '!B-red: green under its -g' '| B-not-web | STAYED GREEN |' '!B-not-web: green under its -g' \
+  '| B-beyond | RED BEYOND -g |' 'red in 2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step' \
+  '| B-grep-option | RED BEYOND -g |' \
+  '| B-green-wide | STAYED GREEN |' '| B-green-plain | STAYED GREEN |' \
+  'B-beyond: green under its -g, running its whole spec' '!B-green-plain: green under its -g'
+check_left_behind 'RED BEYOND -g'
+# A web break's "red" names a journey title and its -g selects it, checked before any break runs: in #334 -g
+# 'Journey F013-T1\.1:' named "Journey F013-T1.1 (J1):", and 47 breaks ran no test or the wrong journeys (#334 retro).
+journey_of() {
+  python3 -I -c 'import json, sys; n, r, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", *t], "red": [r]}))' "$@"
+}
+breaks journeys "[$(journey_of J-ok 'Journey W1:' tests/e2e/w.spec.ts -g 'Journey W1:'),
+  $(journey_of J-describe 'Journey W2:' tests/e2e/w.spec.ts -g 'W journeys'),
+  $(journey_of J-quoted "step's title" tests/e2e/w.spec.ts -g "later step's"),
+  $(journey_of J-every-spec 'Journey W1:'),
+  $(journey_of J-grep-misses 'Journey W1:' tests/e2e/w.spec.ts -g 'Journey W1\.'),
+  $(journey_of J-grep-option-misses 'Journey W2:' tests/e2e/w.spec.ts '--grep=Journey W1'),
+  $(journey_of J-no-title 'Journey W9:' tests/e2e/w.spec.ts -g 'Journey W9'),
+  $(journey_of J-no-spec 'Journey W1:' tests/e2e/none.spec.ts -g 'Journey W1'),
+  $(journey_of J-bad-grep 'Journey W1:' tests/e2e/w.spec.ts -g '(')]"
+run --batch "$tmp/journeys.json"
+check 'a web break whose -g or "red" names no journey title, before any break runs' 2 \
+  'name a journey title in "red" and select it with -g' \
+  "J-grep-misses: -g 'Journey W1\\\\.' selects no journey \"red\" names (\"Journey W1:\"), such as \"Journey W1: the step\"" \
+  "J-grep-option-misses: -g 'Journey W1' selects no journey \"red\" names (\"Journey W2:\")" \
+  'J-no-title: "red" names "Journey W9:", which no journey title in tests/e2e/w.spec.ts holds' \
+  'J-no-spec: apps/web/tests/e2e/none.spec.ts is no spec file' 'J-bad-grep: -g' \
+  '!J-ok' '!J-describe' '!J-quoted' '!J-every-spec' '!| Break |'
+run --uncovered "$base" "$tmp/journeys.json"
+check '--uncovered lists a web break whose -g or "red" names no journey title' 1 'J-grep-misses: -g' \
+  'J-grep-option-misses: -g' 'J-no-title: "red" names' 'J-no-spec:' 'J-bad-grep:' '!J-ok' '!J-describe' '!J-quoted' '!J-every-spec'
+# A web break whose "red" names two journeys of one serial spec, and a Vitest break whose -t selects no test title,
+# checked before any break runs: in #335 W6 named T1.1 and T2.1 and read STAYED GREEN, and three -t named no test
+# (#335 retro, decision 7665707540).
+vitest_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/integration.sh", *t]}))' "$@"
+}
+breaks names "[$(vitest_of T-ok tests/integration/t.test.ts -t 'T1:'),
+  $(vitest_of T-describe tests/integration/t.test.ts -t 'T rules T2'),
+  $(vitest_of T-quoted tests/integration/t.test.ts --testNamePattern="another's"),
+  $(vitest_of T-every-file -t 'T1:'),
+  $(vitest_of T-no-pattern tests/integration/none.test.ts),
+  $(vitest_of T-misses tests/integration/t.test.ts -t 'T9'),
+  $(vitest_of T-no-file tests/integration/none.test.ts -t 'T1'),
+  $(vitest_of T-bad tests/integration/t.test.ts -t '('),
+  {\"name\": \"J-two-serial\", \"file\": \"README.md\", \"old\": \"the old line of README.md\", \"new\": \"BROKEN\", \"test\": [\"scripts/ci/e2e.sh\", \"tests/e2e/w.spec.ts\", \"-g\", \"Journey W\"], \"red\": [\"Journey W1:\", \"Journey W2:\"]}]"
+run --batch "$tmp/names.json"
+check 'a Vitest break whose -t selects no test, and "red" naming two journeys of a serial spec, before any break runs' 2 \
+  'a test title with -t' "T-misses: -t 'T9' selects no test of tests/integration/t.test.ts" \
+  'T-no-file: apps/api/tests/integration/none.test.ts is no test file' "T-bad: -t '(' is no regular expression" \
+  'J-two-serial: "red" names 2 journeys of the serial tests/e2e/w.spec.ts' \
+  '!T-ok' '!T-describe' '!T-quoted' '!T-every-file' '!T-no-pattern' '!| Break |'
+run --uncovered "$base" "$tmp/names.json"
+check '--uncovered lists them too' 1 'T-misses: -t' 'T-no-file:' 'T-bad: -t' 'J-two-serial: "red" names 2' '!T-ok' '!T-describe'
+# A journey that did not run after an earlier one of its serial spec failed is RED EARLIER; one that ran and passed
+# is RED ELSEWHERE (#335 retro).
+earlier_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", "tests/e2e/w.spec.ts", "-g", "Journey W", *t], "red": ["Journey W2:"]}))' "$@"
+}
+breaks earlier "[$(earlier_of E-earlier always-red), $(earlier_of E-elsewhere w2-passed)]"
+run --batch "$tmp/earlier.json"
+check 'a journey a failed earlier one stopped is RED EARLIER' 1 '| E-earlier | RED EARLIER |' \
+  'Journey W2: did not run: the serial spec stopped at 1 [chromium] › tests/e2e/w.spec.ts › Journey W1' \
+  '| E-elsewhere | RED ELSEWHERE |' 'not Journey W2:, but 1 [chromium]'
+check_left_behind 'RED EARLIER'
+# An earlier journey of the ticket the break names caught it: RED, with that journey in its row. An earlier journey of
+# another ticket stays RED EARLIER (#340 retro, decision 7973144256): in #340, 13 breaks ran again to name another T8 journey.
+ticket_of() {
+  python3 -I -c 'import json, sys; n, *t = sys.argv[1:]; print(json.dumps({"name": n, "file": "README.md", "old": "the old line of README.md", "new": "BROKEN", "test": ["scripts/ci/e2e.sh", "tests/e2e/f.spec.ts", "-g", "Journey F001", *t], "red": ["Journey F001-T2.2:"]}))' "$@"
+}
+breaks ticket "[$(ticket_of K-own t21-red), $(ticket_of K-other t13-red)]"
+run --batch "$tmp/ticket.json"
+check 'an earlier journey of the same ticket is RED, of another ticket RED EARLIER' 1 '| K-own | RED |' \
+  'Journey F001-T2.1: the ticket, first (1.0s): an earlier journey of the ticket of Journey F001-T2.2:, which did not run' \
+  '| K-other | RED EARLIER |' 'Journey F001-T2.2: did not run: the serial spec stopped at 1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3'
+check_left_behind 'RED by an earlier journey of the ticket'
 
 echo 'an uncommitted change' >>a.txt
 run --batch "$tmp/quick.json" --worktree
@@ -436,6 +561,81 @@ breaks zeroed "[$indexed,
   {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}]"
 run --uncovered "$base" "$tmp/zeroed.json"
 check '--uncovered takes a break that puts [0] in the path as cover' 0 'every added branch line has a break'
+
+# --uncovered lists a line under apps/api/src that names a capability until a break covers it, one that swaps the
+# capability: in #333 { mayViewReturns: viewer.mayViewPlan } had no break, the Supply Officer holding both
+# capabilities, and only the Standards review found it (#333 retro, decision 7552541275). A branch line is listed once,
+# as a branch; a comment and a line of the web app are left out.
+cat >apps/api/src/gate.ts <<'TS'
+export const routes = (fastify: any) => fastify.get('/x', { preHandler: [requireCapability('a:read')] }, handler);
+export const partOf = (viewer: { mayViewPlan: boolean }) => ({ mayViewReturns: viewer.mayViewPlan });
+// a route's gate is requireCapability(<capability>)
+export const shown = (viewer: { mayIssue: boolean }, issued: boolean) => viewer.mayIssue && issued;
+TS
+printf '%s\n' 'export const open = (viewer: { mayIssue: boolean }) => viewer.mayIssue;' >apps/web/src/gate.ts
+git add apps/api/src/gate.ts apps/web/src/gate.ts
+git commit -q -m 'capabilities'
+zeroed="$indexed,
+  {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}"
+breaks ungated "[$zeroed]"
+run --uncovered "$base" "$tmp/ungated.json"
+check '--uncovered lists a capability no break swaps' 1 \
+  "apps/api/src/gate.ts:1: a capability no break swaps: export const routes" \
+  'apps/api/src/gate.ts:2: a capability no break swaps: export const partOf' \
+  'apps/api/src/gate.ts:4: export const shown' '!gate.ts:4: a capability' '!gate.ts:3' '!apps/web/src/gate.ts'
+gates="$zeroed,
+  {\"name\": \"G-route\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"requireCapability('a:read')\", \"new\": \"requireCapability('b:read')\", \"test\": [\"true\"]},
+  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayIssue }\", \"test\": [\"true\"]},
+  {\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}"
+breaks gated "[$gates]"
+run --uncovered "$base" "$tmp/gated.json"
+check '--uncovered takes a break that swaps the capability as cover' 0 'every added branch line has a break'
+
+# --uncovered lists a line under apps/*/src that sorts, an SQL ORDER BY or Kysely's orderBy, until a break covers it,
+# one that reverses the order: in #338 `ORDER BY r.return_number` ("lowest Return Number first") had no break, and only
+# the Spec review found it (#338 retro, decision 7898938880). A comment is left out.
+cat >apps/api/src/sorted.ts <<'TS'
+export const held = `SELECT r.id FROM material_returns r
+     ORDER BY r.return_number`;
+export const named = (db: any) => db.selectFrom('units').orderBy('name');
+// rows come back ORDER BY their number
+TS
+git add apps/api/src/sorted.ts
+git commit -q -m 'orders'
+breaks unsorted "[$gates]"
+run --uncovered "$base" "$tmp/unsorted.json"
+check '--uncovered lists an order no break reverses' 1 \
+  'apps/api/src/sorted.ts:2: an order no break reverses: ORDER BY r.return_number`;' \
+  "apps/api/src/sorted.ts:3: an order no break reverses: export const named" '!sorted.ts:4'
+breaks sorted "[$gates,
+  {\"name\": \"O-held\", \"file\": \"apps/api/src/sorted.ts\", \"old\": \"ORDER BY r.return_number\`\", \"new\": \"ORDER BY r.return_number DESC\`\", \"test\": [\"true\"]},
+  {\"name\": \"O-named\", \"file\": \"apps/api/src/sorted.ts\", \"old\": \".orderBy('name');\", \"new\": \".orderBy('name', 'desc');\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/sorted.json"
+check '--uncovered takes a break that reverses the order as cover' 0 'every added branch line has a break'
+
+# --uncovered lists a line under apps/api/src/routes that caps a shape, zod's .max( or .min(, until a break covers it:
+# in #340 the cap of a void's line_ids had no break, and its test stayed green without the cap (#340 retro, decision
+# 7973144256). A comment is left out, and so is a cap outside the routes.
+mkdir -p apps/api/src/routes
+cat >apps/api/src/routes/capped.routes.ts <<'TS'
+export const lines = z.array(Line).min(1).max(MAX_LINES);
+export const ids = z.array(z.string()).max(MAX_LINES).optional();
+// a list holds .max(200) lines
+TS
+echo 'export const least = Math.max(1, 2);' >apps/api/src/capped.ts
+git add apps/api/src/routes/capped.routes.ts apps/api/src/capped.ts
+git commit -q -m 'caps'
+sorted_breaks=$(python3 -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])))[1:-1])' "$tmp/sorted.json")
+breaks uncapped "[$sorted_breaks]"
+run --uncovered "$base" "$tmp/uncapped.json"
+check '--uncovered lists a cap no break moves' 1 \
+  'apps/api/src/routes/capped.routes.ts:1: a cap no break moves: export const lines' \
+  'apps/api/src/routes/capped.routes.ts:2: a cap no break moves: export const ids' '!capped.routes.ts:3' '!capped.ts'
+breaks capped "[$sorted_breaks,
+  {\"name\": \"P-lines\", \"file\": \"apps/api/src/routes/capped.routes.ts\", \"old\": \".min(1).max(MAX_LINES);\", \"new\": \".min(1).max(MAX_LINES + 1);\", \"test\": [\"true\"]},
+  {\"name\": \"P-ids\", \"file\": \"apps/api/src/routes/capped.routes.ts\", \"old\": \".max(MAX_LINES).optional();\", \"new\": \".optional();\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/capped.json"
+check '--uncovered takes a break that moves the cap as cover' 0 'every added branch line has a break'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed

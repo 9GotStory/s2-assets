@@ -34,7 +34,7 @@
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
 # line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
-# RED ELSEWHERE or RED BY 500, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
+# RED ELSEWHERE, RED EARLIER, RED BY 500 or RED BEYOND -g, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
 # to the running break and waits for it to restore its files and its test run to clean up, then ends the
 # batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
 # after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
@@ -48,6 +48,10 @@
 # and is always kept. The selection comes before --only and --part, and the run says how many breaks it
 # kept and skipped, and names those skipped. An unknown <sha> exits 2, and so does a selection that keeps
 # no break, as with the other options: a batch that ran no break is no evidence (#247, decision 7266114060).
+# It also keeps a break whose definition changed since a batch last ran it: each batch records, beside
+# <breaks.json> as <breaks.json>.runs, a fingerprint of each break it ran, by name, and a break whose text
+# differs from its fingerprint is kept whatever its files. In #333 the "says" of seven route breaks was
+# corrected with no file changed, and the next batch skipped them (#333 retro, decision 7552541275).
 #
 # --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of
 # n runs of consecutive breaks, so a batch runs in parts or again from where a stopped one left off. Run a
@@ -69,9 +73,12 @@
 # cover, lists them in "red": [<part of each test's name>, ...]. The break is red only when every one of
 # them fails, and the table names each that passed as STAYED GREEN: the table shows one failing test,
 # so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205). A run in which
-# tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake in
-# an earlier journey of a serial spec, which then skips the journey the break names. Run it again, or
-# name the test that covers the line.
+# tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake.
+# Run it again, or name the test that covers the line. A web break whose named journeys did not run, after
+# an earlier journey of its serial spec failed, is RED EARLIER: name that earlier journey (#335 retro). When that
+# earlier journey is of the ticket the break names (the same "F013-T8" before the last number), the break is RED and
+# its row names the journey that failed: in #340, 13 breaks ran again only to name another journey of T8 (#340 retro,
+# decision 7973144256).
 #
 # A web break names its journey in "red", as "Journey F010-T7.2:", and --uncovered and --batch refuse one
 # that names none: a serial spec stops at its first failure, so a flake before the break's journey read
@@ -88,6 +95,14 @@
 # A break whose first Error: line received a 500 ("expected 500 to be 200") is RED BY 500: the route failed, not the
 # rule its test checks. In #275 a break that dropped "AND i.id <> ${exceptItem}" left the query's $3 unused, and the
 # query failed for that alone. Keep the parameters a break of a query leaves, or name the 500 in "says" when the break aims at one.
+# A break that drops a route's refusal of a service error (its instanceof check) answers through the app's error
+# handler, which sends the error's own status in its own shape, as { error: { code: 'CONFLICT', … } }, not a 500: aim
+# its "says" at that. In #333 eleven such breaks named a 500 and read RED ELSEWHERE (#333 retro, decision 7552541275).
+#
+# A web break that stays green under its -g runs once more over its whole spec, with no -g: a red there is RED BEYOND
+# -g, naming the journey that failed, so widen the -g to it and name it in "red". In #333 a break of the return form's
+# refetch ran -g F013-T1\.1 while the journey step that covers it was in T1.3, and stayed green in two batches
+# (#333 retro, decision 7552541275).
 #
 # A break is RED when one run of its test fails, so the table's Runs column shows how many of the test runs that
 # Playwright's or Vitest's summary counts failed, as "3 of 10 failed": a break of a race run with --repeat-each 10 that
@@ -95,6 +110,11 @@
 # its rounds. A -g that also selects the journeys before it adds their runs to the total, and the failed number is still
 # the rounds that failed while those journeys passed. In #293 each break's count was read from logs teed by hand (#293
 # retro, decisions 7397505937 and 7398043501).
+#
+# e2e.sh waits up to 10 minutes for a quiet host, all that a foreground call has. On a busy host run web breaks with
+# E2E_QUIET_MINUTES=2 (e2e.sh): a run that then starts at a load of 6 or more says so in its Runs column, as "1 of 1
+# failed, host load 12.40". The load alone can fail a journey, so that RED counts beside a pass of the same journey
+# with nothing broken, run the same way (#341 retro, decision 8012877045).
 #
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
@@ -121,7 +141,13 @@
 # each test added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or through a helper
 # of its file, an order test, when no
 # break names it in "red": a break that moves a read ahead of its lock turns it red, and no branch line marks that read
-# (#271 retro). It also lists each break whose old text, its edits applied in order, does not occur
+# (#271 retro). It lists each line added under apps/*/src or packages/*/src that sorts (an SQL `ORDER BY` or Kysely's
+# `.orderBy(`) when no break covers it: a stated order ("lowest Return Number first") goes red only under a break that
+# reverses it, and no branch line marks it. In #338 `ORDER BY r.return_number` had no break, and only the Spec review
+# found it (#338 retro, decision 7898938880). It lists each line added under apps/api/src/routes that caps a shape
+# (zod's `.max(` or `.min(`) when no break covers it: a cap goes red only under a break that moves or removes it. In
+# #340 the cap of a void's `line_ids` had no break, and its test stayed green without it, as the rule under the lock
+# answered the same status (#340 retro, decision 7973144256). It also lists each break whose old text, its edits applied in order, does not occur
 # exactly once, which --batch would answer with ERROR. A JSX line added under apps/web/src that renders on a
 # condition (`{<condition> && (` or `{<condition> && <`) also needs a break whose new text opens `{true &&`, which
 # renders it always, besides the breaks that drop each operand: it then goes red only in a journey that looks for it
@@ -131,6 +157,10 @@
 # (`[${` in a template) also needs a break whose new text puts `[0]` there: it goes red only in a test whose line is
 # not the first. In #312, a refusal's field built from facts.lines.indexOf(line) stayed green under C-left-field, the
 # test having moved line 0, until review fixes added a test that moved the second (#312 retro, decision 7506835146).
+# A line added under apps/api/src that names a capability (requireCapability(, requireAnyCapability(, hasCapability(
+# or viewer.may…) also needs a break, one that swaps the capability for another: it goes red only in a test where the
+# two differ, an isolating test. In #333 { mayViewReturns: viewer.mayViewPlan } had none, the Supply Officer holding
+# both capabilities, and only the Standards review found it (#333 retro, decision 7552541275).
 # Exits 0 when every such line is covered and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
@@ -141,14 +171,121 @@ cd "$(dirname "$0")/../.."
 
 note() { echo "${0##*/}: $*" >&2; }
 
+# journey_problems <breaks.json>: prints one line for each web break whose "red" names no journey title of the specs
+# its test names (every spec under apps/web/tests/e2e when it names none), or whose -g selects none of the journeys
+# its "red" names. -g is matched as Playwright matches it, against the spec's path, its describe titles and the
+# journey's title. In #334 -g 'Journey F013-T1\.1:' named "Journey F013-T1.1 (J1):": 24 breaks ran no test and 23 ran
+# T1.3 without T1.1, so a batch of 56 minutes ran again (#334 retro, decision 7574287049).
+# It prints one too for a web break whose "red" names two journeys of one serial spec: the first that fails stops the
+# ones after it, which then never run (in #335 W6 named T1.1 and T2.1, and read STAYED GREEN); and for a break run by
+# integration.sh or unit.sh whose -t selects no test title of its files (apps/api/tests when it names none), as Vitest
+# matches it against the describe titles and the test's title (#335 retro, decision 7665707540).
+journey_problems() {
+  python3 -I - "$1" <<'EOF'
+import glob, json, os, re, sys
+TITLE = re.compile(r'''^\s*test(?:\.(?:only|skip|fixme))?\((['"`])((?:\\.|(?!\1).)*)\1''')
+DESCRIBE = re.compile(r'''\btest\.describe(?:\.\w+)*\((['"`])((?:\\.|(?!\1).)*)\1''')
+SERIAL = re.compile(r'''\btest\.describe\.serial\(|\bmode:\s*['"]serial['"]''')
+VITEST_TITLE = re.compile(r'''\b(?:it|test)(?:\.(?:only|skip|todo|concurrent|fails))*\(\s*(['"`])((?:\\.|(?!\1).)*)\1''', re.S)
+VITEST_DESCRIBE = re.compile(r'''\bdescribe(?:\.\w+)*\(\s*(['"`])((?:\\.|(?!\1).)*)\1''', re.S)
+unescape = lambda text: re.sub(r'\\(.)', r'\1', text)
+
+
+def test_name_problems(b, test):
+    """Prints a line when the -t of a Vitest break selects no test title of the files it names."""
+    args = test[next(i for i, part in enumerate(test) if re.search(r'\b(?:integration|unit)\.sh\b', part)) + 1:]
+    pattern, files = None, []
+    for i, arg in enumerate(args):
+        if arg in ('-t', '--testNamePattern') and i + 1 < len(args):
+            pattern = args[i + 1]
+        elif arg.startswith('--testNamePattern='):
+            pattern = arg[len('--testNamePattern='):]
+        elif arg.endswith('.test.ts') and (i == 0 or args[i - 1] not in ('-t', '--testNamePattern')):
+            files.append(arg)
+    if pattern is None:
+        return
+    paths = [os.path.join('apps/api', name) for name in files] or sorted(glob.glob('apps/api/tests/**/*.test.ts', recursive=True))
+    missing = [path for path in paths if not os.path.isfile(path)]
+    if missing:
+        print(f"{b['name']}: {', '.join(missing)} is no test file")
+        return
+    try:
+        compiled = re.compile(pattern)
+    except re.error as error:
+        print(f"{b['name']}: -t {pattern!r} is no regular expression ({error})")
+        return
+    for path in paths:
+        text = open(path, encoding='utf-8').read()
+        describes = ' '.join(unescape(found.group(2)) for found in VITEST_DESCRIBE.finditer(text))
+        for found in VITEST_TITLE.finditer(text):
+            title = unescape(found.group(2))
+            if compiled.search(title) or compiled.search(f'{describes} {title}'):
+                return
+    print(f"{b['name']}: -t {pattern!r} selects no test of {', '.join(files) or 'apps/api/tests'}")
+
+
+for b in json.load(open(sys.argv[1], encoding='utf-8')):
+    test = [str(part) for part in b.get('test') or []]
+    if re.search(r'\b(?:integration|unit)\.sh\b', ' '.join(test)):
+        test_name_problems(b, test)
+        continue
+    if not b.get('red') or not re.search(r'\be2e\.sh\b', ' '.join(test)):
+        continue
+    args = test[next(i for i, part in enumerate(test) if re.search(r'\be2e\.sh\b', part)) + 1:]
+    grep, specs = None, []
+    for i, arg in enumerate(args):
+        if arg in ('-g', '--grep') and i + 1 < len(args):
+            grep = args[i + 1]
+        elif arg.startswith('--grep='):
+            grep = arg[len('--grep='):]
+        elif arg.endswith('.spec.ts') and (i == 0 or args[i - 1] not in ('-g', '--grep')):
+            specs.append(arg)
+    paths = [os.path.join('apps/web', spec) for spec in specs] or sorted(glob.glob('apps/web/tests/e2e/**/*.spec.ts', recursive=True))
+    missing = [path for path in paths if not os.path.isfile(path)]
+    if missing:
+        print(f"{b['name']}: {', '.join(missing)} is no spec file")
+        continue
+    journeys = []
+    for path in paths:
+        text = open(path, encoding='utf-8').read()
+        lines = text.split('\n')
+        describes = ' '.join(unescape(found.group(2)) for found in map(DESCRIBE.search, lines) if found)
+        spec = os.path.relpath(path, 'apps/web')
+        for line in lines:
+            found = TITLE.match(line)
+            if found:
+                title = unescape(found.group(2))
+                journeys.append((title, f"{spec} {describes} {title}", spec if SERIAL.search(text) else None))
+    try:
+        pattern = re.compile(grep) if grep is not None else None
+    except re.error as error:
+        print(f"{b['name']}: -g {grep!r} is no regular expression ({error})")
+        continue
+    serial = {}
+    for red in b['red']:
+        named = [(title, full, spec) for title, full, spec in journeys if red in title]
+        if not named:
+            print(f"{b['name']}: \"red\" names \"{red}\", which no journey title in {', '.join(specs) or 'tests/e2e'} holds")
+        elif pattern and not any(pattern.search(full) for _, full, _ in named):
+            print(f"{b['name']}: -g {grep!r} selects no journey \"red\" names (\"{red}\"), such as \"{named[0][0][:60]}\"")
+        for title, _, spec in named:
+            if spec is not None:
+                serial.setdefault(spec, set()).add(title)
+    for spec, titles in serial.items():
+        if len(titles) > 1:
+            print(f"{b['name']}: \"red\" names {len(titles)} journeys of the serial {spec}: the first that fails stops the rest, so name that one alone")
+EOF
+}
+
 if [[ ${1-} == --uncovered ]]; then
   if (($# != 3)) || [[ ! -f $3 ]] || ! git rev-parse --verify --quiet "$2^{commit}" >/dev/null; then
     note 'usage: expect-red.sh --uncovered <base> <breaks.json>'
     exit 2
   fi
-  exec python3 -I - "$2" "$3" <<'EOF'
+  journeys=$(journey_problems "$3")
+  exec python3 -I - "$2" "$3" "$journeys" <<'EOF'
 import json, re, subprocess, sys
-base, batch = sys.argv[1:]
+base, batch, journeys = sys.argv[1:]
 SCOPE = ['apps/*/src/*', 'packages/*/src/*', 'apps/*/tests/e2e/support/*']
 diff = subprocess.run(['git', 'diff', '--unified=0', '--no-color', base, '--', *SCOPE], capture_output=True, text=True, check=True).stdout
 breaks = json.load(open(batch, encoding='utf-8'))
@@ -170,6 +307,12 @@ COMMENT = re.compile(r'^\s*(//|/?\*|\{/\*)')
 CONDITIONAL_RENDER = re.compile(r'^\{.*&&\s*[(<]')
 # A path built from a computed index: `[${` in a template (#312 retro).
 INDEXED = re.compile(r'\[\$\{')
+# A capability a line of the API names: a route's gate, a check of one, or a reader's flag (#333 retro).
+CAPABILITY = re.compile(r'\b(?:requireCapability|requireAnyCapability|hasCapability)\(|\bviewer\.may[A-Z]\w*')
+# A line that sorts: an SQL ORDER BY or Kysely's orderBy (#338 retro).
+ORDER = re.compile(r'\bORDER BY\b|\.orderBy\(')
+# A cap of a route's shape: zod's .max( or .min( (#340 retro).
+CAP = re.compile(r'\.(?:max|min)\(')
 path, line, uncovered, added_lines = None, 0, [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
@@ -183,7 +326,8 @@ for raw in diff.splitlines():
         added_lines += 1
         stripped = raw[1:].strip()
         covered = any(part in stripped or stripped in part for part in olds.get(path, []))
-        if BRANCH.search(stripped) and not COMMENT.match(stripped):
+        branch = bool(BRANCH.search(stripped)) and not COMMENT.match(stripped)
+        if branch:
             if not covered and not (after_covered_if and stripped.startswith('throw')):
                 uncovered.append(f'{path}:{line}: {stripped[:140]}')
             if path.startswith('apps/web/src/') and CONDITIONAL_RENDER.match(stripped) \
@@ -192,6 +336,14 @@ for raw in diff.splitlines():
         if path.endswith(('.ts', '.tsx')) and path.split('/')[2] == 'src' and INDEXED.search(stripped) \
                 and not COMMENT.match(stripped) and not any(part in stripped or stripped in part for part in zeroed.get(path, [])):
             uncovered.append(f'{path}:{line}: a path from a computed index no break puts [0] in: {stripped[:120]}')
+        # A branch line already listed says so once.
+        if path.startswith('apps/api/src/') and CAPABILITY.search(stripped) and not COMMENT.match(stripped) \
+                and not covered and not branch:
+            uncovered.append(f'{path}:{line}: a capability no break swaps: {stripped[:120]}')
+        if '/src/' in path and ORDER.search(stripped) and not COMMENT.match(stripped) and not covered:
+            uncovered.append(f'{path}:{line}: an order no break reverses: {stripped[:120]}')
+        if path.startswith('apps/api/src/routes/') and CAP.search(stripped) and not COMMENT.match(stripped) and not covered:
+            uncovered.append(f'{path}:{line}: a cap no break moves: {stripped[:120]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
@@ -273,6 +425,8 @@ for b in breaks:
     # The same test as --batch's: a web break names its journey (#238 retro).
     if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red'):
         misplaced.append(f"{b['name']}: a web break names its journey in \"red\", as \"Journey F010-T7.2:\"")
+# A web break's "red" names a journey title, and its -g selects that journey (#334 retro).
+misplaced.extend(line for line in journeys.split('\n') if line)
 if uncovered or misplaced:
     print('\n'.join(uncovered + misplaced))
     sys.exit(1)
@@ -289,10 +443,28 @@ if [[ ${1-} == --batch ]]; then
     note 'usage: expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>] [--changed-since <sha>] [--worktree]'
     exit 2
   fi
+  # Before any break runs, as --uncovered checks it: a web break's "red" names a journey title its -g selects (#334 retro).
+  journeys=$(journey_problems "$2")
+  if [[ -n $journeys ]]; then
+    note "name a journey title in \"red\" and select it with -g, a test title with -t: $journeys"
+    exit 2
+  fi
   scripts/dev/memory-note.sh expect-red.sh
   exec python3 -I - "$0" "${@:2}" <<'EOF'
-import json, os, re, shutil, signal, subprocess, sys, tempfile
+import hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
 script, batch, *options = sys.argv[1:]
+# Each break a batch ran, by name, with a fingerprint of its definition, for --changed-since (#333 retro).
+RUNS = f'{batch}.runs'
+
+def fingerprint(b):
+    return hashlib.sha256(json.dumps(b, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+def recorded_runs():
+    try:
+        runs = json.load(open(RUNS, encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return runs if isinstance(runs, dict) else {}
 
 def note(text):
     print(f'expect-red.sh: {text}', file=sys.stderr, flush=True)
@@ -392,13 +564,22 @@ if '--changed-since' in chosen:
     if diff.returncode != 0:
         usage(f'git diff {since}...HEAD failed: {diff.stderr.strip()}')
     changed = set(diff.stdout.splitlines())
-    kept, skipped = [], []
+    runs = recorded_runs()
+    kept, skipped, redefined = [], [], []
     for b in breaks:
         named = test_files(b['test'])
         touched = {os.path.normpath(e['file']) for e in edits_of(b)} | set(named)
         # A test that names no file runs a whole suite, so its break is kept whatever changed.
-        (kept if not named or touched & changed else skipped).append(b)
+        if not named or touched & changed:
+            kept.append(b)
+        elif b['name'] in runs and runs[b['name']] != fingerprint(b):
+            # Its definition changed since a batch last ran it, as a corrected "says" or -g does.
+            kept.append(b)
+            redefined.append(b['name'])
+        else:
+            skipped.append(b)
     note(f'--changed-since {since}: kept {len(kept)} of the {listed} breaks and skipped {len(skipped)}, judged by git diff {since}...HEAD'
+         + (f' and by {os.path.basename(RUNS)}; redefined since their last batch: {", ".join(redefined)}' if redefined else '')
          + (f'; skipped: {", ".join(b["name"] for b in skipped)}' if skipped else ''))
     breaks = kept
 if '--only' in chosen:
@@ -433,11 +614,30 @@ note(f"running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {bre
 def runs_of(out):
     """How many of the test runs the test's summary counts failed, as "3 of 10 failed": Playwright ends with lines such as
     "  3 failed" and "  7 passed (2.0s)", Vitest with "Tests  3 failed | 7 passed (10)". Empty when it printed neither.
+    Then the host's load, when e2e.sh started at one that can fail a journey by itself (#341 retro).
     The patterns match within one line: \\s would also match a line break."""
     lines = re.findall(r'^[ \t]+\d+ (?:failed|passed)', out, re.M) or re.findall(r'^[ \t]*Tests[ \t].*$', out, re.M)
     failed = sum(int(n) for line in lines for n in re.findall(r'(\d+) failed', line))
     passed = sum(int(n) for line in lines for n in re.findall(r'(\d+) passed', line))
-    return f'{failed} of {failed + passed} failed' if lines else ''
+    load = re.search(r"the host's load is still ([\d.]+) after ", out)
+    return ', '.join(([f'{failed} of {failed + passed} failed'] if lines else []) + ([f'host load {load.group(1)}'] if load else []))
+
+def without_grep(test):
+    """The test command with its -g, --grep or --grep= taken out, or None when it has none."""
+    kept, skip, cut = [], False, False
+    for arg in test:
+        if skip:
+            skip = False
+        elif arg in ('-g', '--grep'):
+            skip = cut = True
+        elif arg.startswith('--grep='):
+            cut = True
+        else:
+            kept.append(arg)
+    return kept if cut else None
+
+# The ticket a journey's name carries: "F013-T8" of "Journey F013-T8.2:" (#340 retro).
+TICKET = re.compile(r'\b(F\d+-T\d+)\.\d')
 
 def run_breaks(applier):
     rows, worst = [], 0
@@ -463,20 +663,46 @@ def run_breaks(applier):
         # A first Error: line that received a 500 shows the break failed the route, not the rule its test checks: a
         # break of a query that left one of its parameters unused (#275 retro). "says" names a 500 a break aims at.
         crashed = result == 'RED' and says is None and bool(errors) and errors[0].startswith('expected 500 to be ')
-        if passed:
+        # A journey of a serial spec after one that failed never runs: the break went red earlier (#335 retro).
+        ran = [m.group(1).strip() for m in re.finditer(r'^\s*✓\s+(.*)$', out, re.M)]
+        earlier = bool(passed and failed) and bool(re.search(r'\be2e\.sh\b', ' '.join(b['test']))) and not any(name in test for name in passed for test in ran)
+        # An earlier journey of the ticket the break names caught it: RED, and the row names that journey (#340 retro).
+        tickets = {m.group(1) for name in b.get('red', []) for m in [TICKET.search(name)] if m}
+        own = earlier and len(tickets) == 1 and bool(failed) and next(iter(tickets)) + '.' in failed[0]
+        if own:
+            result = 'RED'
+        elif earlier:
+            result = 'RED EARLIER'
+        elif passed:
             # None of the tests it names failed, but another did: a flake, or a test that covers the line first.
             result = 'RED ELSEWHERE' if len(passed) == len(b['red']) and failed else 'STAYED GREEN'
         elif other_round:
             result = 'RED ELSEWHERE'
         elif crashed:
             result = 'RED BY 500'
-        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'RED BY 500': 1, 'ERROR': 2}[result])
+        # A web break green under its -g runs its whole spec once more: a journey its -g leaves out may cover the line.
+        beyond = None
+        widened = without_grep(b['test']) if status == 1 and re.search(r'\be2e\.sh\b', ' '.join(b['test'])) else None
+        if widened:
+            note(f"{b['name']}: green under its -g, running its whole spec")
+            wide_status, wide_out = run_break([applier, *triples, '--', *widened])
+            wide_out = re.sub(r'\x1b\[[0-9;]*m', '', wide_out)
+            if wide_status == 0:
+                result = 'RED BEYOND -g'
+                beyond = next((m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', wide_out, re.M) if 'pnpm recursive exec' not in m.group(1)), 'its whole spec')
+        worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'RED EARLIER': 1, 'RED BY 500': 1, 'RED BEYOND -g': 1, 'ERROR': 2}[result])
         # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
         notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
-        if other_round:
+        if beyond:
+            detail = f'green under its -g, red in {beyond}: widen the -g to it and name it in "red"'
+        elif other_round:
             detail = f'not "{says}", but {errors[0] if errors else "no Error: line"}'
         elif result == 'RED ELSEWHERE':
             detail = f'not {", ".join(passed)}, but {failed[0]}'
+        elif own:
+            detail = f'{failed[0]}: an earlier journey of the ticket of {", ".join(passed)}, which did not run'
+        elif result == 'RED EARLIER':
+            detail = f'{", ".join(passed)} did not run: the serial spec stopped at {failed[0]}; name that journey in "red"'
         elif passed:
             detail = '; '.join(f'STAYED GREEN: {name}' for name in passed)
         elif crashed:
@@ -517,6 +743,14 @@ try:
         note(f'testing HEAD {head} in the worktree {worktree}, which is removed when the batch ends')
     # The worktree's own copy applies each break, and runs its test there.
     rows, worst = run_breaks(os.path.join(worktree, 'scripts/dev/expect-red.sh') if worktree else script)
+    # What each break was when this batch ran it, so that --changed-since keeps it once it is redefined.
+    runs = recorded_runs()
+    runs.update({b['name']: fingerprint(b) for b in breaks})
+    try:
+        with open(RUNS, 'w', encoding='utf-8') as out:
+            json.dump(runs, out, ensure_ascii=False, indent=1)
+    except OSError as error:
+        note(f'could not record the breaks run in {RUNS}: {error}')
 except Stopped as stopping:
     stopped = stopping.signum
 finally:

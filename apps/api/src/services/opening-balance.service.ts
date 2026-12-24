@@ -6,13 +6,17 @@ import { stockFiguresOf } from './current-stock.ts';
 import { materialIssuesInEffectOf, materialIssuesInEffectOnOrBefore, type InEffectMaterialIssue } from './material-issue-read.service.ts';
 import { materialReceiptsInEffectOf, materialReceiptsInEffectOnOrBefore, type InEffectMaterialReceipt } from './material-receipt-read.service.ts';
 import { balanceLineFactsOf, planBalanceCorrection, type BalanceCorrectionFacts } from './opening-balance-correction.ts';
-import { firstHolder, holderLine, type InEffectHolder } from './opening-balance-holders.ts';
+import { materialReturnsInEffectOf, materialReturnsInEffectOnOrBefore, type InEffectMaterialReturn } from './material-return-read.service.ts';
+import { firstHolder, heldBy, type InEffectHolder } from './opening-balance-holders.ts';
+import { replacementsInEffectOf, replacementsInEffectOnOrBefore, type NamedReplacement } from './replacement-read.service.ts';
+import { stockAdjustmentsInEffectOf, stockAdjustmentsInEffectOnOrBefore, type InEffectStockAdjustment } from './stock-adjustment-read.service.ts';
 import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import { openingBalanceState, type OpeningBalanceState } from './opening-balance-state.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { stockOf, type RecordedStockLine } from './stock-line-correction.ts';
 import { asStored, draftQuantityOf, QUANTITY_REFUSALS, uuidOf, uuidOrNull } from './stock-line-input.ts';
+import { correctionChangeOf, refuseNewNegativeRunningBalance, voidChangeOf } from './negative-running-balance.ts';
 import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
 import { lockedStockMaterialsForStock, stockMaterialSummariesOf, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
@@ -69,11 +73,15 @@ export interface OpeningBalanceCorrectionInput extends ExpectedVersionInput {
   lines: OpeningBalanceCorrectionLineInput[];
   voided_line_ids?: string[];
   reason: string;
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // F010-T7 (#238): the void of a whole Opening Balance: a reason and the version the request read.
 export interface OpeningBalanceVoidInput extends ExpectedVersionInput {
   reason: string;
+  // F013-T9 (#342 R3): saves it although it makes a date below nothing.
+  acknowledge_negative_running_balance?: boolean;
 }
 
 // #231 P7: a correction's or a void's reason is at most 2000 characters.
@@ -117,8 +125,17 @@ export interface ConfirmProblem {
   // decision 3).
   in_effect_material_receipt?: InEffectMaterialReceipt;
   // F012-T8 (#312): or, when neither holds one, the Material Issue of the lowest Issue Number whose line it comes from
-  // (#304 Q13, Q14).
+  // (#304 Q13). A correction names the earliest one its As-of Date must come before (#304 Q14; F013-T10, #332 Q11).
   in_effect_material_issue?: InEffectMaterialIssue;
+  // F013-T3 (#335 R8, SQ1): or, when none of those holds one, the Material Return without a Material Request of the
+  // lowest Return Number that names it in a Return Line in effect, Usable or not (#332 Q29).
+  in_effect_material_return?: InEffectMaterialReturn;
+  // F013-T5 (#337 R12): or, when none of those holds one, the Replacement of the lowest Replacement Number with a
+  // Replacement Line in effect naming it (#332 Q29).
+  in_effect_replacement?: NamedReplacement;
+  // F013-T8 (#340 R13): or, when none of those holds one, the Stock Adjustment of the lowest Adjustment Number with an
+  // Adjustment Line in effect naming it (#332 Q11, Q29).
+  in_effect_stock_adjustment?: InEffectStockAdjustment;
 }
 
 /** F010-T7 (#238): a correction or a void of an Opening Balance that is still a Draft, at the version it has. */
@@ -484,8 +501,8 @@ export class OpeningBalanceService {
         const field = `lines[${line.position}]`;
         const holder = inEffect.get(line.stock_material_id);
         if (holder !== undefined) {
-          const named = `${field}.stock_material_id names ${names.get(line.stock_material_id)!}, a Stock Material with a Stock Movement in effect`;
-          problems.push({ field: `${field}.stock_material_id`, message: `${named}, from ${holderLine(holder)}`, ...holder });
+          const named = `${field}.stock_material_id names ${names.get(line.stock_material_id)!}`;
+          problems.push({ field: `${field}.stock_material_id`, message: `${named}, ${heldBy(holder)}`, ...holder });
         }
         if (line.unit_id === null) {
           problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id is required` });
@@ -568,7 +585,9 @@ export class OpeningBalanceService {
   async correct(actorId: string, id: string, input: OpeningBalanceCorrectionInput, { retryToken }: { retryToken: string }): Promise<OpeningBalanceVersion> {
     const facts = normalizeCorrection(input);
     const payload = { opening_balance_id: id, expected_version: input.expected_version, ...facts };
-    return commitOnce(this.db, { actorId, operation: 'opening-balance:correct', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'opening-balance:correct', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // 1. The Opening Balance, its header and lines.
       await lockedConfirmed(client, id, input.expected_version);
       const header = (
@@ -638,9 +657,14 @@ export class OpeningBalanceService {
           movements,
           openingBalances: await openingBalancesInEffectOf(client, sentIds),
           receipts: await materialReceiptsInEffectOf(client, sentIds),
-          issues: await materialIssuesInEffectOf(client, materialIds),
+          returns: await materialReturnsInEffectOf(client, sentIds),
           receiptsOnOrBefore: await materialReceiptsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           issuesOnOrBefore: await materialIssuesInEffectOnOrBefore(client, sentIds, facts.as_of_date),
+          returnsOnOrBefore: await materialReturnsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
+          replacements: await replacementsInEffectOf(client, sentIds),
+          replacementsOnOrBefore: await replacementsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
+          stockAdjustments: await stockAdjustmentsInEffectOf(client, sentIds),
+          stockAdjustmentsOnOrBefore: await stockAdjustmentsInEffectOnOrBefore(client, sentIds, facts.as_of_date),
           today: bangkokDate(this.clock()),
         },
         Array.from({ length: added }, () => crypto.randomUUID())
@@ -654,6 +678,8 @@ export class OpeningBalanceService {
       // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
       // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, SQ2).
       await refuseNegativeStock(client, stockEffectsOf(plan, movements), units);
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, materialIds, correctionChangeOf(plan, facts.as_of_date), acknowledged);
 
       const { version } = (
         await client.query('UPDATE opening_balances SET as_of_date = $2, source = $3, note = $4, version = version + 1 WHERE id = $1 RETURNING version', [
@@ -736,7 +762,9 @@ export class OpeningBalanceService {
   async void(actorId: string, id: string, input: OpeningBalanceVoidInput, { retryToken }: { retryToken: string }): Promise<OpeningBalanceVersion> {
     const reason = reasonOf(input.reason);
     const payload = { opening_balance_id: id, expected_version: input.expected_version, reason };
-    return commitOnce(this.db, { actorId, operation: 'opening-balance:void', retryToken, payload, explicitContinuation: false }, async (client) => {
+    // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
+    const acknowledged = input.acknowledge_negative_running_balance === true;
+    return commitOnce(this.db, { actorId, operation: 'opening-balance:void', retryToken, payload, explicitContinuation: acknowledged }, async (client) => {
       // 1. The Opening Balance, its number and its lines in effect: a confirmed one has at least one.
       await lockedConfirmed(client, id, input.expected_version);
       const { opening_balance_number: number } = (await client.query('SELECT opening_balance_number::text AS opening_balance_number FROM opening_balances WHERE id = $1', [id])).rows[0];
@@ -755,6 +783,8 @@ export class OpeningBalanceService {
         { reversed: voidEffectsOf(lines, movements), recorded: [] },
         units
       );
+      // F013-T9 (#342 R4): and no date newly below nothing without the acknowledgement.
+      await refuseNewNegativeRunningBalance(client, materialIds, voidChangeOf(lines), acknowledged);
 
       for (const { stock_movement_id: movementId } of lines) {
         await reverseStockMovement(client, movementId!, actorId);
@@ -786,7 +816,9 @@ export class OpeningBalanceService {
    * each with what holds it: the Opening Balance whose line points at it, or else the Material Receipt of the lowest
    * Receipt Number (story 40; #234 start decision 3), or else the Material Issue of the lowest Issue Number (F012-T8,
    * #304 Q13). Every Stock Movement in effect comes from one of the three, so one that none holds is a defect, thrown
-   * rather than read as free (#231).
+   * rather than read as free (#231). F013-T3 (#335 R8, SQ1): or else the Material Return without a Material Request of
+   * the lowest Return Number, which holds a Stock Material its Return Line in effect names, an Unusable one with no
+   * Stock Movement too.
    */
   private async inEffectHolders(client: pg.PoolClient, lines: StoredLine[]): Promise<Map<string, InEffectHolder>> {
     const res = await client.query(
@@ -797,13 +829,23 @@ export class OpeningBalanceService {
     const openingBalances = await openingBalancesInEffectOf(client, ids);
     const receipts = await materialReceiptsInEffectOf(client, ids);
     const issues = await materialIssuesInEffectOf(client, ids);
+    const returns = await materialReturnsInEffectOf(
+      client,
+      lines.map(({ stock_material_id: materialId }) => materialId)
+    );
+    // F013-T5 (#337 R12): or else the Replacement of the lowest Replacement Number naming it in a line in effect.
+    const replacements = await replacementsInEffectOf(client, ids);
+    // F013-T8 (#340 R13): or else the Stock Adjustment of the lowest Adjustment Number naming it in a line in effect.
+    const stockAdjustments = await stockAdjustmentsInEffectOf(client, ids);
     const holderOf = (id: string): InEffectHolder => {
-      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id));
+      const holder = firstHolder(openingBalances.get(id), receipts.get(id), issues.get(id), returns.get(id), replacements.get(id), stockAdjustments.get(id));
       if (holder === undefined) {
-        throw new Error(`Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line or Issue Line points at`);
+        throw new Error(
+          `Stock Material ${id} has a Stock Movement in effect that no Opening Balance line, Receipt Line, Issue Line, Return Line, Replacement Line or Adjustment Line points at`
+        );
       }
       return holder;
     };
-    return new Map(ids.map((id) => [id, holderOf(id)]));
+    return new Map([...new Set([...ids, ...returns.keys()])].map((id) => [id, holderOf(id)]));
   }
 }

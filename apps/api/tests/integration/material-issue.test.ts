@@ -138,6 +138,10 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         kind: 'MATERIAL_ISSUED',
         requested_item_ids: [itemId],
         issue_number: issueNumber,
+        // F013-T1 (#333 R9): a Material Return's Return Number, null for every other kind.
+        return_number: null,
+        // F013-T5 (#337 R6): a Replacement's Replacement Number, null for every other kind.
+        replacement_number: null,
         note: null,
         recorded_by: officer.id,
         recorded_by_username: 'officer_issue',
@@ -159,6 +163,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         conversion_factor: '1',
         base_quantity: '-2',
         balance: '8',
+        negative_running_balance: false,
         recorded_by: officer.id,
         recorded_by_username: 'officer_issue',
         recorded_at: expect.any(String),
@@ -900,7 +905,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       expect(own.history.at(-1)).toMatchObject({ kind: 'MATERIAL_ISSUED', issue_number: issueNumber });
       // F012-T2 (#306 R3) gives the Requester the name of each Stock Material handed over, and nothing else of it; the
       // Material Issues are checked key by key in material-issue-read.test.ts.
-      expect(own.material_issues[0].lines[0]).toEqual({ requested_item_id: itemId, stock_material_name: expect.any(String), quantity: '2', unit: { unit_id: ream, name: 'รีม' } });
+      expect(own.material_issues[0].lines[0]).toEqual({ requested_item_id: itemId, stock_material_name: expect.any(String), quantity: '2', unit: { unit_id: ream, name: 'รีม' }, is_voided: false });
       expect(JSON.stringify(own)).not.toMatch(/current_stock|shortfall|base_quantity|planned_allocations|stock_material_id/);
       expect((await requestOf(id, admin)).can_issue).toBe(false);
       expect((await requestOf(id, officer)).can_issue).toBe(true);

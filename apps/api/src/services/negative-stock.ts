@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { formatDecimal, parseDecimal } from './exact-decimal.ts';
+import { formatDecimal, scaledOfStored } from './exact-decimal.ts';
 import type { RecordedStockLine, StockLinePlan, CorrectedStockLine } from './stock-line-correction.ts';
 import { currentStocksInListOrder, type StockMaterialUnit } from './stock-material-read.service.ts';
 
@@ -41,7 +41,7 @@ export class InsufficientStockError extends Error {
 
 // The lines of a correction's plan, as stock-line-correction.ts gives them for a Material Receipt and an Opening Balance,
 // with the recorded lines it voids.
-type PlannedLines = Pick<StockLinePlan<RecordedStockLine, CorrectedStockLine>, 'kept' | 'added'> & { voided: RecordedStockLine[] };
+export type PlannedLines = Pick<StockLinePlan<RecordedStockLine, CorrectedStockLine>, 'kept' | 'added'> & { voided: RecordedStockLine[] };
 
 /**
  * What voiding the recorded lines `lines` does to stock: it reverses the Stock Movement in effect of each, read as
@@ -63,8 +63,6 @@ export const stockEffectsOf = (plan: PlannedLines, movements: Map<string, { base
   };
 };
 
-const scaledOf = (decimal: string): bigint => (parseDecimal(decimal) as { scaled: bigint }).scaled;
-
 /**
  * Refuses a write that reverses the Stock Movements `reversed` and records `recorded` when, for any Stock Material, its
  * Current Stock now less what the write takes from it in all would be below nothing. Exactly nothing is accepted (R3).
@@ -78,7 +76,7 @@ export async function refuseNegativeStock(
 ): Promise<void> {
   const changes = new Map<string, bigint>();
   const change = ({ stock_material_id: id, base_quantity: baseQuantity }: StockEffect, sign: bigint) =>
-    changes.set(id, (changes.get(id) ?? 0n) + sign * scaledOf(baseQuantity));
+    changes.set(id, (changes.get(id) ?? 0n) + sign * scaledOfStored(baseQuantity));
   reversed.forEach((effect) => change(effect, -1n));
   recorded.forEach((effect) => change(effect, 1n));
   // Only a Stock Material the write takes from is checked (R2): one it gives to, or leaves as it was, is never refused,
@@ -87,7 +85,7 @@ export async function refuseNegativeStock(
   const stocks = await currentStocksInListOrder(client, taking);
   const shortfalls = stocks.flatMap(({ id, name, current_stock: currentStock }): StockShortfall[] => {
     const taken = -changes.get(id)!;
-    const shortfall = taken - scaledOf(currentStock);
+    const shortfall = taken - scaledOfStored(currentStock);
     if (shortfall <= 0n) {
       return [];
     }

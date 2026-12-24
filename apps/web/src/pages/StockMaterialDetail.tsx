@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { conflictBoxStyle } from '../components/AssignmentConflictWarning';
+import { thaiDate } from '../components/assignmentFacts';
+import { STOCK_MOVEMENT_LABEL } from '../components/openingBalanceFacts';
 import { StockMaterialCorrectionForm } from '../components/StockMaterialCorrectionForm';
 import { StockMaterialDetailsEditor } from '../components/StockMaterialDetailsEditor';
 import { StockMaterialStatusForm } from '../components/StockMaterialStatusForm';
 import { StockMaterialUnitsEditor } from '../components/StockMaterialUnitsEditor';
 import { StockMovementTable } from '../components/StockMovementTable';
 import { useCsrfToken } from '../components/materialQueries';
+import { STOCK_ADJUSTMENT_LABEL } from '../components/stockAdjustmentFacts';
 import {
   ACTIVE_LABEL,
   BASE_UNIT_LABEL,
@@ -22,6 +26,7 @@ import {
   CURRENT_STOCK_LABEL,
   LOW_STOCK_LABEL,
   MODEL_LABEL,
+  NEGATIVE_RUNNING_BALANCE_LABEL,
   REACTIVATE_LABEL,
   RECORDED_FIELD_LABELS,
   SPECIFICATION_LABEL,
@@ -210,6 +215,15 @@ const StockMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 <time dateTime={detail.recorded_at}>{THAI_DATE_TIME.format(new Date(detail.recorded_at))}</time> โดย {detail.created_by_username ?? detail.created_by}
               </dd>
             </dl>
+            {/* F013-T9 (#342, #332 Q10): shown, never refused: the first date that ends below nothing, and what to check. */}
+            {detail.negative_running_balance_date !== null && (
+              <div data-testid="stock-material-negative-running-balance" style={{ ...conflictBoxStyle, marginBottom: '1rem' }}>
+                <div style={{ fontWeight: 600 }}>
+                  {NEGATIVE_RUNNING_BALANCE_LABEL} ตั้งแต่วันที่ {thaiDate(detail.negative_running_balance_date)}
+                </div>
+                <div style={{ marginTop: '0.25rem' }}>ตรวจ{STOCK_MOVEMENT_LABEL}ว่ารายการใดลงวันที่หรือจำนวนผิด หรือยังไม่ได้บันทึกรายการใด</div>
+              </div>
+            )}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
               {mayManage && !isCorrecting && (
                 <button type="button" id="stock-material-correct" onClick={() => setIsCorrecting(true)} style={actionStyle}>
@@ -230,6 +244,12 @@ const StockMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 <button type="button" id="stock-material-reactivate" onClick={() => setStatusAction('reactivate')} style={actionStyle}>
                   {REACTIVATE_LABEL}
                 </button>
+              )}
+              {/* F013-T8 (#340 R14): a Stock Adjustment that starts with this Stock Material, Active or Inactive (#332 Q12). */}
+              {detail.can_manage && (
+                <Link to={`/stock-adjustments/new?${new URLSearchParams({ stock_material_id: detail.id })}`} id="stock-material-adjust" style={{ ...actionStyle, textDecoration: 'none' }}>
+                  {STOCK_ADJUSTMENT_LABEL}
+                </Link>
               )}
             </div>
             {((statusAction === 'inactivate' && mayInactivate) || (statusAction === 'reactivate' && mayReactivate)) && (

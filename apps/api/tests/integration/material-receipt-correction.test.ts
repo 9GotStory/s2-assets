@@ -1020,8 +1020,8 @@ describe('Receipt Correction (Seam A - F010-T6)', () => {
           [movementId]
         );
       await expect(reverse(original.id)).rejects.toThrow(/reverses_stock_movement_id/);
-      // F012-T1 (#305): 0037 checks the sign of every kind in stock_movements_sign_check.
-      await expect(reverse(reversal.id)).rejects.toThrow(/stock_movements_sign_check/);
+      // F013-T1 (#333, #332 P2): from 0038 the Reversal trigger refuses a Reversal of a Reversal.
+      await expect(reverse(reversal.id)).rejects.toThrow(/A Reversal takes back a Stock Movement that is not a Reversal/);
       expect((await materialOf(paper.id)).current_stock).toBe('3');
     });
   });

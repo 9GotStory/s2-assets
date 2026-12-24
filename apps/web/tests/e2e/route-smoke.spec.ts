@@ -19,6 +19,9 @@ import { RequestableMaterialService } from '../../../api/src/services/requestabl
 import { MaterialRequestService } from '../../../api/src/services/material-request.service.ts';
 import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
+import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
+import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
+import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
@@ -47,6 +50,12 @@ interface Fixtures {
   requestNumber: string;
   materialIssueId: string;
   issueNumber: string;
+  materialReturnId: string;
+  returnNumber: string;
+  replacementId: string;
+  replacementNumber: string;
+  stockAdjustmentId: string;
+  adjustmentNumber: string;
   openingBalanceId: string;
   confirmedBalanceId: string;
   materialReceiptId: string;
@@ -93,11 +102,31 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/material-requests/:id': { url: (f) => `/material-requests/${f.materialRequestId}`, heading: (f) => `คำขอเบิก เลขที่คำขอ ${f.requestNumber}` },
   // F012-T1 (#305): the issue form; the Supply Officer role holds material-issue:record.
   '/material-requests/:id/issue': { url: (f) => `/material-requests/${f.materialRequestId}/issue`, heading: (f) => `จ่ายวัสดุ เลขที่คำขอ ${f.requestNumber}` },
+  // F013-T1 (#333 R12): the return form, which shows its heading with nothing issued too.
+  '/material-requests/:id/return': { url: (f) => `/material-requests/${f.materialRequestId}/return`, heading: (f) => `รับคืนวัสดุ เลขที่คำขอ ${f.requestNumber}` },
   // F009-T6 (#208): every person's Material Requests, for material-request:view.
   '/material-requests': { url: () => '/material-requests', heading: () => 'คำขอเบิก' },
   // F012-T2 (#306): the Material Issues and a Material Issue's page, for material-request:view.
   '/material-issues': { url: () => '/material-issues', heading: () => 'การจ่ายวัสดุ' },
   '/material-issues/:id': { url: (f) => `/material-issues/${f.materialIssueId}`, heading: (f) => `การจ่ายวัสดุ เลขที่จ่าย ${f.issueNumber}` },
+  // F013-T7 (#339 R14): the Issue Correction form, for the Supply Officer role.
+  '/material-issues/:id/correct': { url: (f) => `/material-issues/${f.materialIssueId}/correct`, heading: (f) => `แก้ไขรายการที่บันทึกผิด การจ่ายวัสดุ เลขที่จ่าย ${f.issueNumber}` },
+  // F013-T2 (#334): the Material Returns and a Material Return's page, for material-request:view.
+  '/material-returns': { url: () => '/material-returns', heading: () => 'รับคืนวัสดุ' },
+  // F013-T3 (#335 R14): the form of a Material Return without a Material Request, before `:id` takes "new".
+  '/material-returns/new': { url: () => '/material-returns/new', heading: () => 'รับคืนวัสดุที่ไม่มีคำขอ' },
+  '/material-returns/:id': { url: (f) => `/material-returns/${f.materialReturnId}`, heading: (f) => `รับคืนวัสดุ เลขที่รับคืน ${f.returnNumber}` },
+  // F013-T5 (#337 R13): the Replacement form of a Material Return, for the Supply Officer role, and a Replacement's page.
+  '/material-returns/:id/replacements/new': {
+    url: (f) => `/material-returns/${f.materialReturnId}/replacements/new`,
+    heading: (f) => `จ่ายทดแทน เลขที่รับคืน ${f.returnNumber}`,
+  },
+  '/replacements/:id': { url: (f) => `/replacements/${f.replacementId}`, heading: (f) => `จ่ายทดแทน เลขที่จ่ายทดแทน ${f.replacementNumber}` },
+  // F013-T8 (#340 R14): the Stock Adjustments and a Stock Adjustment's page, for material:view; the form, before `:id`
+  // takes "new", for the Supply Officer role.
+  '/stock-adjustments': { url: () => '/stock-adjustments', heading: () => 'ปรับยอดวัสดุ' },
+  '/stock-adjustments/new': { url: () => '/stock-adjustments/new', heading: () => 'เพิ่มรายการปรับยอดวัสดุ' },
+  '/stock-adjustments/:id': { url: (f) => `/stock-adjustments/${f.stockAdjustmentId}`, heading: (f) => `ปรับยอดวัสดุ เลขที่ปรับยอด ${f.adjustmentNumber}` },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
   '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
@@ -277,6 +306,34 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       },
       { retryToken: crypto.randomUUID() }
     );
+    // F013-T2 (#334): a Material Return of that Material Issue's line on the same day; F013-T5 (#337) ใช้ต่อไม่ได้, so that
+    // a Replacement (จ่ายทดแทน) hands out 1 of the same Stock Material in its place.
+    const issuedLineId = (await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1', [materialIssueId])).rows[0].id;
+    const issuedUnitId = (await pool.query('SELECT unit_id FROM material_issue_lines WHERE id = $1', [issuedLineId])).rows[0].unit_id;
+    const { material_return_id: materialReturnId, return_number: returnNumber } = await new MaterialReturnService({ db: pool }).record(
+      officerUserId,
+      issuedRequestId,
+      { expected_version: 3, return_date: today, lines: [{ material_issue_line_id: issuedLineId, is_usable: false, quantity: '1', unit_id: issuedUnitId }] },
+      { retryToken: crypto.randomUUID() }
+    );
+    const returnLineId = (await pool.query('SELECT id FROM material_return_lines WHERE material_return_id = $1', [materialReturnId])).rows[0].id;
+    const { replacement_id: replacementId, replacement_number: replacementNumber } = await new ReplacementService({ db: pool }).record(
+      officerUserId,
+      materialReturnId,
+      {
+        expected_version: 4,
+        replacement_date: today,
+        reason: 'ชำรุดจากการใช้งาน',
+        lines: [{ material_return_line_id: returnLineId, stock_material_id: stockMaterialId, quantity: '1', unit_id: issuedUnitId }],
+      },
+      { retryToken: crypto.randomUUID() }
+    );
+    // F013-T8 (#340): a Stock Adjustment that finds 1 more of that Stock Material today.
+    const { stock_adjustment_id: stockAdjustmentId, adjustment_number: adjustmentNumber } = await new StockAdjustmentService({ db: pool }).record(
+      officerUserId,
+      { adjustment_date: today, reason: 'นับของจริงได้มากกว่าบัญชี', lines: [{ stock_material_id: stockMaterialId, direction: 'INCREASE', quantity: '1', unit_id: issuedUnitId }] },
+      { retryToken: crypto.randomUUID() }
+    );
     fixtures = {
       assetId: asset.id,
       assetName,
@@ -292,6 +349,12 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       requestNumber,
       materialIssueId,
       issueNumber,
+      materialReturnId,
+      returnNumber,
+      replacementId,
+      replacementNumber,
+      stockAdjustmentId,
+      adjustmentNumber,
       openingBalanceId,
       confirmedBalanceId,
       materialReceiptId,

@@ -156,6 +156,7 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         conversion_factor: '100',
         base_quantity: '-300',
         balance: '4700',
+        negative_running_balance: false,
         recorded_by: officer.id,
         recorded_by_username: 'officer_issue_units',
         recorded_at: expect.any(String),
@@ -273,6 +274,25 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       await issued(id, [[itemId, thirds, '3', pack]]);
       expect(await storedLines(itemId)).toEqual([
         { stock_material_id: thirds, quantity: '3', unit_id: pack, base_unit_id: sheet, conversion_factor: '100', base_quantity: '300', request_unit_quantity: '1', request_unit_conversion_factor: '300' },
+      ]);
+    });
+
+    it('names the Remaining-to-Issue and Current Stock for a quantity that comes to more of the Request Unit than a stored quantity may', async () => {
+      const requestable = await requestableIn(ream);
+      // Half a แผ่น to the รีม: 60000000000000 แผ่น, within what a quantity may be, is 120000000000000 รีม, which is not.
+      const halves = await stocked(requestable, '5000', inSheets({ ream: { conversion_factor: '0.5' } }));
+      const { id, itemId } = await allowedFor(requestable, '2', [[halves, '2']]);
+      const before = await snapshotOf(id, [halves]);
+
+      await expectNotIssuable(await issue(id, [[itemId, halves, '60000000000000', sheet]]), id, [halves], before, [
+        { field: 'lines[0].quantity', message: 'lines[0].quantity takes its Requested Item beyond its Remaining-to-Issue of 2 รีม', remaining_to_issue: '2' },
+        {
+          field: 'lines[0].quantity',
+          message: 'lines[0].quantity takes more than the Current Stock of 5000 แผ่น, short by 59999999995000 แผ่น',
+          current_stock: '5000',
+          shortfall: '59999999995000',
+          base_unit: { unit_id: sheet, name: 'แผ่น' },
+        },
       ]);
     });
 
@@ -548,9 +568,10 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
           issue_number: issueNumber,
           issue_date: today(),
           recipient_name: null,
+          is_voided: false,
           lines: [
-            { requested_item_id: itemId, stock_material_name: `A ${tag}`, quantity: '1', unit: { unit_id: ream, name: 'รีม' } },
-            { requested_item_id: itemId, stock_material_name: `B ${tag}`, quantity: '3', unit: { unit_id: pack, name: 'ห่อ' } },
+            { requested_item_id: itemId, stock_material_name: `A ${tag}`, quantity: '1', unit: { unit_id: ream, name: 'รีม' }, is_voided: false },
+            { requested_item_id: itemId, stock_material_name: `B ${tag}`, quantity: '3', unit: { unit_id: pack, name: 'ห่อ' }, is_voided: false },
           ],
         },
       ]);

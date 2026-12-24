@@ -2,8 +2,9 @@ import pg from 'pg';
 import { containsPattern } from './asset-lookups.ts';
 import { joinCatalogListEntry, joinUnitEntry, type NamedListEntry, type StockMaterialListKind } from './catalog-list-entries.ts';
 import { comparedName } from './compared-name.ts';
-import { lowStock, stockFiguresOf } from './current-stock.ts';
+import { firstNegativeRunningBalanceDateOf, firstNewNegativeRunningBalanceDateOf, lowStock, stockFiguresOf } from './current-stock.ts';
 import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
+import type { NewNegativeRunningBalance, PlannedStockChange } from './negative-running-balance.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
 
 // One row of the Stock Material list (#175 Q15).
@@ -32,7 +33,10 @@ export interface StockFigures {
 }
 
 // One row of the Stock Material list, with its stock (F010-T2, #231 Q14).
-export interface StockMaterialListRow extends StockMaterialRow, StockFigures {}
+export interface StockMaterialListRow extends StockMaterialRow, StockFigures {
+  // F013-T9 (#342 R1): the first date of its Negative Running Balance (คงเหลือติดลบย้อนหลัง), or none.
+  negative_running_balance_date: string | null;
+}
 
 export interface StockMaterialListFilters {
   // Text found in the name, the Brand's name, the Model or the Specification (#175 Q15, MC-10).
@@ -42,9 +46,12 @@ export interface StockMaterialListFilters {
   // F008-T6 (#182): whether the Stock Material has a Minimum Stock (#175 MC-20).
   minimum_stock?: 'set' | 'not_set';
   // F008-T7 (#180): the Stock Materials in use (ใช้งานอยู่), the Inactive ones (หยุดใช้), or all (#175 MC-14, Q13).
-  status: 'active' | 'inactive' | 'all';
+  // F013-T3 (#335 SQ2): or the Active ones and each Inactive one with Current Stock above nothing (MC-14).
+  status: 'active' | 'inactive' | 'all' | 'active_or_in_stock';
   // F010-T2 (#233): only the Low Stock ones (ต่ำกว่าขั้นต่ำ, #231 Q14).
   low_stock?: boolean;
+  // F013-T9 (#342 R1): only the ones with a Negative Running Balance (คงเหลือติดลบย้อนหลัง, #332 Q18).
+  negative_running_balance?: boolean;
   limit: number;
   offset: number;
 }
@@ -119,6 +126,8 @@ export interface StockMaterialDetail extends StockFigures {
   material_category: NamedListEntry | null;
   // F008-T6 (#182): in the Base Unit, a decimal string without trailing zeros (#175 P1), or none (MC-20).
   minimum_stock: string | null;
+  // F013-T9 (#342 R1): the first date of its Negative Running Balance (คงเหลือติดลบย้อนหลัง), or none.
+  negative_running_balance_date: string | null;
   is_active: boolean;
   version: number;
   created_by: string;
@@ -246,11 +255,12 @@ export async function stockFiguresOfStockMaterials(runner: pg.Pool | pg.PoolClie
 /**
  * F012-T7 (#311): the name and Current Stock of the Stock Materials `ids`, by name as the list orders them, from the one
  * SQL source (current-stock.ts), for the negative-stock rule, which reads only a Stock Material whose Stock Movement a
- * write takes back. An id with no Stock Material is left out.
+ * write takes back. An id with no Stock Material is left out. F013-T8 (#340 R6): a ลด may name a Stock Material with no
+ * Stock Movement, which starts from nothing: its Current Stock reads as 0.
  */
 export async function currentStocksInListOrder(client: pg.PoolClient, ids: string[]): Promise<{ id: string; name: string; current_stock: string }[]> {
   const res = await client.query(
-    `SELECT m.id, m.name, trim_scale(f.current_stock)::text AS current_stock
+    `SELECT m.id, m.name, trim_scale(coalesce(f.current_stock, 0))::text AS current_stock
      FROM stock_materials m
      CROSS JOIN LATERAL ${stockFiguresOf('m.id')} f
      WHERE m.id = ANY($1::uuid[])
@@ -258,6 +268,38 @@ export async function currentStocksInListOrder(client: pg.PoolClient, ids: strin
     [ids]
   );
   return res.rows;
+}
+
+/**
+ * F013-T9 (#342 SQ1, R2): of the Stock Materials `ids`, each that a write would give a Negative Running Balance, with its
+ * name and the first date the write would make below nothing, by name as the list orders them, from the one SQL source
+ * (current-stock.ts). The write reverses the Stock Movements `reversed` and records `recorded`.
+ */
+export async function newNegativeRunningBalancesInListOrder(
+  client: pg.PoolClient,
+  ids: string[],
+  { reversed, recorded }: PlannedStockChange
+): Promise<NewNegativeRunningBalance[]> {
+  const firstDate = firstNewNegativeRunningBalanceDateOf('m.id', {
+    reversed: '$2::uuid[]',
+    stockMaterialIds: '$3::uuid[]',
+    effectiveDates: '$4::date[]',
+    baseQuantities: '$5::numeric[]',
+  });
+  const res = await client.query(
+    `SELECT m.id AS stock_material_id, m.name, ${firstDate} AS first_date
+     FROM stock_materials m
+     WHERE m.id = ANY($1::uuid[])
+     ORDER BY lower(m.name) ASC, m.id ASC`,
+    [
+      ids,
+      reversed,
+      recorded.map(({ stock_material_id: id }) => id),
+      recorded.map(({ effective_date: date }) => date),
+      recorded.map(({ base_quantity: quantity }) => quantity),
+    ]
+  );
+  return res.rows.filter(({ first_date: date }: { first_date: string | null }) => date !== null);
 }
 
 // How many Stock Materials name each entry of a list: a Unit as the Base Unit or an Alternate Unit, a Brand or a
@@ -299,6 +341,7 @@ const toListRow = (row: any): StockMaterialListRow => ({
   current_stock: row.current_stock,
   has_stock_movement: row.has_stock_movement,
   low_stock: row.low_stock,
+  negative_running_balance_date: row.negative_running_balance_date,
 });
 
 // The Stock Materials that every one of `conditions` passes, over `params`, a page of them by name with their count.
@@ -332,7 +375,7 @@ async function pageOf<Item>(
        ORDER BY lower(name) ASC, id ASC
        LIMIT $${values.length - 1} OFFSET $${values.length}
      )
-     SELECT p.*, c.total_count
+     SELECT p.*, ${firstNegativeRunningBalanceDateOf('p.id')} AS negative_running_balance_date, c.total_count
      FROM counted c
      LEFT JOIN paged p ON true
      ORDER BY lower(p.name) ASC, p.id ASC`,
@@ -420,11 +463,16 @@ export class StockMaterialReadService {
     if (filters.minimum_stock !== undefined) {
       conditions.push(`m.minimum_stock IS ${filters.minimum_stock === 'set' ? 'NOT NULL' : 'NULL'}`);
     }
-    if (filters.status !== 'all') {
+    if (filters.status === 'active_or_in_stock') {
+      conditions.push('(m.is_active OR f.current_stock > 0)');
+    } else if (filters.status !== 'all') {
       conditions.push(filters.status === 'active' ? 'm.is_active' : 'NOT m.is_active');
     }
     if (filters.low_stock) {
       conditions.push(lowStock('f', 'm.minimum_stock'));
+    }
+    if (filters.negative_running_balance) {
+      conditions.push(`${firstNegativeRunningBalanceDateOf('m.id')} IS NOT NULL`);
     }
     return pageOf(this.db, conditions, params, filters.limit, filters.offset, toListRow);
   }
@@ -439,6 +487,7 @@ export class StockMaterialReadService {
     const res = await this.db.query(
       `SELECT m.id, m.name, m.model, m.specification, m.note, trim_scale(m.minimum_stock)::text AS minimum_stock,
               trim_scale(f.current_stock)::text AS current_stock, f.has_stock_movement, ${lowStock('f', 'm.minimum_stock')} AS low_stock,
+              ${firstNegativeRunningBalanceDateOf('m.id')} AS negative_running_balance_date,
               m.is_active, m.version, m.created_by, u.username AS created_by_username, m.recorded_at,
               b.id AS brand_id, b.name AS brand_name, c.id AS material_category_id, c.name AS material_category_name
        FROM stock_materials m

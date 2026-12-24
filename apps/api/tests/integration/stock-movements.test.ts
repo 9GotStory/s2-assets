@@ -5,6 +5,7 @@ import { withCapabilityAnswer } from './support/capability-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { materialReceiptHelpers } from './support/material-receipt-helpers.ts';
 import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
+import { stockAdjustmentHelpers } from './support/stock-adjustment-helpers.ts';
 
 // F010-T4 (#235): a Stock Material's Stock Movements (รายการเคลื่อนไหว) through the composed application with real
 // PostgreSQL (Seam A): each row's facts, the running balance in the business timeline, the Fiscal Year filter and the
@@ -24,6 +25,7 @@ describe('Stock Movements of a Stock Material (Seam A - F010-T4)', () => {
   const { unitNamed, created, materialOf, inactivate } = materialHelpers(() => ({ api, officer, reader: readonly }));
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
+  const adjustments = stockAdjustmentHelpers(() => ({ api, officer, adjustmentDate: '2026-11-25' }));
 
   // A Stock Material counted in รีม, with กล่อง of 5 รีม as an Alternate Unit, each Unit new and named.
   const stocked = async () => {
@@ -99,6 +101,7 @@ describe('Stock Movements of a Stock Material (Seam A - F010-T4)', () => {
           conversion_factor: '5',
           base_quantity: '15',
           balance: '15',
+          negative_running_balance: false,
           recorded_by: officer.id,
           recorded_by_username: 'officer_stock_movements',
           recorded_at: expect.any(String),
@@ -114,6 +117,7 @@ describe('Stock Movements of a Stock Material (Seam A - F010-T4)', () => {
           conversion_factor: '1',
           base_quantity: '2.5',
           balance: '17.5',
+          negative_running_balance: false,
           recorded_by: officer.id,
           recorded_by_username: 'officer_stock_movements',
           recorded_at: expect.any(String),
@@ -127,6 +131,21 @@ describe('Stock Movements of a Stock Material (Seam A - F010-T4)', () => {
       const [openingLine] = (await openingBalances.openingBalanceOf(openingBalance.id)).lines;
       const [receiptLine] = (await receipts.receiptOf(receipt.id)).lines;
       expect(page.items.map((row: any) => row.id)).toEqual([openingLine.stock_movement_id, receiptLine.stock_movement_id]);
+    });
+
+    it('gives a ปรับยอดวัสดุ row and its Reversal the Stock Adjustment\'s id and Adjustment Number, to each holder of material:view alike (F013-T8, #340 R12)', async () => {
+      const paper = await stocked();
+      const { stock_adjustment_id: id, adjustment_number: number } = await adjustments.adjusted([[paper.id, 'INCREASE', '2', paper.box]], { date: '2026-11-20' });
+      await adjustments.voided(id);
+      const source = { kind: 'STOCK_ADJUSTMENT', id, number };
+
+      for (const reader of [officer, admin, readonly]) {
+        const page = await movementsOf(paper.id, '', reader);
+        expect(page.items).toEqual([
+          expect.objectContaining({ kind: 'STOCK_ADJUSTMENT', effective_date: '2026-11-20', source, original_quantity: '2', base_quantity: '10', balance: '10' }),
+          expect.objectContaining({ kind: 'REVERSAL', effective_date: '2026-11-20', source, original_quantity: '2', base_quantity: '-10', balance: '0' }),
+        ]);
+      }
     });
   });
 

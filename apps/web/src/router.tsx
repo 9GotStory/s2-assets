@@ -33,8 +33,18 @@ import { MaterialReceiptDetail } from './pages/MaterialReceiptDetail';
 import { MaterialRequestCreate } from './pages/MaterialRequestCreate';
 import { MaterialRequestDetail } from './pages/MaterialRequestDetail';
 import { MaterialIssueCreate } from './pages/MaterialIssueCreate';
+import { MaterialReturnCreate } from './pages/MaterialReturnCreate';
+import { MaterialReturnDetail } from './pages/MaterialReturnDetail';
+import { MaterialReturnList } from './pages/MaterialReturnList';
+import { MaterialReturnWithoutRequest } from './pages/MaterialReturnWithoutRequest';
+import { ReplacementCreate } from './pages/ReplacementCreate';
+import { ReplacementDetail } from './pages/ReplacementDetail';
+import { StockAdjustmentCreate } from './pages/StockAdjustmentCreate';
+import { StockAdjustmentDetail } from './pages/StockAdjustmentDetail';
+import { StockAdjustmentList } from './pages/StockAdjustmentList';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
+import { MaterialIssueCorrect } from './pages/MaterialIssueCorrect';
 
 export const ProtectedDetailBoundary: React.FC = () => {
   const navigate = useNavigate();
@@ -432,6 +442,11 @@ export const routes: RouteObject[] = [
     path: '/material-requests/:id/issue',
     element: <MaterialIssueCreate />,
   },
+  // F013-T1 (#333 R12): the return form of a Material Request, "รับคืนวัสดุ"
+  {
+    path: '/material-requests/:id/return',
+    element: <MaterialReturnCreate />,
+  },
   // F010-T2 (#233): "ยอดตั้งต้น", its Draft form and each Opening Balance's page
   {
     path: '/opening-balances',
@@ -484,6 +499,47 @@ export const routes: RouteObject[] = [
   {
     path: '/material-issues/:id',
     element: <MaterialIssueDetail />,
+  },
+  // F013-T7 (#339): "แก้ไขรายการที่บันทึกผิด", the Issue Correction of a Material Issue
+  {
+    path: '/material-issues/:id/correct',
+    element: <MaterialIssueCorrect />,
+  },
+  // F013-T2 (#334): "รับคืนวัสดุ", the Material Returns, and each Material Return's page
+  {
+    path: '/material-returns',
+    element: <MaterialReturnList />,
+  },
+  // F013-T3 (#335 R14): "รับคืนวัสดุที่ไม่มีคำขอ", before `:id` takes "new"
+  {
+    path: '/material-returns/new',
+    element: <MaterialReturnWithoutRequest />,
+  },
+  {
+    path: '/material-returns/:id',
+    element: <MaterialReturnDetail />,
+  },
+  // F013-T5 (#337 R13): "จ่ายทดแทน" from a Material Return, and each Replacement's page
+  {
+    path: '/material-returns/:id/replacements/new',
+    element: <ReplacementCreate />,
+  },
+  {
+    path: '/replacements/:id',
+    element: <ReplacementDetail />,
+  },
+  // F013-T8 (#340 R14): "ปรับยอดวัสดุ", the Stock Adjustments, the form before `:id` takes "new", and each one's page
+  {
+    path: '/stock-adjustments',
+    element: <StockAdjustmentList />,
+  },
+  {
+    path: '/stock-adjustments/new',
+    element: <StockAdjustmentCreate />,
+  },
+  {
+    path: '/stock-adjustments/:id',
+    element: <StockAdjustmentDetail />,
   },
 ];
 
