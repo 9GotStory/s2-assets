@@ -11,7 +11,9 @@
 #   (8) a pattern in a code line of a service lists the files that call a GET route of a route file importing that
 #       service, through a helper too, and stderr names the paths added; a route the file does not declare as GET, and
 #       a route file that does not import the service, add nothing (#310 retro, decision 7484981048);
-#   (9) a pattern only in a service's comment or import line adds no route.
+#   (9) a pattern only in a service's comment or import line adds no route;
+#   (10) a call counts by the support file the caller imports: a helper of the same name in another support file is not
+#       listed, and one reached through an imported support file is (#341 retro, decision 8012877045).
 # quality.sh runs it after the steps --quick stops at. Each case prints ok, or × with what it saw; the script exits 1
 # when one failed.
 #
@@ -46,7 +48,7 @@ TS
 cat >"$tmp/support/item-helpers.ts" <<'TS'
 export const itemOf = async (id: string) => (await api.get(viewer, `/stock-items/${id}`)).json();
 TS
-echo "const page = await itemOf(itemId); expect(page).toEqual(before);" >"$tmp/whole-read.test.ts"
+echo "import { itemOf } from './support/item-helpers.ts'; const page = await itemOf(itemId); expect(page).toEqual(before);" >"$tmp/whole-read.test.ts"
 echo "const listed = (await api.get(viewer, '/stock-items?limit=100')).json();" >"$tmp/list-read.test.ts"
 echo "await api.post(manager, \`/stock-items/\${id}/moves\`, {});" >"$tmp/write-only.test.ts"
 echo "await api.get(viewer, \`/others/\${id}\`);" >"$tmp/other-read.test.ts"
@@ -65,20 +67,31 @@ export const requestHelpers = (context: () => Context) => {
 };
 TS
 echo "await api.post(actor, \`/material-requests/\${id}/cancel\`, {});" >"$tmp/direct.test.ts"
-echo "const { cancelItem } = requestHelpers(ctx); await cancelItem(id, itemId);" >"$tmp/helper.test.ts"
-echo "const { cancelTwice } = requestHelpers(ctx); await cancelTwice(id, itemId);" >"$tmp/nested/transitive.test.ts"
-echo "const { requestOf } = requestHelpers(ctx); await requestOf(id);" >"$tmp/factory-only.test.ts"
-echo "await cancelItem(id, itemId);" >"$tmp/support/support-use.test.ts"
+requests="import { requestHelpers } from './support/request-helpers.ts';"
+echo "$requests const { cancelItem } = requestHelpers(ctx); await cancelItem(id, itemId);" >"$tmp/helper.test.ts"
+echo "${requests/.\//../} const { cancelTwice } = requestHelpers(ctx); await cancelTwice(id, itemId);" >"$tmp/nested/transitive.test.ts"
+echo "$requests const { requestOf } = requestHelpers(ctx); await requestOf(id);" >"$tmp/factory-only.test.ts"
+echo "$requests await cancelItem(id, itemId);" >"$tmp/support/support-use.test.ts"
+# (10) loan-helpers.ts has a cancelItem of its own; office-helpers.ts hands on the one of request-helpers.ts.
+cat >"$tmp/support/loan-helpers.ts" <<'TS'
+export const cancelItem = async (id: string) => api.post(officer, `/loans/${id}/return`, {});
+TS
+cat >"$tmp/support/office-helpers.ts" <<'TS'
+import { requestHelpers } from './request-helpers.ts';
+export const officeHelpers = (ctx: () => Context) => ({ ...requestHelpers(ctx) });
+TS
+echo "import { cancelItem } from './support/loan-helpers.ts'; await cancelItem(id);" >"$tmp/same-name.test.ts"
+echo "import { officeHelpers } from './support/office-helpers.ts'; const { cancelItem } = officeHelpers(ctx); await cancelItem(id, itemId);" >"$tmp/handed-on.test.ts"
 
 failed=0
 check() { # <case> <expected> <actual>
   if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "×: $1: expected [$2], saw [$3]"; failed=1; fi
 }
 listed=$(PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh '/cancel' | tr '\n' ' ')
-expected='tests/integration/direct.test.ts tests/integration/helper.test.ts tests/integration/nested/transitive.test.ts '
-check '(1)–(6) the files listed for /cancel' "$expected" "$listed"
+expected='tests/integration/direct.test.ts tests/integration/handed-on.test.ts tests/integration/helper.test.ts tests/integration/nested/transitive.test.ts '
+check '(1)–(6), (10) the files listed for /cancel' "$expected" "$listed"
 listed=$(PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh 'const actor' | tr '\n' ' ')
-check '(5) a const of a body stays in its helper' 'tests/integration/helper.test.ts tests/integration/nested/transitive.test.ts ' "$listed"
+check '(5) a const of a body stays in its helper' 'tests/integration/handed-on.test.ts tests/integration/helper.test.ts tests/integration/nested/transitive.test.ts ' "$listed"
 status=0; PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh 'no-such-route' >/dev/null || status=$?
 check '(7) no match exits 1' 1 "$status"
 status=0; PRE_RUN_FILES_ROOT=$tmp scripts/dev/pre-run-files.sh 2>/dev/null || status=$?

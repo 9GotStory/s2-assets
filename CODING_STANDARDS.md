@@ -285,6 +285,15 @@ A page's write goes through `apps/web/src/components/LoanSaveForm.tsx`, whatever
 token, the CSRF header, the stale and refused answers and the retry after an unknown outcome live there,
 as the Stock Material and Opening Balance forms show (#233 retro). Its name dates from Feature 004.
 
+## A changed rule takes its comments with it
+
+When a change lifts or alters a rule, every comment that states the old rule changes too, in files the
+diff does not touch as well: a holder list, a field's type, a test's header, a "no write through the API
+can …". Review searches `apps` and `packages` for the rule's words and its refusal field, and reads each
+comment against the new code. In F013-T10 (#341) a Material Issue stopped holding a line an Opening
+Balance correction changes. Comments in six files still said otherwise, and one kept a test on a state
+planted in the database that the API could reach.
+
 ## A derived condition has one SQL source
 
 When a write checks a condition that a read also derives, such as a Discrepancy, "ส่งซ่อมแล้ว" or
