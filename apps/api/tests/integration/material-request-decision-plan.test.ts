@@ -49,12 +49,25 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
 
   // A decide refused with exactly `problems` (#270 P5, F010's NOT_CONFIRMABLE shape), and the Material Request `id` left
   // as it was read before (`before`).
-  const expectNotDecidable = async (res: Answer, id: string, before: unknown, problems: { field: string; message: string }[]) => {
+  const expectNotDecidable = async (res: Answer, id: string, before: unknown, problems: Record<string, unknown>[]) => {
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: 'NOT_DECIDABLE', message: `The Decision cannot be saved: ${problems.map(({ message }) => message).join('; ')}` });
     expect(res.json().problems).toEqual(problems);
     expect(await requestOf(id, officer)).toEqual(before);
   };
+
+  // The Request Unit as a problem carries it (#369).
+  const inReams = () => ({ request_unit: { unit_id: ream, name: 'รีม' } });
+
+  // The problem of a plan adding up to `allowed`, above the Requested Quantity `requested`, with both figures (#369).
+  const aboveRequested = (allowed: string, requested: string) => ({
+    field: 'planned_allocations',
+    message: `planned_allocations add up to ${allowed}, above the Requested Quantity ${requested}`,
+    code: 'ABOVE_REQUESTED_QUANTITY',
+    allowed_quantity: allowed,
+    requested_quantity: requested,
+    ...inReams(),
+  });
 
   // A Material Request of one Requested Item asking for `quantity` of `requestable`: its id and the Requested Item's.
   const requestFor = async (requestable: string, quantity: string) => {
@@ -149,7 +162,14 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       const { requestable, stockMaterial } = await offeredIn();
       const { id, itemId } = await requestFor(requestable, '5');
       const before = await requestOf(id, officer);
-      const problem = { field: 'reason', message: 'reason is required when the Allowed Quantity 3 is below the Requested Quantity 5' };
+      const problem = {
+        field: 'reason',
+        message: 'reason is required when the Allowed Quantity 3 is below the Requested Quantity 5',
+        code: 'REQUIRED_BELOW_REQUESTED_QUANTITY',
+        allowed_quantity: '3',
+        requested_quantity: '5',
+        ...inReams(),
+      };
 
       await expectNotDecidable(await allow(id, itemId, [[stockMaterial, '3']]), id, before, [problem]);
       await expectNotDecidable(await allow(id, itemId, [[stockMaterial, '3']], { reason: ' \t ' }), id, before, [problem]);
@@ -172,10 +192,11 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
   });
 
   describe('a plan refused before any lock (VALIDATION_FAILED, #270 P2, P5)', () => {
-    // A decide refused as VALIDATION_FAILED with `message`, and the Material Request `id` left as `before`.
-    const expectInvalid = async (res: Answer, message: string, id: string, before: unknown) => {
+    // A decide refused as VALIDATION_FAILED with `message` and the one `problem` it carries, or none where the decide
+    // form cannot cause it (#369), and the Material Request `id` left as `before`.
+    const expectInvalid = async (res: Answer, message: string, id: string, before: unknown, problem?: Record<string, unknown>) => {
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message });
+      expect(res.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message, ...(problem && { problems: [{ ...problem, message }] }) });
       expect(await requestOf(id, officer)).toEqual(before);
     };
 
@@ -184,23 +205,25 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       const { id, itemId } = await requestFor(requestable, '5');
       const before = await requestOf(id, officer);
       const none = 'planned_allocations must hold at least one Planned Allocation when the outcome is ALLOWED';
+      const noLine = { field: 'planned_allocations', code: 'NO_LINE' };
       const fiftyOne = Array.from({ length: 51 }, (): [string, string] => [crypto.randomUUID(), '1']);
 
-      await expectInvalid(await allow(id, itemId, []), none, id, before);
-      await expectInvalid(await decide(id, itemId, { outcome: 'ALLOWED', reason: null }), none, id, before);
-      await expectInvalid(await allow(id, itemId, fiftyOne), 'planned_allocations must hold at most 50 Planned Allocations', id, before);
+      await expectInvalid(await allow(id, itemId, []), none, id, before, noLine);
+      await expectInvalid(await decide(id, itemId, { outcome: 'ALLOWED', reason: null }), none, id, before, noLine);
+      await expectInvalid(await allow(id, itemId, fiftyOne), 'planned_allocations must hold at most 50 Planned Allocations', id, before, { field: 'planned_allocations', code: 'TOO_MANY_LINES', max_lines: 50 });
       await expectInvalid(await decide(id, itemId, { plan: [{ stock_material_id: stockMaterial, quantity: '5' }] }), 'planned_allocations must be empty when the outcome is DENIED', id, before);
       // No Material Request has this id, and the plan is refused first.
-      await expectInvalid(await allow(crypto.randomUUID(), itemId, [], { version: 1 }), none, id, before);
+      await expectInvalid(await allow(crypto.randomUUID(), itemId, [], { version: 1 }), none, id, before, noLine);
       // Fifty is the most a Decision holds.
       const fifty: string[] = [];
       for (let n = 0; n < 49; n++) {
         fifty.push(await compatible(requestable));
       }
-      await expectInvalid(await allow(id, itemId, [[stockMaterial, '1'], ...fifty.map((stock): [string, string] => [stock, '0'])]), 'planned_allocations[1].quantity must be greater than 0', id, before);
-      await expectNotDecidable(await allow(id, itemId, [[stockMaterial, '1'], ...fifty.map((stock): [string, string] => [stock, '1'])]), id, before, [
-        { field: 'planned_allocations', message: 'planned_allocations add up to 50, above the Requested Quantity 5' },
-      ]);
+      await expectInvalid(await allow(id, itemId, [[stockMaterial, '1'], ...fifty.map((stock): [string, string] => [stock, '0'])]), 'planned_allocations[1].quantity must be greater than 0', id, before, {
+        field: 'planned_allocations[1].quantity',
+        code: 'NOT_GREATER_THAN_ZERO',
+      });
+      await expectNotDecidable(await allow(id, itemId, [[stockMaterial, '1'], ...fifty.map((stock): [string, string] => [stock, '1'])]), id, before, [aboveRequested('50', '5')]);
     });
 
     it('refuses a Stock Material that is not a UUID or is named twice, naming both rows, and a quantity that is not a decimal above 0 of at most four places', async () => {
@@ -209,16 +232,18 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       const { id, itemId } = await requestFor(requestable, '5');
       const before = await requestOf(id, officer);
 
-      for (const [plan, message] of [
+      // The decide form lists each Compatible Stock Material once and sends its id, so it causes neither of the first two.
+      const quantity = 'planned_allocations[0].quantity';
+      for (const [plan, message, code] of [
         [[[stockMaterial, '1'], ['กระดาษ', '1']], 'planned_allocations[1].stock_material_id must be a valid UUID'],
-        [[[stockMaterial, '1'], [other, '1'], [stockMaterial.toUpperCase(), '1']], 'planned_allocations[2].stock_material_id repeats the Stock Material of planned_allocations[0]'],
-        [[[stockMaterial, 'หนึ่ง']], 'planned_allocations[0].quantity must be a decimal number'],
-        [[[stockMaterial, '0']], 'planned_allocations[0].quantity must be greater than 0'],
-        [[[stockMaterial, '-1']], 'planned_allocations[0].quantity must be greater than 0'],
-        [[[stockMaterial, '1.00001']], 'planned_allocations[0].quantity must have at most four decimal places'],
-        [[[stockMaterial, '100000000000000']], 'planned_allocations[0].quantity is too large'],
-      ] as [[string, string][], string][]) {
-        await expectInvalid(await allow(id, itemId, plan, { reason: 'มีไม่พอ' }), message, id, before);
+        [[[other, '1'], [stockMaterial, '1'], [stockMaterial.toUpperCase(), '1']], 'planned_allocations[2].stock_material_id repeats the Stock Material of planned_allocations[1]'],
+        [[[stockMaterial, 'หนึ่ง']], `${quantity} must be a decimal number`, 'NOT_A_DECIMAL'],
+        [[[stockMaterial, '0']], `${quantity} must be greater than 0`, 'NOT_GREATER_THAN_ZERO'],
+        [[[stockMaterial, '-1']], `${quantity} must be greater than 0`, 'NOT_GREATER_THAN_ZERO'],
+        [[[stockMaterial, '1.00001']], `${quantity} must have at most four decimal places`, 'TOO_MANY_DECIMAL_PLACES'],
+        [[[stockMaterial, '100000000000000']], `${quantity} is too large`, 'OUT_OF_RANGE'],
+      ] as [[string, string][], string, string?][]) {
+        await expectInvalid(await allow(id, itemId, plan, { reason: 'มีไม่พอ' }), message, id, before, code === undefined ? undefined : { field: quantity, code });
       }
     });
   });
@@ -227,6 +252,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
     const notCompatible = (row: number) => ({
       field: `planned_allocations[${row}].stock_material_id`,
       message: `planned_allocations[${row}].stock_material_id is not a Compatible Stock Material of the Requestable Material`,
+      code: 'NOT_COMPATIBLE_STOCK_MATERIAL',
     });
 
     it('plans only a current Compatible Stock Material: an ended one, one never added and no Stock Material at all are each refused on their row, with the sum above the Requested Quantity, all at once (MRQ-33, Q18)', async () => {
@@ -241,7 +267,7 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
         notCompatible(1),
         notCompatible(2),
         notCompatible(3),
-        { field: 'planned_allocations', message: 'planned_allocations add up to 6, above the Requested Quantity 5' },
+        aboveRequested('6', '5'),
       ]);
     });
 
@@ -285,6 +311,8 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       const unusable = (row: number) => ({
         field: `planned_allocations[${row}].stock_material_id`,
         message: `planned_allocations[${row}].stock_material_id does not count the Request Unit as an active Unit`,
+        code: 'REQUEST_UNIT_NOT_ACTIVE',
+        ...inReams(),
       });
 
       await expectNotDecidable(await allow(id, itemId, [[stockMaterial, '3'], [withoutUnit, '1'], [inactiveUnit, '1']]), id, before, [unusable(1), unusable(2)]);
@@ -297,7 +325,12 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       const before = await requestOf(id, officer);
 
       await expectNotDecidable(await allow(id, itemId, [[fractional, '1.5']], { reason: 'มีไม่พอ' }), id, before, [
-        { field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number, as its Requestable Material counts in whole numbers' },
+        {
+          field: 'planned_allocations[0].quantity',
+          message: 'planned_allocations[0].quantity must be a whole number, as its Requestable Material counts in whole numbers',
+          code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+          ...inReams(),
+        },
       ]);
     });
 
@@ -311,10 +344,10 @@ describe('Planned Allocations of a Decision (Seam A - F011-T2)', () => {
       const before = await requestOf(id, officer);
 
       await expectNotDecidable(await allow(id, itemId, [[wholeReams, '0.5'], [halfSheet, '0.0001'], [wholeSheets, '0.5'], [huge, '2']], { reason: 'มีไม่พอ' }), id, before, [
-        { field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number in its Unit' },
-        { field: 'planned_allocations[1].quantity', message: 'planned_allocations[1].quantity gives a Base Quantity with more than four decimal places' },
-        { field: 'planned_allocations[2].quantity', message: 'planned_allocations[2].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' },
-        { field: 'planned_allocations[3].quantity', message: 'planned_allocations[3].quantity gives a Base Quantity that is too large' },
+        { field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number in its Unit', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT' },
+        { field: 'planned_allocations[1].quantity', message: 'planned_allocations[1].quantity gives a Base Quantity with more than four decimal places', code: 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES' },
+        { field: 'planned_allocations[2].quantity', message: 'planned_allocations[2].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers', code: 'BASE_QUANTITY_NOT_WHOLE' },
+        { field: 'planned_allocations[3].quantity', message: 'planned_allocations[3].quantity gives a Base Quantity that is too large', code: 'BASE_QUANTITY_OUT_OF_RANGE' },
       ]);
       // The same rows within the rules save, each at its own factor.
       const res = await allow(id, itemId, [[wholeReams, '1'], [halfSheet, '0.0002'], [wholeSheets, '1'], [huge, '1']], { reason: 'มีไม่พอ' });

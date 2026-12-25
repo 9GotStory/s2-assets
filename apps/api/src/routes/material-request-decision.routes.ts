@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
-import { errorBody, parseWrite } from './write-request.ts';
+import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { DecisionNotDecidableError, type MaterialRequestDecisionService } from '../services/material-request-decision.service.ts';
 import { viewerOf } from '../services/material-request-read.service.ts';
@@ -40,7 +40,11 @@ const refusalOf = (err: unknown) => {
   if (err instanceof DecisionNotDecidableError) {
     return { ...errorBody(err.statusCode, err.code, err.message), problems: err.problems };
   }
-  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
+  // #369: with the one problem it names, where the decide form can cause it.
+  if (err instanceof ValidationError) {
+    return validationErrorBody(err);
+  }
+  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
   return null;

@@ -101,7 +101,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
   };
 
   // A revise refused with exactly `problems` (#270 P5), the Material Request `id` left as `before`.
-  const expectNotDecidable = async (res: Answer, id: string, before: unknown, problems: { field: string; message: string }[]) => {
+  const expectNotDecidable = async (res: Answer, id: string, before: unknown, problems: Record<string, unknown>[]) => {
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: 'NOT_DECIDABLE', message: `The Decision cannot be saved: ${problems.map(({ message }) => message).join('; ')}` });
     expect(res.json().problems).toEqual(problems);
@@ -119,7 +119,7 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
   });
 
   // SQ3: the one problem of a revise that changes neither the plan nor the reason.
-  const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' };
+  const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them', code: 'CHANGES_NOTHING' };
   const NOT_REVISABLE = 'The Requested Item is neither allowed nor denied';
   const STALE = 'The Material Request changed since it was read';
 
@@ -285,21 +285,19 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       const url = `/material-requests/${id}/requested-items/${items[0]}/decision-revision`;
       const message = 'reason is required on a Decision Revision';
       const plan = [{ stock_material_id: stockMaterials[0], quantity: '2' }];
+      // With its one problem (#369).
+      const expectNoReason = async (res: Answer) => {
+        expect(res.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message, problems: [{ field: 'reason', message, code: 'REQUIRED' }] });
+        await expectRefused(res, 400, 'VALIDATION_FAILED', message, id, before);
+      };
 
-      await expectRefused(
-        await api.post(officer, url, { expected_version: version + 1, outcome: 'ALLOWED', planned_allocations: plan }, { 'x-retry-token': crypto.randomUUID() }),
-        400,
-        'VALIDATION_FAILED',
-        message,
-        id,
-        before
-      );
+      await expectNoReason(await api.post(officer, url, { expected_version: version + 1, outcome: 'ALLOWED', planned_allocations: plan }, { 'x-retry-token': crypto.randomUUID() }));
       for (const reason of [null, '', ' \n\t ']) {
-        await expectRefused(await reviseAllow(id, items[0], [[stockMaterials[0], '2']], { version: version + 1, reason }), 400, 'VALIDATION_FAILED', message, id, before);
-        await expectRefused(await revise(id, items[0], { version: version + 1, reason }), 400, 'VALIDATION_FAILED', message, id, before);
+        await expectNoReason(await reviseAllow(id, items[0], [[stockMaterials[0], '2']], { version: version + 1, reason }));
+        await expectNoReason(await revise(id, items[0], { version: version + 1, reason }));
       }
       // The reason is read before the Material Request: none has this id.
-      await expectRefused(await revise(crypto.randomUUID(), items[0], { version: 1, reason: null }), 400, 'VALIDATION_FAILED', message, id, before);
+      await expectNoReason(await revise(crypto.randomUUID(), items[0], { version: 1, reason: null }));
     });
 
     it('refuses a revise that changes neither the plan nor the reason, after any problem of the plan, and saves one changing either (SQ3)', async () => {
@@ -336,7 +334,11 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       expect((await end(requestable, stockMaterial, { version: (await requestableOf(requestable)).version })).statusCode).toBe(200);
       const endedBefore = await requestOf(id, officer);
       await expectNotDecidable(await reviseAllow(id, itemId, [[stockMaterial, '2']], { version: version + 4, reason: 'มีไม่พอ จ่ายเท่าที่มี' }), id, endedBefore, [
-        { field: 'planned_allocations[0].stock_material_id', message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+        {
+          field: 'planned_allocations[0].stock_material_id',
+          message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material',
+          code: 'NOT_COMPATIBLE_STOCK_MATERIAL',
+        },
         NOTHING_CHANGED,
       ]);
     });
@@ -355,7 +357,9 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
       const notCompatible = (row: number) => ({
         field: `planned_allocations[${row}].stock_material_id`,
         message: `planned_allocations[${row}].stock_material_id is not a Compatible Stock Material of the Requestable Material`,
+        code: 'NOT_COMPATIBLE_STOCK_MATERIAL',
       });
+      const requestUnit = { unit_id: ream, name: 'รีม' };
 
       await expectNotDecidable(await reviseAllow(id, itemId, [[ended, '5']], { version: version + 1, reason: 'ยังใช้ของเดิม' }), id, before, [notCompatible(0)]);
       await expectNotDecidable(
@@ -364,10 +368,27 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         before,
         [
           notCompatible(1),
-          { field: 'planned_allocations[2].stock_material_id', message: 'planned_allocations[2].stock_material_id does not count the Request Unit as an active Unit' },
-          { field: 'planned_allocations[3].quantity', message: 'planned_allocations[3].quantity must be a whole number, as its Requestable Material counts in whole numbers' },
+          {
+            field: 'planned_allocations[2].stock_material_id',
+            message: 'planned_allocations[2].stock_material_id does not count the Request Unit as an active Unit',
+            code: 'REQUEST_UNIT_NOT_ACTIVE',
+            request_unit: requestUnit,
+          },
+          {
+            field: 'planned_allocations[3].quantity',
+            message: 'planned_allocations[3].quantity must be a whole number, as its Requestable Material counts in whole numbers',
+            code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+            request_unit: requestUnit,
+          },
           notCompatible(4),
-          { field: 'planned_allocations', message: 'planned_allocations add up to 6.5, above the Requested Quantity 5' },
+          {
+            field: 'planned_allocations',
+            message: 'planned_allocations add up to 6.5, above the Requested Quantity 5',
+            code: 'ABOVE_REQUESTED_QUANTITY',
+            allowed_quantity: '6.5',
+            requested_quantity: '5',
+            request_unit: requestUnit,
+          },
         ]
       );
 
@@ -385,10 +406,10 @@ describe('Decision Revision of a Requested Item (Seam A - F011-T4)', () => {
         fractions.id,
         fractionsBefore,
         [
-          { field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number in its Unit' },
-          { field: 'planned_allocations[1].quantity', message: 'planned_allocations[1].quantity gives a Base Quantity with more than four decimal places' },
-          { field: 'planned_allocations[2].quantity', message: 'planned_allocations[2].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' },
-          { field: 'planned_allocations[3].quantity', message: 'planned_allocations[3].quantity must be a whole number in its Unit' },
+          { field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number in its Unit', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT' },
+          { field: 'planned_allocations[1].quantity', message: 'planned_allocations[1].quantity gives a Base Quantity with more than four decimal places', code: 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES' },
+          { field: 'planned_allocations[2].quantity', message: 'planned_allocations[2].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers', code: 'BASE_QUANTITY_NOT_WHOLE' },
+          { field: 'planned_allocations[3].quantity', message: 'planned_allocations[3].quantity must be a whole number in its Unit', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT' },
         ]
       );
 

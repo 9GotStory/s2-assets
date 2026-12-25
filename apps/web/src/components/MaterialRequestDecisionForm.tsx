@@ -29,10 +29,10 @@ import {
   SAVE_DECISION_LABEL,
   type DecisionContext,
   type DecisionContextStockMaterial,
-  type DecisionProblem,
   type MaterialRequestDetail,
   type RequestedItem,
 } from './materialRequestFacts';
+import { refusalText, type RefusalNames, type RefusalProblem } from './refusalText';
 
 interface DecideFormProps {
   materialRequest: MaterialRequestDetail;
@@ -57,6 +57,13 @@ const stockStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#4b5563
 const besideStyle: React.CSSProperties = { marginLeft: '0.75rem' };
 const lowStockStyle: React.CSSProperties = { marginLeft: '0.5rem', padding: '0.125rem 0.5rem', backgroundColor: '#fee2e2', color: '#991b1b', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' };
 const warningStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#92400e', margin: '0.25rem 0 0 0' };
+
+// #369: what the form calls the fields a refusal names; one of a row shows on that row, so it names no line.
+const REFUSAL_NAMES: RefusalNames = {
+  fields: { quantity: 'จำนวน', reason: DECISION_REASON_LABEL },
+  line: () => '',
+  record: DECISION_LABEL,
+};
 
 /**
  * F011-T3 (#273 start decision SQ1): the warning on a row whose quantity `typed` is `baseQuantity` in the Base Unit: none
@@ -200,23 +207,21 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
     };
   };
 
-  // NOT_DECIDABLE names each problem's field, and a refusal before any lock names its field at the start of its message
-  // (#270 P2): one of a row shows on that row, the others above the form (P5).
-  const refusedList = (body: any): React.ReactNode => {
-    const named: DecisionProblem[] | null =
-      body?.code === 'NOT_DECIDABLE' ? body.problems : body?.code === 'VALIDATION_FAILED' ? [{ field: body.message, message: body.message }] : null;
-    if (named === null) {
+  // A refusal names each problem's field, NOT_DECIDABLE every one at once and one before any lock its own alone (#270 P2,
+  // #369): one of a row shows on that row, the others above the form (P5), each in Thai.
+  const refusedList = (body: { problems?: RefusalProblem[] } | null): React.ReactNode => {
+    if (!Array.isArray(body?.problems)) {
       return null;
     }
     const byRow: Record<string, string> = {};
     const others: string[] = [];
-    for (const problem of named) {
-      const row = /^planned_allocations\[(\d+)\]/.exec(problem.field);
-      const id = row === null ? undefined : sentRef.current[Number(row[1])];
-      if (id === undefined) {
-        others.push(problem.message);
+    for (const problem of body.problems) {
+      const row = /^planned_allocations\[(\d+)\]/.exec(problem.field ?? '');
+      const text = refusalText(problem, REFUSAL_NAMES);
+      if (row === null) {
+        others.push(text);
       } else {
-        byRow[id] = problem.message;
+        byRow[sentRef.current[Number(row[1])]] = text;
       }
     }
     setProblems(byRow);
@@ -225,8 +230,8 @@ const DecideForm: React.FC<DecideFormProps & { context: DecisionContext }> = ({
         <p style={{ margin: 0 }}>ยังบันทึก{DECISION_LABEL}ไม่ได้ กรุณาแก้ไขตามที่ระบุ</p>
         {others.length > 0 && (
           <ul data-testid="requested-item-decide-problems" style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.25rem' }}>
-            {others.map((message) => (
-              <li key={message}>{message}</li>
+            {others.map((text) => (
+              <li key={text}>{text}</li>
             ))}
           </ul>
         )}

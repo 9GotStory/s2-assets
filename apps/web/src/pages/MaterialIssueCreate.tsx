@@ -12,6 +12,7 @@ import {
   ISSUE_MATERIAL_LABEL,
   ISSUE_NOTE_MAX_LENGTH,
   ISSUED_QUANTITY_LABEL,
+  MATERIAL_ISSUE_LABEL,
   RECIPIENT_NAME_LABEL,
   RECIPIENT_NAME_MAX_LENGTH,
   REMAINING_TO_ISSUE_LABEL,
@@ -20,7 +21,6 @@ import {
   type IssueContext,
   type IssueContextRequestedItem,
   type IssueContextStockMaterial,
-  type IssueProblem,
 } from '../components/materialIssueFacts';
 import { useCsrfToken } from '../components/materialQueries';
 import {
@@ -34,6 +34,8 @@ import {
   requestNumberLine,
 } from '../components/materialRequestFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { RefusalReasonLine } from '../components/RefusalProblems';
+import type { RefusalNames, RefusalProblem } from '../components/refusalText';
 
 const LOAD_ERRORS: Record<number, string> = {
   403: `คุณไม่มีสิทธิ์${ISSUE_MATERIAL_LABEL} (403 Forbidden)`,
@@ -104,25 +106,19 @@ const ConversionNote: React.FC<{ line: IssueLine; testId: string }> = ({ line, t
   );
 };
 
-// What a problem says on its line: Current Stock and the shortfall in the Base Unit, or Remaining-to-Issue in the
-// Request Unit, when the refusal gives them (#304 P6); the server's message otherwise. A shortfall always comes with
-// Current Stock and the Base Unit.
-const problemLine = (problem: IssueProblem, item: IssueContextRequestedItem): string => {
-  if (problem.shortfall !== undefined) {
-    return `มากกว่า${CURRENT_STOCK_LABEL} ${problem.current_stock} ${problem.base_unit!.name} (ขาดอีก ${problem.shortfall} ${problem.base_unit!.name})`;
-  }
-  if (problem.remaining_to_issue !== undefined) {
-    return `เกิน${REMAINING_TO_ISSUE_LABEL} ${problem.remaining_to_issue} ${item.request_unit.name}`;
-  }
-  return problem.message;
+// #369: what the form calls the fields a refusal names; one of a line shows on that line, so it names no line.
+const REFUSAL_NAMES: RefusalNames = {
+  fields: { issue_date: ISSUE_DATE_LABEL, recipient_name: RECIPIENT_NAME_LABEL, note: 'หมายเหตุ', quantity: 'จำนวนที่จ่าย' },
+  line: () => '',
+  record: MATERIAL_ISSUE_LABEL,
 };
 
-const LineProblems: React.FC<{ problems: string[] | undefined; testId: string }> = ({ problems, testId }) =>
+const LineProblems: React.FC<{ problems: RefusalProblem[] | undefined; testId: string }> = ({ problems, testId }) =>
   problems === undefined ? null : (
     <div data-testid={testId}>
-      {problems.map((problem) => (
-        <p key={problem} role="alert" style={problemStyle}>
-          {problem}
+      {problems.map((problem, index) => (
+        <p key={index} role="alert" style={problemStyle}>
+          <RefusalReasonLine problem={problem} names={REFUSAL_NAMES} />
         </p>
       ))}
     </div>
@@ -145,8 +141,8 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
   const [entryError, setEntryError] = useState<string | null>(null);
   // The problems a refusal names on each line, by row, and the others; a refusal names a line by its place in the
   // request sent.
-  const [lineProblems, setLineProblems] = useState<Record<string, string[]>>({});
-  const [otherProblems, setOtherProblems] = useState<string[]>([]);
+  const [lineProblems, setLineProblems] = useState<Record<string, RefusalProblem[]>>({});
+  const [otherProblems, setOtherProblems] = useState<RefusalProblem[]>([]);
   const sentRef = useRef<IssueLine[]>([]);
 
   const read = useQuery<IssueContext, Error & { status?: number }>({
@@ -233,22 +229,22 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
     };
   };
 
-  // NOT_ISSUABLE names every problem at once, each by its field (#304 P6): one of a line shows on that line, here and
-  // back on the entry, the others above the summary. Any other refusal shows its message, as the save form does.
-  const refusedList = (body: any): React.ReactNode => {
-    if (body?.code !== 'NOT_ISSUABLE') {
+  // A refusal names each problem by its field, NOT_ISSUABLE every one at once (#304 P6) and one before any lock its own
+  // alone (#369): one of a line shows on that line, here and back on the entry, the others above the summary. Any other
+  // refusal shows its message, as the save form does.
+  const refusedList = (body: { problems?: RefusalProblem[] } | null): React.ReactNode => {
+    if (!Array.isArray(body?.problems)) {
       return null;
     }
-    const named: IssueProblem[] = body.problems;
-    const byLine: Record<string, string[]> = {};
-    const others: string[] = [];
-    for (const problem of named) {
-      const at = /^lines\[(\d+)\]/.exec(problem.field);
-      const line = at === null ? undefined : sentRef.current[Number(at[1])];
-      if (line === undefined) {
-        others.push(problem.message);
+    const byLine: Record<string, RefusalProblem[]> = {};
+    const others: RefusalProblem[] = [];
+    for (const problem of body.problems) {
+      const at = /^lines\[(\d+)\]/.exec(problem.field ?? '');
+      if (at === null) {
+        others.push(problem);
       } else {
-        byLine[line.key] = [...(byLine[line.key] ?? []), problemLine(problem, line.item)];
+        const { key } = sentRef.current[Number(at[1])];
+        byLine[key] = [...(byLine[key] ?? []), problem];
       }
     }
     setLineProblems(byLine);
@@ -258,8 +254,10 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
         <p style={{ margin: 0 }}>ยังบันทึกการ{ISSUE_MATERIAL_LABEL}ไม่ได้ กรุณากด "แก้ไข" แล้วแก้ตามที่ระบุ</p>
         {others.length > 0 && (
           <ul data-testid="material-issue-problems" style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.25rem' }}>
-            {others.map((message) => (
-              <li key={message}>{message}</li>
+            {others.map((problem, index) => (
+              <li key={index}>
+                <RefusalReasonLine problem={problem} names={REFUSAL_NAMES} />
+              </li>
             ))}
           </ul>
         )}
@@ -306,8 +304,10 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                 )}
                 {otherProblems.length > 0 && (
                   <ul role="alert" data-testid="material-issue-entry-problems" style={{ ...alertStyle, paddingLeft: '2rem' }}>
-                    {otherProblems.map((message) => (
-                      <li key={message}>{message}</li>
+                    {otherProblems.map((problem, index) => (
+                      <li key={index}>
+                        <RefusalReasonLine problem={problem} names={REFUSAL_NAMES} />
+                      </li>
                     ))}
                   </ul>
                 )}

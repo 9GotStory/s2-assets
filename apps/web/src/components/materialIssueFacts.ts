@@ -99,18 +99,12 @@ export interface IssueContext {
   requested_items: IssueContextRequestedItem[];
 }
 
-// One rule a Material Issue broke, naming its field, such as lines[0].quantity, with the figures that put it right
-// (#304 P6).
-export interface IssueProblem {
+// One rule an Issue Correction broke, naming its field, such as lines[0].quantity, with the figures that put it right
+// (#304 P6; F013-T7, #339 R5, R6, SQ1): the Requested Item's Allowed and Issued Quantities, the voided Material Returns
+// that keep a line's Stock Material, and the Material Returns in effect holding it.
+export interface IssueCorrectionProblem {
   field: string;
   message: string;
-  remaining_to_issue?: string;
-  current_stock?: string;
-  shortfall?: string;
-  base_unit?: { unit_id: string; name: string };
-  in_effect_opening_balance?: InEffectOpeningBalance;
-  // F013-T7 (#339 R5, R6, SQ1): an Issue Correction's: the Requested Item's Allowed and Issued Quantities, the voided
-  // Material Returns that keep a line's Stock Material, and the Material Returns in effect holding it.
   allowed_quantity?: string;
   issued_quantity?: string;
   voided_material_returns?: NamedMaterialReturn[];

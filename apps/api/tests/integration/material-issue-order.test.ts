@@ -119,15 +119,35 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
     message: `The Material Issue cannot be saved: ${problems.map(({ message }) => message).join('; ')}`,
     problems,
   });
-  const noRemaining = (state: string) => ({ field: 'lines[0].requested_item_id', message: `lines[0].requested_item_id is ${state}, with no Remaining-to-Issue` });
+  // Each problem with its code and figures (#369).
+  const inRequestUnit = () => ({ request_unit: { unit_id: ream, name: 'รีม' } });
+  const noRemaining = (state: string) => ({
+    field: 'lines[0].requested_item_id',
+    message: `lines[0].requested_item_id is ${state}, with no Remaining-to-Issue`,
+    code: 'NO_REMAINING_TO_ISSUE',
+    requested_item_state: state,
+  });
   const overRemaining = (remaining: string) => ({
     field: 'lines[0].quantity',
     message: `lines[0].quantity takes its Requested Item beyond its Remaining-to-Issue of ${remaining} รีม`,
+    code: 'ABOVE_REMAINING_TO_ISSUE',
     remaining_to_issue: remaining,
+    ...inRequestUnit(),
+  });
+  const fractionOfUnit = { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT' };
+  // The Opening Balance `id`, numbered `number` and as of the day the Material Request was made, of `stockMaterial`.
+  const openedThatDay = (stockMaterial: { id: string; name: string }, id: string, number: string) => ({
+    field: 'lines[0].stock_material_id',
+    message: `lines[0].stock_material_id names ${stockMaterial.name}, whose Opening Balance ${number} is as of ${requestDay()}: issue_date must be after it`,
+    code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+    date_field: 'issue_date',
+    stock_material: stockMaterial,
+    in_effect_opening_balance: { opening_balance_id: id, opening_balance_number: number, as_of_date: requestDay() },
   });
   const shortOf = (currentStock: string, shortfall: string, [unitId, name]: [string, string] = [ream, 'รีม']) => ({
     field: 'lines[0].quantity',
     message: `lines[0].quantity takes more than the Current Stock of ${currentStock} ${name}, short by ${shortfall} ${name}`,
+    code: 'ABOVE_CURRENT_STOCK',
     current_stock: currentStock,
     shortfall,
     base_unit: { unit_id: unitId, name },
@@ -299,7 +319,15 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [ended, res] = await issueAfter('requestable_materials', kinds[0], () => end(kinds[0], stockMaterial, { version: requestableVersion }), issueAt(id, version, [[items[0], stockMaterial, '1']]));
 
       expect(ended.statusCode).toBe(200);
-      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' }]));
+      expect(res.json()).toEqual(
+        notIssuable([
+          {
+            field: 'lines[0].stock_material_id',
+            message: 'lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material',
+            code: 'NOT_COMPATIBLE_STOCK_MATERIAL',
+          },
+        ])
+      );
     });
 
     it('I15: waits for a Stock Material being added as a Compatible Stock Material and then issues from it, unplanned', async () => {
@@ -323,7 +351,16 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [changed, res] = await issueAfter('requestable_materials', kinds[0], () => changeDetails(kinds[0], { whole_number_only: true }, { version: requestableVersion }), issueAt(id, version, [[items[0], stockMaterial, '1.5']]));
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number, as its Requestable Material counts in whole numbers' }]));
+      expect(res.json()).toEqual(
+        notIssuable([
+          {
+            field: 'lines[0].quantity',
+            message: 'lines[0].quantity must be a whole number, as its Requestable Material counts in whole numbers',
+            code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+            ...inRequestUnit(),
+          },
+        ])
+      );
     });
   });
 
@@ -359,7 +396,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '1.5']]));
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' }]));
+      expect(res.json()).toEqual(notIssuable([fractionOfUnit]));
     });
 
     it('I20: waits for a Units write turning the Base Unit whole-number only and then refuses a Base Quantity that is not whole (SQ2)', async () => {
@@ -370,7 +407,11 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '0.001']]));
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' }]));
+      expect(res.json()).toEqual(
+        notIssuable([
+          { field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers', code: 'BASE_QUANTITY_NOT_WHOLE' },
+        ])
+      );
     });
   });
 
@@ -399,7 +440,12 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
           [res.json().material_issue_id]
         )
       ).rows;
-    const exactness = { field: 'lines[0].quantity', message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places' };
+    const exactness = () => ({
+      field: 'lines[0].quantity',
+      message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places',
+      code: 'NOT_EXACT_IN_REQUEST_UNIT',
+      ...inRequestUnit(),
+    });
 
     it('U1: waits for a Units write adding ห่อ and then issues in it', async () => {
       const stockMaterial = await stocked(null, '5000', inPacks({ withPack: false }));
@@ -422,7 +468,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '3', pack]]));
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]));
+      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' }]));
     });
 
     it('U3: waits for a Units write changing the Conversion Factor of ห่อ and then stores the line at the new factor', async () => {
@@ -445,7 +491,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '2.5', pack]]));
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notIssuable([{ field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' }]));
+      expect(res.json()).toEqual(notIssuable([fractionOfUnit]));
     });
 
     it('U5: waits for a Units write changing the Conversion Factor of the Request Unit and then counts a line in ห่อ by it', async () => {
@@ -468,7 +514,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [changed, res] = await issueAfter('stock_materials', stockMaterial, () => materials.replaceUnits(stockMaterial, write), issueAt(id, version, [[items[0], stockMaterial, '1', pack]]));
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notIssuable([exactness]));
+      expect(res.json()).toEqual(notIssuable([exactness()]));
     });
   });
 
@@ -569,16 +615,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [confirmed, res] = await issueAfter('stock_materials', stockMaterial, () => openingBalances.confirm(draft, 1), issueAt(id, version, [[items[0], stockMaterial, '2']], requestDay()));
 
       expect(confirmed.statusCode).toBe(200);
-      const number = confirmed.json().opening_balance_number;
-      expect(res.json()).toEqual(
-        notIssuable([
-          {
-            field: 'lines[0].stock_material_id',
-            message: `lines[0].stock_material_id names ${name}, whose Opening Balance ${number} is as of ${requestDay()}: issue_date must be after it`,
-            in_effect_opening_balance: { opening_balance_id: draft, opening_balance_number: number, as_of_date: requestDay() },
-          },
-        ])
-      );
+      expect(res.json()).toEqual(notIssuable([openedThatDay({ id: stockMaterial, name }, draft, confirmed.json().opening_balance_number)]));
     });
 
     it('I29: waits for an Opening Balance correction moving the As-of Date onto the Issue Date and then refuses the line, naming the Stock Material', async () => {
@@ -591,15 +628,7 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
       const [corrected, res] = await issueAfter('stock_materials', stockMaterial, () => openingBalances.correct(openingBalance.id, correction), issueAt(id, version, [[items[0], stockMaterial, '2']], requestDay()));
 
       expect(corrected.statusCode).toBe(200);
-      expect(res.json()).toEqual(
-        notIssuable([
-          {
-            field: 'lines[0].stock_material_id',
-            message: `lines[0].stock_material_id names ${name}, whose Opening Balance ${openingBalance.number} is as of ${requestDay()}: issue_date must be after it`,
-            in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number, as_of_date: requestDay() },
-          },
-        ])
-      );
+      expect(res.json()).toEqual(notIssuable([openedThatDay({ id: stockMaterial, name }, openingBalance.id, openingBalance.number)]));
     });
 
     // F013-T9 (#342 R8): with the Opening Balance voided, that day ends below nothing until the Material Receipt of the
@@ -661,7 +690,16 @@ describe('Material Issue order (Seam A - F012-T1)', () => {
 
         expect(first.statusCode).toBe(201);
         expect(second.json()).toEqual(
-          notDecidable([{ field: 'planned_allocations', message: 'planned_allocations add up to 2, below the Issued Quantity 3', issued_quantity: '3' }])
+          notDecidable([
+            {
+              field: 'planned_allocations',
+              message: 'planned_allocations add up to 2, below the Issued Quantity 3',
+              code: 'BELOW_ISSUED_QUANTITY',
+              allowed_quantity: '2',
+              issued_quantity: '3',
+              ...inRequestUnit(),
+            },
+          ])
         );
       });
 
