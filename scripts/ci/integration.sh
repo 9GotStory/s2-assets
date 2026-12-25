@@ -111,8 +111,8 @@ if $remove_images; then
 fi
 
 if [[ -n $stopped_at ]]; then
-  note "stopped at $tested_commit with $stopped_at test databases left running: the host was too slow to start them in time," \
-    "so the timeouts above say nothing about the change. Run it again on a quieter host" >&2
+  note "stopped at $tested_commit with $stopped_at test databases left running. When the files above timed out in beforeAll," \
+    "the host started them too slowly: run it again once it is quieter. Otherwise look for a file that never stops its own" >&2
   exit 1
 fi
 if $no_test; then
