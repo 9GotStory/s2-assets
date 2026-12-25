@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from './support/test-database.ts';
 import pg from 'pg';
 import { runMigrator } from '../../../../packages/db/src/migrator.ts';
 
@@ -30,7 +30,7 @@ describe('Evidence Migration Integration (Seam C - T7)', () => {
 
     container = await new PostgreSqlContainer('postgres:18.6-alpine').start();
     databaseUrl = container.getConnectionUri();
-  }, 90_000);
+  }, 120_000);
 
   afterAll(async () => {
     if (container) {

@@ -4,7 +4,7 @@ import * as crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from './support/test-database.ts';
 import pg from 'pg';
 import { runMigrator } from '../../../../packages/db/src/migrator.ts';
 
@@ -73,7 +73,7 @@ describe('Native Kysely Transaction Integration Tests (T027 - US3)', () => {
         pool: observerPool,
       }),
     });
-  }, 90_000);
+  }, 120_000);
 
   afterAll(async () => {
     if (writerDb) {

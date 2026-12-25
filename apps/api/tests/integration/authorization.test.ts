@@ -4,7 +4,7 @@ import * as crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from './support/test-database.ts';
 import pg from 'pg';
 import { runMigrator } from '../../../../packages/db/src/migrator.ts';
 import { errorHandlerPlugin } from '../../src/plugins/error-handler.ts';

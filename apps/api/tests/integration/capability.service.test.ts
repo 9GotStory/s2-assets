@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from './support/test-database.ts';
 import pg from 'pg';
 import { createRequire } from 'node:module';
 import { runMigrator } from '../../../../packages/db/src/migrator.ts';
@@ -53,7 +53,7 @@ describe('CapabilityService Real PostgreSQL Integration Tests (T024 - US2)', () 
         pool: new Pool({ connectionString: databaseUrl }),
       }),
     });
-  }, 90_000);
+  }, 120_000);
 
   afterAll(async () => {
     if (kyselyDb) {

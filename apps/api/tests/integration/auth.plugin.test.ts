@@ -4,7 +4,7 @@ import * as crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify from 'fastify';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from './support/test-database.ts';
 import pg from 'pg';
 import { runMigrator } from '../../../../packages/db/src/migrator.ts';
 import { errorHandlerPlugin } from '../../src/plugins/error-handler.ts';
@@ -46,7 +46,7 @@ describe('Fastify Auth Plugin PostgreSQL Integration Tests (T020)', () => {
     expect(migResult.error).toBeUndefined();
 
     pool = new Pool({ connectionString: databaseUrl });
-  }, 90_000);
+  }, 120_000);
 
   afterAll(async () => {
     if (pool) {
