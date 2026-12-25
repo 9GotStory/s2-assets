@@ -429,5 +429,14 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
     await issue.back();
     await expect(page.locator('[data-testid="material-issue-entry-problems"] li')).toHaveText(['issue_date breaks a new rule']);
     await expect(issue.rowOf(store).getByRole('alert')).toHaveText(['lines[0].quantity breaks a new rule']);
+
+    // A refusal that carries no problems shows its message above the summary, and no list.
+    await page.route(
+      (url) => url.pathname.endsWith('/material-issues'),
+      (route) => route.fulfill({ status: 409, json: { statusCode: 409, code: 'NEW_REFUSAL', message: 'The Material Issue is refused' } })
+    );
+    await issue.send();
+    await expect(page.locator('[data-testid="material-issue-form-error"]')).toHaveText('The Material Issue is refused');
+    await expect(page.locator('[data-testid="material-issue-refused"]')).toHaveCount(0);
   });
 });
