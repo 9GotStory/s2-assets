@@ -170,10 +170,10 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
 
     // Refused before any lock (400) and under it (409), each on the row alone, though it is the only one sent.
     for (const [typed, text] of [
-      ['สิบ', 'จำนวนต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)'],
-      ['0', 'จำนวนต้องมากกว่า 0'],
-      ['1.23456', 'จำนวนมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง'],
-      ['1.5', 'จำนวนต้องเป็นจำนวนเต็มรีม'],
+      ['สิบ', 'จำนวนที่จะจ่ายต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)'],
+      ['0', 'จำนวนที่จะจ่ายต้องมากกว่า 0'],
+      ['1.23456', 'จำนวนที่จะจ่ายมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง'],
+      ['1.5', 'จำนวนที่จะจ่ายต้องเป็นจำนวนเต็มรีม'],
     ]) {
       await quantityOf(spare).fill(typed);
       await refusedFor({ [spare]: text });
@@ -182,7 +182,7 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
 
     // The sum above จำนวนที่ขอ, alone and beside a row's own reason.
     await quantityOf(store).fill('9');
-    await refusedFor({ [spare]: 'จำนวนต้องเป็นจำนวนเต็มรีม' }, 'จำนวนที่ให้จ่าย 10.5 รีม เกินจำนวนที่ขอ 10 รีม');
+    await refusedFor({ [spare]: 'จำนวนที่จะจ่ายต้องเป็นจำนวนเต็มรีม' }, 'จำนวนที่ให้จ่าย 10.5 รีม เกินจำนวนที่ขอ 10 รีม');
     await quantityOf(spare).fill('3');
     await refusedFor({}, 'จำนวนที่ให้จ่าย 12 รีม เกินจำนวนที่ขอ 10 รีม');
     await expectThaiAlone(form);
@@ -338,7 +338,8 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
 
     // A Stock Material counted today: its Opening Balance is linked from the line, on the entry and on the summary.
     await quantityOf(counted).fill('1');
-    await refusedFor(counted, [`วันที่จ่ายต้องหลัง ${thai(today)} เพราะ ${counted} มียอดตั้งต้น ณ วันนั้น (เลขที่ยอดตั้งต้น ${balance.number})`]);
+    const dateText = `วันที่จ่ายต้องหลัง ${thai(today)} เพราะ ${counted} มียอดตั้งต้น ณ วันนั้น (เลขที่ยอดตั้งต้น ${balance.number})`;
+    await refusedFor(counted, [dateText]);
     const link = page.getByRole('link', { name: `เลขที่ยอดตั้งต้น ${balance.number}` });
     await expect(link).toHaveAttribute('href', `/opening-balances/${balance.id}`);
     await send();
@@ -346,9 +347,12 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
     await expect(page).toHaveURL(`${targetBaseUrl}/opening-balances/${balance.id}`);
     await expect(page.getByRole('heading', { level: 1 })).toContainText(`เลขที่ยอดตั้งต้น ${balance.number}`);
 
-    // Put right, it saves.
+    // Refused again on a new form, then put right in place, it saves.
     await page.goto(issueUrl);
     await quantityOf(store).fill('2');
+    await quantityOf(counted).fill('1');
+    await refusedFor(counted, [dateText]);
+    await quantityOf(counted).fill('');
     await send();
     await expect(page).toHaveURL(`${targetBaseUrl}/material-requests/${requestId}`);
     await expect(page.locator('[data-testid="requested-item-issued-0"]')).toHaveText('จ่ายแล้ว 2 รีม\nค้างจ่าย 8 รีม');

@@ -17,7 +17,7 @@ import {
   StateRefusalError,
   type CurrentState,
 } from './material-request.service.ts';
-import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
+import type { InRequestUnit, RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError } from './service-errors.ts';
@@ -221,7 +221,7 @@ export class MaterialRequestDecisionService {
       const { allocations, problems } = await decidablePlan(client, itemId, plan, reason);
       // F012-T4 (#304 MRQ-34, Q9; #308 R2): the Allowed Quantity never below the Issued Quantity, read after the lock, so
       // ไม่ให้จ่าย, which allows nothing, is refused once something is issued.
-      const { issued_quantity: issued, request_unit: requestUnit } = await issuedQuantityOf(client, itemId);
+      const { issued_quantity: issued, request_unit: requestUnit } = await issuedInRequestUnitOf(client, itemId);
       const allowed = allowedQuantityOf(plan);
       if (allowed < scaledOfStored(issued)) {
         problems.push({
@@ -272,7 +272,7 @@ const lockedState = async (client: pg.PoolClient, requestId: string, itemId: str
 
 // F012-T4 (#308 R2): the Issued Quantity of the Requested Item `itemId` and the Request Unit it is in, through T1's one
 // SQL source (#304 P4), as PostgreSQL gives it with no trailing zeros.
-const issuedQuantityOf = async (client: pg.PoolClient, itemId: string): Promise<{ issued_quantity: string; request_unit: { unit_id: string; name: string } }> => {
+const issuedInRequestUnitOf = async (client: pg.PoolClient, itemId: string): Promise<{ issued_quantity: string } & InRequestUnit> => {
   const { rows } = await client.query(
     `SELECT trim_scale(${issuedQuantity('i')})::text AS issued_quantity, ru.id AS request_unit_id, ru.name AS request_unit_name
      FROM requested_items i

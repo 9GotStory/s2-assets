@@ -58,9 +58,10 @@ const besideStyle: React.CSSProperties = { marginLeft: '0.75rem' };
 const lowStockStyle: React.CSSProperties = { marginLeft: '0.5rem', padding: '0.125rem 0.5rem', backgroundColor: '#fee2e2', color: '#991b1b', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' };
 const warningStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#92400e', margin: '0.25rem 0 0 0' };
 
-// #369: what the form calls the fields a refusal names; one of a row shows on that row, so it names no line.
+// #369: what the form calls the fields a refusal names; one of a row shows on that row, so it names no line. A row's
+// quantity is "จำนวนที่จะจ่าย", apart from the "จำนวน (หน่วยนับหลัก)" beside it (review decision RQ1).
 const REFUSAL_NAMES: RefusalNames = {
-  fields: { quantity: 'จำนวน', reason: DECISION_REASON_LABEL },
+  fields: { quantity: 'จำนวนที่จะจ่าย', reason: DECISION_REASON_LABEL },
   line: () => '',
   record: DECISION_LABEL,
 };

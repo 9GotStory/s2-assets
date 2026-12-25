@@ -19,6 +19,13 @@ export const REMAINING_TO_ISSUE_LABEL = 'ค้างจ่าย';
 export const PARTLY_ISSUED_LABEL = 'จ่ายบางส่วน';
 export const ISSUE_COMPLETE_LABEL = 'จ่ายเสร็จแล้ว';
 export const RECIPIENT_NAME_LABEL = 'ผู้รับวัสดุ';
+// #369: the fields a refusal names and an Issue Correction records a change of, as the Material Issue pages call them.
+export const MATERIAL_ISSUE_FIELD_LABELS: Record<string, string> = {
+  issue_date: ISSUE_DATE_LABEL,
+  recipient_name: RECIPIENT_NAME_LABEL,
+  note: 'หมายเหตุ',
+  quantity: 'จำนวนที่จ่าย',
+};
 // #304 Q3: the summary's submit; nothing is saved before it.
 export const CONFIRM_ISSUE_LABEL = 'ยืนยันการจ่าย';
 // #304 P11: ผู้รับวัสดุ is at most 200 characters and the note at most 2000.

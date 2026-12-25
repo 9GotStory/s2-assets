@@ -12,6 +12,7 @@ import {
   ISSUE_MATERIAL_LABEL,
   ISSUE_NOTE_MAX_LENGTH,
   ISSUED_QUANTITY_LABEL,
+  MATERIAL_ISSUE_FIELD_LABELS,
   MATERIAL_ISSUE_LABEL,
   RECIPIENT_NAME_LABEL,
   RECIPIENT_NAME_MAX_LENGTH,
@@ -34,7 +35,7 @@ import {
   requestNumberLine,
 } from '../components/materialRequestFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
-import { RefusalReasonLine } from '../components/RefusalProblems';
+import { RefusalItems, RefusalReasonLine } from '../components/RefusalProblems';
 import type { RefusalNames, RefusalProblem } from '../components/refusalText';
 
 const LOAD_ERRORS: Record<number, string> = {
@@ -108,7 +109,7 @@ const ConversionNote: React.FC<{ line: IssueLine; testId: string }> = ({ line, t
 
 // #369: what the form calls the fields a refusal names; one of a line shows on that line, so it names no line.
 const REFUSAL_NAMES: RefusalNames = {
-  fields: { issue_date: ISSUE_DATE_LABEL, recipient_name: RECIPIENT_NAME_LABEL, note: 'หมายเหตุ', quantity: 'จำนวนที่จ่าย' },
+  fields: MATERIAL_ISSUE_FIELD_LABELS,
   line: () => '',
   record: MATERIAL_ISSUE_LABEL,
 };
@@ -254,11 +255,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
         <p style={{ margin: 0 }}>ยังบันทึกการ{ISSUE_MATERIAL_LABEL}ไม่ได้ กรุณากด "แก้ไข" แล้วแก้ตามที่ระบุ</p>
         {others.length > 0 && (
           <ul data-testid="material-issue-problems" style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.25rem' }}>
-            {others.map((problem, index) => (
-              <li key={index}>
-                <RefusalReasonLine problem={problem} names={REFUSAL_NAMES} />
-              </li>
-            ))}
+            <RefusalItems problems={others} names={REFUSAL_NAMES} />
           </ul>
         )}
       </>
@@ -304,11 +301,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                 )}
                 {otherProblems.length > 0 && (
                   <ul role="alert" data-testid="material-issue-entry-problems" style={{ ...alertStyle, paddingLeft: '2rem' }}>
-                    {otherProblems.map((problem, index) => (
-                      <li key={index}>
-                        <RefusalReasonLine problem={problem} names={REFUSAL_NAMES} />
-                      </li>
-                    ))}
+                    <RefusalItems problems={otherProblems} names={REFUSAL_NAMES} />
                   </ul>
                 )}
                 {context.requested_items.map((item) => {

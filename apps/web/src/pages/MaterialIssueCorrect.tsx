@@ -81,8 +81,8 @@ interface AddedEntry {
 const sameQuantity = (a: string, b: string): boolean => scaled(a.trim()) === scaled(b);
 
 // What a problem says: the Requested Item's figures when a line would take it beyond its Allowed Quantity (#304 P6),
-// the server's message otherwise, as the issue form shows it; each Material Return it names links to its page. Only a
-// line's problem names the figures, so only a line's gives its Request Unit.
+// the server's message otherwise; each Material Return it names links to its page. Only a line's problem names the
+// figures, so only a line's gives its Request Unit.
 const ProblemItem: React.FC<{ problem: IssueCorrectionProblem; requestUnit?: Unit }> = ({ problem, requestUnit }) => (
   <p role="alert" style={problemStyle}>
     {problem.allowed_quantity !== undefined

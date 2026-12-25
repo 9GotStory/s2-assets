@@ -559,7 +559,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(400);
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
-    await expect(copier.getByRole('alert')).toHaveText('จำนวนต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)');
+    await expect(copier.getByRole('alert')).toHaveText('จำนวนที่จะจ่ายต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)');
     await expect(stock.getByRole('alert')).toHaveCount(0);
     expect(decisions).toHaveLength(2);
 
@@ -579,7 +579,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(409);
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
-    const fraction = 'จำนวนต้องเป็นจำนวนเต็มรีม';
+    const fraction = 'จำนวนที่จะจ่ายต้องเป็นจำนวนเต็มรีม';
     await expect(stock.getByRole('alert')).toHaveText(fraction);
     await expect(copier.getByRole('alert')).toHaveCount(0);
     const others = page.locator('[data-testid="requested-item-decide-problems"]');
