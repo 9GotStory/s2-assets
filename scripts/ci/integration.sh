@@ -11,6 +11,7 @@
 #      afterwards;
 #   3. at exit, however the run ends, remove its runner container, then every Testcontainers container
 #      the run left behind, and fail if one remains.
+# While the tests run, watch_test_containers stops them once more databases run than the files at work can hold.
 # A run in which no test ran, such as one whose -t names no test, exits 4 (common.sh, ran_no_test).
 # --remove-images also removes the two runner images afterwards, as CI does.
 #
@@ -54,8 +55,31 @@ podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/work" -w
 before=$(test_containers)
 remove_test_containers_on_exit
 
+# watch_test_containers <limit> <file>: stops the run once more than <limit> of its test containers run at the same time,
+# writing the number into <file>. It ends with this script, or when killed.
+watch_test_containers() {
+  local limit=$1 found=$2 running
+  while kill -0 "$$" 2>/dev/null; do
+    # Its output goes nowhere, so that a sleep left behind holds no pipe of the job's.
+    sleep 15 >/dev/null 2>&1
+    running=$(comm -13 <(printf '%s\n' "$before") <(podman ps -q --no-trunc --filter label=org.testcontainers=true | sort) | wc -l)
+    if ((running > limit)); then
+      echo "$running" >"$found"
+      note "$running test databases are running, and $MAX_WORKERS test files at a time need $limit at most: stopping the run" >&2
+      podman rm -f -t 0 --ignore "$runner" >/dev/null
+      return
+    fi
+  done
+}
+
 status=0
 run_log=$(mktemp)
+left_running=$(mktemp)
+# A file holds one database, and two for a while in evidence-migration.test.ts. A file that times out while its own
+# starts leaves it running to the end of the job, where it slows the next ones: in #368 they grew from 4 to 21, and 140
+# of 161 files timed out over 84 minutes (#368 retro, decision 8051711416).
+watch_test_containers "$((2 * MAX_WORKERS))" "$left_running" 9>&- &
+watcher=$!
 podman run --rm --name "$runner" \
   --network=host --userns=keep-id --security-opt label=disable \
   -v "$PWD:/work" -v "$socket:$socket" -w /work \
@@ -66,9 +90,12 @@ podman run --rm --name "$runner" \
   -e CI=true \
   -e NO_COLOR=1 \
   "$RUNNER_IMAGE" pnpm --filter api exec vitest run --maxWorkers="$MAX_WORKERS" "$@" 2>&1 | tee "$run_log" || status=$?
+kill "$watcher" 2>/dev/null || true
+wait "$watcher" 2>/dev/null || true
+stopped_at=$(<"$left_running")
 no_test=false
 ran_no_test "$run_log" && no_test=true
-rm -f -- "$run_log"
+rm -f -- "$run_log" "$left_running"
 
 failures=0
 remove_new_test_containers "$before"
@@ -83,6 +110,11 @@ if $remove_images; then
   done
 fi
 
+if [[ -n $stopped_at ]]; then
+  note "stopped at $tested_commit with $stopped_at test databases left running: the host was too slow to start them in time," \
+    "so the timeouts above say nothing about the change. Run it again on a quieter host" >&2
+  exit 1
+fi
 if $no_test; then
   note "no test ran at $tested_commit: no test matches $*" >&2
   exit "$NO_TEST_RAN"

@@ -7,8 +7,8 @@
 # scripts/check-aria-labels.sh and scripts/check-refusal-codes.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
 # scripts/dev/test-verify-merge.sh, scripts/dev/test-merge-pr.sh, scripts/dev/test-await-ci.sh, scripts/dev/test-pre-run-files.sh,
 # scripts/dev/test-check-glossary.sh,
-# scripts/ci/test-other-containers.sh, scripts/ci/test-quiet-host.sh and
-# scripts/ci/test-record-pass.sh; the API and Web production builds; the API and migration images.
+# scripts/ci/test-other-containers.sh, scripts/ci/test-quiet-host.sh, scripts/ci/test-record-pass.sh and
+# scripts/ci/test-container-watch.sh; the API and Web production builds; the API and migration images.
 #   --quick          stop after the typecheck and the API unit tests, for the implementation loop and
 #                    .githooks/pre-commit.
 #   --base <rev>     first run `git diff --check`, scripts/check-glossary.sh and scripts/check-migration-text.sh
@@ -108,6 +108,8 @@ note "e2e.sh's wait for a quiet host, with a stand-in load and sleep"
 scripts/ci/test-quiet-host.sh
 note "common.sh's record of a clean pass, in a throwaway repository"
 scripts/ci/test-record-pass.sh
+note "integration.sh's stop at too many test databases, with a stand-in podman and sleep"
+scripts/ci/test-container-watch.sh
 note "API production build"
 in_tooling pnpm --filter api run build
 note "Web production build"
