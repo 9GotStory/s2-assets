@@ -5,7 +5,7 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from './support/test-database.ts';
 import pg from 'pg';
 import { runMigrator } from '../../../../packages/db/src/migrator.ts';
 import { errorHandlerPlugin } from '../../src/plugins/error-handler.ts';
@@ -287,7 +287,7 @@ describe('Health & Readiness Integration Tests (T028 - US3)', () => {
     expect(migrationResult.error).toBeUndefined();
 
     app = await setupTestApp({ databaseUrl, pool });
-  }, 90_000);
+  }, 120_000);
 
   afterAll(async () => {
     if (app) {

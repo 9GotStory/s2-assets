@@ -34,7 +34,8 @@
 # failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
 # line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
-# RED ELSEWHERE, RED EARLIER, RED BY 500 or RED BEYOND -g, and 2 when one could not be applied or ran no test. Ctrl-C, or a TERM or HUP, passes on
+# RED ELSEWHERE, RED EARLIER, RED BY 500 or RED BEYOND -g, 2 when one could not be applied or ran no test, and 3 when
+# those that ran were red and the time limit left some to run. Ctrl-C, or a TERM or HUP, passes on
 # to the running break and waits for it to restore its files and its test run to clean up, then ends the
 # batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
 # after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
@@ -54,10 +55,14 @@
 # corrected with no file changed, and the next batch skipped them (#333 retro, decision 7552541275).
 #
 # --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of
-# n runs of consecutive breaks, so a batch runs in parts or again from where a stopped one left off. Run a
-# batch longer than 10 minutes as parts, each a foreground call of its own: left in the background, a
-# batch of 220 breaks was stopped at break 173 by Claude Code's low-memory reaper (#237 retro). A run started in a
+# n runs of consecutive breaks. A run started in a
 # working tree that another run is breaking waits for it to end, and says so (hold_tree, #367 retro).
+#
+# A batch ends itself within 9 minutes of its start, that wait included: before a break that would end later, were it as
+# long as the longest so far, it prints its table and the command that runs the rest. So run a batch as a foreground call
+# with a timeout of 10 minutes, then the command it prints, until it prints none. Past 10 minutes Claude Code moves the
+# call to the background, where its low-memory reaper stopped a batch of 220 breaks at break 173 (#237 retro); in #368
+# eight parts cut by hand ran over (#368 retro, decision 8051711416). EXPECT_RED_MINUTES sets another limit, 0 none.
 #
 # --worktree runs the batch in a detached worktree of HEAD under ~/.cache/s2-assets-expect-red, so the
 # working tree stays free for edits and readers while it runs: in #235 a batch of 82 breaks held the tree
@@ -162,7 +167,10 @@
 # or viewer.may…) also needs a break, one that swaps the capability for another: it goes red only in a test where the
 # two differ, an isolating test. In #333 { mayViewReturns: viewer.mayViewPlan } had none, the Supply Officer holding
 # both capabilities, and only the Standards review found it (#333 retro, decision 7552541275).
-# Exits 0 when every such line is covered and every old text
+# A line of a block that moved unchanged, its indentation aside (git diff --color-moved=blocks), is listed apart and needs
+# no break: give it one when it decides something else where it is now, such as a guard moved ahead of another. In #368
+# seven breaks, 19 minutes, went to lines that a new function had only taken in (#368 retro, decision 8051711416).
+# Exits 0 when every such line is covered or moved and every old text
 # occurs once, and 1 otherwise. In F009-T2 (#204) a plan
 # of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
 # review found them. A change that adds no line there is told so, not that every branch line has a break: in #261
@@ -308,7 +316,11 @@ if [[ ${1-} == --uncovered ]]; then
 import json, re, subprocess, sys
 base, batch, journeys = sys.argv[1:]
 SCOPE = ['apps/*/src/*', 'packages/*/src/*', 'apps/*/tests/e2e/support/*']
-diff = subprocess.run(['git', 'diff', '--unified=0', '--no-color', base, '--', *SCOPE], capture_output=True, text=True, check=True).stdout
+# git paints a line of a block that moved unchanged, its indentation aside, in a colour of its own (#368 retro).
+MOVED = '\x1b[36m+'
+painted = subprocess.run(['git', '-c', 'color.diff.new=green', '-c', 'color.diff.newMoved=cyan', 'diff', '--unified=0', '--color=always',
+                          '--color-moved=blocks', '--color-moved-ws=allow-indentation-change', base, '--', *SCOPE],
+                         capture_output=True, text=True, check=True).stdout
 breaks = json.load(open(batch, encoding='utf-8'))
 olds, always, zeroed = {}, {}, {}
 # A break whose new text opens `{true &&` renders a conditional render always (#308 retro).
@@ -334,10 +346,11 @@ CAPABILITY = re.compile(r'\b(?:requireCapability|requireAnyCapability|hasCapabil
 ORDER = re.compile(r'\bORDER BY\b|\.orderBy\(')
 # A cap of a route's shape: zod's .max( or .min( (#340 retro).
 CAP = re.compile(r'\.(?:max|min)\(')
-path, line, uncovered, added_lines = None, 0, [], 0
+path, line, uncovered, moved, added_lines = None, 0, [], [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
-for raw in diff.splitlines():
+for painted_line in painted.splitlines():
+    raw = re.sub(r'\x1b\[[0-9;]*m', '', painted_line)
     if raw.startswith('+++ '):
         path = raw[6:] if raw.startswith('+++ b/') else None
     elif raw.startswith('@@'):
@@ -345,26 +358,27 @@ for raw in diff.splitlines():
         after_covered_if = False
     elif raw.startswith('+') and path:
         added_lines += 1
+        listed = moved if painted_line.startswith(MOVED) else uncovered
         stripped = raw[1:].strip()
         covered = any(part in stripped or stripped in part for part in olds.get(path, []))
         branch = bool(BRANCH.search(stripped)) and not COMMENT.match(stripped)
         if branch:
             if not covered and not (after_covered_if and stripped.startswith('throw')):
-                uncovered.append(f'{path}:{line}: {stripped[:140]}')
+                listed.append(f'{path}:{line}: {stripped[:140]}')
             if path.startswith('apps/web/src/') and CONDITIONAL_RENDER.match(stripped) \
                     and not any(part in stripped for part in always.get(path, [])):
-                uncovered.append(f'{path}:{line}: a conditional render no break renders always ({{true && …}}): {stripped[:120]}')
+                listed.append(f'{path}:{line}: a conditional render no break renders always ({{true && …}}): {stripped[:120]}')
         if path.endswith(('.ts', '.tsx')) and path.split('/')[2] == 'src' and INDEXED.search(stripped) \
                 and not COMMENT.match(stripped) and not any(part in stripped or stripped in part for part in zeroed.get(path, [])):
-            uncovered.append(f'{path}:{line}: a path from a computed index no break puts [0] in: {stripped[:120]}')
+            listed.append(f'{path}:{line}: a path from a computed index no break puts [0] in: {stripped[:120]}')
         # A branch line already listed says so once.
         if path.startswith('apps/api/src/') and CAPABILITY.search(stripped) and not COMMENT.match(stripped) \
                 and not covered and not branch:
-            uncovered.append(f'{path}:{line}: a capability no break swaps: {stripped[:120]}')
+            listed.append(f'{path}:{line}: a capability no break swaps: {stripped[:120]}')
         if '/src/' in path and ORDER.search(stripped) and not COMMENT.match(stripped) and not covered:
-            uncovered.append(f'{path}:{line}: an order no break reverses: {stripped[:120]}')
+            listed.append(f'{path}:{line}: an order no break reverses: {stripped[:120]}')
         if path.startswith('apps/api/src/routes/') and CAP.search(stripped) and not COMMENT.match(stripped) and not covered:
-            uncovered.append(f'{path}:{line}: a cap no break moves: {stripped[:120]}')
+            listed.append(f'{path}:{line}: a cap no break moves: {stripped[:120]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
@@ -448,6 +462,9 @@ for b in breaks:
         misplaced.append(f"{b['name']}: a web break names its journey in \"red\", as \"Journey F010-T7.2:\"")
 # A web break's "red" names a journey title, and its -g selects that journey (#334 retro).
 misplaced.extend(line for line in journeys.split('\n') if line)
+if moved:
+    print(f'expect-red.sh: {len(moved)} line(s) moved unchanged, which need no break unless they decide something else where they are now:')
+    print('\n'.join(f'  {text}' for text in moved))
 if uncovered or misplaced:
     print('\n'.join(uncovered + misplaced))
     sys.exit(1)
@@ -455,7 +472,7 @@ order_note = f'{order_tests} added order test(s) named in "red"'
 if added_lines == 0:
     print(f"expect-red.sh: no line was added under {', '.join(SCOPE)} since {base}, so no branch line was checked; {order_note}; every old text occurs once")
 else:
-    print(f'expect-red.sh: every added branch line has a break, {order_note}, and every old text occurs once')
+    print(f'expect-red.sh: every added branch line has a break{" or moved unchanged" if moved else ""}, {order_note}, and every old text occurs once')
 EOF
 fi
 
@@ -470,10 +487,12 @@ if [[ ${1-} == --batch ]]; then
     note "name a journey title in \"red\" and select it with -g, a test title with -t: $journeys"
     exit 2
   fi
+  # The wait for the tree counts too: the call that started the batch has been running since.
+  export EXPECT_RED_STARTED=$EPOCHSECONDS
   [[ " ${*:3} " == *' --worktree '* ]] || hold_tree
   scripts/dev/memory-note.sh expect-red.sh
   exec python3 -I - "$0" "${@:2}" <<'EOF'
-import hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
+import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 script, batch, *options = sys.argv[1:]
 # Each break a batch ran, by name, with a fingerprint of its definition, for --changed-since (#333 retro).
 RUNS = f'{batch}.runs'
@@ -554,6 +573,11 @@ if in_worktree:
     dirty = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, check=True).stdout.splitlines()
     if dirty:
         refuse(f'--worktree tests HEAD, and these tracked files have uncommitted changes: {", ".join(line[3:] for line in dirty)}')
+STARTED = int(os.environ['EXPECT_RED_STARTED'])
+try:
+    MINUTES = float(os.environ.get('EXPECT_RED_MINUTES') or 9)
+except ValueError:
+    usage(f"EXPECT_RED_MINUTES={os.environ['EXPECT_RED_MINUTES']} is no number of minutes")
 breaks = json.load(open(batch, encoding='utf-8'))
 listed = len(breaks)
 
@@ -662,8 +686,12 @@ def without_grep(test):
 TICKET = re.compile(r'\b(F\d+-T\d+)\.\d')
 
 def run_breaks(applier):
-    rows, worst = [], 0
+    """Runs the breaks until one as long as the longest so far would end past the time limit (#368 retro)."""
+    rows, worst, longest = [], 0, 0
     for b in breaks:
+        began = time.time()
+        if MINUTES and began - STARTED + longest > MINUTES * 60:
+            break
         edits = edits_of(b)
         files = ', '.join(dict.fromkeys(e['file'] for e in edits))
         note(f"{b['name']}: breaking {files}")
@@ -735,6 +763,7 @@ def run_breaks(applier):
         note(f"{b['name']}: {result}")
         first_error = (errors[0][:120] if errors and result != 'STAYED GREEN' else '').replace('|', '¦')
         rows.append(f"| {b['name']} | {result} | {runs_of(out)} | {detail.replace('|', '¦')} | {first_error} |")
+        longest = max(longest, time.time() - began)
     return rows, worst
 
 def make_worktree(head):
@@ -767,7 +796,7 @@ try:
     rows, worst = run_breaks(os.path.join(worktree, 'scripts/dev/expect-red.sh') if worktree else script)
     # What each break was when this batch ran it, so that --changed-since keeps it once it is redefined.
     runs = recorded_runs()
-    runs.update({b['name']: fingerprint(b) for b in breaks})
+    runs.update({b['name']: fingerprint(b) for b in breaks[:len(rows)]})
     try:
         with open(RUNS, 'w', encoding='utf-8') as out:
             json.dump(runs, out, ensure_ascii=False, indent=1)
@@ -801,7 +830,13 @@ if worktree:
 print('| Break | Result | Runs | First failing test, or the last output | First Error: line |')
 print('|---|---|---|---|---|')
 print('\n'.join(rows))
-sys.exit(worst if removed else 2)
+rest = [b['name'] for b in breaks[len(rows):]]
+if rest:
+    # The names alone select the rest, so --part and --changed-since have done their work.
+    only = shlex.quote(f"^({'|'.join(map(re.escape, rest))})$")
+    print(f"\nexpect-red.sh: {len(rest)} of the {len(breaks)} breaks did not run within {MINUTES:g} minutes. Run them with:\n"
+          f"{script} --batch {shlex.quote(batch)} --only {only}{' --worktree' if in_worktree else ''}")
+sys.exit((worst or (3 if rest else 0)) if removed else 2)
 EOF
 fi
 

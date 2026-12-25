@@ -667,7 +667,21 @@ export default tseslint.config(
     rules: integrationRule(...REFUSAL_BODY_HALF, HELPER_STATUS_WITHOUT_BODY),
   },
   {
-    files: ['**/tests/**', '**/tests/**/*', '**/*.test.ts', '**/*.spec.ts'],
+    // #368 retro: a test database that is not ready is removed before its hook times out, only when it comes from here.
+    files: ['apps/api/tests/**/*.ts'],
+    ignores: ['apps/api/tests/integration/support/test-database.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          name: '@testcontainers/postgresql',
+          message: 'Import PostgreSqlContainer from tests/integration/support/test-database.ts, which sets its startup timeout (#368 retro).',
+        },
+      ],
+    },
+  },
+  {
+    files: ['**/tests/**','**/tests/**/*', '**/*.test.ts', '**/*.spec.ts'],
     rules: {
       'prefer-const': 'off',
       '@typescript-eslint/no-unused-vars': 'off',
