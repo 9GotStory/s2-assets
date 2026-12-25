@@ -17,7 +17,9 @@
 #     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro);
 #   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro);
 #   - a cap of a route's shape (.max(, .min() --uncovered asks a break of, and a RED by an earlier journey of the ticket
-#     a break names (#340 retro).
+#     a break names (#340 retro);
+#   - the time limit: the breaks it leaves, the command that runs them, and their fingerprints (#368 retro);
+#   - the lines of a block that moved unchanged, which --uncovered lists apart (#368 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -79,6 +81,10 @@ stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.4
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
 stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
+# A red test that takes two seconds (#368 retro).
+stand_in "$tmp/two-seconds.sh" 'sleep 2; exit 1'
+
+unset EXPECT_RED_MINUTES
 export XDG_CACHE_HOME=$tmp/cache
 cache=$XDG_CACHE_HOME/s2-assets-expect-red
 cd "$repo"
@@ -279,6 +285,35 @@ check '--changed-since keeps a break for its file, an edit, its test file, a tes
 check_left_behind '--changed-since'
 run --batch "$tmp/select.json" --changed-since "$base" --only '^S-(file|edits|test)$' --part 2/3
 check '--changed-since with --only and --part' 0 'running 1 of the 7 breaks: S-edits to S-edits'
+# A batch ends itself before a break that would end past its limit, were it as long as the longest so far, and prints the
+# command that runs the rest: in #368 eight parts cut by hand ran past 10 minutes (#368 retro, decision 8051711416).
+breaks limited "[$(break_of L-first README.md "$tmp/two-seconds.sh"), $(break_of 'L second (b|c)' README.md false),
+  $(break_of "L-third's" README.md false), $(break_of L-other README.md false)]"
+export EXPECT_RED_MINUTES=0.05
+run --batch "$tmp/limited.json" --only '^L.(first|second|third)'
+unset EXPECT_RED_MINUTES
+check 'the time limit leaves the breaks that would end past it' 3 '| L-first | RED |' '!| L second' "!| L-third" \
+  'expect-red.sh: 2 of the 3 breaks did not run within 0.05 minutes. Run them with:'
+check_left_behind 'the time limit'
+rest=$(sed -n '$p' "$tmp/out")
+[[ $(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1])))' "$tmp/limited.json.runs") == L-first ]] \
+  && problem= || problem="the runs file holds $(cat "$tmp/limited.json.runs")"
+report 'only the breaks that ran are recorded' "$problem" ''
+status=0
+eval "$rest" >"$tmp/out" 2>"$tmp/err" || status=$?
+check 'the command it prints runs the rest alone' 0 'running 2 of the 4 breaks' '| L second (b|c) | RED |' "| L-third's | RED |" '!did not run within'
+export EXPECT_RED_MINUTES=0.0001
+run --batch "$tmp/quick.json" --worktree
+unset EXPECT_RED_MINUTES
+check 'a limit gone before the first break runs none, and keeps --worktree' 3 '1 of the 1 breaks did not run' "--only '^(quick)\$' --worktree"
+check_left_behind 'a limit gone before the first break'
+export EXPECT_RED_MINUTES=0
+run --batch "$tmp/limited.json" --only first
+check 'a limit of 0 is none' 0 '| L-first | RED |' '!did not run within'
+export EXPECT_RED_MINUTES=nine
+run --batch "$tmp/quick.json"
+unset EXPECT_RED_MINUTES
+check 'a limit that is no number' 2 'EXPECT_RED_MINUTES=nine is no number of minutes'
 # A batch records each break it ran, and --changed-since keeps one whose definition changed since, its files unchanged:
 # in #333 seven corrected "says" were skipped (#333 retro, decision 7552541275).
 breaks redefined "[$(break_of D-same a.txt $unchanged_test), $(break_of D-again a.txt $unchanged_test)]"
@@ -678,6 +713,40 @@ breaks capped "[$sorted_breaks,
   {\"name\": \"P-ids\", \"file\": \"apps/api/src/routes/capped.routes.ts\", \"old\": \".max(MAX_LINES).optional();\", \"new\": \".optional();\", \"test\": [\"true\"]}]"
 run --uncovered "$base" "$tmp/capped.json"
 check '--uncovered takes a break that moves the cap as cover' 0 'every added branch line has a break'
+
+# --uncovered lists apart a line of a block that moved unchanged, into another indentation or file: in #368 seven breaks
+# went to such lines (#368 retro, decision 8051711416). A line that changed as it moved still needs its break.
+mkdir -p apps/web/src
+cat >apps/web/src/body.ts <<'TS'
+export const save = () => {
+  send({
+    received_date: receivedDate === '' ? null : receivedDate,
+    source_party_id: sourcePartyId === '' ? null : sourcePartyId,
+    unit_price: unitPrice === '' ? null : unitPrice,
+  });
+};
+TS
+git add apps/web/src/body.ts
+git commit -q -m 'a body in place'
+unmoved=$(git rev-parse HEAD)
+cat >apps/web/src/draft.ts <<'TS'
+export const draft = () => ({
+  received_date: receivedDate === '' ? null : receivedDate,
+  source_party_id: sourcePartyId === '' ? null : sourcePartyId,
+  unit_price: unitPrice === '' ? '0' : unitPrice,
+});
+TS
+printf '%s\n' 'export const save = () => {' '  send(draft());' '};' >apps/web/src/body.ts
+git add apps/web/src/draft.ts
+git commit -q -am 'the body moved into a function'
+run --uncovered "$unmoved" "$tmp/capped.json"
+check '--uncovered lists moved lines apart from one that changed as it moved' 1 \
+  '2 line(s) moved unchanged' $'\n  apps/web/src/draft.ts:2: received_date' $'\n  apps/web/src/draft.ts:3: source_party_id' \
+  $'\napps/web/src/draft.ts:4: unit_price'
+breaks moved "[$sorted_breaks,
+  {\"name\": \"V-price\", \"file\": \"apps/web/src/draft.ts\", \"old\": \"unit_price: unitPrice === ''\", \"new\": \"unit_price: false\", \"test\": [\"true\"]}]"
+run --uncovered "$unmoved" "$tmp/moved.json"
+check '--uncovered asks no break of a moved line' 0 '2 line(s) moved unchanged' 'every added branch line has a break or moved unchanged'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed

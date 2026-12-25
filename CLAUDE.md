@@ -89,7 +89,8 @@ through a support helper (`scripts/dev/pre-run-files.sh <pattern>...`), and `tes
 that adds a table referencing `users`, or a trigger, adds `auth.test.ts`, `capability.service.test.ts` and
 `session.service.test.ts`, which reset with `TRUNCATE users CASCADE` (#233). Such a
 pre-run counts as evidence for the HEAD its last line names, with the tree clean: run it again after any later
-change to what it runs, before its result goes to a reviewer. After review fixes that go to no further
+change to what it runs, before its result goes to a reviewer. After a change to `*.test.ts` or `*.spec.ts` files
+alone, that run is those files, and `route-smoke.spec.ts` when the ticket changes a page. After review fixes that go to no further
 review round, run only the test files the fix commit changes, then the full run. Start the full
 run once, after the code-review fixes are committed, together with the Product Owner's answer to any
 review decision whose recommended option changes code: a full run started before them has to be run
