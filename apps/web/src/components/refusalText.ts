@@ -1,7 +1,8 @@
 import { thaiDate } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
-import { BASE_UNIT_LABEL, UNIT_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, INACTIVE_LABEL, UNIT_LABEL } from './materialFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
+import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
 
 // #367 (#365): why a material write was refused, in Thai, from the problem's code and figures. The API's codes are in
 // apps/api/src/services/refusal-reason.ts; tests/e2e/support/refusal-reasons.ts fails the typecheck when one of them, or
@@ -23,6 +24,10 @@ interface ReasonFigures {
   STOCK_MATERIAL_OF_RECORDED_LINE: { recorded_position: number };
   STOCK_MATERIAL_HELD: HeldStockMaterial;
   AS_OF_DATE_NOT_BEFORE_RECORD: { record_date: string } & HeldStockMaterial;
+  REPEATED_STOCK_MATERIAL_AND_UNIT: { repeated_line: number };
+  STOCK_MATERIAL_AND_UNIT_OF_VOIDED_LINE: { recorded_position: number };
+  INACTIVE_LIST_ENTRY: { list_entry: { name: string } };
+  DATE_NOT_AFTER_OPENING_BALANCE: { date_field: string; stock_material: { name: string }; in_effect_opening_balance: { as_of_date: string } };
   EVERY_LINE_VOIDED: unknown;
   CHANGES_NOTHING: unknown;
   INACTIVE_UNIT: unknown;
@@ -32,6 +37,7 @@ interface ReasonFigures {
   TOO_MANY_DECIMAL_PLACES: unknown;
   OUT_OF_RANGE: unknown;
   NOT_GREATER_THAN_ZERO: unknown;
+  LESS_THAN_ZERO: unknown;
   FRACTION_IN_WHOLE_NUMBER_UNIT: unknown;
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: unknown;
   BASE_QUANTITY_OUT_OF_RANGE: unknown;
@@ -78,15 +84,25 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
     const holder = holderOf(held);
     return holder && `${fields.as_of_date}ต้องก่อน ${thaiDate(held.record_date)} เพราะ ${held.stock_material.name} มีรายการจาก${holder.kind}ในวันนั้น`;
   },
+  // As REPEATED_STOCK_MATERIAL, where a Stock Material may come again in another Unit.
+  REPEATED_STOCK_MATERIAL_AND_UNIT: ({ repeated_line }, _field, names, line) =>
+    names.line(repeated_line) === line ? `มีวัสดุและ${UNIT_LABEL}นี้มากกว่า 1 รายการ` : `ใช้วัสดุและ${UNIT_LABEL}เดียวกับ${names.line(repeated_line)}`,
+  STOCK_MATERIAL_AND_UNIT_OF_VOIDED_LINE: ({ recorded_position }) => `ใช้วัสดุและ${UNIT_LABEL}เดียวกับรายการที่ ${recorded_position + 1} ที่ยกเลิก`,
+  INACTIVE_LIST_ENTRY: ({ list_entry }, field) => `${field} "${list_entry.name}" ${INACTIVE_LABEL}แล้ว`,
+  // The Opening Balance itself follows as a link (InEffectHolderLink).
+  DATE_NOT_AFTER_OPENING_BALANCE: ({ date_field, stock_material, in_effect_opening_balance }, _field, { fields }) =>
+    `${fields[date_field]}ต้องหลัง ${thaiDate(in_effect_opening_balance.as_of_date)} เพราะ ${stock_material.name} มี${OPENING_BALANCE_LABEL} ณ วันนั้น`,
   EVERY_LINE_VOIDED: (_figures, _field, { record }) => `ต้องเหลืออย่างน้อย 1 รายการที่ไม่ยกเลิก หากต้องการยกเลิกทั้งหมด ให้กด "${VOID_LINE_LABEL}" ในหน้า${record}แทน`,
   CHANGES_NOTHING: () => 'ยังไม่มีการแก้ไขใดให้บันทึก',
   INACTIVE_UNIT: () => `${UNIT_LABEL}ที่เลือกหยุดใช้กับวัสดุนี้แล้ว`,
   UNKNOWN_UNIT: () => `วัสดุนี้ไม่มี${UNIT_LABEL}ที่เลือก`,
   UNKNOWN_CONVERSION_FACTOR: () => `${UNIT_LABEL}ที่เลือกยังไม่มีอัตราแปลง`,
-  NOT_A_DECIMAL: (_, field) => `${field}ต้องเป็นตัวเลข`,
+  // The pages show amounts with commas, and the API takes none (#368 review decision RQ1).
+  NOT_A_DECIMAL: (_, field) => `${field}ต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)`,
   TOO_MANY_DECIMAL_PLACES: (_, field) => `${field}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`,
   OUT_OF_RANGE: (_, field) => `${field}มากเกินไป`,
   NOT_GREATER_THAN_ZERO: (_, field) => `${field}ต้องมากกว่า 0`,
+  LESS_THAN_ZERO: (_, field) => `${field}ต้องไม่น้อยกว่า 0`,
   FRACTION_IN_WHOLE_NUMBER_UNIT: (_, field) => `${field}ต้องเป็นจำนวนเต็มใน${UNIT_LABEL}นี้`,
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`,
   BASE_QUANTITY_OUT_OF_RANGE: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มากเกินไป`,

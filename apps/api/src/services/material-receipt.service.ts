@@ -7,10 +7,20 @@ import { CATALOG_LISTS } from './catalog-list-entries.ts';
 import { parseDecimal } from './exact-decimal.ts';
 import { correctionChangeOf, refuseNewNegativeRunningBalance, voidChangeOf } from './negative-running-balance.ts';
 import { refuseNegativeStock, stockEffectsOf, voidEffectsOf } from './negative-stock.ts';
-import { lineFactsOf, planCorrection, type CorrectionFacts, type ListEntryRead, type RecordedLine } from './material-receipt-correction.ts';
+import {
+  inactiveListEntry,
+  lineFactsOf,
+  planCorrection,
+  receivedAfterToday,
+  receivedNotAfterOpeningBalance,
+  type CorrectionFacts,
+  type ListEntryRead,
+  type RecordedLine,
+} from './material-receipt-correction.ts';
 import { stockOf } from './stock-line-correction.ts';
 import { materialReceiptState, type MaterialReceiptState } from './material-receipt-state.ts';
-import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
+import type { RefusalProblem } from './refusal-reason.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { asStored, draftQuantityOf, pairKey, QUANTITY_REFUSALS, uuidOf, uuidOrNull } from './stock-line-input.ts';
@@ -117,15 +127,6 @@ export class MaterialReceiptNotDraftError extends Error {
   }
 }
 
-// One reason a confirm is refused, named by its field: `received_date`, `source_party_id`, `source_type_id`, `lines`,
-// or `lines[<i>].<field>`.
-export interface ReceiptConfirmProblem {
-  field: string;
-  message: string;
-  // For a line whose Stock Material has an Opening Balance in effect as of the Received Date or later (Q21).
-  in_effect_opening_balance?: InEffectOpeningBalance;
-}
-
 /** F010-T6 (#237): a correction (F010-T7, #238: or a void) of a Material Receipt that is still a Draft, at the version it has (start comment 7163337923). */
 export class MaterialReceiptNotReceivedError extends Error {
   statusCode = 409;
@@ -163,9 +164,9 @@ export class MaterialReceiptVoidedError extends Error {
 export class MaterialReceiptNotCorrectableError extends Error {
   statusCode = 409;
   code = 'NOT_CORRECTABLE';
-  problems: ReceiptConfirmProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: ReceiptConfirmProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Material Receipt cannot be corrected: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'MaterialReceiptNotCorrectableError';
     this.problems = problems;
@@ -176,9 +177,9 @@ export class MaterialReceiptNotCorrectableError extends Error {
 export class MaterialReceiptNotConfirmableError extends Error {
   statusCode = 409;
   code = 'NOT_CONFIRMABLE';
-  problems: ReceiptConfirmProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: ReceiptConfirmProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Material Receipt cannot be confirmed: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'MaterialReceiptNotConfirmableError';
     this.problems = problems;
@@ -189,25 +190,34 @@ export class MaterialReceiptNotConfirmableError extends Error {
 const unitPriceOf = (value: string, field: string): string => {
   const parsed = parseDecimal(value);
   if (!parsed.ok) {
-    throw new ValidationError(`${field} ${QUANTITY_REFUSALS[parsed.reason]}`);
+    throw new ValidationError(`${field} ${QUANTITY_REFUSALS[parsed.reason]}`, { field, code: parsed.reason });
   }
   if (parsed.scaled < 0n) {
-    throw new ValidationError(`${field} must be at least 0`);
+    throw new ValidationError(`${field} must be at least 0`, { field, code: 'LESS_THAN_ZERO' });
   }
   return value;
 };
+
+// What a Draft's save and a correction refuse alike (#368).
+const notADate = () => new ValidationError('received_date must be a date (YYYY-MM-DD)', { field: 'received_date', code: 'NOT_A_DATE' });
+const repeatedPair = (line: string, earlier: number) =>
+  new ValidationError(`${line}.unit_id repeats the Stock Material and Unit of lines[${earlier}]`, {
+    field: `${line}.unit_id`,
+    code: 'REPEATED_STOCK_MATERIAL_AND_UNIT',
+    repeated_line: earlier,
+  });
 
 // A Draft's facts once validated, before any lock. The retry fingerprint covers these.
 const normalizeDraft = (input: MaterialReceiptDraftInput) => {
   let receivedDate: string | null = null;
   if (input.received_date !== undefined && input.received_date !== null) {
     if (!isCalendarDate(input.received_date)) {
-      throw new ValidationError('received_date must be a date (YYYY-MM-DD)');
+      throw notADate();
     }
     receivedDate = input.received_date;
   }
   if (input.lines.length > MAX_RECEIPT_LINES) {
-    throw new ValidationError(`lines must hold at most ${MAX_RECEIPT_LINES} lines`);
+    throw new ValidationError(`lines must hold at most ${MAX_RECEIPT_LINES} lines`, { field: 'lines', code: 'TOO_MANY_LINES', max_lines: MAX_RECEIPT_LINES });
   }
   const pairs = new Map<string, number>();
   const lines = input.lines.map((line, position) => {
@@ -221,7 +231,7 @@ const normalizeDraft = (input: MaterialReceiptDraftInput) => {
       const pair = pairKey({ stock_material_id: stockMaterialId, unit_id: unitId });
       const earlier = pairs.get(pair);
       if (earlier !== undefined) {
-        throw new ValidationError(`${field}.unit_id repeats the Stock Material and Unit of lines[${earlier}]`);
+        throw repeatedPair(field, earlier);
       }
       pairs.set(pair, position);
     }
@@ -245,14 +255,20 @@ const normalizeDraft = (input: MaterialReceiptDraftInput) => {
 
 type DraftFacts = ReturnType<typeof normalizeDraft>;
 
+// The reason of a correction or a void, trimmed.
+const reasonOf = (value: string): string => {
+  const reason = normalizeText(value, 'reason', RECEIPT_CORRECTION_REASON_MAX_LENGTH, '');
+  if (reason === null) {
+    throw new ValidationError('reason must not be blank', { field: 'reason', code: 'REQUIRED' });
+  }
+  return reason;
+};
+
 // F010-T6 (#237): a correction's facts once validated, before any lock. The retry fingerprint covers these.
 const normalizeCorrection = (input: MaterialReceiptCorrectionInput): CorrectionFacts => {
-  const reason = normalizeText(input.reason, 'reason', RECEIPT_CORRECTION_REASON_MAX_LENGTH, '');
-  if (reason === null) {
-    throw new ValidationError('reason must not be blank');
-  }
+  const reason = reasonOf(input.reason);
   if (!isCalendarDate(input.received_date)) {
-    throw new ValidationError('received_date must be a date (YYYY-MM-DD)');
+    throw notADate();
   }
   const lineIds = new Map<string, number>();
   const pairs = new Map<string, number>();
@@ -272,7 +288,7 @@ const normalizeCorrection = (input: MaterialReceiptCorrectionInput): CorrectionF
     const pair = pairKey({ stock_material_id: stockMaterialId, unit_id: unitId });
     const earlier = pairs.get(pair);
     if (earlier !== undefined) {
-      throw new ValidationError(`${field}.unit_id repeats the Stock Material and Unit of lines[${earlier}]`);
+      throw repeatedPair(field, earlier);
     }
     pairs.set(pair, index);
     return {
@@ -510,51 +526,47 @@ export class MaterialReceiptService {
       const sourceType = header.source_type_id === null ? null : await lockedCatalogListEntry(client, 'source-type', header.source_type_id);
       const openingBalances = await openingBalancesInEffectOf(client, materialIds);
 
-      const problems: ReceiptConfirmProblem[] = [];
+      const problems: RefusalProblem[] = [];
       const today = bangkokDate(this.clock());
       if (header.received_date === null) {
-        problems.push({ field: 'received_date', message: 'received_date is required' });
+        problems.push({ field: 'received_date', code: 'REQUIRED', message: 'received_date is required' });
       } else if (header.received_date > today) {
-        problems.push({ field: 'received_date', message: `received_date must not be after today (${today}, Asia/Bangkok)` });
+        problems.push(receivedAfterToday(today));
       }
-      for (const [field, entry, concept] of [
-        ['source_party_id', sourceParty, 'Source Party'],
-        ['source_type_id', sourceType, 'Source Type'],
+      for (const [field, entry] of [
+        ['source_party_id', sourceParty],
+        ['source_type_id', sourceType],
       ] as const) {
         if (entry !== null && !entry.is_active) {
-          problems.push({ field, message: `${field} names ${entry.name}, a ${concept} that is Inactive` });
+          problems.push(inactiveListEntry(field, entry));
         }
       }
       if (lines.length === 0) {
-        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+        problems.push({ field: 'lines', code: 'NO_LINE', message: 'lines must hold at least one line' });
       }
       const movements = lines.map((line) => {
         const field = `lines[${line.position}]`;
         const openingBalance = openingBalances.get(line.stock_material_id);
         // Q21: a delivery already counted in the Opening Balance is never counted twice.
         if (openingBalance !== undefined && header.received_date !== null && header.received_date <= openingBalance.as_of_date) {
-          problems.push({
-            field: `${field}.stock_material_id`,
-            message: `${field}.stock_material_id names ${names.get(line.stock_material_id)!}, whose Opening Balance ${openingBalance.opening_balance_number} is as of ${openingBalance.as_of_date}: received_date must be after it`,
-            in_effect_opening_balance: openingBalance,
-          });
+          problems.push(receivedNotAfterOpeningBalance(field, { id: line.stock_material_id, name: names.get(line.stock_material_id)! }, openingBalance));
         }
         if (line.unit_id === null) {
-          problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id is required` });
+          problems.push({ field: `${field}.unit_id`, code: 'REQUIRED', message: `${field}.unit_id is required` });
         }
         if (line.quantity === null) {
-          problems.push({ field: `${field}.quantity`, message: `${field}.quantity is required` });
+          problems.push({ field: `${field}.quantity`, code: 'REQUIRED', message: `${field}.quantity is required` });
         }
         if (line.unit_id === null || line.quantity === null) {
           return null;
         }
         const materialUnits = units.get(line.stock_material_id)!;
         if (materialUnits.some(({ unit_id, is_active }) => unit_id === line.unit_id && !is_active)) {
-          problems.push({ field: `${field}.unit_id`, message: `${field}.unit_id names a Unit that is not active on its Stock Material` });
+          problems.push({ field: `${field}.unit_id`, code: 'INACTIVE_UNIT', message: `${field}.unit_id names a Unit that is not active on its Stock Material` });
         }
         const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
         if (!normalized.ok) {
-          problems.push({ field: `${field}.quantity`, message: `${field}.quantity ${QUANTITY_REFUSALS[normalized.reason]}` });
+          problems.push({ field: `${field}.quantity`, code: normalized.reason, message: `${field}.quantity ${QUANTITY_REFUSALS[normalized.reason]}` });
           return null;
         }
         return { line, normalized };
@@ -663,11 +675,11 @@ export class MaterialReceiptService {
       }
       // Start decision 2: voiding the whole Material Receipt is its own write.
       if (facts.lines.length === 0) {
-        throw new ValidationError('lines must keep at least one line not voided: void the whole Material Receipt instead');
+        throw new ValidationError('lines must keep at least one line not voided: void the whole Material Receipt instead', { field: 'lines', code: 'EVERY_LINE_VOIDED' });
       }
       const added = facts.lines.filter(({ line_id: lineId }) => lineId === null).length;
       if (recordedLines.length + added > MAX_RECEIPT_LINES) {
-        throw new ValidationError(`lines must hold at most ${MAX_RECEIPT_LINES} lines, voided ones included`);
+        throw new ValidationError(`lines must hold at most ${MAX_RECEIPT_LINES} lines, voided ones included`, { field: 'lines', code: 'TOO_MANY_LINES', max_lines: MAX_RECEIPT_LINES });
       }
 
       // 2. Every Stock Material its lines name before and after, by id; 3. their Units' list entries, then the Source
@@ -713,7 +725,7 @@ export class MaterialReceiptService {
         throw new MaterialReceiptNotCorrectableError(plan.problems);
       }
       if (plan.history === null) {
-        throw new ValidationError('This Receipt Correction changes nothing');
+        throw new ValidationError('This Receipt Correction changes nothing', { field: null, code: 'CHANGES_NOTHING' });
       }
       // F012-T7 (#311): its net effect per Stock Material must not leave today's Current Stock below nothing, read under
       // the lock and only once the correction's own rules pass (#231 P11; start decision SQ1, R4).
@@ -801,10 +813,7 @@ export class MaterialReceiptService {
    * reads ยกเลิกแล้ว and takes no correction or void again.
    */
   async void(actorId: string, id: string, input: MaterialReceiptVoidInput, { retryToken }: { retryToken: string }): Promise<MaterialReceiptVersion> {
-    const reason = normalizeText(input.reason, 'reason', RECEIPT_CORRECTION_REASON_MAX_LENGTH, '');
-    if (reason === null) {
-      throw new ValidationError('reason must not be blank');
-    }
+    const reason = reasonOf(input.reason);
     const payload = { material_receipt_id: id, expected_version: input.expected_version, reason };
     // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
     const acknowledged = input.acknowledge_negative_running_balance === true;

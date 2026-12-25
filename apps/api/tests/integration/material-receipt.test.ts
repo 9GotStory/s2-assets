@@ -51,13 +51,13 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
     material_receipt_history: await tableCount('material_receipt_history'),
   });
 
-  // A Draft save refused with Feature 002's validation shape, its message `message`, and nothing saved.
-  const expectDraftRefused = async (send: () => Promise<{ statusCode: number; json: () => any }>, message: string) => {
+  // A Draft save refused with Feature 002's validation shape, its message `message`, and nothing saved. One the form can
+  // cause carries `problem` beside it, as its one problem (#368); any other carries none.
+  const expectDraftRefused = async (send: () => Promise<{ statusCode: number; json: () => any }>, message: string, problem?: { field: string; code: string; [figure: string]: unknown }) => {
     const before = await counts();
     const res = await send();
     expect(res.statusCode).toBe(400);
-    // The whole answer: the shared quantity and text rules' code reaches the Opening Balance's routes alone (#367).
-    expect(res.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message });
+    expect(res.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message, ...(problem && { problems: [{ ...problem, message }] }) });
     expect(await counts()).toEqual(before);
   };
 
@@ -184,7 +184,14 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       expect((await createDraft({ lines: [line(paper.id, null, '1'), line(paper.id, null, '2')] })).statusCode).toBe(201);
       await expectDraftRefused(
         () => createDraft({ lines: [line(paper.id, paper.box, '1'), line(pens.id, pens.box, '1'), line(paper.id.toUpperCase(), paper.box.toUpperCase(), '2')] }),
-        'lines[2].unit_id repeats the Stock Material and Unit of lines[0]'
+        'lines[2].unit_id repeats the Stock Material and Unit of lines[0]',
+        { field: 'lines[2].unit_id', code: 'REPEATED_STOCK_MATERIAL_AND_UNIT', repeated_line: 0 }
+      );
+      // The line repeated is named by its own place, not always the first.
+      await expectDraftRefused(
+        () => createDraft({ lines: [line(pens.id, pens.box, '1'), line(paper.id, paper.box, '1'), line(paper.id, paper.box, '2')] }),
+        'lines[2].unit_id repeats the Stock Material and Unit of lines[1]',
+        { field: 'lines[2].unit_id', code: 'REPEATED_STOCK_MATERIAL_AND_UNIT', repeated_line: 1 }
       );
     });
 
@@ -194,21 +201,32 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const res = await createDraft({ lines: pairs.slice(0, 50) });
       expect(res.statusCode).toBe(201);
       expect((await receiptOf(res.json().material_receipt_id)).lines).toHaveLength(50);
-      await expectDraftRefused(() => createDraft({ lines: pairs.slice(0, 51) }), 'lines must hold at most 50 lines');
+      await expectDraftRefused(() => createDraft({ lines: pairs.slice(0, 51) }), 'lines must hold at most 50 lines', { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 50 });
     });
 
     it('refuses a Received Date that is not a date, and saves one sent empty as none', async () => {
-      await expectDraftRefused(() => createDraft({ received_date: '2026-02-30', lines: [] }), 'received_date must be a date (YYYY-MM-DD)');
+      await expectDraftRefused(() => createDraft({ received_date: '2026-02-30', lines: [] }), 'received_date must be a date (YYYY-MM-DD)', { field: 'received_date', code: 'NOT_A_DATE' });
       expect((await receiptOf(await draft({ received_date: null, source_party_id: null, source_type_id: null, lines: [] }))).received_date).toBeNull();
     });
 
     it('refuses a Receipt Reference over 500 characters or with a control character, a note over 2000 characters, and a line note over 500 (P7)', async () => {
       const paper = await stocked();
       expect((await createDraft({ receipt_reference: 'ก'.repeat(500), note: 'ข'.repeat(2000), lines: [line(paper.id, null, null, { note: 'ค'.repeat(500) })] })).statusCode).toBe(201);
-      await expectDraftRefused(() => createDraft({ receipt_reference: 'ก'.repeat(501), lines: [] }), 'receipt_reference must be at most 500 characters');
-      await expectDraftRefused(() => createDraft({ receipt_reference: 'ใบส่งของ\u0007', lines: [] }), 'receipt_reference must not contain control characters');
-      await expectDraftRefused(() => createDraft({ note: 'ข'.repeat(2001), lines: [] }), 'note must be at most 2000 characters');
-      await expectDraftRefused(() => createDraft({ lines: [line(paper.id, null, null, { note: 'ค'.repeat(501) })] }), 'lines[0].note must be at most 500 characters');
+      await expectDraftRefused(() => createDraft({ receipt_reference: 'ก'.repeat(501), lines: [] }), 'receipt_reference must be at most 500 characters', {
+        field: 'receipt_reference',
+        code: 'TOO_LONG',
+        max_length: 500,
+      });
+      await expectDraftRefused(() => createDraft({ receipt_reference: 'ใบส่งของ\u0007', lines: [] }), 'receipt_reference must not contain control characters', {
+        field: 'receipt_reference',
+        code: 'CONTROL_CHARACTERS',
+      });
+      await expectDraftRefused(() => createDraft({ note: 'ข'.repeat(2001), lines: [] }), 'note must be at most 2000 characters', { field: 'note', code: 'TOO_LONG', max_length: 2000 });
+      await expectDraftRefused(() => createDraft({ lines: [line(paper.id, null, null, { note: 'ค'.repeat(501) })] }), 'lines[0].note must be at most 500 characters', {
+        field: 'lines[0].note',
+        code: 'TOO_LONG',
+        max_length: 500,
+      });
     });
 
     it('refuses a quantity that is not a decimal, has more than four decimal places, is too large, or is not greater than 0, naming its line', async () => {
@@ -216,10 +234,11 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const pens = await stocked();
       const second = (quantity: string) => createDraft({ lines: [line(pens.id, pens.ream, '1'), line(paper.id, paper.ream, quantity)] });
       expect((await second('0.0001')).statusCode).toBe(201);
-      await expectDraftRefused(() => second('สอง'), 'lines[1].quantity must be a decimal number');
-      await expectDraftRefused(() => second('1.00001'), 'lines[1].quantity must have at most four decimal places');
-      await expectDraftRefused(() => second('100000000000000'), 'lines[1].quantity is too large');
-      await expectDraftRefused(() => second('0'), 'lines[1].quantity must be greater than 0');
+      const field = 'lines[1].quantity';
+      await expectDraftRefused(() => second('สอง'), 'lines[1].quantity must be a decimal number', { field, code: 'NOT_A_DECIMAL' });
+      await expectDraftRefused(() => second('1.00001'), 'lines[1].quantity must have at most four decimal places', { field, code: 'TOO_MANY_DECIMAL_PLACES' });
+      await expectDraftRefused(() => second('100000000000000'), 'lines[1].quantity is too large', { field, code: 'OUT_OF_RANGE' });
+      await expectDraftRefused(() => second('0'), 'lines[1].quantity must be greater than 0', { field, code: 'NOT_GREATER_THAN_ZERO' });
     });
 
     it('refuses a Unit Price that is not a decimal, has more than four decimal places, is too large, or is below 0, naming its line (Q8)', async () => {
@@ -228,10 +247,11 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const second = (unitPrice: string) => createDraft({ lines: [line(pens.id, pens.ream, '1'), line(paper.id, paper.ream, '1', { unit_price: unitPrice })] });
       expect((await second('0')).statusCode).toBe(201);
       expect((await second('99.9999')).statusCode).toBe(201);
-      await expectDraftRefused(() => second('ร้อย'), 'lines[1].unit_price must be a decimal number');
-      await expectDraftRefused(() => second('1.00001'), 'lines[1].unit_price must have at most four decimal places');
-      await expectDraftRefused(() => second('100000000000000'), 'lines[1].unit_price is too large');
-      await expectDraftRefused(() => second('-0.0001'), 'lines[1].unit_price must be at least 0');
+      const field = 'lines[1].unit_price';
+      await expectDraftRefused(() => second('ร้อย'), 'lines[1].unit_price must be a decimal number', { field, code: 'NOT_A_DECIMAL' });
+      await expectDraftRefused(() => second('1.00001'), 'lines[1].unit_price must have at most four decimal places', { field, code: 'TOO_MANY_DECIMAL_PLACES' });
+      await expectDraftRefused(() => second('100000000000000'), 'lines[1].unit_price is too large', { field, code: 'OUT_OF_RANGE' });
+      await expectDraftRefused(() => second('-0.0001'), 'lines[1].unit_price must be at least 0', { field, code: 'LESS_THAN_ZERO' });
     });
 
     it('refuses a line naming no Stock Material or a Unit its Stock Material does not have, and a Source Party or Source Type not on its list', async () => {
@@ -416,14 +436,14 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
     });
 
     it('refuses a Draft with no line', async () => {
-      await expectNotConfirmable(await draft(complete([])), [{ field: 'lines', message: 'lines must hold at least one line' }]);
+      await expectNotConfirmable(await draft(complete([])), [{ field: 'lines', code: 'NO_LINE', message: 'lines must hold at least one line' }]);
     });
 
     it('refuses a Draft with no Received Date, or one after today in Asia/Bangkok (Q5, MRC-05)', async () => {
       const paper = await stocked();
-      await expectNotConfirmable(await draft({ lines: [line(paper.id, paper.ream, '1')] }), [{ field: 'received_date', message: 'received_date is required' }]);
+      await expectNotConfirmable(await draft({ lines: [line(paper.id, paper.ream, '1')] }), [{ field: 'received_date', code: 'REQUIRED', message: 'received_date is required' }]);
       await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { received_date: '2026-11-25' })), [
-        { field: 'received_date', message: 'received_date must not be after today (2026-11-24, Asia/Bangkok)' },
+        { field: 'received_date', code: 'AFTER_TODAY', today: '2026-11-24', message: 'received_date must not be after today (2026-11-24, Asia/Bangkok)' },
       ]);
     });
 
@@ -431,8 +451,8 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const paper = await stocked();
       const pens = await stocked();
       await expectNotConfirmable(await draft(complete([line(pens.id, pens.ream, '1'), line(paper.id, null, '1'), line(paper.id, paper.ream, null)])), [
-        { field: 'lines[1].unit_id', message: 'lines[1].unit_id is required' },
-        { field: 'lines[2].quantity', message: 'lines[2].quantity is required' },
+        { field: 'lines[1].unit_id', code: 'REQUIRED', message: 'lines[1].unit_id is required' },
+        { field: 'lines[2].quantity', code: 'REQUIRED', message: 'lines[2].quantity is required' },
       ]);
     });
 
@@ -440,20 +460,24 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const paper = await stocked();
       const id = await draft(complete([line(paper.id, paper.ream, '1'), line(paper.id, paper.box, '1')]));
       expect((await replaceUnits(paper.id, inOrder(unitsAsRead(await materialOf(paper.id)), [paper.box, false]))).statusCode).toBe(200);
-      await expectNotConfirmable(id, [{ field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material' }]);
+      await expectNotConfirmable(id, [{ field: 'lines[1].unit_id', code: 'INACTIVE_UNIT', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material' }]);
     });
 
-    it('refuses a fraction in a whole-number Unit, and a Base Quantity that is not whole or has more than four decimal places, naming the line', async () => {
+    it('refuses a fraction in a whole-number Unit, and a Base Quantity that is not whole, has more than four decimal places or is too large, naming the line', async () => {
       const paper = await stocked();
-      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1.5')])), [{ field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' }]);
+      const field = 'lines[0].quantity';
+      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1.5')])), [{ field, code: 'FRACTION_IN_WHOLE_NUMBER_UNIT', message: 'lines[0].quantity must be a whole number in its Unit' }]);
       const sheet = await unitNamed();
       const half = await stocked({ alternate_units: [{ unit_id: sheet, conversion_factor: '5', whole_number_only: false }] });
       await expectNotConfirmable(await draft(complete([line(half.id, sheet, '0.5')])), [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' },
+        { field, code: 'BASE_QUANTITY_NOT_WHOLE', message: 'lines[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' },
       ]);
       const tiny = await stocked({ wholeNumberOnly: false, alternate_units: [{ unit_id: sheet, conversion_factor: '0.0001', whole_number_only: false }] });
       await expectNotConfirmable(await draft(complete([line(tiny.id, sheet, '0.5')])), [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity with more than four decimal places' },
+        { field, code: 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES', message: 'lines[0].quantity gives a Base Quantity with more than four decimal places' },
+      ]);
+      await expectNotConfirmable(await draft(complete([line(paper.id, paper.box, '99999999999999')])), [
+        { field, code: 'BASE_QUANTITY_OUT_OF_RANGE', message: 'lines[0].quantity gives a Base Quantity that is too large' },
       ]);
     });
 
@@ -463,7 +487,9 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const name = (await entryOf('party', party)).name;
       const id = await draft(complete([line(paper.id, paper.ream, '1')], { source_party_id: party }));
       expect((await entryWrite('party', party, 'inactivate')).statusCode).toBe(200);
-      await expectNotConfirmable(id, [{ field: 'source_party_id', message: `source_party_id names ${name}, a Source Party that is Inactive` }]);
+      await expectNotConfirmable(id, [
+        { field: 'source_party_id', code: 'INACTIVE_LIST_ENTRY', list_entry: { id: party, name }, message: `source_party_id names ${name}, a Source Party that is Inactive` },
+      ]);
       expect((await entryWrite('party', party, 'reactivate')).statusCode).toBe(200);
       expect((await confirm(id, 1)).statusCode).toBe(200);
     });
@@ -474,7 +500,9 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const name = (await entryOf('type', type)).name;
       const id = await draft(complete([line(paper.id, paper.ream, '1')], { source_type_id: type }));
       expect((await entryWrite('type', type, 'inactivate')).statusCode).toBe(200);
-      await expectNotConfirmable(id, [{ field: 'source_type_id', message: `source_type_id names ${name}, a Source Type that is Inactive` }]);
+      await expectNotConfirmable(id, [
+        { field: 'source_type_id', code: 'INACTIVE_LIST_ENTRY', list_entry: { id: type, name }, message: `source_type_id names ${name}, a Source Type that is Inactive` },
+      ]);
     });
 
     it('refuses a line of a Stock Material whose Opening Balance in effect is as of the Received Date or later, and confirms one dated after it (Q21, story 23)', async () => {
@@ -484,15 +512,16 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const inEffect = { opening_balance_id: opening.id, opening_balance_number: opening.number, as_of_date: '2026-10-31' };
       // A Stock Material with no Opening Balance takes any date (story 45).
       const onAsOf = await draft(complete([line(pens.id, pens.ream, '1'), line(paper.id, paper.box, '1'), line(paper.id, paper.ream, '1')], { received_date: '2026-10-31' }));
-      const message = (position: number) =>
-        `lines[${position}].stock_material_id names ${paper.name}, whose Opening Balance ${opening.number} is as of 2026-10-31: received_date must be after it`;
-      await expectNotConfirmable(onAsOf, [
-        { field: 'lines[1].stock_material_id', message: message(1), in_effect_opening_balance: inEffect },
-        { field: 'lines[2].stock_material_id', message: message(2), in_effect_opening_balance: inEffect },
-      ]);
-      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { received_date: '2026-10-01' })), [
-        { field: 'lines[0].stock_material_id', message: message(0), in_effect_opening_balance: inEffect },
-      ]);
+      const asOf = (position: number) => ({
+        field: `lines[${position}].stock_material_id`,
+        code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+        date_field: 'received_date',
+        stock_material: { id: paper.id, name: paper.name },
+        message: `lines[${position}].stock_material_id names ${paper.name}, whose Opening Balance ${opening.number} is as of 2026-10-31: received_date must be after it`,
+        in_effect_opening_balance: inEffect,
+      });
+      await expectNotConfirmable(onAsOf, [asOf(1), asOf(2)]);
+      await expectNotConfirmable(await draft(complete([line(paper.id, paper.ream, '1')], { received_date: '2026-10-01' })), [asOf(0)]);
       const after = await draft(complete([line(paper.id, paper.ream, '1')], { received_date: '2026-11-01' }));
       expect((await confirm(after, 1)).statusCode).toBe(200);
       expect((await materialOf(paper.id)).current_stock).toBe('11');
@@ -505,12 +534,13 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
       const id = await draft({ source_party_id: party, source_type_id: type, lines: [line(paper.id, null, null)] });
       expect((await entryWrite('party', party, 'inactivate')).statusCode).toBe(200);
       expect((await entryWrite('type', type, 'inactivate')).statusCode).toBe(200);
+      const [partyName, typeName] = [(await entryOf('party', party)).name, (await entryOf('type', type)).name];
       await expectNotConfirmable(id, [
-        { field: 'received_date', message: 'received_date is required' },
-        { field: 'source_party_id', message: `source_party_id names ${(await entryOf('party', party)).name}, a Source Party that is Inactive` },
-        { field: 'source_type_id', message: `source_type_id names ${(await entryOf('type', type)).name}, a Source Type that is Inactive` },
-        { field: 'lines[0].unit_id', message: 'lines[0].unit_id is required' },
-        { field: 'lines[0].quantity', message: 'lines[0].quantity is required' },
+        { field: 'received_date', code: 'REQUIRED', message: 'received_date is required' },
+        { field: 'source_party_id', code: 'INACTIVE_LIST_ENTRY', list_entry: { id: party, name: partyName }, message: `source_party_id names ${partyName}, a Source Party that is Inactive` },
+        { field: 'source_type_id', code: 'INACTIVE_LIST_ENTRY', list_entry: { id: type, name: typeName }, message: `source_type_id names ${typeName}, a Source Type that is Inactive` },
+        { field: 'lines[0].unit_id', code: 'REQUIRED', message: 'lines[0].unit_id is required' },
+        { field: 'lines[0].quantity', code: 'REQUIRED', message: 'lines[0].quantity is required' },
       ]);
     });
 

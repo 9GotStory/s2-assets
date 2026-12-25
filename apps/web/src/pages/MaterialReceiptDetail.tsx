@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
+import { refusalProblems } from '../components/RefusalProblems';
+import type { RefusalNames } from '../components/refusalText';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
@@ -22,6 +24,8 @@ import {
   CONFIRM_RECEIPT_LABEL,
   formatAmount,
   lineAmount,
+  MATERIAL_RECEIPT_FIELD_LABELS,
+  MATERIAL_RECEIPT_GONE,
   MATERIAL_RECEIPT_HISTORY_KIND_LABELS,
   MATERIAL_RECEIPT_STATE_LABELS,
   RECEIPT_CORRECTION_LABEL,
@@ -32,12 +36,11 @@ import {
   VOID_LINE_LABEL,
   VOIDED_LINE_LABEL,
   type MaterialReceiptDetail as ReceiptDetail,
-  type ReceiptConfirmProblem,
   type ReceiptCorrectionChange,
   type ReceiptCorrectionFacts,
   type ReceiptListEntry,
 } from '../components/materialReceiptFacts';
-import { EDIT_DRAFT_LABEL, openingBalanceNumberLine, REMOVE_DRAFT_LABEL, STOCK_MOVEMENT_LABEL } from '../components/openingBalanceFacts';
+import { EDIT_DRAFT_LABEL, REMOVE_DRAFT_LABEL, STOCK_MOVEMENT_LABEL } from '../components/openingBalanceFacts';
 import { FISCAL_YEAR_LABEL } from '../components/verificationFacts';
 
 const THAI_DATE_TIME = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
@@ -54,10 +57,11 @@ const actionStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', borderRadi
 
 type Action = 'confirm' | 'remove';
 
-// A refusal names a line by its place, `lines[<i>]`: the page names it by its number in the table (ลำดับ).
-const problemLine = (problem: ReceiptConfirmProblem): string => {
-  const line = /^lines\[(\d+)\]/.exec(problem.field);
-  return line === null ? problem.message : `รายการที่ ${Number(line[1]) + 1}: ${problem.message}`;
+// #368: what a refused confirm or void calls its fields, and a line by its number in the table (ลำดับ).
+const REFUSAL_NAMES: RefusalNames = {
+  fields: { ...MATERIAL_RECEIPT_FIELD_LABELS, reason: 'เหตุผลที่ยกเลิก' },
+  line: (index) => `รายการที่ ${index + 1}`,
+  record: MATERIAL_RECEIPT_LABEL,
 };
 
 // A list entry's name, marked when it is Inactive now, or "-" for none.
@@ -65,15 +69,11 @@ const entryLine = (entry: ReceiptListEntry | null): string => (entry === null ? 
 
 // F010-T6 (#237): the name of each field a Receipt Correction records a change of.
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
-  received_date: RECEIVED_DATE_LABEL,
+  ...MATERIAL_RECEIPT_FIELD_LABELS,
   source_party: SOURCE_PARTY_LABEL,
   source_type: SOURCE_TYPE_LABEL,
-  receipt_reference: RECEIPT_REFERENCE_LABEL,
-  note: 'หมายเหตุ',
   stock_material: STOCK_MATERIAL_LABEL,
   unit: UNIT_LABEL,
-  quantity: 'จำนวน',
-  unit_price: UNIT_PRICE_LABEL,
   conversion_factor: CONVERSION_FACTOR_LABEL,
   base_quantity: `จำนวน (${BASE_UNIT_LABEL})`,
 };
@@ -249,7 +249,10 @@ const MaterialReceiptDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 csrfToken={csrfToken}
                 requestError={() => (reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null)}
                 requestBody={() => ({ expected_version: detail.version, reason })}
-                refusedList={(body) => stockShortfallRefusal(body, 'material-receipt-void-shortfalls')}
+                refusedList={(body) =>
+                  refusalProblems(body, REFUSAL_NAMES, `ยัง${VOID_LINE_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`, 'material-receipt-void-problems') ??
+                  stockShortfallRefusal(body, 'material-receipt-void-shortfalls')
+                }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${MATERIAL_RECEIPT_LABEL}`}
                 refusedMessage={`ไม่สามารถ${VOID_LINE_LABEL}ได้`}
                 staleMessage={`มีผู้แก้ไข${MATERIAL_RECEIPT_LABEL}นี้ไปแล้ว กรุณาโหลดใหม่`}
@@ -292,24 +295,9 @@ const MaterialReceiptDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 requestError={() => null}
                 requestBody={() => ({ expected_version: detail.version })}
                 refusedList={(body) =>
-                  Array.isArray(body?.problems) ? (
-                    <>
-                      <p style={{ margin: '0 0 0.5rem 0' }}>ยังยืนยันไม่ได้ กรุณาแก้ไขร่างตามรายการนี้</p>
-                      <ul data-testid="material-receipt-confirm-problems" style={{ margin: 0, paddingLeft: '1.25rem' }}>
-                        {(body!.problems as ReceiptConfirmProblem[]).map((problem, index) => (
-                          <li key={index}>
-                            {problemLine(problem)}
-                            {problem.in_effect_opening_balance && (
-                              <>
-                                {' '}
-                                (<Link to={`/opening-balances/${problem.in_effect_opening_balance.opening_balance_id}`}>{openingBalanceNumberLine(problem.in_effect_opening_balance.opening_balance_number)}</Link>)
-                              </>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  ) : null
+                  body?.code === 'NOT_FOUND'
+                    ? MATERIAL_RECEIPT_GONE
+                    : refusalProblems(body, REFUSAL_NAMES, 'ยังยืนยันไม่ได้ กรุณาแก้ไขร่างตามรายการนี้', 'material-receipt-confirm-problems')
                 }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${MATERIAL_RECEIPT_LABEL}`}
                 refusedMessage={acting === 'confirm' ? `ไม่สามารถ${CONFIRM_RECEIPT_LABEL}ได้` : `ไม่สามารถ${REMOVE_DRAFT_LABEL}ได้`}

@@ -208,18 +208,21 @@ describe('Material Receipt void (Seam A - F010-T7)', () => {
       expect(await receiptOf(id)).toEqual(voided);
     });
 
-    it('needs a nonblank reason of at most 2000 characters', async () => {
+    it('needs a nonblank reason of at most 2000 characters with no control character', async () => {
       const paper = await stocked();
       const { id } = await received([line(paper.id, paper.ream, '2')]);
       const before = await counts();
-      for (const [reason, message] of [
-        [' \n ', 'reason must not be blank'],
-        ['', 'reason must not be blank'],
-        ['ก'.repeat(2001), 'reason must be at most 2000 characters'],
+      for (const { reason, message, problem } of [
+        { reason: ' \n ', message: 'reason must not be blank', problem: { code: 'REQUIRED' } },
+        { reason: '', message: 'reason must not be blank', problem: { code: 'REQUIRED' } },
+        { reason: 'ก'.repeat(2001), message: 'reason must be at most 2000 characters', problem: { code: 'TOO_LONG', max_length: 2000 } },
+        { reason: 'รับซ้ำ\u0007', message: 'reason must not contain control characters', problem: { code: 'CONTROL_CHARACTERS' } },
       ]) {
         const res = await voidReceipt(id, 2, reason);
         expect(res.statusCode).toBe(400);
         expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message });
+        // Its one problem, as a correction's (#368).
+        expect(res.json().problems).toEqual([{ field: 'reason', ...problem, message }]);
       }
       const unsent = await api.post(officer, `/material-receipts/${id}/void`, { expected_version: 2 }, { 'x-retry-token': crypto.randomUUID() });
       expect(unsent.statusCode).toBe(400);

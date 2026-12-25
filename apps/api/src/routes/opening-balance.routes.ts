@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields } from './list-query.ts';
-import { errorBody, parseWrite } from './write-request.ts';
+import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { hasDisallowedControlChars } from '../services/control-characters.ts';
 import type { OpeningBalanceReadService } from '../services/opening-balance-read.service.ts';
@@ -122,11 +122,10 @@ const refusalOf = (err: unknown) => {
   if (err instanceof StaleBeforeConflictError || err instanceof OpeningBalanceNotDraftError || err instanceof OpeningBalanceNotConfirmedError || err instanceof OpeningBalanceVoidedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
-  // #367: a 400 a form can cause carries its one problem, shaped as a confirm's.
-  if (err instanceof ValidationError && err.problem !== undefined) {
-    return { ...errorBody(err.statusCode, err.code, err.message), problems: [{ ...err.problem, message: err.message }] };
+  if (err instanceof ValidationError) {
+    return validationErrorBody(err);
   }
-  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
+  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
   return null;

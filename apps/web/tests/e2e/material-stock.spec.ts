@@ -381,7 +381,7 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await page.locator('#material-receipt-confirm-action').click();
     await expect(page.locator('#material-receipt-edit-action')).toHaveCount(0);
     await page.locator('#material-receipt-confirm-submit').click();
-    await expect(page.locator('[data-testid="material-receipt-confirm-problems"] li')).toHaveText(['received_date is required', 'รายการที่ 2: lines[1].quantity is required']);
+    await expect(page.locator('[data-testid="material-receipt-confirm-problems"] li')).toHaveText(['ยังไม่ได้ระบุวันที่รับ', 'รายการที่ 2: ยังไม่ได้ระบุจำนวน']);
     await page.locator('#material-receipt-confirm-cancel').click();
 
     // "แก้ไขร่าง" reads the Draft back, and วันที่รับ and 5 ด้าม at 10.5 complete it.
@@ -832,7 +832,7 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await page.locator('#material-receipt-correction-reason').fill('นับปากกาผิด');
     await page.locator('#material-receipt-received-date').fill('2099-01-01');
     await submit.click();
-    await expect(problems).toHaveText(['รายการที่ 2: lines[1].quantity must be a whole number in its Unit', /^received_date must not be after today \(\d{4}-\d{2}-\d{2}, Asia\/Bangkok\)$/]);
+    await expect(problems).toHaveText(['รายการที่ 2: จำนวนต้องเป็นจำนวนเต็มในหน่วยนับนี้', /^วันที่รับต้องไม่หลังวันนี้ \(\d{1,2} \S+ \d{4}\)$/]);
 
     // 6 ด้าม on วันที่รับ as it was saves it: the line's new Stock Movement, and the change in the history with the
     // reason.
@@ -978,9 +978,8 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await page.locator('#material-receipt-correction-reason').fill('เป็นดินสอ และดินสอมาเพิ่ม');
     // The As-of Date rule names each line by its number, with its Opening Balance (Q21, Q25).
     await submit.click();
-    const asOf = (index: number) =>
-      `lines[${index}].stock_material_id names ${pencils}, whose Opening Balance ${openingNumber} is as of 2026-10-20: received_date must be after it (เลขที่ยอดตั้งต้น ${openingNumber})`;
-    await expect(problems).toHaveText([`รายการที่ 1: ${asOf(0)}`, `รายการที่ 3: ${asOf(1)}`]);
+    const asOf = `วันที่รับต้องหลัง 20 ตุลาคม 2569 เพราะ ${pencils} มียอดตั้งต้น ณ วันนั้น (เลขที่ยอดตั้งต้น ${openingNumber})`;
+    await expect(problems).toHaveText([`รายการที่ 1: ${asOf}`, `รายการที่ 3: ${asOf}`]);
     await expect(problems.first().getByRole('link')).toHaveAttribute('href', `/opening-balances/${openingId}`);
     // วันที่รับ 2026-10-21 saves it: every line moves to that date.
     await page.locator('#material-receipt-received-date').fill('2026-10-21');

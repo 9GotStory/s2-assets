@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { ListEntryAddField, ListEntrySelect } from '../components/ListEntryFields';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
+import { refusalProblems } from '../components/RefusalProblems';
+import type { RefusalNames } from '../components/refusalText';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import {
   ADD_SOURCE_PARTY_LABEL,
@@ -25,6 +27,8 @@ import {
   AMOUNT_LABEL,
   formatAmount,
   lineAmount,
+  MATERIAL_RECEIPT_FIELD_LABELS,
+  MATERIAL_RECEIPT_GONE,
   RECALCULATE_LABEL,
   RECEIPT_CORRECTION_LABEL,
   RECEIPT_REFERENCE_LABEL,
@@ -35,9 +39,8 @@ import {
   type MaterialReceiptDetail,
   type MaterialReceiptLine,
   type MaterialReceiptList,
-  type ReceiptConfirmProblem,
 } from '../components/materialReceiptFacts';
-import { EDIT_DRAFT_LABEL, openingBalanceNumberLine, SAVE_DRAFT_LABEL } from '../components/openingBalanceFacts';
+import { EDIT_DRAFT_LABEL, SAVE_DRAFT_LABEL } from '../components/openingBalanceFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
 
 // #231 Q9, P7: at most 50 lines; the Receipt Reference 500 characters, the note 2000 and a line's note 500.
@@ -87,10 +90,11 @@ const factorLine = (line: DraftLine): string | null => {
   return conversionLine(unit.name, factor, line.base_name);
 };
 
-// A refusal names a line by its place in the request, `lines[<i>]`: the form names it by its number (ลำดับ).
-const problemLine = (problem: ReceiptConfirmProblem, positions: number[]): string => {
-  const line = /^lines\[(\d+)\]/.exec(problem.field);
-  return line === null ? problem.message : `รายการที่ ${positions[Number(line[1])] + 1}: ${problem.message}`;
+// What a refused Draft calls `line`, whose form numbers no line: its Stock Material, with the Unit chosen when another of
+// `lines` has the same Stock Material (#368 start decision 8031607808, SQ1).
+const draftLineName = (line: DraftLine, lines: DraftLine[]): string => {
+  const repeats = lines.some((other) => other !== line && other.stock_material_id === line.stock_material_id);
+  return repeats && line.unit_id !== '' ? `${line.name} (${line.catalog[line.unit_id].name})` : line.name;
 };
 
 // A read that fails with its HTTP status.
@@ -137,12 +141,14 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
   const [search, setSearch] = useState<string | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
-  // F010-T6 (#237), in a Receipt Correction: its reason, the lines voided before it, shown and never sent, the line
-  // whose Stock Material a search replaces, and the place of each line sent, which a refusal names.
+  // F010-T6 (#237), in a Receipt Correction: its reason, the lines voided before it, shown and never sent, and the line
+  // whose Stock Material a search replaces.
   const [reason, setReason] = useState('');
   const [voidedBefore, setVoidedBefore] = useState<MaterialReceiptLine[]>([]);
   const [replacing, setReplacing] = useState<number | null>(null);
-  const sentPositions = useRef<number[]>([]);
+  // What a refusal calls each line sent, in order: its number (ลำดับ) in a correction, its Stock Material in a Draft
+  // (#368).
+  const sentLines = useRef<string[]>([]);
 
   // A new Draft asks the list whether the viewer may write; an existing one is read whole, its lines with their Units.
   const grant = useQuery<MaterialReceiptList, Error & { status?: number }>({
@@ -259,7 +265,7 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
   // the reason.
   const correction = () => {
     const kept = lines.filter((line) => !line.voided);
-    sentPositions.current = kept.map((line) => positions[lines.indexOf(line)]);
+    sentLines.current = kept.map((line) => `รายการที่ ${positions[lines.indexOf(line)] + 1}`);
     return {
       expected_version: version,
       received_date: receivedDate,
@@ -281,6 +287,31 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
       voided_line_ids: lines.filter((line) => line.voided).map((line) => line.line_id),
       reason,
     };
+  };
+  const draft = () => {
+    sentLines.current = lines.map((line) => draftLineName(line, lines));
+    return {
+      ...(id === null ? {} : { expected_version: version }),
+      received_date: receivedDate === '' ? null : receivedDate,
+      source_party_id: sourcePartyId === '' ? null : sourcePartyId,
+      source_type_id: sourceTypeId === '' ? null : sourceTypeId,
+      // The API trims free text and saves a blank one as none.
+      receipt_reference: receiptReference,
+      note,
+      lines: lines.map((line) => ({
+        stock_material_id: line.stock_material_id,
+        unit_id: line.unit_id === '' ? null : line.unit_id,
+        quantity: line.quantity.trim() === '' ? null : line.quantity.trim(),
+        unit_price: line.unit_price.trim() === '' ? null : line.unit_price.trim(),
+        note: line.note,
+      })),
+    };
+  };
+  const refusalNames: RefusalNames = {
+    fields: { ...MATERIAL_RECEIPT_FIELD_LABELS, reason: 'เหตุผลที่แก้ไข' },
+    line: (index) => sentLines.current[index],
+    // "ในหน้ารายการรับวัสดุนี้": its own page, not the list, which bears the same name.
+    record: `${MATERIAL_RECEIPT_LABEL}นี้`,
   };
   return (
     <main style={{ minHeight: '100vh', backgroundColor: '#f3f4f6', padding: '1rem', fontFamily: 'system-ui, -apple-system, sans-serif', boxSizing: 'border-box' }}>
@@ -326,46 +357,19 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
               }
               return reason.trim() === '' ? 'กรุณากรอกเหตุผลที่แก้ไข' : null;
             }}
-            requestBody={() => (correcting ? correction() : {
-              ...(id === null ? {} : { expected_version: version }),
-              received_date: receivedDate === '' ? null : receivedDate,
-              source_party_id: sourcePartyId === '' ? null : sourcePartyId,
-              source_type_id: sourceTypeId === '' ? null : sourceTypeId,
-              // The API trims free text and saves a blank one as none.
-              receipt_reference: receiptReference,
-              note,
-              lines: lines.map((line) => ({
-                stock_material_id: line.stock_material_id,
-                unit_id: line.unit_id === '' ? null : line.unit_id,
-                quantity: line.quantity.trim() === '' ? null : line.quantity.trim(),
-                unit_price: line.unit_price.trim() === '' ? null : line.unit_price.trim(),
-                note: line.note,
-              })),
-            })}
-            // A Receipt Correction refused names every failing rule, a line's by its number (#231 Q25); a Draft's save
-            // is never refused with problems.
-            // F012-T7 (#311): or the Stock Materials it would leave below nothing (#231 P11).
+            requestBody={() => (correcting ? correction() : draft())}
+            // In Thai (#368): every failing rule of a Receipt Correction (409, #231 Q25), or the first thing wrong with what
+            // was sent (400); or a Draft removed meanwhile.
+            // F012-T7 (#311): or the Stock Materials a correction would leave below nothing (#231 P11).
             refusedList={(body) =>
-              Array.isArray(body?.problems) ? (
-                <>
-                  <p style={{ margin: '0 0 0.5rem 0' }}>ยังบันทึกการแก้ไขไม่ได้ กรุณาแก้ตามรายการนี้</p>
-                  <ul data-testid="material-receipt-correction-problems" style={{ margin: 0, paddingLeft: '1.25rem' }}>
-                    {(body!.problems as ReceiptConfirmProblem[]).map((problem, index) => (
-                      <li key={index}>
-                        {problemLine(problem, sentPositions.current)}
-                        {problem.in_effect_opening_balance && (
-                          <>
-                            {' '}
-                            (<Link to={`/opening-balances/${problem.in_effect_opening_balance.opening_balance_id}`}>{openingBalanceNumberLine(problem.in_effect_opening_balance.opening_balance_number)}</Link>)
-                          </>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : (
-                stockShortfallRefusal(body, 'material-receipt-correction-shortfalls')
-              )
+              body?.code === 'NOT_FOUND'
+                ? MATERIAL_RECEIPT_GONE
+                : (refusalProblems(
+                    body,
+                    refusalNames,
+                    `ยัง${correcting ? 'บันทึกการแก้ไข' : SAVE_DRAFT_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`,
+                    `material-receipt-${correcting ? 'correction' : 'draft'}-problems`
+                  ) ?? stockShortfallRefusal(body, 'material-receipt-correction-shortfalls'))
             }
             forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${MATERIAL_RECEIPT_LABEL}`}
             refusedMessage={`ไม่สามารถบันทึก${MATERIAL_RECEIPT_LABEL}ได้`}
@@ -673,7 +677,8 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
  * F010-T6 (#237): with `correcting`, the Receipt Correction ("แก้ไขรายการที่บันทึกผิด") of a Received one, read back
  * whole: each line may change its Stock Material, Unit, quantity, ราคาต่อหน่วย or note, be voided (ยกเลิกรายการ) or
  * recalculated (คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน), each showing the Conversion Factor it will be recorded at; lines may
- * be added; a reason is required; and a refusal names every failing rule (#231 Q18, Q25, Q29, P5).
+ * be added; a reason is required; and what was sent, once well formed, is refused with every failing rule named (#231
+ * Q18, Q25, Q29, P5).
  */
 export const MaterialReceiptForm: React.FC<{ correcting?: boolean }> = ({ correcting = false }) => {
   const { id = null } = useParams();

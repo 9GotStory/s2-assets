@@ -211,7 +211,7 @@ test.describe.serial('Opening Balance refusals in Thai: Real SPA -> Composed API
     // A Draft form numbers no line, so a line's reason names its Stock Material.
     for (const [typed, reason] of [
       ['0', 'จำนวนต้องมากกว่า 0'],
-      ['สิบ', 'จำนวนต้องเป็นตัวเลข'],
+      ['สิบ', 'จำนวนต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)'],
       ['1.23456', 'จำนวนมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง'],
       ['100000000000000', 'จำนวนมากเกินไป'],
     ]) {

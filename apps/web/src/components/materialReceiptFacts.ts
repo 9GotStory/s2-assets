@@ -1,6 +1,7 @@
 // F010-T3 (#234): what the Material Receipt (รายการรับวัสดุ) pages show and send, and their labels (GLOSSARY.md, Material
 // Stock; #231 Q4–Q11, Q24, Q25).
 import { scaled } from './exactDecimal';
+import { MATERIAL_RECEIPT_LABEL, SOURCE_PARTY_LABEL, SOURCE_TYPE_LABEL, UNIT_LABEL } from './materialFacts';
 import type { LineStockMovement } from './openingBalanceFacts';
 
 // F010-T7 (#238): a Received one whose whole Material Receipt is voided (ยกเลิกรายการ) is ยกเลิกแล้ว.
@@ -80,19 +81,25 @@ export interface MaterialReceiptDetail {
   can_manage: boolean;
 }
 
-// A confirm or a Receipt Correction refused, each failing rule named by its field (#231 Q25).
-export interface ReceiptConfirmProblem {
-  field: string;
-  message: string;
-  in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string; as_of_date: string };
-}
-
 // The "วัสดุ" menu's entry (#231 Q2, Q24).
 export const RECEIVE_MATERIAL_LABEL = 'รับวัสดุ';
 export const RECEIPT_NUMBER_LABEL = 'เลขที่รับ';
 export const RECEIVED_DATE_LABEL = 'วันที่รับ';
 export const RECEIPT_REFERENCE_LABEL = 'เอกสารอ้างอิง';
 export const UNIT_PRICE_LABEL = 'ราคาต่อหน่วย';
+// #368: the fields a refusal names, a line's included, as the Material Receipt pages call them.
+export const MATERIAL_RECEIPT_FIELD_LABELS: Record<string, string> = {
+  received_date: RECEIVED_DATE_LABEL,
+  source_party_id: SOURCE_PARTY_LABEL,
+  source_type_id: SOURCE_TYPE_LABEL,
+  receipt_reference: RECEIPT_REFERENCE_LABEL,
+  note: 'หมายเหตุ',
+  unit_id: UNIT_LABEL,
+  quantity: 'จำนวน',
+  unit_price: UNIT_PRICE_LABEL,
+};
+// #368: a Draft another officer removed while its form, or its confirm or ลบร่าง, was open (start decision 8031607808, SQ2).
+export const MATERIAL_RECEIPT_GONE = `ไม่พบ${MATERIAL_RECEIPT_LABEL}นี้แล้ว อาจมีผู้ลบร่างไปแล้ว`;
 export const CONFIRM_RECEIPT_LABEL = 'ยืนยันรับวัสดุ';
 // glossary: no entry — the action that starts a Draft, made of the term รายการรับวัสดุ (Material Receipt)
 export const ADD_MATERIAL_RECEIPT_LABEL = 'เพิ่มรายการรับวัสดุ';
