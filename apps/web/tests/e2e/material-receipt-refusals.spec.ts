@@ -1,47 +1,24 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
-import { createServer, type ViteDevServer } from 'vite';
-import * as crypto from 'node:crypto';
-import * as path from 'node:path';
-import * as fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { PostgreSqlContainer, pg, type FastifyInstance, type StartedPostgreSqlContainer } from '../../../api/tests/journey-deps.ts';
-import { runMigrator } from '../../../../packages/db/src/migrator.ts';
-import { buildApp } from '../../../api/src/app.ts';
-import { UserService } from '../../../api/src/services/user.service.ts';
-import { SessionService } from '../../../api/src/services/session.service.ts';
+import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
+import { bangkokToday, daysAgo, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
-import { repositoryProxyConfig } from '../../vite.config.ts';
-
-const { Pool } = pg;
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const webRoot = path.resolve(__dirname, '../..');
-const migrationFolder = path.resolve(__dirname, '../../../../packages/db/src/migrations');
 
 // #365 T2 (#368, start decision 8031607808, SQ3): the reasons a Material Receipt (รายการรับวัสดุ) is refused, in Thai: a
 // Draft's save (#368.1), its confirm (#368.2) and a Receipt Correction and void (#368.3). Each journey makes its own data.
 test.describe.serial('Material Receipt refusals in Thai: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
-  let container: StartedPostgreSqlContainer;
-  let pool: pg.Pool;
-  let fastifyApp: FastifyInstance;
-  let viteServer: ViteDevServer;
+  let stack: JourneyStack | undefined;
+  let pool: JourneyStack['pool'];
   let targetBaseUrl: string;
-  let sessionService: SessionService;
+  let sessionService: JourneyStack['sessionService'];
 
   let officerUserId: string;
   let otherOfficerUserId: string;
   let reamId: string;
   let boxId: string;
-
-  const retry = () => ({ retryToken: crypto.randomUUID() });
-  const bangkokToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
-  const daysAgo = (days: number) => new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
-  const thai = (date: string) => new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
 
   // A Stock Material named `name`, counted in รีม, in whole numbers alone when `wholeNumberOnly`, and in กล่อง of 5 รีม:
   // its id.
@@ -82,70 +59,17 @@ test.describe.serial('Material Receipt refusals in Thai: Real SPA -> Composed AP
     return { partyId, typeId, inactivate };
   };
 
-  // No refusal on these pages holds an English word or a field's name from the API; the data here is all in Thai.
-  const expectThaiAlone = async (refusal: Locator) => expect(await refusal.innerText()).not.toMatch(/[A-Za-z[\]_]/);
-
   test.beforeAll(async () => {
     test.setTimeout(120_000);
-
-    if (!process.env.TESTCONTAINERS_RYUK_DISABLED) {
-      process.env.TESTCONTAINERS_RYUK_DISABLED = 'true';
-    }
-    if (!process.env.DOCKER_HOST) {
-      const uid = typeof process.getuid === 'function' ? process.getuid() : 1001;
-      const podmanSocket = `/run/user/${uid}/podman/podman.sock`;
-      if (fs.existsSync(podmanSocket)) {
-        process.env.DOCKER_HOST = `unix://${podmanSocket}`;
-      }
-    }
-
-    container = await new PostgreSqlContainer('postgres:18.6-alpine').start();
-    const databaseUrl = container.getConnectionUri();
-    await runMigrator({ command: 'latest', databaseUrl, migrationFolder });
-    pool = new Pool({ connectionString: databaseUrl });
-    sessionService = new SessionService({ db: pool });
-
-    fastifyApp = await buildApp({
-      db: pool,
-      cookieSecret: 'test-secret-at-least-32-chars-long-receipt-refusals-e2e',
-      logger: false,
-    });
-    const fastifyAddr = await fastifyApp.listen({ port: 0, host: '127.0.0.1' });
-    const match = fastifyAddr.match(/:(\d+)$/);
-    const fastifyPort = match ? parseInt(match[1], 10) : 3000;
-
-    const passwordHash = await UserService.hashPassword('Password123!');
-    const supplyOfficer = async (username: string) => {
-      const res = await pool.query('INSERT INTO users (username, password_hash, is_active) VALUES ($1, $2, true) RETURNING id', [username, passwordHash]);
-      await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)', [res.rows[0].id, 'SUPPLY_OFFICER']);
-      return res.rows[0].id as string;
-    };
-    officerUserId = await supplyOfficer('officer_receipt_refusal');
-    otherOfficerUserId = await supplyOfficer('officer_receipt_other');
+    stack = await startJourneyStack();
+    ({ pool, sessionService, baseUrl: targetBaseUrl } = stack);
+    officerUserId = await stack.createUser('officer_receipt_refusal', 'SUPPLY_OFFICER');
+    otherOfficerUserId = await stack.createUser('officer_receipt_other', 'SUPPLY_OFFICER');
     reamId = (await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'รีม' }, retry())).id;
     boxId = (await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'กล่อง' }, retry())).id;
-
-    const testProxy: Record<string, any> = {};
-    for (const [route, opts] of Object.entries(repositoryProxyConfig)) {
-      testProxy[route] = { ...opts, target: `http://127.0.0.1:${fastifyPort}` };
-    }
-    viteServer = await createServer({
-      root: webRoot,
-      configFile: path.resolve(webRoot, 'vite.config.ts'),
-      server: { port: 0, strictPort: false, proxy: testProxy },
-    });
-    await viteServer.listen();
-    const address = viteServer.httpServer?.address();
-    targetBaseUrl = typeof address === 'object' && address ? `http://localhost:${address.port}` : 'http://localhost:5173';
-    (fastifyApp as any).publicAppOrigin = targetBaseUrl;
   });
 
-  test.afterAll(async () => {
-    if (viteServer) await viteServer.close();
-    if (fastifyApp) await fastifyApp.close();
-    if (pool) await pool.end();
-    if (container) await container.stop();
-  });
+  test.afterAll(() => stack?.close());
 
   const { loginAs } = actorSwitch(() => sessionService, () => targetBaseUrl);
 
