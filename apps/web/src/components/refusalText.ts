@@ -116,8 +116,8 @@ export interface RefusalNames {
   // `planned_allocations[<i>].` or `alternate_units[<i>].`; and the lines as a whole, where the form calls them something
   // other than รายการ.
   fields: Record<string, string>;
-  // The line at `index` of the request, as the person sees it: its number, or its Stock Material; '' where the problem
-  // shows on the line itself.
+  // The line at `index` of the request, as the person sees it: its number, its Stock Material, or an Alternate Unit's
+  // Unit; '' where the problem shows on the line itself, and on a form with no lines.
   line: (index: number) => string;
   // The added line at `index` of the request, as another line's problem names it. A form that adds lines beside recorded
   // ones has it, and shows an added line's own problems on that line.
