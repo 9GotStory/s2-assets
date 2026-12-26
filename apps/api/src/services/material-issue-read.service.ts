@@ -312,7 +312,8 @@ export class MaterialIssueReadService {
 // F012-T8 (#312): a Material Issue holding a Stock Material's Stock Movement in effect, the third holder an Opening
 // Balance confirm names (#255 Q28; #304 Q13). A correction names one only to keep the As-of Date before its Issue Date
 // (#304 Q14; F013-T10, #332 Q11). F013-T6 (#338 R6, #332 P3): the reads below take the Issue Lines in effect only: a
-// voided line's Stock Movement is reversed, and holds nothing.
+// voided line's Stock Movement is reversed, and holds nothing. A Material Return names one too, the Material Issue its
+// date is before (#371 R4), which holds no Stock Material there.
 export interface InEffectMaterialIssue {
   material_issue_id: string;
   issue_number: string;

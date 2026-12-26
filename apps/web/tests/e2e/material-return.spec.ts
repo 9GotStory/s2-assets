@@ -418,7 +418,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณากรอกวันที่รับคืน');
 
     // A date after today is the server's to refuse: shown above the lines, not on one. A quantity of five places is
-    // sent as typed, and refused on its own line, the second sent, with the server's words.
+    // sent as typed, and refused on its own line, the second sent.
     const tomorrow = new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
     await page.locator('#material-return-date').fill(tomorrow);
     await page.locator('#return-quantity-0-unusable').fill('0.00001');
@@ -427,13 +427,13 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-summary-note')).toHaveText('-');
     await expect(page.locator('[data-testid="return-summary-line-0"] td')).toHaveText(['เลขที่จ่าย 1', 'กระดาษ A4 (คลัง)', 'ใช้ต่อได้', '2 ห่อ']);
     await page.locator('#material-return-submit').click();
-    await expect(page.locator('[data-testid="material-return-problems"]')).toHaveText(`return_date must not be after today (${bangkokToday()}, Asia/Bangkok)`);
+    await expect(page.locator('[data-testid="material-return-problems"]')).toHaveText(`วันที่รับคืนต้องไม่หลังวันนี้ (${thai(bangkokToday())})`);
     await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="return-summary-problems-1"]')).toHaveText('lines[1].quantity must have at most four decimal places');
+    await expect(page.locator('[data-testid="return-summary-problems-1"]')).toHaveText('จำนวนที่รับคืนมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง');
     await page.getByRole('button', { name: 'แก้ไข' }).click();
-    await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveText(`return_date must not be after today (${bangkokToday()}, Asia/Bangkok)`);
+    await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveText(`วันที่รับคืนต้องไม่หลังวันนี้ (${thai(bangkokToday())})`);
     await expect(page.locator('[data-testid="return-row-problems-0-usable"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid="return-row-problems-0-unusable"]')).toHaveText('lines[1].quantity must have at most four decimal places');
+    await expect(page.locator('[data-testid="return-row-problems-0-unusable"]')).toHaveText('จำนวนที่รับคืนมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง');
 
     await page.locator('#return-quantity-0-unusable').fill('');
     await page.locator('#material-return-date').fill(bangkokToday());
@@ -456,7 +456,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
       { retryToken: crypto.randomUUID() }
     );
     await page.locator('#material-return-submit').click();
-    await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveText('lines[0].unit_id names a Unit that is not active on its Stock Material');
+    await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveText('หน่วยนับที่เลือกหยุดใช้กับวัสดุนี้แล้ว');
     await page.getByRole('button', { name: 'แก้ไข' }).click();
     await expect(page.locator('#return-unit-0-usable option')).toHaveText(['รีม']);
     await expect(page.locator('#return-unit-0-usable option:checked')).toHaveText('รีม');
@@ -973,16 +973,16 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-summary-returned-by')).toHaveText('-');
     await expect(page.locator('#material-return-summary-note')).toHaveText('นับจากห้องประชุมชั้น 2');
     await page.getByRole('button', { name: 'ยืนยันการรับคืน' }).click();
-    await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveText('lines[0].quantity must be a whole number in its Unit');
+    await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveText('จำนวนที่รับคืนต้องเป็นจำนวนเต็มในหน่วยนับนี้');
     await expect(page.locator('[data-testid="material-return-problems"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'แก้ไข' }).click();
-    await expect(page.locator('[data-testid="return-line-problems-0"]')).toHaveText('lines[0].quantity must be a whole number in its Unit');
+    await expect(page.locator('[data-testid="return-line-problems-0"]')).toHaveText('จำนวนที่รับคืนต้องเป็นจำนวนเต็มในหน่วยนับนี้');
     await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveCount(0);
     await expect(page.locator('#material-return-entry-error')).toHaveCount(0);
 
     // กระดาษ A4 (คลัง) on the As-of Date of its Opening Balance, at 0: refused above the lines and on its own line alone.
     const asOf = (await pool.query(`SELECT opening_balance_number::text AS n FROM opening_balances b JOIN opening_balance_lines l ON l.opening_balance_id = b.id WHERE l.stock_material_id = $1`, [storeId])).rows[0].n;
-    const onAsOf = `return_date must be after the As-of Date (2026-09-30) of Opening Balance ${asOf} of กระดาษ A4 (คลัง)`;
+    const onAsOf = `วันที่รับคืนต้องหลัง 30 กันยายน 2569 เพราะ กระดาษ A4 (คลัง) มียอดตั้งต้น ณ วันนั้น (เลขที่ยอดตั้งต้น ${asOf})`;
     await page.locator('#return-line-quantity-0').fill('3');
     await page.locator('#material-return-stock-material-search').fill('กระดาษ A4');
     await page.locator('#material-return-stock-material-search-submit').click();
@@ -992,11 +992,11 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#material-return-review').click();
     await page.getByRole('button', { name: 'ยืนยันการรับคืน' }).click();
     await expect(page.locator('[data-testid="material-return-problems"]')).toHaveText(onAsOf);
-    await expect(page.locator('[data-testid="return-summary-problems-1"]')).toHaveText('lines[1].quantity must be greater than 0');
+    await expect(page.locator('[data-testid="return-summary-problems-1"]')).toHaveText('จำนวนที่รับคืนต้องมากกว่า 0');
     await expect(page.locator('[data-testid="return-summary-problems-0"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'แก้ไข' }).click();
     await expect(page.locator('[data-testid="material-return-entry-problems"]')).toHaveText(onAsOf);
-    await expect(page.locator('[data-testid="return-line-problems-1"]')).toHaveText('lines[1].quantity must be greater than 0');
+    await expect(page.locator('[data-testid="return-line-problems-1"]')).toHaveText('จำนวนที่รับคืนต้องมากกว่า 0');
     await expect(page.locator('[data-testid="return-line-problems-0"]')).toHaveCount(0);
     await page.locator('#return-line-remove-1').click();
     await page.locator('#material-return-date').fill(bangkokToday());
@@ -2719,19 +2719,19 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#adjustment-line-quantity-0').fill('0');
     await page.locator('#stock-adjustment-review').click();
     await page.getByRole('button', { name: 'ยืนยันการปรับยอด' }).click();
-    await expect(page.locator('[data-testid="adjustment-summary-problems-0"]')).toHaveText('lines[0].quantity must be greater than 0');
+    await expect(page.locator('[data-testid="adjustment-summary-problems-0"]')).toHaveText('จำนวนต้องมากกว่า 0');
     await expect(page.locator('[data-testid="adjustment-summary-problems-1"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="stock-adjustment-problems"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="stock-adjustment-shortfalls"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'แก้ไข' }).click();
-    await expect(page.locator('[data-testid="adjustment-line-problems-0"]')).toHaveText('lines[0].quantity must be greater than 0');
+    await expect(page.locator('[data-testid="adjustment-line-problems-0"]')).toHaveText('จำนวนต้องมากกว่า 0');
     await expect(page.locator('[data-testid="adjustment-line-problems-1"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="stock-adjustment-entry-problems"]')).toHaveCount(0);
     await expect(page.locator('#stock-adjustment-entry-error')).toHaveCount(0);
 
     // A ลด of 1 ห่อ, half a รีม, on the As-of Date of กระดาษโน้ต (คลัง)'s Opening Balance: the date's problem above the
     // lines with a link to that Opening Balance, on the summary and back on the entry, and none on a line.
-    const onAsOf = `adjustment_date must be after the As-of Date (2026-09-30) of Opening Balance ${balanceNumber} of กระดาษโน้ต (คลัง) (เลขที่ยอดตั้งต้น ${balanceNumber})`;
+    const onAsOf = `วันที่ปรับยอดต้องหลัง 30 กันยายน 2569 เพราะ กระดาษโน้ต (คลัง) มียอดตั้งต้น ณ วันนั้น (เลขที่ยอดตั้งต้น ${balanceNumber})`;
     await page.locator('#adjustment-line-quantity-0').fill('1');
     await page.locator('#adjustment-line-unit-0').selectOption(packId);
     await page.locator('#stock-adjustment-date').fill('2026-09-30');

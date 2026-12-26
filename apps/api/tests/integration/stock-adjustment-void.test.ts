@@ -273,6 +273,8 @@ describe('Stock Adjustment void (Seam A - F013-T8)', () => {
         const res = await send(id, payload);
         expect(res.statusCode, label).toBe(400);
         expect(res.json(), label).toMatchObject({ code: 'VALIDATION_FAILED', message });
+        // A void's 400 names no problem (#371 R2).
+        expect(res.json().problems, label).toBeUndefined();
       }
       for (const [label, payload, message] of [
         ['no version', { reason: body.reason }, 'expected_version'],

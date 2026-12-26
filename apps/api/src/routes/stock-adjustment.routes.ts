@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields } from './list-query.ts';
-import { errorBody, parseWrite } from './write-request.ts';
+import { errorBody, lineCapRefusal, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { NegativeRunningBalanceError } from '../services/negative-running-balance.ts';
 import { InsufficientStockError } from '../services/negative-stock.ts';
@@ -76,6 +76,10 @@ const refusalOf = (err: unknown) => {
   return null;
 };
 
+// #371 R2: the answer to a refused Stock Adjustment: a 400 the form can cause carries the one problem it names. A void's
+// does not.
+const formRefusalOf = (err: unknown) => (err instanceof ValidationError ? validationErrorBody(err) : refusalOf(err));
+
 /**
  * F013-T8 (#340): the Supply Officer's Stock Adjustment (ปรับยอดวัสดุ) and its void, and the list and page every holder
  * of material:view reads (#332 Q17, Q19, P7).
@@ -91,13 +95,13 @@ export const stockAdjustmentRoutes: FastifyPluginAsync<StockAdjustmentRoutesOpti
   fastify.post('/stock-adjustments', { preHandler: [requireCapability('material:manage')] }, async (request, reply) => {
     const parsed = parseWrite(RecordAdjustmentSchema, request);
     if ('refusal' in parsed) {
-      return reply.status(400).send(parsed.refusal);
+      return reply.status(400).send(lineCapRefusal(parsed.refusal, request, 'lines', MAX_ADJUSTMENT_LINES));
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
     try {
       return reply.status(201).send(await stockAdjustmentService.record(request.user!.id, input, { retryToken: parsed.retryToken }));
     } catch (err) {
-      const refusal = refusalOf(err);
+      const refusal = formRefusalOf(err);
       if (!refusal) {
         throw err;
       }

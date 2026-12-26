@@ -67,16 +67,6 @@ export interface ReturnContext {
   issue_lines: ReturnContextIssueLine[];
 }
 
-// One rule a Material Return broke, naming its field, such as lines[0].quantity; a line beyond its Issue Line's
-// returnable carries that Issue Line and its returnable in the Base Unit (#333 SQ2).
-export interface ReturnProblem {
-  field: string;
-  message: string;
-  material_issue_line_id?: string;
-  returnable?: string;
-  base_unit?: { unit_id: string; name: string };
-}
-
 // A Return Line as a Material Request's page shows it to the office (#333 R9).
 export interface MaterialReturnLine {
   id: string;
@@ -211,14 +201,6 @@ export interface ReturnWithoutRequestLine {
   is_usable: boolean;
   quantity: string;
   unit_id: string;
-}
-
-// F013-T3 (#335 R2): one rule such a Material Return broke; a Material Return Date on or before the As-of Date names
-// the Opening Balance in effect.
-export interface ReturnWithoutRequestProblem {
-  field: string;
-  message: string;
-  in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string; as_of_date: string };
 }
 
 export const MATERIAL_RETURN_HISTORY_KIND_LABELS: Record<MaterialReturnHistoryEntry['kind'], string> = {

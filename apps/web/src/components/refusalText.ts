@@ -1,7 +1,7 @@
 import { thaiDate } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
 import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL } from './materialFacts';
-import { ISSUED_QUANTITY_LABEL, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
+import { ISSUE_DATE_LABEL, ISSUED_QUANTITY_LABEL, issueNumberLine, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import {
   ALLOWED_QUANTITY_LABEL,
@@ -12,7 +12,7 @@ import {
   REQUESTED_QUANTITY_LABEL,
   type RequestedItemState,
 } from './materialRequestFacts';
-import { RETURN_DATE_LABEL, RETURN_MATERIAL_LABEL, USABLE_LABEL } from './materialReturnFacts';
+import { RETURN_DATE_LABEL, RETURN_MATERIAL_LABEL, UNUSABLE_LABEL, USABLE_LABEL } from './materialReturnFacts';
 import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
 import { REPLACE_LABEL, REPLACEABLE_LABEL } from './replacementFacts';
 import { COMPATIBLE_STOCK_MATERIAL_LABEL, REQUEST_UNIT_LABEL } from './requestableMaterialFacts';
@@ -89,6 +89,13 @@ interface ReasonFigures {
   NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL: unknown;
   BEFORE_RETURN_DATE: { return_date: string };
   ABOVE_REPLACEABLE: { replaceable: string } & InRequestUnit;
+  UNKNOWN_STOCK_MATERIAL: unknown;
+  UNKNOWN_ISSUE_LINE: unknown;
+  BEFORE_ISSUE_DATE: { issue_date: string };
+  ABOVE_RETURNABLE: { returnable: string; base_unit: { name: string } };
+  REPEATED_ISSUE_LINE: { stock_material: { name: string }; issue_number: string; is_usable: boolean };
+  REPEATED_RETURNED_STOCK_MATERIAL: { stock_material: { name: string }; is_usable: boolean };
+  REPEATED_ADJUSTED_STOCK_MATERIAL: { stock_material: { name: string } };
 }
 
 export type RefusalReason = { [Code in keyof ReasonFigures]: { code: Code } & ReasonFigures[Code] }[keyof ReasonFigures];
@@ -120,6 +127,8 @@ export interface RefusalNames {
 // Nothing is replaced from a voided Material Return: its refusal, and what the Replacement form shows once it reads the
 // void (#370 SQ2).
 export const VOIDED_RETURN_NOT_REPLACED = `${RETURN_MATERIAL_LABEL}นี้ยกเลิกแล้ว จึง${REPLACE_LABEL}ไม่ได้`;
+
+const usableLabel = (isUsable: boolean): string => (isUsable ? USABLE_LABEL : UNUSABLE_LABEL);
 
 // Each code's text, given what `names` calls the problem's field and its line; null when it names a kind of record not
 // known here.
@@ -213,6 +222,17 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL: () => `วัสดุนี้ไม่ใช่วัสดุที่คืนมา และไม่ใช่${COMPATIBLE_STOCK_MATERIAL_LABEL}ของ${REQUESTED_ITEM_LABEL}แล้ว`,
   BEFORE_RETURN_DATE: ({ return_date }, field) => `${field}ต้องไม่ก่อน${RETURN_DATE_LABEL} (${thaiDate(return_date)})`,
   ABOVE_REPLACEABLE: ({ replaceable, request_unit }) => `เกินจำนวนที่${REPLACEABLE_LABEL} ${replaceable} ${request_unit.name}`,
+  // #371: the Material Return forms' and the Stock Adjustment form's, which number no lines: a line that repeats another
+  // is named by its Stock Material.
+  UNKNOWN_STOCK_MATERIAL: () => 'ไม่พบวัสดุนี้',
+  UNKNOWN_ISSUE_LINE: () => `รายการนี้ไม่มีผลแล้ว หรือไม่ได้จ่ายตาม${MATERIAL_REQUEST_LABEL}นี้`,
+  // The Material Issue itself follows as a link (InEffectHolderLink).
+  BEFORE_ISSUE_DATE: ({ issue_date }, field) => `${field}ต้องไม่ก่อน${ISSUE_DATE_LABEL} (${thaiDate(issue_date)})`,
+  ABOVE_RETURNABLE: ({ returnable, base_unit }) => `เกินจำนวนที่คืนได้ ${returnable} ${base_unit.name}`,
+  REPEATED_ISSUE_LINE: ({ stock_material, issue_number, is_usable }) =>
+    `มี ${stock_material.name} ${usableLabel(is_usable)} จาก${MATERIAL_ISSUE_LABEL} ${issueNumberLine(issue_number)} มากกว่า 1 รายการ`,
+  REPEATED_RETURNED_STOCK_MATERIAL: ({ stock_material, is_usable }) => `มี ${stock_material.name} ${usableLabel(is_usable)} มากกว่า 1 รายการ`,
+  REPEATED_ADJUSTED_STOCK_MATERIAL: ({ stock_material }) => `มี ${stock_material.name} มากกว่า 1 รายการ`,
 };
 
 /**

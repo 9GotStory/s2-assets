@@ -2,7 +2,8 @@ import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeText } from './assignment.service.ts';
 import { refuseNewNegativeRunningBalance, voidChangeOf } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
-import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
+import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { fingerprintQuantity, quantityIn, uuidOf } from './stock-line-input.ts';
@@ -46,22 +47,14 @@ export interface RecordedStockAdjustment {
   adjustment_number: string;
 }
 
-// One rule a Stock Adjustment breaks against what it reads under its locks: the field it names and why; a date on or
-// before an As-of Date carries that Opening Balance in effect (R2, SQ1).
-export interface AdjustmentProblem {
-  field: string;
-  message: string;
-  in_effect_opening_balance?: InEffectOpeningBalance;
-}
-
 // A Stock Adjustment that breaks rules read under its locks, every problem at once, in the shape of NOT_RETURNABLE
-// (SQ1); nothing is written.
+// (SQ1), each with why as a code and its figures (#371 R1); nothing is written.
 export class StockAdjustmentNotAdjustableError extends Error {
   statusCode = 409;
   code = 'NOT_ADJUSTABLE';
-  problems: AdjustmentProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: AdjustmentProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Stock Adjustment cannot be saved: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'StockAdjustmentNotAdjustableError';
     this.problems = problems;
@@ -150,7 +143,7 @@ export class StockAdjustmentService {
    */
   async record(actorId: string, input: RecordAdjustmentInput, { retryToken }: { retryToken: string }): Promise<RecordedStockAdjustment> {
     if (!isCalendarDate(input.adjustment_date)) {
-      throw new ValidationError('adjustment_date must be a date (YYYY-MM-DD)');
+      throw new ValidationError('adjustment_date must be a date (YYYY-MM-DD)', { field: 'adjustment_date', code: 'NOT_A_DATE' });
     }
     const header = {
       adjustment_date: input.adjustment_date,
@@ -180,15 +173,15 @@ export class StockAdjustmentService {
       const openingBalances = await openingBalancesInEffectOf(client, [...names.keys()]);
       const today = bangkokDate(this.clock());
 
-      const problems: AdjustmentProblem[] = [];
+      const problems: RefusalProblem[] = [];
       if (header.reason === null) {
-        problems.push({ field: 'reason', message: 'reason is required' });
+        problems.push({ field: 'reason', message: 'reason is required', code: 'REQUIRED' });
       }
       if (lines.length === 0) {
-        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+        problems.push({ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' });
       }
       if (header.adjustment_date > today) {
-        problems.push({ field: 'adjustment_date', message: `adjustment_date must not be after today (${today}, Asia/Bangkok)` });
+        problems.push({ field: 'adjustment_date', message: `adjustment_date must not be after today (${today}, Asia/Bangkok)`, code: 'AFTER_TODAY', today });
       }
       // After the As-of Date of the Opening Balance in effect of each Stock Material it names, in the order its lines
       // first name it (Q8, R3).
@@ -198,6 +191,9 @@ export class StockAdjustmentService {
           problems.push({
             field: 'adjustment_date',
             message: `adjustment_date must be after the As-of Date (${openingBalance.as_of_date}) of Opening Balance ${openingBalance.opening_balance_number} of ${names.get(id)!}`,
+            code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+            date_field: 'adjustment_date',
+            stock_material: { id, name: names.get(id)! },
             in_effect_opening_balance: openingBalance,
           });
         }
@@ -206,15 +202,21 @@ export class StockAdjustmentService {
       const taken: Omit<RecordedAdjustmentLine, 'id' | 'is_voided' | 'stock_movement_id'>[] = [];
       for (const line of lines) {
         const at = `lines[${line.position}]`;
-        const refuse = (field: string, message: string) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}` });
+        const refuse = (field: string, message: string, reason: RefusalReason) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...reason });
         // Any Stock Material, Inactive ones included (MC-14, Q12).
-        if (!names.has(line.stock_material_id)) {
-          refuse('stock_material_id', 'is not a Stock Material');
+        const name = names.get(line.stock_material_id);
+        if (name === undefined) {
+          refuse('stock_material_id', 'is not a Stock Material', { code: 'UNKNOWN_STOCK_MATERIAL' });
           continue;
         }
         // Once per Stock Adjustment (#332 story 72).
-        if (seen.has(line.stock_material_id)) {
-          refuse('stock_material_id', `names the Stock Material of lines[${seen.get(line.stock_material_id)}] again`);
+        const repeated = seen.get(line.stock_material_id);
+        if (repeated !== undefined) {
+          refuse('stock_material_id', `names the Stock Material of lines[${repeated}] again`, {
+            code: 'REPEATED_ADJUSTED_STOCK_MATERIAL',
+            repeated_line: repeated,
+            stock_material: { id: line.stock_material_id, name },
+          });
           continue;
         }
         seen.set(line.stock_material_id, line.position);

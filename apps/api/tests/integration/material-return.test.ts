@@ -351,6 +351,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
       const beyond = (position: number, returnable: string) => ({
         field: `lines[${position}].quantity`,
         message: `lines[${position}].quantity takes its Issue Line of Material Issue ${issueNumber} beyond its returnable of ${returnable} รีม`,
+        code: 'ABOVE_RETURNABLE',
         material_issue_line_id: lineId,
         returnable,
         base_unit: { unit_id: ream, name: 'รีม' },
@@ -383,14 +384,16 @@ describe('Material Return (Seam A - F013-T1)', () => {
     it('refuses an Issue Line of another Material Request, any line of a Material Request with nothing issued, an Issue Line named twice Usable, and no line at all', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');
-      const { id, lineId } = await issuedFor(requestable, stockMaterial, '5', '2');
+      const { id, issueNumber, lineId } = await issuedFor(requestable, stockMaterial, '5', '2');
       const other = await issuedFor(requestable, stockMaterial, '5', '2');
       const { material_request_id: emptyId } = await created([item(requestable, '1')]);
       const before = await snapshotOf(id, [stockMaterial]);
       const notInEffect = (position: number) => ({
         field: `lines[${position}].material_issue_line_id`,
         message: `lines[${position}].material_issue_line_id is not an Issue Line in effect of this Material Request`,
+        code: 'UNKNOWN_ISSUE_LINE',
       });
+      const again = { code: 'REPEATED_ISSUE_LINE', stock_material: { id: stockMaterial, name: (await materials.materialOf(stockMaterial)).name }, issue_number: issueNumber };
 
       await expectNotReturnable(
         await giveBack(id, [
@@ -414,11 +417,11 @@ describe('Material Return (Seam A - F013-T1)', () => {
         [stockMaterial],
         before,
         [
-          { field: 'lines[2].is_usable', message: 'lines[2].is_usable names the Issue Line of lines[1] as Usable again' },
-          { field: 'lines[3].is_usable', message: 'lines[3].is_usable names the Issue Line of lines[0] as Unusable again' },
+          { field: 'lines[2].is_usable', message: 'lines[2].is_usable names the Issue Line of lines[1] as Usable again', ...again, repeated_line: 1, is_usable: true },
+          { field: 'lines[3].is_usable', message: 'lines[3].is_usable names the Issue Line of lines[0] as Unusable again', ...again, repeated_line: 0, is_usable: false },
         ]
       );
-      await expectNotReturnable(await giveBack(id, []), id, [stockMaterial], before, [{ field: 'lines', message: 'lines must hold at least one line' }]);
+      await expectNotReturnable(await giveBack(id, []), id, [stockMaterial], before, [{ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' }]);
 
       // A Material Request with nothing issued offers nothing to take back.
       const empty = await snapshotOf(emptyId, []);
@@ -452,8 +455,12 @@ describe('Material Return (Seam A - F013-T1)', () => {
       expect((await materials.replaceUnits(stockMaterial, { ...units, alternate_units: units.alternate_units.map((unit: any) => (unit.unit_id === box ? { ...unit, is_active: false } : unit)) })).statusCode).toBe(200);
       const fineIssue = await issuedFor(wholeToo, fine, '20', '20');
       const before = await snapshotOf(id, [stockMaterial]);
-      const quantity = (position: number, message: string) => ({ field: `lines[${position}].quantity`, message: `lines[${position}].quantity ${message}` });
-      const unit = (position: number, message: string) => ({ field: `lines[${position}].unit_id`, message: `lines[${position}].unit_id ${message}` });
+      const quantity = (position: number, message: string, code: string) => ({ field: `lines[${position}].quantity`, message: `lines[${position}].quantity ${message}`, code });
+      const unit = (position: number, message: string, code: string) => ({ field: `lines[${position}].unit_id`, message: `lines[${position}].unit_id ${message}`, code });
+      const inexact = (position: number) => ({
+        ...quantity(position, 'does not come out in the Request Unit (รีม) within four decimal places', 'NOT_EXACT_IN_REQUEST_UNIT'),
+        request_unit: { unit_id: ream, name: 'รีม' },
+      });
 
       await expectNotReturnable(
         await giveBack(id, [
@@ -463,7 +470,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
         id,
         [stockMaterial],
         before,
-        [quantity(0, 'must be a decimal number'), quantity(1, 'must be greater than 0')]
+        [quantity(0, 'must be a decimal number', 'NOT_A_DECIMAL'), quantity(1, 'must be greater than 0', 'NOT_GREATER_THAN_ZERO')]
       );
       await expectNotReturnable(
         await giveBack(id, [
@@ -473,7 +480,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
         id,
         [stockMaterial],
         before,
-        [quantity(0, 'must be greater than 0'), quantity(1, 'must have at most four decimal places')]
+        [quantity(0, 'must be greater than 0', 'NOT_GREATER_THAN_ZERO'), quantity(1, 'must have at most four decimal places', 'TOO_MANY_DECIMAL_PLACES')]
       );
       await expectNotReturnable(
         await giveBack(id, [
@@ -483,7 +490,10 @@ describe('Material Return (Seam A - F013-T1)', () => {
         id,
         [stockMaterial],
         before,
-        [quantity(0, 'must be a whole number in its Unit'), quantity(1, 'gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers')]
+        [
+          quantity(0, 'must be a whole number in its Unit', 'FRACTION_IN_WHOLE_NUMBER_UNIT'),
+          quantity(1, 'gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers', 'BASE_QUANTITY_NOT_WHOLE'),
+        ]
       );
       await expectNotReturnable(
         await giveBack(id, [
@@ -493,7 +503,18 @@ describe('Material Return (Seam A - F013-T1)', () => {
         id,
         [stockMaterial],
         before,
-        [unit(0, 'names a Unit that is not active on its Stock Material'), unit(1, 'names a Unit its Stock Material does not have')]
+        [unit(0, 'names a Unit that is not active on its Stock Material', 'INACTIVE_UNIT'), unit(1, 'names a Unit its Stock Material does not have', 'UNKNOWN_UNIT')]
+      );
+      // One past what NUMERIC(18, 4) holds: the quantity itself, then the Base Quantity (3 แผ่น a รีม).
+      await expectNotReturnable(
+        await giveBack(id, [
+          [lineId, true, '100000000000000', sheet],
+          [lineId, false, '33333333333334', ream],
+        ]),
+        id,
+        [stockMaterial],
+        before,
+        [quantity(0, 'is too large', 'OUT_OF_RANGE'), quantity(1, 'gives a Base Quantity that is too large', 'BASE_QUANTITY_OUT_OF_RANGE')]
       );
       // 1 แผ่น is a third of a รีม and 2 แผ่น two thirds: refused, never rounded (Q25).
       await expectNotReturnable(
@@ -504,12 +525,12 @@ describe('Material Return (Seam A - F013-T1)', () => {
         id,
         [stockMaterial],
         before,
-        [quantity(0, 'does not come out in the Request Unit (รีม) within four decimal places'), quantity(1, 'does not come out in the Request Unit (รีม) within four decimal places')]
+        [inexact(0), inexact(1)]
       );
       // A Base Quantity past four decimal places, in a Base Unit counted in fractions.
       const fineBefore = await snapshotOf(fineIssue.id, [fine]);
       await expectNotReturnable(await giveBack(fineIssue.id, [[fineIssue.lineId, true, '0.0001', pack]]), fineIssue.id, [fine], fineBefore, [
-        quantity(0, 'gives a Base Quantity with more than four decimal places'),
+        quantity(0, 'gives a Base Quantity with more than four decimal places', 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES'),
       ]);
 
       // 3 แผ่น is one รีม.
@@ -528,17 +549,24 @@ describe('Material Return (Seam A - F013-T1)', () => {
     it('keeps the Material Return Date no later than today and no earlier than the Issue Date of each Material Issue it names, both edges accepted (Q6, MSL-07)', async () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '20');
-      const { id, itemId, issueNumber, lineId } = await issuedFor(requestable, stockMaterial, '9', '4');
+      const { id, itemId, issueId, issueNumber, lineId } = await issuedFor(requestable, stockMaterial, '9', '4');
       const later = await issued(id, [[itemId, stockMaterial, '4']], { issueDate: daysBefore(today(), 4) });
       const laterLine = (await returnContextOf(id)).issue_lines.find(({ material_issue_id: found }: any) => found === later.material_issue_id).id as string;
       const before = await snapshotOf(id, [stockMaterial]);
       const tomorrow = daysBefore(today(), -1);
-      const afterToday = { field: 'return_date', message: `return_date must not be after today (${today()}, Asia/Bangkok)` };
-      const beforeIssue = (issueDate: string, number: string) => ({ field: 'return_date', message: `return_date must not be before the Issue Date (${issueDate}) of Material Issue ${number}` });
+      const afterToday = { field: 'return_date', message: `return_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() };
+      const beforeIssue = (issueDate: string, issue: { material_issue_id: string; issue_number: string }) => ({
+        field: 'return_date',
+        message: `return_date must not be before the Issue Date (${issueDate}) of Material Issue ${issue.issue_number}`,
+        code: 'BEFORE_ISSUE_DATE',
+        issue_date: issueDate,
+        in_effect_material_issue: { material_issue_id: issue.material_issue_id, issue_number: issue.issue_number },
+      });
+      const first = { material_issue_id: issueId, issue_number: issueNumber };
 
       await expectNotReturnable(await giveBack(id, [[lineId, true, '1', ream]], { returnDate: tomorrow }), id, [stockMaterial], before, [afterToday]);
       await expectNotReturnable(await giveBack(id, [[lineId, true, '1', ream]], { returnDate: daysBefore(issueDay(), 1) }), id, [stockMaterial], before, [
-        beforeIssue(issueDay(), issueNumber),
+        beforeIssue(issueDay(), first),
       ]);
       // A date before both Material Issues names each once; one between them names only the later.
       await expectNotReturnable(
@@ -554,7 +582,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
         id,
         [stockMaterial],
         before,
-        [beforeIssue(daysBefore(today(), 4), later.issue_number), beforeIssue(issueDay(), issueNumber)]
+        [beforeIssue(daysBefore(today(), 4), later), beforeIssue(issueDay(), first)]
       );
       await expectNotReturnable(
         await giveBack(
@@ -568,7 +596,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
         id,
         [stockMaterial],
         before,
-        [beforeIssue(daysBefore(today(), 4), later.issue_number)]
+        [beforeIssue(daysBefore(today(), 4), later)]
       );
 
       await givenBack(id, [[lineId, true, '1', ream]], { returnDate: issueDay() });
@@ -598,13 +626,14 @@ describe('Material Return (Seam A - F013-T1)', () => {
         [stockMaterial],
         before,
         [
-          { field: 'return_date', message: `return_date must not be after today (${today()}, Asia/Bangkok)` },
-          { field: 'lines[0].material_issue_line_id', message: 'lines[0].material_issue_line_id is not an Issue Line in effect of this Material Request' },
-          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit its Stock Material does not have' },
+          { field: 'return_date', message: `return_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() },
+          { field: 'lines[0].material_issue_line_id', message: 'lines[0].material_issue_line_id is not an Issue Line in effect of this Material Request', code: 'UNKNOWN_ISSUE_LINE' },
+          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit its Stock Material does not have', code: 'UNKNOWN_UNIT' },
           // The line with no Unit of its Stock Material counts for nothing against the returnable.
           {
             field: 'lines[2].quantity',
             message: `lines[2].quantity takes its Issue Line of Material Issue ${issueNumber} beyond its returnable of 2 รีม`,
+            code: 'ABOVE_RETURNABLE',
             material_issue_line_id: lineId,
             returnable: '2',
             base_unit: { unit_id: ream, name: 'รีม' },
@@ -619,9 +648,11 @@ describe('Material Return (Seam A - F013-T1)', () => {
       const { id, lineId } = await issuedFor(requestable, stockMaterial, '5', '2');
       const before = await snapshotOf(id, [stockMaterial]);
       const line = { material_issue_line_id: lineId, is_usable: true, quantity: '1', unit_id: ream };
-      const invalid = async (res: Answer, message: string | RegExp) => {
+      // With the one problem it names when the form can cause it, `problem`, and none otherwise (#371 R2).
+      const invalid = async (res: Answer, message: string | RegExp, problem?: Record<string, unknown>) => {
         expect(res.statusCode).toBe(400);
         expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: typeof message === 'string' ? message : expect.stringMatching(message) });
+        expect(res.json().problems).toEqual(problem && [{ ...problem, message: res.json().message }]);
         expect(await snapshotOf(id, [stockMaterial])).toEqual(before);
       };
       const post = (body: Record<string, unknown>) =>
@@ -630,16 +661,17 @@ describe('Material Return (Seam A - F013-T1)', () => {
       await invalid(await post({ lines: [{ ...line, is_usable: 'true' }] }), /^Invalid request payload: lines\.0\.is_usable/);
       await invalid(await post({ lines: [{ ...line, quantity: 1 }] }), /^Invalid request payload: lines\.0\.quantity/);
       await invalid(await post({ lines: [{ ...line, stock_material_id: stockMaterial }] }), /^Invalid request payload: lines\.0/);
-      await invalid(await post({ lines: Array.from({ length: 201 }, () => line) }), /^Invalid request payload: lines/);
+      await invalid(await post({ lines: Array.from({ length: 201 }, () => ({ ...line, material_issue_line_id: crypto.randomUUID() })) }), /^Invalid request payload: lines: /, { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 200 });
       await invalid(await post({ expected_version: undefined }), /^Invalid request payload: expected_version/);
       await invalid(await post({ lines: [line, { ...line, material_issue_line_id: 'บรรทัด' }] }), 'lines[1].material_issue_line_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, unit_id: 'รีม' }] }), 'lines[1].unit_id must be a valid UUID');
-      await invalid(await post({ return_date: '2026-02-30' }), 'return_date must be a date (YYYY-MM-DD)');
-      await invalid(await post({ return_date: `${today()}T00:00:00Z` }), 'return_date must be a date (YYYY-MM-DD)');
-      await invalid(await post({ returned_by_name: 'ก'.repeat(201) }), 'returned_by_name must be at most 200 characters');
-      await invalid(await post({ returned_by_name: 'สมชาย\nนำมาคืน' }), 'returned_by_name must not contain control characters');
-      await invalid(await post({ note: 'ก'.repeat(2001) }), 'note must be at most 2000 characters');
-      await invalid(await post({ note: 'ใช้\u0007ไม่ได้' }), 'note must not contain control characters');
+      const notADate = { field: 'return_date', code: 'NOT_A_DATE' };
+      await invalid(await post({ return_date: '2026-02-30' }), 'return_date must be a date (YYYY-MM-DD)', notADate);
+      await invalid(await post({ return_date: `${today()}T00:00:00Z` }), 'return_date must be a date (YYYY-MM-DD)', notADate);
+      await invalid(await post({ returned_by_name: 'ก'.repeat(201) }), 'returned_by_name must be at most 200 characters', { field: 'returned_by_name', code: 'TOO_LONG', max_length: 200 });
+      await invalid(await post({ returned_by_name: 'สมชาย\nนำมาคืน' }), 'returned_by_name must not contain control characters', { field: 'returned_by_name', code: 'CONTROL_CHARACTERS' });
+      await invalid(await post({ note: 'ก'.repeat(2001) }), 'note must be at most 2000 characters', { field: 'note', code: 'TOO_LONG', max_length: 2000 });
+      await invalid(await post({ note: 'ใช้\u0007ไม่ได้' }), 'note must not contain control characters', { field: 'note', code: 'CONTROL_CHARACTERS' });
       // Two hundred lines pass the shape, and the rules read under the lock name each.
       const twoHundred = await post({ lines: Array.from({ length: 200 }, () => ({ ...line, material_issue_line_id: crypto.randomUUID() })) });
       expect(twoHundred.statusCode).toBe(409);

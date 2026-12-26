@@ -9,6 +9,7 @@ import { adjustmentNumberLine, STOCK_ADJUSTMENT_LABEL } from './stockAdjustmentF
 // The record in effect that holds the Stock Material a problem names. The API sends at most one, in the order Opening
 // Balance, Material Receipt, Material Issue (#304 Q13, Q14), then a Material Return without a Material Request
 // (F013-T3, #335 R15), then a Replacement (F013-T5, #337 R12), then a Stock Adjustment (F013-T8, #340 R13).
+// A Material Return dated before an Issue Date names that Material Issue the same way (#371 R4).
 export interface InEffectHolders {
   in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string };
   in_effect_material_receipt?: { material_receipt_id: string; receipt_number: string };

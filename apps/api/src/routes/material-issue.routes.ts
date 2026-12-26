@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields } from './list-query.ts';
-import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
+import { errorBody, lineCapRefusal, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialIssueReadService } from '../services/material-issue-read.service.ts';
 import {
@@ -276,12 +276,7 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
     }
     const parsed = parseWrite(CorrectIssueSchema, request);
     if ('refusal' in parsed) {
-      // #370 R2: the form takes any number of added lines, so it can go past the schema's cap too.
-      const added = (request.body as { added_lines?: unknown } | null)?.added_lines;
-      const tooMany = Array.isArray(added) && added.length > MAX_ISSUE_LINES;
-      return reply
-        .status(400)
-        .send(tooMany ? validationErrorBody(new ValidationError(parsed.refusal.message, { field: 'added_lines', code: 'TOO_MANY_LINES', max_lines: MAX_ISSUE_LINES })) : parsed.refusal);
+      return reply.status(400).send(lineCapRefusal(parsed.refusal, request, 'added_lines', MAX_ISSUE_LINES));
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
     try {

@@ -18,9 +18,10 @@ import {
   UNUSABLE_LABEL,
   USABLE_LABEL,
   type MaterialReturnList,
-  type ReturnWithoutRequestProblem,
 } from '../components/materialReturnFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { LineRefusals, RefusalItems } from '../components/RefusalProblems';
+import type { RefusalNames, RefusalProblem } from '../components/refusalText';
 
 const CHOICES_PAGE_SIZE = 25;
 
@@ -30,7 +31,6 @@ const LOAD_ERRORS: Record<number, string> = {
 
 const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.375rem 0.5rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
 const cellStyle: React.CSSProperties = { padding: '0.375rem 0.5rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
-const problemStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' };
 const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem', marginBottom: '1rem' };
 const primaryStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const secondaryStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem', textDecoration: 'none' };
@@ -50,16 +50,18 @@ interface Line {
 // A Stock Material as its line and the summary name it: "(หยุดใช้)" while Inactive, which a Material Return accepts (Q12).
 const nameOf = (material: { name: string; is_active: boolean }): string => `${material.name}${material.is_active ? '' : ` (${INACTIVE_LABEL})`}`;
 
-const LineProblems: React.FC<{ problems: string[] | undefined; testId: string }> = ({ problems, testId }) =>
-  problems === undefined ? null : (
-    <div data-testid={testId}>
-      {problems.map((problem) => (
-        <p key={problem} role="alert" style={problemStyle}>
-          {problem}
-        </p>
-      ))}
-    </div>
-  );
+// #371: what the form calls the fields a refusal names; one of a line shows on that line, so it names no line.
+const REFUSAL_NAMES: RefusalNames = {
+  fields: {
+    source_note: RETURN_SOURCE_LABEL,
+    return_date: RETURN_DATE_LABEL,
+    returned_by_name: RETURNED_BY_NAME_LABEL,
+    note: 'หมายเหตุ',
+    quantity: 'จำนวนที่รับคืน',
+  },
+  line: () => '',
+  record: RETURN_MATERIAL_LABEL,
+};
 
 const MaterialReturnWithoutRequestContent: React.FC = () => {
   const navigate = useNavigate();
@@ -74,9 +76,9 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
   const [search, setSearch] = useState<string | null>(null);
   const [entryError, setEntryError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
-  // NOT_RETURNABLE's problems: a line's by its key, the others above the entry (#333 SQ2).
-  const [lineProblems, setLineProblems] = useState<Record<string, string[]>>({});
-  const [otherProblems, setOtherProblems] = useState<string[]>([]);
+  // A refusal's problems: a line's by its key, the others above the entry (#333 SQ2).
+  const [lineProblems, setLineProblems] = useState<Record<string, RefusalProblem[]>>({});
+  const [otherProblems, setOtherProblems] = useState<RefusalProblem[]>([]);
   const sentRef = useRef<Line[]>([]);
 
   // Whether the reader may record one: the list's can_record, failing closed (#335 R14).
@@ -173,22 +175,23 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
     };
   };
 
-  // NOT_RETURNABLE names every problem at once, each by its field: one of a line shows on that line, here and back on
-  // the entry, the others above the summary. Any other refusal shows its message, as the save form does.
+  // A refusal names each problem by its field, NOT_RETURNABLE every one at once and one before any lock its own alone
+  // (#371 R2): one of a line shows on that line, here and back on the entry, the others above the summary. Any other
+  // refusal shows its message, as the save form does.
   const refusedList = (body: any): React.ReactNode => {
-    if (body?.code !== 'NOT_RETURNABLE') {
+    if (!Array.isArray(body?.problems)) {
       return null;
     }
-    const byLine: Record<string, string[]> = {};
-    const others: string[] = [];
-    for (const problem of body.problems as ReturnWithoutRequestProblem[]) {
-      const at = /^lines\[(\d+)\]/.exec(problem.field);
+    const byLine: Record<string, RefusalProblem[]> = {};
+    const others: RefusalProblem[] = [];
+    for (const problem of body.problems as RefusalProblem[]) {
+      const at = /^lines\[(\d+)\]/.exec(problem.field ?? '');
       const line = at === null ? undefined : sentRef.current[Number(at[1])];
       if (line === undefined) {
-        others.push(problem.message);
+        others.push(problem);
       } else {
         // A line has one problem at most: the first it meets (#335 R2).
-        byLine[line.key] = [problem.message];
+        byLine[line.key] = [problem];
       }
     }
     setLineProblems(byLine);
@@ -198,9 +201,7 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
         <p style={{ margin: 0 }}>ยังบันทึกการ{RETURN_MATERIAL_LABEL}ไม่ได้ กรุณากด "แก้ไข" แล้วแก้ตามที่ระบุ</p>
         {others.length > 0 && (
           <ul data-testid="material-return-problems" style={{ margin: '0.5rem 0 0 0', paddingLeft: '1.25rem' }}>
-            {others.map((message) => (
-              <li key={message}>{message}</li>
-            ))}
+            <RefusalItems problems={others} names={REFUSAL_NAMES} />
           </ul>
         )}
       </>
@@ -240,9 +241,7 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
             )}
             {otherProblems.length > 0 && (
               <ul role="alert" data-testid="material-return-entry-problems" style={{ ...alertStyle, paddingLeft: '2rem' }}>
-                {otherProblems.map((message) => (
-                  <li key={message}>{message}</li>
-                ))}
+                <RefusalItems problems={otherProblems} names={REFUSAL_NAMES} />
               </ul>
             )}
 
@@ -336,7 +335,7 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
                             </option>
                           ))}
                         </select>
-                        <LineProblems problems={lineProblems[line.key]} testId={`return-line-problems-${index}`} />
+                        <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`return-line-problems-${index}`} />
                       </td>
                       <td style={cellStyle}>
                         <button
@@ -478,7 +477,7 @@ const MaterialReturnWithoutRequestContent: React.FC = () => {
                         <td style={cellStyle}>{line.is_usable ? USABLE_LABEL : UNUSABLE_LABEL}</td>
                         <td style={cellStyle}>
                           {line.quantity} {line.units.find(({ unit_id }) => unit_id === line.unit_id)?.name}
-                          <LineProblems problems={lineProblems[line.key]} testId={`return-summary-problems-${index}`} />
+                          <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`return-summary-problems-${index}`} />
                         </td>
                       </tr>
                     ))}

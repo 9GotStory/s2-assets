@@ -414,7 +414,10 @@ describe('Material Return void (Seam A - F013-T4)', () => {
         ['', 'reason must not be blank'],
         ['ก'.repeat(2001), 'reason must be at most 2000 characters'],
       ] as const) {
-        await expectRefused(await voidReturn(returnId, { reason, version: 1 }), 400, { code: 'VALIDATION_FAILED', message }, returnId, id, [stockMaterial], before);
+        const res = await voidReturn(returnId, { reason, version: 1 });
+        await expectRefused(res, 400, { code: 'VALIDATION_FAILED', message }, returnId, id, [stockMaterial], before);
+        // A void's 400 names no problem (#371 R2).
+        expect(res.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message });
       }
       const unsent = await api.post(officer, `/material-returns/${returnId}/void`, { expected_version: 1 }, { 'x-retry-token': crypto.randomUUID() });
       await expectRefused(unsent, 400, { code: 'VALIDATION_FAILED', message: expect.stringMatching(/^Invalid request payload: reason: /) }, returnId, id, [stockMaterial], before);

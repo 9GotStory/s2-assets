@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { bangkokToday, thaiDate } from '../components/assignmentFacts';
-import { InEffectHolderLink } from '../components/InEffectHolderLink';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { CURRENT_STOCK_LABEL, INACTIVE_LABEL, STOCK_MATERIAL_LABEL, type StockMaterialDetail, type StockMaterialList } from '../components/materialFacts';
 import { readJson, useCsrfToken } from '../components/materialQueries';
 import { RETURN_MATERIAL_LABEL } from '../components/materialReturnFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { LineRefusals } from '../components/RefusalProblems';
+import type { RefusalNames, RefusalProblem } from '../components/refusalText';
 import {
   ADD_STOCK_ADJUSTMENT_LABEL,
   ADJUSTMENT_DATE_LABEL,
@@ -22,7 +23,6 @@ import {
   STOCK_ADJUSTMENT_LABEL,
   type AdjustmentDirection,
   type StockAdjustmentList,
-  type StockAdjustmentProblem,
 } from '../components/stockAdjustmentFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 
@@ -34,7 +34,6 @@ const LOAD_ERRORS: Record<number, string> = {
 
 const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.375rem 0.5rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
 const cellStyle: React.CSSProperties = { padding: '0.375rem 0.5rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
-const problemStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' };
 const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem', marginBottom: '1rem' };
 const primaryStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const secondaryStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem', textDecoration: 'none' };
@@ -61,22 +60,17 @@ const nameOf = (material: { name: string; is_active: boolean }): string => `${ma
 // คงเหลือ of a Stock Material in its Base Unit; one with no Stock Movement has none.
 const stockOf = (material: { current_stock: string | null }, baseName: string): string => `${CURRENT_STOCK_LABEL} ${material.current_stock ?? '0'} ${baseName}`;
 
-// A problem as the form shows it: the server's message, and the Opening Balance it names linked.
-const ProblemLine: React.FC<{ problem: StockAdjustmentProblem }> = ({ problem }) => (
-  <p role="alert" style={problemStyle}>
-    {problem.message}
-    <InEffectHolderLink problem={problem} />
-  </p>
-);
-
-const Problems: React.FC<{ problems: StockAdjustmentProblem[] | undefined; testId: string }> = ({ problems, testId }) =>
-  problems === undefined || problems.length === 0 ? null : (
-    <div data-testid={testId}>
-      {problems.map((problem) => (
-        <ProblemLine key={problem.message} problem={problem} />
-      ))}
-    </div>
-  );
+// #371: what the form calls the fields a refusal names; one of a line shows on that line, so it names no line.
+const REFUSAL_NAMES: RefusalNames = {
+  fields: {
+    adjustment_date: ADJUSTMENT_DATE_LABEL,
+    reason: ADJUSTMENT_REASON_LABEL,
+    evidence_note: EVIDENCE_NOTE_LABEL,
+    quantity: 'จำนวน',
+  },
+  line: () => '',
+  record: STOCK_ADJUSTMENT_LABEL,
+};
 
 const StockAdjustmentCreateContent: React.FC = () => {
   const navigate = useNavigate();
@@ -93,9 +87,9 @@ const StockAdjustmentCreateContent: React.FC = () => {
   const [search, setSearch] = useState<string | null>(null);
   const [entryError, setEntryError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
-  // NOT_ADJUSTABLE's problems: a line's by its key, the others above the entry.
-  const [lineProblems, setLineProblems] = useState<Record<string, StockAdjustmentProblem[]>>({});
-  const [otherProblems, setOtherProblems] = useState<StockAdjustmentProblem[]>([]);
+  // A refusal's problems: a line's by its key, the others above the entry.
+  const [lineProblems, setLineProblems] = useState<Record<string, RefusalProblem[]>>({});
+  const [otherProblems, setOtherProblems] = useState<RefusalProblem[]>([]);
   const sentRef = useRef<Line[]>([]);
 
   // Whether the reader may record one: the list's can_record, failing closed.
@@ -209,16 +203,17 @@ const StockAdjustmentCreateContent: React.FC = () => {
     };
   };
 
-  // NOT_ADJUSTABLE names every problem at once, each by its field: one of a line shows on that line, here and back on
-  // the entry, the others above the summary; INSUFFICIENT_STOCK lists คงเหลือ and the shortfall.
+  // A refusal names each problem by its field, NOT_ADJUSTABLE every one at once and one before any lock its own alone
+  // (#371 R2): one of a line shows on that line, here and back on the entry, the others above the summary;
+  // INSUFFICIENT_STOCK lists คงเหลือ and the shortfall.
   const refusedList = (body: any): React.ReactNode => {
-    if (body?.code !== 'NOT_ADJUSTABLE') {
+    if (!Array.isArray(body?.problems)) {
       return stockShortfallRefusal(body, 'stock-adjustment-shortfalls');
     }
-    const byLine: Record<string, StockAdjustmentProblem[]> = {};
-    const others: StockAdjustmentProblem[] = [];
-    for (const problem of body.problems as StockAdjustmentProblem[]) {
-      const at = /^lines\[(\d+)\]/.exec(problem.field);
+    const byLine: Record<string, RefusalProblem[]> = {};
+    const others: RefusalProblem[] = [];
+    for (const problem of body.problems as RefusalProblem[]) {
+      const at = /^lines\[(\d+)\]/.exec(problem.field ?? '');
       const line = at === null ? undefined : sentRef.current[Number(at[1])];
       if (line === undefined) {
         others.push(problem);
@@ -232,7 +227,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
     return (
       <>
         <p style={{ margin: 0 }}>ยังบันทึกการ{STOCK_ADJUSTMENT_LABEL}ไม่ได้ กรุณากด "แก้ไข" แล้วแก้ตามที่ระบุ</p>
-        <Problems problems={others} testId="stock-adjustment-problems" />
+        <LineRefusals problems={others} names={REFUSAL_NAMES} testId="stock-adjustment-problems" />
       </>
     );
   };
@@ -276,7 +271,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                 {entryError}
               </div>
             )}
-            <Problems problems={otherProblems} testId="stock-adjustment-entry-problems" />
+            <LineRefusals problems={otherProblems} names={REFUSAL_NAMES} testId="stock-adjustment-entry-problems" />
 
             <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '1rem', maxWidth: '32rem' }}>
               <div>
@@ -361,7 +356,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                             </option>
                           ))}
                         </select>
-                        <Problems problems={lineProblems[line.key]} testId={`adjustment-line-problems-${index}`} />
+                        <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`adjustment-line-problems-${index}`} />
                       </td>
                       <td style={cellStyle}>
                         <button
@@ -509,7 +504,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                         <td style={cellStyle}>{ADJUSTMENT_DIRECTION_LABELS[line.direction as AdjustmentDirection]}</td>
                         <td style={cellStyle}>
                           {line.quantity} {line.units.find(({ unit_id }) => unit_id === line.unit_id)?.name}
-                          <Problems problems={lineProblems[line.key]} testId={`adjustment-summary-problems-${index}`} />
+                          <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`adjustment-summary-problems-${index}`} />
                         </td>
                       </tr>
                     ))}

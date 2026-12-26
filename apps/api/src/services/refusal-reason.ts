@@ -1,5 +1,6 @@
 import type { QuantityRefusal } from './base-quantity.ts';
 import type { RequestedItemState } from './material-request-state.ts';
+import type { InEffectMaterialIssue } from './material-issue-read.service.ts';
 import type { InEffectMaterialReturn } from './material-return-read.service.ts';
 import type { InEffectHolder } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
@@ -42,7 +43,10 @@ export type RefusalReason =
         | 'USABLE_RETURN_LINE'
         | 'VOIDED_RETURN_LINE'
         // What a Replacement hands out is neither what came back nor a current Compatible Stock Material.
-        | 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL';
+        | 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL'
+        // #371: a line names no Stock Material there is, or no Issue Line in effect of the Material Request.
+        | 'UNKNOWN_STOCK_MATERIAL'
+        | 'UNKNOWN_ISSUE_LINE';
     }
   | { code: 'TOO_LONG'; max_length: number }
   | { code: 'TOO_MANY_LINES'; max_lines: number }
@@ -62,7 +66,7 @@ export type RefusalReason =
   // in effect.
   | {
       code: 'DATE_NOT_AFTER_OPENING_BALANCE';
-      date_field: 'received_date' | 'issue_date' | 'replacement_date';
+      date_field: 'received_date' | 'issue_date' | 'replacement_date' | 'return_date' | 'adjustment_date';
       stock_material: { id: string; name: string };
       in_effect_opening_balance: InEffectOpeningBalance;
     }
@@ -109,6 +113,16 @@ export type RefusalReason =
   // Replaceable together.
   | { code: 'BEFORE_RETURN_DATE'; return_date: string }
   | ({ code: 'ABOVE_REPLACEABLE'; material_return_line_id: string; replaceable: string } & InRequestUnit)
+  // #371: what a Material Return takes back. Its date is before the Issue Date of a Material Issue it names, and the lines
+  // of an Issue Line, Usable and Unusable, go beyond its returnable together, in the Base Unit.
+  | { code: 'BEFORE_ISSUE_DATE'; issue_date: string; in_effect_material_issue: InEffectMaterialIssue }
+  | { code: 'ABOVE_RETURNABLE'; material_issue_line_id: string; returnable: string; base_unit: { unit_id: string; name: string } }
+  // A line that repeats the line at index `repeated_line`, by its Stock Material's name, as these forms number no lines:
+  // the Issue Line of a Material Return, Usable or not; without a Material Request, its Stock Material, Usable or not; and
+  // the Stock Material of a Stock Adjustment.
+  | { code: 'REPEATED_ISSUE_LINE'; repeated_line: number; stock_material: { id: string; name: string }; issue_number: string; is_usable: boolean }
+  | { code: 'REPEATED_RETURNED_STOCK_MATERIAL'; repeated_line: number; stock_material: { id: string; name: string }; is_usable: boolean }
+  | { code: 'REPEATED_ADJUSTED_STOCK_MATERIAL'; repeated_line: number; stock_material: { id: string; name: string } }
   // Another record in effect holds the Stock Material.
   | ({ code: 'STOCK_MATERIAL_HELD' } & HeldStockMaterial)
   // The As-of Date is on or after `record_date`, the date of a record in effect of the Stock Material.
