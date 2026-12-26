@@ -44,8 +44,9 @@ done
 minutes=${ALL_SH_MINUTES:-9}
 [[ $minutes =~ ^[0-9]+$ ]] || { echo "all.sh: ALL_SH_MINUTES is a whole number of minutes, not \"$minutes\"" >&2; exit 2; }
 limit=$((10#$minutes * 60))
-# e2e.sh waits up to 10 minutes for a quiet host, which is a whole call.
-export E2E_QUIET_MINUTES=${E2E_QUIET_MINUTES:-2}
+# e2e.sh waits up to 10 minutes for a quiet host, which is a whole call. On a host at a load of 13 to 18, parts that
+# waited 2 minutes ended 12 s short of the 10 (#370 retro 1).
+export E2E_QUIET_MINUTES=${E2E_QUIET_MINUTES:-1}
 scripts/dev/memory-note.sh all.sh
 # On disk unless TMPDIR says where, as security-scan.sh's archives are (#342 retro item 1).
 log_dir=$(mktemp -d -p "${TMPDIR:-/var/tmp}" s2-assets-ci.XXXXXX)
