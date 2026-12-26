@@ -50,14 +50,23 @@ describe('Material Return without a Material Request, order (Seam A - F013-T3)',
     whileHolding('stock_materials', material, () => [first(), untilWaiting('stock_materials').then(returned)], () => untilWaiting('stock_materials', 2));
 
   // NOT_RETURNABLE for its Material Return Date on the As-of Date `asOfDate` of the Opening Balance `balance` of `material`.
-  const onAsOfDate = (material: { name: string }, balance: { id: string; number: string }, asOfDate: string) => {
+  const onAsOfDate = (material: { id: string; name: string }, balance: { id: string; number: string }, asOfDate: string) => {
     const message = `return_date must be after the As-of Date (${asOfDate}) of Opening Balance ${balance.number} of ${material.name}`;
     return {
       statusCode: 409,
       code: 'NOT_RETURNABLE',
       error: 'NOT_RETURNABLE',
       message: `The Material Return cannot be saved: ${message}`,
-      problems: [{ field: 'return_date', message, in_effect_opening_balance: { opening_balance_id: balance.id, opening_balance_number: balance.number, as_of_date: asOfDate } }],
+      problems: [
+        {
+          field: 'return_date',
+          message,
+          code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+          date_field: 'return_date',
+          stock_material: { id: material.id, name: material.name },
+          in_effect_opening_balance: { opening_balance_id: balance.id, opening_balance_number: balance.number, as_of_date: asOfDate },
+        },
+      ],
     };
   };
 
@@ -169,7 +178,7 @@ describe('Material Return without a Material Request, order (Seam A - F013-T3)',
 
     expect(changed.statusCode).toBe(200);
     expect(res.statusCode).toBe(409);
-    expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]);
+    expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' }]);
   });
 
   it('L6: waits for a Material Correction of its Stock Material\'s name and then records the new name', async () => {

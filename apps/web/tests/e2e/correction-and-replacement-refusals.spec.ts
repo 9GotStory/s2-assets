@@ -1,10 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
-import { materialRecords } from './support/material-records.ts';
+import { materialRecords, materialsHandedOut } from './support/material-records.ts';
 import { bangkokToday, daysAgo, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
-import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
 import { MaterialReturnService } from '../../../api/src/services/material-return.service.ts';
 import type { RefusalProblem } from '../../../api/src/services/refusal-reason.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
@@ -26,6 +25,7 @@ test.describe.serial('Issue Correction and Replacement refusals in Thai: Real SP
   let packId: string;
   let sheetId: string;
   let records: ReturnType<typeof materialRecords>;
+  let handedOut: ReturnType<typeof materialsHandedOut>;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -38,6 +38,7 @@ test.describe.serial('Issue Correction and Replacement refusals in Thai: Real SP
     packId = (await lists.add(officerUserId, 'unit', { name: 'ห่อ' }, retry())).id;
     sheetId = (await lists.add(officerUserId, 'unit', { name: 'แผ่น' }, retry())).id;
     records = materialRecords({ pool, officerUserId, requesterUserId, reamId, packId });
+    handedOut = materialsHandedOut({ pool, officerUserId, records });
   });
 
   test.afterAll(() => stack?.close());
@@ -45,22 +46,6 @@ test.describe.serial('Issue Correction and Replacement refusals in Thai: Real SP
   const { loginAs } = actorSwitch(() => sessionService, () => targetBaseUrl);
 
   const versionOf = async (requestId: string) => (await pool.query('SELECT version FROM material_requests WHERE id = $1', [requestId])).rows[0].version as number;
-
-  // A Material Issue of `date` handing out `quantities` in รีม, by Stock Material, on a Material Request made 7 days ago
-  // and allowed `allowed` of the first of them: its id, its lines' ids and its Material Request's.
-  const handedOut = async (requestableId: string, allowed: string, quantities: [string, string][], date: string) => {
-    const { id: requestId, itemIds } = await records.requestOf(requestableId);
-    await pool.query(`UPDATE material_requests SET recorded_at = recorded_at - interval '7 days' WHERE id = $1`, [requestId]);
-    await records.allow(requestId, itemIds[0], 1, { [quantities[0][0]]: allowed }, 'ให้ตามที่มี');
-    const { material_issue_id: issueId } = await new MaterialIssueService({ db: pool }).record(
-      officerUserId,
-      requestId,
-      { expected_version: 2, issue_date: date, lines: quantities.map(([material, quantity]) => ({ requested_item_id: itemIds[0], stock_material_id: material, quantity })) },
-      retry()
-    );
-    const lineIds = (await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1 ORDER BY position', [issueId])).rows.map((row) => row.id as string);
-    return { requestId, issueId, lineIds };
-  };
 
   // A Material Return of `date` taking back `quantity` รีม of an Issue Line.
   const givenBack = async (requestId: string, lineId: string, quantity: string, date: string, isUsable: boolean) =>

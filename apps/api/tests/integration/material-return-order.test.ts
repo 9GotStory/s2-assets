@@ -110,7 +110,7 @@ describe('Material Return order (Seam A - F013-T1)', () => {
 
     expect(changed.statusCode).toBe(200);
     expect(res.statusCode).toBe(409);
-    expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]);
+    expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' }]);
   });
 
   it('L3: waits for a Material Correction of the Stock Material\'s name and then records the new name', async () => {

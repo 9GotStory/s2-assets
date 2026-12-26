@@ -75,9 +75,12 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
   const openedAt = (id: string, asOfDate: string, quantity = '4') => openingBalances.confirmed([openingBalances.line(id, ream, quantity)], { as_of_date: asOfDate });
 
   // The problem of a date on or before the As-of Date `asOfDate` of `balance`, the Opening Balance in effect of `material`.
-  const onAsOf = (material: { name: string }, balance: { id: string; number: string }, asOfDate: string) => ({
+  const onAsOf = (material: { id: string; name: string }, balance: { id: string; number: string }, asOfDate: string) => ({
     field: 'adjustment_date',
     message: `adjustment_date must be after the As-of Date (${asOfDate}) of Opening Balance ${balance.number} of ${material.name}`,
+    code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+    date_field: 'adjustment_date',
+    stock_material: { id: material.id, name: material.name },
     in_effect_opening_balance: { opening_balance_id: balance.id, opening_balance_number: balance.number, as_of_date: asOfDate },
   });
 
@@ -226,19 +229,22 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
       const material = await stockMaterial();
       const before = await snapshotOf([material.id]);
       const lines: AdjustmentLine[] = [[material.id, 'INCREASE', '1', ream]];
-      const required = [{ field: 'reason', message: 'reason is required' }];
+      const required = [{ field: 'reason', message: 'reason is required', code: 'REQUIRED' }];
 
       await expectNotAdjustable(await adjust(lines, { reason: null }), [material.id], before, required);
       await expectNotAdjustable(await adjust(lines, { reason: '   ' }), [material.id], before, required);
-      for (const [label, options, message] of [
-        ['a reason of 2001 characters', { reason: 'ห'.repeat(2001) }, 'reason must be at most 2000 characters'],
-        ['a reason with a control character', { reason: 'เหตุผล\u0007' }, 'reason must not contain control characters'],
-        ['an evidence note of 2001 characters', { extra: { evidence_note: 'ฐ'.repeat(2001) } }, 'evidence_note must be at most 2000 characters'],
-        ['an evidence note with a control character', { extra: { evidence_note: 'หลักฐาน\u0007' } }, 'evidence_note must not contain control characters'],
+      // Each 400 carries the one problem it names (#371 R2).
+      const tooLong = { code: 'TOO_LONG', max_length: 2000 };
+      for (const [label, options, message, problem] of [
+        ['a reason of 2001 characters', { reason: 'ห'.repeat(2001) }, 'reason must be at most 2000 characters', { field: 'reason', ...tooLong }],
+        ['a reason with a control character', { reason: 'เหตุผล\u0007' }, 'reason must not contain control characters', { field: 'reason', code: 'CONTROL_CHARACTERS' }],
+        ['an evidence note of 2001 characters', { extra: { evidence_note: 'ฐ'.repeat(2001) } }, 'evidence_note must be at most 2000 characters', { field: 'evidence_note', ...tooLong }],
+        ['an evidence note with a control character', { extra: { evidence_note: 'หลักฐาน\u0007' } }, 'evidence_note must not contain control characters', { field: 'evidence_note', code: 'CONTROL_CHARACTERS' }],
       ] as const) {
         const res = await adjust(lines, options);
         expect(res.statusCode, label).toBe(400);
         expect(res.json(), label).toMatchObject({ code: 'VALIDATION_FAILED', message });
+        expect(res.json().problems, label).toEqual([{ ...problem, message }]);
       }
       expect(await snapshotOf([material.id])).toEqual(before);
 
@@ -265,7 +271,7 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
       ];
 
       await expectNotAdjustable(await adjust(lines, { date: tomorrow() }), ids, before, [
-        { field: 'adjustment_date', message: `adjustment_date must not be after today (${today()}, Asia/Bangkok)` },
+        { field: 'adjustment_date', message: `adjustment_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() },
       ]);
       // On the later Stock Material's As-of Date, only it refuses; on the earlier's, both do, once each, in line order.
       await expectNotAdjustable(await adjust(lines, { date: daysBefore(today(), 3) }), ids, before, [onAsOf(late, lateBalance, daysBefore(today(), 3))]);
@@ -306,10 +312,11 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
       const ids = [material.id, other.id];
       const before = await snapshotOf(ids);
       const stranger = crypto.randomUUID();
+      const again = { code: 'REPEATED_ADJUSTED_STOCK_MATERIAL', repeated_line: 1, stock_material: { id: material.id, name: material.name } };
 
-      await expectNotAdjustable(await adjust([]), ids, before, [{ field: 'lines', message: 'lines must hold at least one line' }]);
+      await expectNotAdjustable(await adjust([]), ids, before, [{ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' }]);
       await expectNotAdjustable(await adjust([[stranger, 'INCREASE', '1', ream]]), ids, before, [
-        { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Stock Material' },
+        { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Stock Material', code: 'UNKNOWN_STOCK_MATERIAL' },
       ]);
       await expectNotAdjustable(
         await adjust([
@@ -321,8 +328,8 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
         ids,
         before,
         [
-          { field: 'lines[2].stock_material_id', message: 'lines[2].stock_material_id names the Stock Material of lines[1] again' },
-          { field: 'lines[3].stock_material_id', message: 'lines[3].stock_material_id names the Stock Material of lines[1] again' },
+          { field: 'lines[2].stock_material_id', message: 'lines[2].stock_material_id names the Stock Material of lines[1] again', ...again },
+          { field: 'lines[3].stock_material_id', message: 'lines[3].stock_material_id names the Stock Material of lines[1] again', ...again },
         ]
       );
     });
@@ -350,31 +357,31 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
       const second = await counted();
       const ids = [first.id, second.id];
       const before = await snapshotOf(ids);
-      const quantity = (position: number, message: string) => ({ field: `lines[${position}].quantity`, message: `lines[${position}].quantity ${message}` });
-      const unit = (position: number, message: string) => ({ field: `lines[${position}].unit_id`, message: `lines[${position}].unit_id ${message}` });
+      const quantity = (position: number, message: string, code: string) => ({ field: `lines[${position}].quantity`, message: `lines[${position}].quantity ${message}`, code });
+      const unit = (position: number, message: string, code: string) => ({ field: `lines[${position}].unit_id`, message: `lines[${position}].unit_id ${message}`, code });
 
       await expectNotAdjustable(await adjust([[first.id, 'INCREASE', 'สอง', sheet], [second.id, 'DECREASE', '0', sheet]]), ids, before, [
-        quantity(0, 'must be a decimal number'),
-        quantity(1, 'must be greater than 0'),
+        quantity(0, 'must be a decimal number', 'NOT_A_DECIMAL'),
+        quantity(1, 'must be greater than 0', 'NOT_GREATER_THAN_ZERO'),
       ]);
       await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '0.00001', ream], [second.id, 'INCREASE', '1.5', pack]]), ids, before, [
-        quantity(0, 'must have at most four decimal places'),
-        quantity(1, 'must be a whole number in its Unit'),
+        quantity(0, 'must have at most four decimal places', 'TOO_MANY_DECIMAL_PLACES'),
+        quantity(1, 'must be a whole number in its Unit', 'FRACTION_IN_WHOLE_NUMBER_UNIT'),
       ]);
       await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '0.5', ream], [second.id, 'INCREASE', '1', box]]), ids, before, [
-        quantity(0, 'gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers'),
-        unit(1, 'names a Unit that is not active on its Stock Material'),
+        quantity(0, 'gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers', 'BASE_QUANTITY_NOT_WHOLE'),
+        unit(1, 'names a Unit that is not active on its Stock Material', 'INACTIVE_UNIT'),
       ]);
-      await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '1', stranger]]), ids, before, [unit(0, 'names a Unit its Stock Material does not have')]);
+      await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '1', stranger]]), ids, before, [unit(0, 'names a Unit its Stock Material does not have', 'UNKNOWN_UNIT')]);
       // One past what NUMERIC(18, 4) holds: the quantity itself, then the Base Quantity of a เพิ่ม (3 แผ่น a รีม) and of a ลด
       // (2 แผ่น a ห่อ), each a rule's refusal.
       await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '100000000000000', ream], [second.id, 'DECREASE', '100000000000000', sheet]]), ids, before, [
-        quantity(0, 'is too large'),
-        quantity(1, 'is too large'),
+        quantity(0, 'is too large', 'OUT_OF_RANGE'),
+        quantity(1, 'is too large', 'OUT_OF_RANGE'),
       ]);
       await expectNotAdjustable(await adjust([[first.id, 'INCREASE', '33333333333334', ream], [second.id, 'DECREASE', '50000000000000', pack]]), ids, before, [
-        quantity(0, 'gives a Base Quantity that is too large'),
-        quantity(1, 'gives a Base Quantity that is too large'),
+        quantity(0, 'gives a Base Quantity that is too large', 'BASE_QUANTITY_OUT_OF_RANGE'),
+        quantity(1, 'gives a Base Quantity that is too large', 'BASE_QUANTITY_OUT_OF_RANGE'),
       ]);
 
       await adjusted([[first.id, 'INCREASE', '2', ream], [second.id, 'INCREASE', '2', pack]]);
@@ -388,15 +395,15 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
       const before = await snapshotOf([material.id]);
 
       await expectNotAdjustable(await adjust([], { reason: '', date: tomorrow() }), [material.id], before, [
-        { field: 'reason', message: 'reason is required' },
-        { field: 'lines', message: 'lines must hold at least one line' },
-        { field: 'adjustment_date', message: `adjustment_date must not be after today (${today()}, Asia/Bangkok)` },
+        { field: 'reason', message: 'reason is required', code: 'REQUIRED' },
+        { field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' },
+        { field: 'adjustment_date', message: `adjustment_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() },
       ]);
       await expectNotAdjustable(await adjust([[material.id, 'INCREASE', '0', ream], [crypto.randomUUID(), 'DECREASE', '1', ream]], { reason: null, date: daysBefore(today(), 4) }), [material.id], before, [
-        { field: 'reason', message: 'reason is required' },
+        { field: 'reason', message: 'reason is required', code: 'REQUIRED' },
         onAsOf(material, balance, daysBefore(today(), 4)),
-        { field: 'lines[0].quantity', message: 'lines[0].quantity must be greater than 0' },
-        { field: 'lines[1].stock_material_id', message: 'lines[1].stock_material_id is not a Stock Material' },
+        { field: 'lines[0].quantity', message: 'lines[0].quantity must be greater than 0', code: 'NOT_GREATER_THAN_ZERO' },
+        { field: 'lines[1].stock_material_id', message: 'lines[1].stock_material_id is not a Stock Material', code: 'UNKNOWN_STOCK_MATERIAL' },
       ]);
     });
 
@@ -412,7 +419,6 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
         ['no date', { reason: body.reason, lines: body.lines }, 'adjustment_date'],
         ['no lines key', { adjustment_date: body.adjustment_date, reason: body.reason }, 'lines'],
         ['a version', { ...body, expected_version: 1 }, 'expected_version'],
-        ['201 lines', { ...body, lines: tooMany }, 'lines'],
         ['a direction that is neither', { ...body, lines: [{ ...body.lines[0], direction: 'ลด' }] }, 'lines.0.direction'],
         ['a line with no direction', { ...body, lines: [{ stock_material_id: material.id, quantity: '1', unit_id: ream }] }, 'lines.0.direction'],
         ['a quantity that is a number', { ...body, lines: [{ ...body.lines[0], quantity: 1 }] }, 'lines.0.quantity'],
@@ -421,7 +427,13 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
         const res = await api.post(officer, '/stock-adjustments', payload, { 'x-retry-token': crypto.randomUUID() });
         expect(res.statusCode, label).toBe(400);
         expect(res.json(), label).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(message) });
+        expect(res.json().problems, label).toBeUndefined();
       }
+      // One over the cap names it, as a form can go past it (#371 SQ1).
+      const overCap = await api.post(officer, '/stock-adjustments', { ...body, lines: tooMany }, { 'x-retry-token': crypto.randomUUID() });
+      expect(overCap.statusCode).toBe(400);
+      expect(overCap.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringMatching(/^Invalid request payload: lines: /) });
+      expect(overCap.json().problems).toEqual([{ field: 'lines', message: overCap.json().message, code: 'TOO_MANY_LINES', max_lines: 200 }]);
       // Two hundred lines pass the shape, and the rules read under the lock name each.
       const twoHundred = await api.post(officer, '/stock-adjustments', { ...body, lines: tooMany.slice(0, 200) }, { 'x-retry-token': crypto.randomUUID() });
       expect(twoHundred.statusCode).toBe(409);
@@ -430,12 +442,17 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
       for (const [label, payload, message] of [
         ['a second line\'s Stock Material that is no UUID', { ...body, lines: [body.lines[0], { ...body.lines[0], stock_material_id: 'กระดาษ' }] }, 'lines[1].stock_material_id must be a valid UUID'],
         ['a second line\'s Unit that is no UUID', { ...body, lines: [body.lines[0], { ...body.lines[0], unit_id: 'รีม' }] }, 'lines[1].unit_id must be a valid UUID'],
-        ['a date that is no date', { ...body, adjustment_date: '22/12/2569' }, 'adjustment_date must be a date (YYYY-MM-DD)'],
       ] as const) {
         const res = await api.post(officer, '/stock-adjustments', payload, { 'x-retry-token': crypto.randomUUID() });
         expect(res.statusCode, label).toBe(400);
-        expect(res.json(), label).toMatchObject({ code: 'VALIDATION_FAILED', message });
+        // No form can cause it, so it names no problem (#371 R2).
+        expect(res.json(), label).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message });
       }
+      const noDate = await api.post(officer, '/stock-adjustments', { ...body, adjustment_date: '22/12/2569' }, { 'x-retry-token': crypto.randomUUID() });
+      expect(noDate.statusCode).toBe(400);
+      const mustBeDate = 'adjustment_date must be a date (YYYY-MM-DD)';
+      expect(noDate.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: mustBeDate });
+      expect(noDate.json().problems).toEqual([{ field: 'adjustment_date', message: mustBeDate, code: 'NOT_A_DATE' }]);
       const noToken = await api.post(officer, '/stock-adjustments', body);
       expect(noToken.statusCode).toBe(400);
       expect(noToken.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('A retry token is required') });
@@ -486,7 +503,7 @@ describe('Stock Adjustment (Seam A - F013-T8)', () => {
       const material = await stocked('1');
       const before = await snapshotOf([material.id]);
 
-      await expectNotAdjustable(await adjust([[material.id, 'DECREASE', '2', ream]], { reason: ' ' }), [material.id], before, [{ field: 'reason', message: 'reason is required' }]);
+      await expectNotAdjustable(await adjust([[material.id, 'DECREASE', '2', ream]], { reason: ' ' }), [material.id], before, [{ field: 'reason', message: 'reason is required', code: 'REQUIRED' }]);
 
       const res = await adjust([[material.id, 'DECREASE', '2', ream]]);
       expect(res.statusCode).toBe(409);

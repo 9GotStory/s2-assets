@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields } from './list-query.ts';
-import { errorBody, parseWrite } from './write-request.ts';
+import { errorBody, lineCapRefusal, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import type { MaterialReturnReadService } from '../services/material-return-read.service.ts';
 import { HeldByLaterRecordError, MaterialReturnNotReturnableError, MaterialReturnVoidedError, type MaterialReturnService } from '../services/material-return.service.ts';
@@ -99,6 +99,10 @@ const refusalOf = (err: unknown) => {
   return null;
 };
 
+// #371 R2: the answer to a refused Material Return, with a Material Request or without: a 400 its form can cause carries
+// the one problem it names. A void's does not.
+const formRefusalOf = (err: unknown) => (err instanceof ValidationError ? validationErrorBody(err) : refusalOf(err));
+
 /**
  * F013-T1 (#333): the Supply Officer's Material Return (รับคืนวัสดุ) against a Material Request, and the form that
  * records it (#332 Q17, Q19, P7).
@@ -119,14 +123,14 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
     }
     const parsed = parseWrite(RecordReturnSchema, request);
     if ('refusal' in parsed) {
-      return reply.status(400).send(parsed.refusal);
+      return reply.status(400).send(lineCapRefusal(parsed.refusal, request, 'lines', MAX_RETURN_LINES));
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
     try {
       const recorded = await materialReturnService.record(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken });
       return reply.status(201).send(recorded);
     } catch (err) {
-      const refusal = refusalOf(err);
+      const refusal = formRefusalOf(err);
       if (!refusal) {
         throw err;
       }
@@ -143,13 +147,13 @@ export const materialReturnRoutes: FastifyPluginAsync<MaterialReturnRoutesOption
   fastify.post('/material-returns', { preHandler: [requireCapability('material-issue:record')] }, async (request, reply) => {
     const parsed = parseWrite(RecordReturnWithoutRequestSchema, request);
     if ('refusal' in parsed) {
-      return reply.status(400).send(parsed.refusal);
+      return reply.status(400).send(lineCapRefusal(parsed.refusal, request, 'lines', MAX_RETURN_LINES));
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
     try {
       return reply.status(201).send(await materialReturnService.recordWithoutRequest(request.user!.id, input, { retryToken: parsed.retryToken }));
     } catch (err) {
-      const refusal = refusalOf(err);
+      const refusal = formRefusalOf(err);
       if (!refusal) {
         throw err;
       }

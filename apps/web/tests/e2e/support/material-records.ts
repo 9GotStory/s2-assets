@@ -1,5 +1,6 @@
 import type { JourneyStack } from './journey-stack.ts';
 import { daysAgo, retry } from './refusal-journey.ts';
+import { MaterialIssueService } from '../../../../api/src/services/material-issue.service.ts';
 import { MaterialRequestDecisionService } from '../../../../api/src/services/material-request-decision.service.ts';
 import { MaterialRequestService } from '../../../../api/src/services/material-request.service.ts';
 import { OpeningBalanceService } from '../../../../api/src/services/opening-balance.service.ts';
@@ -65,3 +66,21 @@ export const materialRecords = ({ pool, officerUserId, requesterUserId, reamId, 
       retry()
     ),
 });
+
+// A Material Issue of `date` handing out `quantities` in รีม, by Stock Material, on a Material Request made 7 days ago and
+// allowed `allowed` of the first of them: its id and number, its lines' ids and its Material Request's (#370, #371).
+export const materialsHandedOut =
+  ({ pool, officerUserId, records }: { pool: JourneyStack['pool']; officerUserId: string; records: ReturnType<typeof materialRecords> }) =>
+  async (requestableId: string, allowed: string, quantities: [string, string][], date: string) => {
+    const { id: requestId, itemIds } = await records.requestOf(requestableId);
+    await pool.query(`UPDATE material_requests SET recorded_at = recorded_at - interval '7 days' WHERE id = $1`, [requestId]);
+    await records.allow(requestId, itemIds[0], 1, { [quantities[0][0]]: allowed }, 'ให้ตามที่มี');
+    const { material_issue_id: issueId, issue_number: issueNumber } = await new MaterialIssueService({ db: pool }).record(
+      officerUserId,
+      requestId,
+      { expected_version: 2, issue_date: date, lines: quantities.map(([material, quantity]) => ({ requested_item_id: itemIds[0], stock_material_id: material, quantity })) },
+      retry()
+    );
+    const lineIds = (await pool.query('SELECT id FROM material_issue_lines WHERE material_issue_id = $1 ORDER BY position', [issueId])).rows.map((row) => row.id as string);
+    return { requestId, issueId, issueNumber, lineIds };
+  };

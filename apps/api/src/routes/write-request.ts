@@ -1,5 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import type { RefusalProblem } from '../services/refusal-reason.ts';
 import type { ValidationError } from '../services/validation-error.ts';
 
 // Feature 002's deterministic error shape: a refusal a route replies with itself. Anything thrown past the
@@ -47,6 +48,16 @@ export const parseBody = <T>(schema: z.ZodType<T>, request: FastifyRequest): { d
     return { refusal: errorBody(400, 'VALIDATION_FAILED', `Invalid request payload: ${issues}`) };
   }
   return { data: parsed.data };
+};
+
+/**
+ * #370 R2, #371 SQ1: the answer to a request refused by its shape, `refusal`, of a form that takes any number of lines in
+ * `field`: with one problem when it holds more than `maxLines`, as it is otherwise.
+ */
+export const lineCapRefusal = (refusal: ReturnType<typeof errorBody>, request: FastifyRequest, field: string, maxLines: number) => {
+  const lines = (request.body as Record<string, unknown> | null)?.[field];
+  const problem: RefusalProblem = { field, message: refusal.message, code: 'TOO_MANY_LINES', max_lines: maxLines };
+  return Array.isArray(lines) && lines.length > maxLines ? { ...refusal, problems: [problem] } : refusal;
 };
 
 // A write request once validated, with its retry token, or the answer that refuses it.

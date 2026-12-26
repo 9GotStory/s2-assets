@@ -5,7 +5,8 @@ import { joinIssueLine } from './material-issue-joins.ts';
 import { issueLinesForReturn, type IssueLineForReturn } from './material-issue-read.service.ts';
 import { materialRequestForIssue } from './material-request-issuable.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
-import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
+import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { replacementsHoldingReturnLines, type NamedReplacement } from './replacement-read.service.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
@@ -70,27 +71,14 @@ export interface RecordedMaterialReturn {
   return_number: string;
 }
 
-// One rule a Material Return breaks against what it reads under its locks: the field it names and why; a line beyond
-// its Issue Line's returnable carries that line and its returnable in the Base Unit (#333 SQ2, P6).
-export interface ReturnProblem {
-  field: string;
-  message: string;
-  material_issue_line_id?: string;
-  returnable?: string;
-  base_unit?: { unit_id: string; name: string };
-  // F013-T3 (#335 R2): the Opening Balance in effect whose As-of Date a Material Return without a Material Request falls
-  // on or before.
-  in_effect_opening_balance?: InEffectOpeningBalance;
-}
-
 // A Material Return that breaks rules read under its locks, every problem at once, in the shape of NOT_ISSUABLE
-// (#333 SQ2); nothing is written.
+// (#333 SQ2), each with why as a code and its figures (#371 R1); nothing is written.
 export class MaterialReturnNotReturnableError extends Error {
   statusCode = 409;
   code = 'NOT_RETURNABLE';
-  problems: ReturnProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: ReturnProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Material Return cannot be saved: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'MaterialReturnNotReturnableError';
     this.problems = problems;
@@ -238,7 +226,7 @@ interface ReturnLineFacts {
 // optional and stored as absent when blank (Q21, P8); a wrong one answers 400 (#333 SQ2).
 const headerOf = (input: Pick<RecordReturnInput, 'return_date' | 'returned_by_name' | 'note'>) => {
   if (!isCalendarDate(input.return_date)) {
-    throw new ValidationError('return_date must be a date (YYYY-MM-DD)');
+    throw new ValidationError('return_date must be a date (YYYY-MM-DD)', { field: 'return_date', code: 'NOT_A_DATE' });
   }
   return {
     return_date: input.return_date,
@@ -353,12 +341,12 @@ export class MaterialReturnService {
       const issueLines = new Map((await issueLinesForReturn(client, requestId)).map((line) => [line.id, line]));
       const today = bangkokDate(this.clock());
 
-      const problems: ReturnProblem[] = [];
+      const problems: RefusalProblem[] = [];
       if (lines.length === 0) {
-        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+        problems.push({ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' });
       }
       if (header.return_date > today) {
-        problems.push({ field: 'return_date', message: `return_date must not be after today (${today}, Asia/Bangkok)` });
+        problems.push({ field: 'return_date', message: `return_date must not be after today (${today}, Asia/Bangkok)`, code: 'AFTER_TODAY', today });
       }
       // No earlier than the Issue Date of each Material Issue it names, once per Material Issue (Q6, MSL-07): keyed by
       // its id, in the order its lines first name it.
@@ -369,25 +357,39 @@ export class MaterialReturnService {
           datedIssues.set(issueLine.material_issue_id, issueLine);
         }
       }
-      for (const { issue_number: issueNumber, issue_date: issueDate } of datedIssues.values()) {
+      for (const [issueId, { issue_number: issueNumber, issue_date: issueDate }] of datedIssues) {
         if (header.return_date < issueDate) {
-          problems.push({ field: 'return_date', message: `return_date must not be before the Issue Date (${issueDate}) of Material Issue ${issueNumber}` });
+          problems.push({
+            field: 'return_date',
+            message: `return_date must not be before the Issue Date (${issueDate}) of Material Issue ${issueNumber}`,
+            code: 'BEFORE_ISSUE_DATE',
+            issue_date: issueDate,
+            in_effect_material_issue: { material_issue_id: issueId, issue_number: issueNumber },
+          });
         }
       }
       const seen = new Map<string, number>();
       const returnable: ReturnableLine[] = [];
       for (const line of lines) {
         const at = `lines[${line.position}]`;
-        const refuse = (field: string, message: string) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}` });
+        const refuse = (field: string, message: string, reason: RefusalReason) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...reason });
         // An Issue Line in effect of this Material Request (MRT-02, #333 SQ4).
         const issueLine = issueLines.get(line.material_issue_line_id);
         if (issueLine === undefined) {
-          refuse('material_issue_line_id', 'is not an Issue Line in effect of this Material Request');
+          refuse('material_issue_line_id', 'is not an Issue Line in effect of this Material Request', { code: 'UNKNOWN_ISSUE_LINE' });
           continue;
         }
         const pair = `${line.material_issue_line_id} ${line.is_usable}`;
-        if (seen.has(pair)) {
-          refuse('is_usable', `names the Issue Line of lines[${seen.get(pair)}] as ${usableWord(line.is_usable)} again`);
+        const repeated = seen.get(pair);
+        if (repeated !== undefined) {
+          const { id, name } = issueLine.stock_material;
+          refuse('is_usable', `names the Issue Line of lines[${repeated}] as ${usableWord(line.is_usable)} again`, {
+            code: 'REPEATED_ISSUE_LINE',
+            repeated_line: repeated,
+            stock_material: { id, name },
+            issue_number: issueLine.issue_number,
+            is_usable: line.is_usable,
+          });
           continue;
         }
         seen.set(pair, line.position);
@@ -400,7 +402,10 @@ export class MaterialReturnService {
         const baseScaled = scaledOfStored(normalized.base_quantity);
         const requestFactor = scaledOfStored(issueLine.request_unit_conversion_factor);
         if ((baseScaled * SCALE) % requestFactor !== 0n) {
-          refuse('quantity', `does not come out in the Request Unit (${issueLine.request_unit.name}) within four decimal places`);
+          refuse('quantity', `does not come out in the Request Unit (${issueLine.request_unit.name}) within four decimal places`, {
+            code: 'NOT_EXACT_IN_REQUEST_UNIT',
+            request_unit: issueLine.request_unit,
+          });
           continue;
         }
         returnable.push({
@@ -530,15 +535,15 @@ export class MaterialReturnService {
       const openingBalances = await openingBalancesInEffectOf(client, [...lockedStockMaterials.keys()]);
       const today = bangkokDate(this.clock());
 
-      const problems: ReturnProblem[] = [];
+      const problems: RefusalProblem[] = [];
       if (sourceNote === null) {
-        problems.push({ field: 'source_note', message: 'source_note is required' });
+        problems.push({ field: 'source_note', message: 'source_note is required', code: 'REQUIRED' });
       }
       if (lines.length === 0) {
-        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+        problems.push({ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' });
       }
       if (header.return_date > today) {
-        problems.push({ field: 'return_date', message: `return_date must not be after today (${today}, Asia/Bangkok)` });
+        problems.push({ field: 'return_date', message: `return_date must not be after today (${today}, Asia/Bangkok)`, code: 'AFTER_TODAY', today });
       }
       // After the As-of Date of the Opening Balance in effect of each Stock Material it names, once per Stock Material, in
       // the order its lines first name it (Q6, R3).
@@ -548,6 +553,9 @@ export class MaterialReturnService {
           problems.push({
             field: 'return_date',
             message: `return_date must be after the As-of Date (${openingBalance.as_of_date}) of Opening Balance ${openingBalance.opening_balance_number} of ${lockedStockMaterials.get(id)!}`,
+            code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+            date_field: 'return_date',
+            stock_material: { id, name: lockedStockMaterials.get(id)! },
             in_effect_opening_balance: openingBalance,
           });
         }
@@ -556,15 +564,22 @@ export class MaterialReturnService {
       const taken: (Omit<ReturnableLine, 'issueLine' | 'request_unit_quantity'> & { stock_material_id: string })[] = [];
       for (const line of lines) {
         const at = `lines[${line.position}]`;
-        const refuse = (field: string, message: string) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}` });
+        const refuse = (field: string, message: string, reason: RefusalReason) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...reason });
         // Any Stock Material, Inactive ones included (MC-14, Q12).
-        if (!lockedStockMaterials.has(line.stock_material_id)) {
-          refuse('stock_material_id', 'is not a Stock Material');
+        const name = lockedStockMaterials.get(line.stock_material_id);
+        if (name === undefined) {
+          refuse('stock_material_id', 'is not a Stock Material', { code: 'UNKNOWN_STOCK_MATERIAL' });
           continue;
         }
         const pair = `${line.stock_material_id} ${line.is_usable}`;
-        if (seen.has(pair)) {
-          refuse('is_usable', `names the Stock Material of lines[${seen.get(pair)}] as ${usableWord(line.is_usable)} again`);
+        const repeated = seen.get(pair);
+        if (repeated !== undefined) {
+          refuse('is_usable', `names the Stock Material of lines[${repeated}] as ${usableWord(line.is_usable)} again`, {
+            code: 'REPEATED_RETURNED_STOCK_MATERIAL',
+            repeated_line: repeated,
+            stock_material: { id: line.stock_material_id, name },
+            is_usable: line.is_usable,
+          });
           continue;
         }
         seen.set(pair, line.position);
@@ -782,7 +797,7 @@ export class MaterialReturnService {
 
 // Per Issue Line, its lines together, Usable and Unusable, above its returnable in the Base Unit: a problem on each of
 // them, carrying the Issue Line and its returnable (MRT-02, Q4). Exactly equal is accepted.
-const beyondReturnable = (lines: ReturnableLine[]): ReturnProblem[] => {
+const beyondReturnable = (lines: ReturnableLine[]): RefusalProblem[] => {
   const totals = new Map<string, bigint>();
   for (const { issueLine, base_scaled: baseScaled } of lines) {
     totals.set(issueLine.id, (totals.get(issueLine.id) ?? 0n) + baseScaled);
@@ -792,6 +807,7 @@ const beyondReturnable = (lines: ReturnableLine[]): ReturnProblem[] => {
     .map(({ position, issueLine }) => ({
       field: `lines[${position}].quantity`,
       message: `lines[${position}].quantity takes its Issue Line of Material Issue ${issueLine.issue_number} beyond its returnable of ${issueLine.returnable} ${issueLine.base_unit.name}`,
+      code: 'ABOVE_RETURNABLE',
       material_issue_line_id: issueLine.id,
       returnable: issueLine.returnable,
       base_unit: issueLine.base_unit,

@@ -96,11 +96,3 @@ export interface StockAdjustmentPage extends Omit<StockAdjustmentRow, 'line_coun
   history: StockAdjustmentHistoryEntry[];
   can_void: boolean;
 }
-
-// One reason NOT_ADJUSTABLE gives, named by its field: `reason`, `lines`, `adjustment_date` or `lines[<i>].<field>`; a
-// date on or before an As-of Date names the Opening Balance in effect.
-export interface StockAdjustmentProblem {
-  field: string;
-  message: string;
-  in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string; as_of_date: string };
-}
