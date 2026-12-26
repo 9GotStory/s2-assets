@@ -11,7 +11,7 @@ describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
   let api: ApiHarness;
   let officer: Actor;
 
-  const { unitNamed, createMaterial, created, changeDetails, correct, inactivate } = materialHelpers(() => ({ api, officer, reader: officer }));
+  const { unitNamed, createMaterial, created, replaceUnits, changeDetails, correct, inactivate } = materialHelpers(() => ({ api, officer, reader: officer }));
 
   const post = (url: string, payload: Record<string, unknown>) => api.post(officer, url, payload, { 'x-retry-token': crypto.randomUUID() });
 
@@ -156,6 +156,34 @@ describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
         await createMaterial(paper({ alternate_units: alternates.slice(0, 100), code: 'M-1' })),
         'Invalid request payload: : Unrecognized key: "code"'
       );
+    });
+
+    it('names no problem for a Unit twice in the set or an id that is not one, which no form sends', async () => {
+      const twice = { unit_id: box, conversion_factor: '5' };
+      expectRefused(await createMaterial(paper({ alternate_units: [twice, twice] })), 'alternate_units[1].unit_id names a Unit already in the set');
+      expectRefused(await createMaterial(paper({ alternate_units: [{ unit_id: ream, conversion_factor: '5' }] })), 'alternate_units[0].unit_id is the Base Unit, which cannot also be an Alternate Unit');
+      expectRefused(await createMaterial(paper({ brand_id: 'ตราม้า' })), 'brand_id must be a valid UUID');
+      expectRefused(await createMaterial(paper({ base_unit: { unit_id: 'รีม' } })), 'base_unit.unit_id must be a valid UUID');
+    });
+
+    it('names the Alternate Unit and the reason of an amount or an Inactive Unit refused on a Units write too', async () => {
+      const id = await created(paper());
+      const bagName = unique('ถุง');
+      const bag = await unitNamed(bagName);
+      const units = (unitId: string, factor: string) =>
+        replaceUnits(id, {
+          expected_version: 1,
+          base_unit: { unit_id: ream, whole_number_only: true },
+          alternate_units: [{ unit_id: unitId, conversion_factor: factor, whole_number_only: true, is_active: true }],
+        });
+      expectRefused(await units(box, '0'), 'alternate_units[0].conversion_factor must be greater than 0', { field: 'alternate_units[0].conversion_factor', code: 'NOT_GREATER_THAN_ZERO' });
+
+      expect((await post(`/units/${bag}/inactivate`, { expected_version: 1 })).statusCode).toBe(200);
+      expectRefused(await units(bag, '5'), 'alternate_units[0].unit_id must name an active Unit of the list', {
+        field: 'alternate_units[0].unit_id',
+        code: 'INACTIVE_LIST_ENTRY',
+        list_entry: { id: bag, name: bagName },
+      });
     });
 
     it('names the field and the reason of a text refused on other details, a Material Correction and หยุดใช้', async () => {
