@@ -83,7 +83,8 @@ from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches o
 its text, or the part a helper checks, never `expect.any(String)`: `REFUSAL_MESSAGE_ANY` flags it beside any code in
 every integration file (#309 retro: a 403's any-string message passed in #309's review S1). A test that asserts a 4xx
 and reads nothing of its body is flagged by `REFUSAL_STATUS_ALONE` (#342 retro); one read of a `code` or a `message` lets
-the whole test through, so the review still checks each refusal in it.
+the whole test through, so the review still checks each refusal in it. A test that asserts `problems` and no status is
+flagged by `REFUSAL_PROBLEMS_ALONE` (#370 retro).
 
 A retry-token mismatch case replays the token with one field of the payload changed, one case per field
 the fingerprint covers, so each case goes red when that field leaves the fingerprint. In F009-T5 (#207),

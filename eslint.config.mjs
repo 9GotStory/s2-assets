@@ -311,6 +311,14 @@ const REFUSAL_STATUS_ALONE = {
   message: "Assert the refusal's code and message beside its status: a status alone stays green when another rule or the error handler answers it (CODING_STANDARDS.md, #342 retro).",
 };
 
+// #370 retro item 2 (decision 8089819825): a test that asserts a refusal's `problems` and no status. The `code` and
+// `message` of a problem let it through both rules above, while the refusal's own go unread: three tests of #370 passed
+// them so in review S1. The review still checks the refusal's `code` and `message`. A test made by it.each goes unseen.
+const REFUSAL_PROBLEMS_ALONE = {
+  selector: "CallExpression[callee.name=/^(it|test)$/] > :function > BlockStatement:not(:has(Identifier[name='statusCode'])) CallExpression[callee.name='expect'] > MemberExpression.arguments[property.name='problems']:has(CallExpression[callee.property.name='json'])",
+  message: "Assert the refusal's status, code and message beside its problems: another refusal may answer the same problems (CODING_STANDARDS.md, #370 retro).",
+};
+
 // Integration files from before REFUSAL_STATUS_ALONE (#342 retro).
 const REFUSAL_STATUS_ALONE_EXEMPT = [
   'apps/api/tests/integration/acquisition.routes.test.ts',
@@ -436,7 +444,7 @@ const REFUSAL_BODY_HALF_EXEMPT = [
 
 // A later block replaces no-restricted-syntax whole, so the blocks on the integration files share these.
 const integrationRule = (...guards) => ({
-  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, ABSENCE_OF_A_NUMBER, ...guards],
+  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, REFUSAL_PROBLEMS_ALONE, ABSENCE_OF_A_NUMBER, ...guards],
 });
 
 export default tseslint.config(
