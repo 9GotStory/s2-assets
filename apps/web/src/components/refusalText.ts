@@ -1,7 +1,7 @@
 import { thaiDate } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
 import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL } from './materialFacts';
-import { ISSUED_QUANTITY_LABEL, REMAINING_TO_ISSUE_LABEL } from './materialIssueFacts';
+import { ISSUED_QUANTITY_LABEL, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import {
   ALLOWED_QUANTITY_LABEL,
@@ -12,7 +12,9 @@ import {
   REQUESTED_QUANTITY_LABEL,
   type RequestedItemState,
 } from './materialRequestFacts';
+import { RETURN_DATE_LABEL, RETURN_MATERIAL_LABEL, USABLE_LABEL } from './materialReturnFacts';
 import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
+import { REPLACE_LABEL, REPLACEABLE_LABEL } from './replacementFacts';
 import { COMPATIBLE_STOCK_MATERIAL_LABEL, REQUEST_UNIT_LABEL } from './requestableMaterialFacts';
 
 // #367 (#365): why a material write was refused, in Thai, from the problem's code and figures. The API's codes are in
@@ -71,23 +73,53 @@ interface ReasonFigures {
   ABOVE_REQUESTED_QUANTITY: { allowed_quantity: string; requested_quantity: string } & InRequestUnit;
   REQUIRED_BELOW_REQUESTED_QUANTITY: { allowed_quantity: string; requested_quantity: string } & InRequestUnit;
   BELOW_ISSUED_QUANTITY: { allowed_quantity: string; issued_quantity: string } & InRequestUnit;
+  REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE: { recorded_position: number };
+  REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE: { added_line: number };
+  NO_ALLOWED_QUANTITY: { requested_item_state: RequestedItemState };
+  ABOVE_ALLOWED_QUANTITY: { allowed_quantity: string; issued_quantity: string } & InRequestUnit;
+  STOCK_MATERIAL_HELD_BY_RETURN: { held_by: NamedMaterialReturn[] };
+  BELOW_RETURNED_QUANTITY: { returned_quantity: string; base_unit: { name: string }; held_by: NamedMaterialReturn[] };
+  AFTER_RETURN_DATE: { return_date: string; held_by: NamedMaterialReturn[] };
+  STOCK_MATERIAL_NAMED_BY_VOIDED_RETURN: { only_line_in_effect: boolean; voided_material_returns: NamedMaterialReturn[] };
+  MATERIAL_RETURN_WITHOUT_REQUEST: unknown;
+  MATERIAL_RETURN_VOIDED: unknown;
+  UNKNOWN_RETURN_LINE: unknown;
+  USABLE_RETURN_LINE: unknown;
+  VOIDED_RETURN_LINE: unknown;
+  NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL: unknown;
+  BEFORE_RETURN_DATE: { return_date: string };
+  ABOVE_REPLACEABLE: { replaceable: string } & InRequestUnit;
 }
 
 export type RefusalReason = { [Code in keyof ReasonFigures]: { code: Code } & ReasonFigures[Code] }[keyof ReasonFigures];
 
+// The Material Returns a problem names: in effect and holding an Issue Line or its date, or voided and naming it (#339).
+export interface NamedMaterialReturns {
+  held_by?: NamedMaterialReturn[];
+  voided_material_returns?: NamedMaterialReturn[];
+}
+
 // A problem as the API sends it: its field, null for the request as a whole, and the English message.
-export type RefusalProblem = { field: string | null; message: string } & InEffectHolders & RefusalReason;
+export type RefusalProblem = { field: string | null; message: string } & InEffectHolders & NamedMaterialReturns & RefusalReason;
 
 // What a form or page calls the things a problem names.
 export interface RefusalNames {
-  // Each field by its name in the request, a line's field without its `lines[<i>].` or `planned_allocations[<i>].`.
+  // Each field by its name in the request, a line's field without its `lines[<i>].`, `added_lines[<i>].` or
+  // `planned_allocations[<i>].`.
   fields: Record<string, string>;
   // The line at `index` of the request, as the person sees it: its number, or its Stock Material; '' where the problem
   // shows on the line itself.
   line: (index: number) => string;
+  // The added line at `index` of the request, as another line's problem names it. A form that adds lines beside recorded
+  // ones has it, and shows an added line's own problems on that line.
+  addedLine?: (index: number) => string;
   // The record the write is about, such as "ยอดตั้งต้น".
   record: string;
 }
+
+// Nothing is replaced from a voided Material Return: its refusal, and what the Replacement form shows once it reads the
+// void (#370 SQ2).
+export const VOIDED_RETURN_NOT_REPLACED = `${RETURN_MATERIAL_LABEL}นี้ยกเลิกแล้ว จึง${REPLACE_LABEL}ไม่ได้`;
 
 // Each code's text, given what `names` calls the problem's field and its line; null when it names a kind of record not
 // known here.
@@ -157,6 +189,30 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
     `ต้องระบุ${field} เพราะ${ALLOWED_QUANTITY_LABEL} ${allowed_quantity} ${request_unit.name} น้อยกว่า${REQUESTED_QUANTITY_LABEL} ${requested_quantity} ${request_unit.name}`,
   BELOW_ISSUED_QUANTITY: ({ allowed_quantity, issued_quantity, request_unit }) =>
     `${ALLOWED_QUANTITY_LABEL} ${allowed_quantity} ${request_unit.name} น้อยกว่าที่${ISSUED_QUANTITY_LABEL} ${issued_quantity} ${request_unit.name}`,
+  // #370: the Issue Correction form's; each Material Return named follows as a link (RefusalReasonLine).
+  REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE: ({ recorded_position }) => `ใช้${REQUESTED_ITEM_LABEL}และวัสดุเดียวกับรายการที่ ${recorded_position + 1}`,
+  REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE: ({ added_line }, _field, names) => `ใช้${REQUESTED_ITEM_LABEL}และวัสดุเดียวกับ${names.addedLine!(added_line)}`,
+  NO_ALLOWED_QUANTITY: ({ requested_item_state }) => `${REQUESTED_ITEM_LABEL}นี้${REQUESTED_ITEM_STATE_LABELS[requested_item_state]} ไม่มี${ALLOWED_QUANTITY_LABEL}`,
+  ABOVE_ALLOWED_QUANTITY: ({ allowed_quantity, issued_quantity, request_unit }) =>
+    `ทำให้${ISSUED_QUANTITY_LABEL} ${issued_quantity} ${request_unit.name} เกิน${ALLOWED_QUANTITY_LABEL} ${allowed_quantity} ${request_unit.name}`,
+  STOCK_MATERIAL_HELD_BY_RETURN: () => 'เปลี่ยนวัสดุไม่ได้ เพราะรับคืนวัสดุของรายการนี้แล้ว',
+  BELOW_RETURNED_QUANTITY: ({ returned_quantity, base_unit }, field) => `${field}ต้องไม่น้อยกว่าที่รับคืนแล้ว ${returned_quantity} ${base_unit.name}`,
+  AFTER_RETURN_DATE: ({ return_date }, field) => `${field}ต้องไม่หลัง${RETURN_DATE_LABEL} (${thaiDate(return_date)})`,
+  STOCK_MATERIAL_NAMED_BY_VOIDED_RETURN: ({ only_line_in_effect }) =>
+    `เปลี่ยนวัสดุไม่ได้ เพราะเคยรับคืนวัสดุของรายการนี้ แม้ยกเลิกการรับคืนแล้ว ${
+      only_line_in_effect
+        ? `ให้ยกเลิก${MATERIAL_ISSUE_LABEL}นี้ทุกรายการ แล้วบันทึก${MATERIAL_ISSUE_LABEL}ใหม่ด้วยวัสดุที่ถูกต้องแทน`
+        : `ให้${VOID_LINE_LABEL}นี้ในหน้า${MATERIAL_ISSUE_LABEL} แล้วเพิ่มรายการด้วยวัสดุที่ถูกต้องแทน`
+    }`,
+  // The Replacement form's.
+  MATERIAL_RETURN_WITHOUT_REQUEST: () => `${RETURN_MATERIAL_LABEL}นี้ไม่มี${MATERIAL_REQUEST_LABEL} จึง${REPLACE_LABEL}ไม่ได้`,
+  MATERIAL_RETURN_VOIDED: () => VOIDED_RETURN_NOT_REPLACED,
+  UNKNOWN_RETURN_LINE: () => `รายการนี้ไม่อยู่ในการ${RETURN_MATERIAL_LABEL}นี้`,
+  USABLE_RETURN_LINE: () => `รายการที่คืนมานี้${USABLE_LABEL} จึง${REPLACE_LABEL}ไม่ได้`,
+  VOIDED_RETURN_LINE: () => `รายการที่คืนมานี้ยกเลิกแล้ว จึง${REPLACE_LABEL}ไม่ได้`,
+  NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL: () => `วัสดุนี้ไม่ใช่วัสดุที่คืนมา และไม่ใช่${COMPATIBLE_STOCK_MATERIAL_LABEL}ของ${REQUESTED_ITEM_LABEL}แล้ว`,
+  BEFORE_RETURN_DATE: ({ return_date }, field) => `${field}ต้องไม่ก่อน${RETURN_DATE_LABEL} (${thaiDate(return_date)})`,
+  ABOVE_REPLACEABLE: ({ replaceable, request_unit }) => `เกินจำนวนที่${REPLACEABLE_LABEL} ${replaceable} ${request_unit.name}`,
 };
 
 /**
@@ -167,7 +223,7 @@ export const refusalText = (problem: RefusalProblem, names: RefusalNames): strin
   if (!Object.hasOwn(TEXTS, problem.code)) {
     return problem.message;
   }
-  const [, index, name] = /^(?:(?:lines|planned_allocations)\[(\d+)\]\.)?(.*)$/.exec(problem.field ?? '')!;
+  const [, index, name] = /^(?:(?:lines|planned_allocations)\[(\d+)\]\.|added_lines\[\d+\]\.)?(.*)$/.exec(problem.field ?? '')!;
   const line = index === undefined ? '' : names.line(Number(index));
   const text = (TEXTS[problem.code] as ReasonText<RefusalProblem>)(problem, names.fields[name], names, line);
   if (text === null) {

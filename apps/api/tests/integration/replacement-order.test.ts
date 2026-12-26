@@ -167,7 +167,7 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(voided.statusCode, JSON.stringify(voided.json())).toBe(200);
       expect(res.statusCode).toBe(409);
-      expect(res.json().problems).toEqual([{ field: 'lines[0].material_return_line_id', message: 'lines[0].material_return_line_id is a voided Return Line' }]);
+      expect(res.json().problems).toEqual([{ field: 'lines[0].material_return_line_id', message: 'lines[0].material_return_line_id is a voided Return Line', code: 'VOIDED_RETURN_LINE' }]);
     });
 
     it('L4: a whole void of its Material Return, and then refuses it as voided', async () => {
@@ -185,8 +185,8 @@ describe('Replacement order (Seam A - F013-T5)', () => {
       expect(voided.statusCode, JSON.stringify(voided.json())).toBe(200);
       expect(res.statusCode).toBe(409);
       expect(res.json().problems).toEqual([
-        { field: 'material_return_id', message: `Material Return ${returnNumber} is voided: nothing is replaced from it` },
-        { field: 'lines[0].material_return_line_id', message: 'lines[0].material_return_line_id is a voided Return Line' },
+        { field: 'material_return_id', message: `Material Return ${returnNumber} is voided: nothing is replaced from it`, code: 'MATERIAL_RETURN_VOIDED' },
+        { field: 'lines[0].material_return_line_id', message: 'lines[0].material_return_line_id is a voided Return Line', code: 'VOIDED_RETURN_LINE' },
       ]);
     });
 
@@ -224,6 +224,7 @@ describe('Replacement order (Seam A - F013-T5)', () => {
         {
           field: 'lines[0].stock_material_id',
           message: 'lines[0].stock_material_id is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material',
+          code: 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL',
         },
       ]);
     });
@@ -240,7 +241,7 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(changed.statusCode).toBe(200);
       expect(res.statusCode).toBe(409);
-      expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }]);
+      expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' }]);
     });
 
     it('L8: a Material Return recorded on its Material Request, and then refuses the version it read as stale', async () => {

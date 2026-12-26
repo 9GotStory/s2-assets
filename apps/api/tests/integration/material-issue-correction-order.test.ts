@@ -174,7 +174,15 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
         code: 'HELD_BY_LATER_RECORD',
         message: `The Material Issue is held by later records: Material Return ${held.return_number}`,
         held_by: [held],
-        problems: [{ field: 'lines[0].quantity', message: `lines[0].quantity would take the line below the 2 its Material Returns took back (Material Return ${held.return_number})`, held_by: [held] }],
+        problems: [
+          {
+            field: 'lines[0].quantity',
+            message: `lines[0].quantity would take the line below the 2 its Material Returns took back (Material Return ${held.return_number})`,
+            code: 'BELOW_RETURNED_QUANTITY',
+            returned_quantity: '2',
+            held_by: [held],
+          },
+        ],
       });
     });
 
@@ -190,7 +198,14 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       expect(res.json()).toMatchObject({
         code: 'HELD_BY_LATER_RECORD',
         message: `The Material Issue is held by later records: Material Return ${held.return_number}`,
-        problems: [{ field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`, held_by: [held] }],
+        problems: [
+          {
+            field: 'lines[0].stock_material_id',
+            message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`,
+            code: 'STOCK_MATERIAL_HELD_BY_RETURN',
+            held_by: [held],
+          },
+        ],
       });
     });
 
@@ -212,7 +227,15 @@ describe('Issue Correction order (Seam A - F013-T7)', () => {
       expect(res.json()).toMatchObject({
         code: 'HELD_BY_LATER_RECORD',
         message: `The Material Issue is held by later records: Material Return ${held.return_number}`,
-        problems: [{ field: 'issue_date', message: `issue_date would come after the Material Return Date of Material Return ${held.return_number}`, held_by: [held] }],
+        problems: [
+          {
+            field: 'issue_date',
+            message: `issue_date would come after the Material Return Date of Material Return ${held.return_number}`,
+            code: 'AFTER_RETURN_DATE',
+            return_date: daysBefore(today(), 6),
+            held_by: [held],
+          },
+        ],
       });
     });
 

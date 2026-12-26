@@ -3,6 +3,7 @@ import { issueLineQuantityOf, issueLineRefusalMessage, unitRefusal, type IssueLi
 import type { RequestedItemForIssue } from './material-request-issuable.ts';
 import type { InEffectMaterialReturn, IssueLineReturns } from './material-return-read.service.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import type { StockMaterialUnit } from './stock-material-read.service.ts';
 
 // F013-T7 (#339): what an Issue Correction (แก้ไขรายการที่บันทึกผิด) does, worked out from the Material Issue as the request
@@ -82,29 +83,12 @@ export interface PlannedAddedLine {
   after: IssueLineValues;
 }
 
-// One rule an Issue Correction breaks: the field it names and why, with the figures a person needs to put it right (R5).
-export interface IssueCorrectionProblem {
-  field: string;
-  message: string;
-  // The Opening Balance in effect whose As-of Date the Issue Date must follow.
-  in_effect_opening_balance?: InEffectOpeningBalance;
-  // On a line taking its Requested Item beyond its Allowed Quantity, both figures in the Request Unit, the Issued
-  // Quantity as corrected.
-  allowed_quantity?: string;
-  issued_quantity?: string;
-  // The voided Material Returns that keep a line on its Stock Material (SQ1).
-  voided_material_returns?: InEffectMaterialReturn[];
-}
-
 // A rule of Q14 a line or the Issue Date breaks, with the Material Returns in effect that hold it (R6).
-export interface HeldProblem {
-  field: string;
-  message: string;
-  held_by: InEffectMaterialReturn[];
-}
+export type HeldProblem = Extract<RefusalProblem, { held_by: InEffectMaterialReturn[] }>;
 
 export interface IssueCorrectionPlan {
-  problems: IssueCorrectionProblem[];
+  // Each rule it breaks, by the field it names (R5).
+  problems: RefusalProblem[];
   held: HeldProblem[];
   changed: PlannedChangedLine[];
   added: PlannedAddedLine[];
@@ -135,16 +119,16 @@ export const eachReturnOnce = <T extends InEffectMaterialReturn>(returns: T[]): 
  * The Issue Correction of the Material Issue read as `reads`, sending `facts`: added lines take the ids `newLineIds`.
  */
 export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCorrectionReads, newLineIds: string[]): IssueCorrectionPlan {
-  const problems: IssueCorrectionProblem[] = [];
+  const problems: RefusalProblem[] = [];
   const held: HeldProblem[] = [];
   const dateChanged = facts.issue_date !== reads.header.issue_date;
-  const refuse = (field: string, message: string, extra: Partial<IssueCorrectionProblem> = {}) => problems.push({ field, message: `${field} ${message}`, ...extra });
+  const refuse = (field: string, message: string, reason: RefusalReason) => problems.push({ field, message: `${field} ${message}`, ...reason });
 
   if (facts.issue_date > reads.today) {
-    refuse('issue_date', `must not be after today (${reads.today}, Asia/Bangkok)`);
+    refuse('issue_date', `must not be after today (${reads.today}, Asia/Bangkok)`, { code: 'AFTER_TODAY', today: reads.today });
   }
   if (facts.issue_date < reads.requestDate) {
-    refuse('issue_date', `must not be before the day the Material Request was made (${reads.requestDate}, Asia/Bangkok)`);
+    refuse('issue_date', `must not be before the day the Material Request was made (${reads.requestDate}, Asia/Bangkok)`, { code: 'BEFORE_REQUEST_DATE', request_date: reads.requestDate });
   }
 
   // What a line holds in `unitId` and `quantity` of `stockMaterialId`, counted against `item`: by the factors recorded
@@ -163,14 +147,14 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     if (snapshot === null) {
       const refusal = unitRefusal(units, unitId);
       if (refusal !== null) {
-        refuse(`${field}.unit_id`, issueLineRefusalMessage(refusal));
+        refuse(`${field}.unit_id`, issueLineRefusalMessage(refusal), refusal);
         return null;
       }
       // The Request Unit an active Unit of it, whose Conversion Factor counts the line in the Request Unit; an active
       // Unit always has its Conversion Factor (0026).
       const requestUnit = units.find(({ unit_id: id }) => id === item.request_unit.unit_id);
       if (!requestUnit?.is_active) {
-        refuse(`${field}.stock_material_id`, `names ${name}, which does not count the Request Unit as an active Unit`);
+        refuse(`${field}.stock_material_id`, `names ${name}, which does not count the Request Unit as an active Unit`, { code: 'REQUEST_UNIT_NOT_ACTIVE', request_unit: item.request_unit });
         return null;
       }
       requestFactor = requestUnit.conversion_factor!;
@@ -185,7 +169,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       whole_number_only: reads.requestables.get(item.id)!.whole_number_only,
     });
     if (!counted.ok) {
-      refuse(`${field}.quantity`, issueLineRefusalMessage(counted.refusal));
+      refuse(`${field}.quantity`, issueLineRefusalMessage(counted.refusal), counted.refusal);
       return null;
     }
     return { values: { stock_material_id: stockMaterialId, ...counted.amounts }, scaled: counted.scaled };
@@ -197,15 +181,16 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     if (reads.requestables.get(item.id)!.compatible_stock_material_ids.includes(stockMaterialId)) {
       return true;
     }
-    refuse(`${field}.stock_material_id`, 'is not a Compatible Stock Material of the Requestable Material');
+    refuse(`${field}.stock_material_id`, 'is not a Compatible Stock Material of the Requestable Material', { code: 'NOT_COMPATIBLE_STOCK_MATERIAL' });
     return false;
   };
 
   const sentOf = new Map(facts.lines.map((line, index) => [line.line_id, { line, field: `lines[${index}]` }]));
   const inEffect = reads.recorded.filter(({ is_voided: voided }) => !voided);
   const changed: PlannedChangedLine[] = [];
-  // Each line in effect after the correction with the field that names it, for the pair and Allowed Quantity rules.
-  const after: (CountedValues & { field: string; item: RequestedItemForIssue; before: string; sent: boolean })[] = [];
+  // Each line in effect after the correction with the field that names it and what refuses a later line repeating it, for
+  // the pair and Allowed Quantity rules.
+  const after: (CountedValues & { field: string; repeated: RefusalReason; item: RequestedItemForIssue; before: string; sent: boolean })[] = [];
   // Each line that takes a new Stock Movement, with the field a problem of its date names.
   const stocked: { field: string; values: IssueLineValues }[] = [];
   for (const recorded of inEffect) {
@@ -235,7 +220,14 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       quantityChanged ||
       values.conversion_factor !== recorded.conversion_factor ||
       values.request_unit_conversion_factor !== recorded.request_unit_conversion_factor;
-    after.push({ field, item, ...counted, before: recorded.request_unit_quantity, sent: sent !== undefined });
+    after.push({
+      field,
+      repeated: { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE', recorded_position: recorded.position },
+      item,
+      ...counted,
+      before: recorded.request_unit_quantity,
+      sent: sent !== undefined,
+    });
     if (ownChange || dateChanged) {
       changed.push({ recorded, after: values });
       // A line the request leaves out moves only with the Issue Date, which the problem names.
@@ -249,23 +241,30 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
         held.push({
           field: `${field}.stock_material_id`,
           message: `${field}.stock_material_id would move the line from the Stock Material that ${returnNumbers(returns.holders)} took back`,
+          code: 'STOCK_MATERIAL_HELD_BY_RETURN',
           held_by: returns.holders.map(named),
         });
       } else if (returns.naming.length > 0) {
         // None of them in effect. Voiding the only Issue Line in effect voids the Material Issue, which then takes no line
         // (D2).
-        const advice =
-          inEffect.length === 1
-            ? ', the only one in effect; void the Material Issue and record it again in the Stock Material instead'
-            : '; void the Issue Line and add a line in the Stock Material instead';
+        const onlyLine = inEffect.length === 1;
+        const advice = onlyLine
+          ? ', the only one in effect; void the Material Issue and record it again in the Stock Material instead'
+          : '; void the Issue Line and add a line in the Stock Material instead';
         refuse(`${field}.stock_material_id`, `cannot change: ${returnNumbers(returns.naming)}, voided, named the line${advice}`, {
+          code: 'STOCK_MATERIAL_NAMED_BY_VOIDED_RETURN',
+          only_line_in_effect: onlyLine,
           voided_material_returns: returns.naming,
         });
       }
     } else if (scaledOfStored(values.base_quantity) < scaledOfStored(returns.returned)) {
+      const base = reads.units.get(values.stock_material_id)!.find(({ is_base: isBase }) => isBase)!;
       held.push({
         field: `${field}.quantity`,
         message: `${field}.quantity would take the line below the ${returns.returned} its Material Returns took back (${returnNumbers(returns.holders)})`,
+        code: 'BELOW_RETURNED_QUANTITY',
+        returned_quantity: returns.returned,
+        base_unit: { unit_id: base.unit_id, name: base.name },
         held_by: returns.holders.map(named),
       });
     }
@@ -277,12 +276,12 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     const field = `added_lines[${index}]`;
     const item = reads.items.get(line.requested_item_id);
     if (item === undefined) {
-      refuse(`${field}.requested_item_id`, 'is not a Requested Item of this Material Request');
+      refuse(`${field}.requested_item_id`, 'is not a Requested Item of this Material Request', { code: 'UNKNOWN_REQUESTED_ITEM' });
       return;
     }
     if (item.allowed_quantity === null) {
       // Not decided, or ไม่ให้จ่าย (SQ6).
-      refuse(`${field}.requested_item_id`, `is ${item.state}, with no Allowed Quantity`);
+      refuse(`${field}.requested_item_id`, `is ${item.state}, with no Allowed Quantity`, { code: 'NO_ALLOWED_QUANTITY', requested_item_state: item.state });
       return;
     }
     if (!compatible(field, item, line.stock_material_id)) {
@@ -293,21 +292,21 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       return;
     }
     const { values } = counted;
-    after.push({ field, item, ...counted, before: '0', sent: true });
+    after.push({ field, repeated: { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE', added_line: index }, item, ...counted, before: '0', sent: true });
     stocked.push({ field: `${field}.stock_material_id`, values });
     added.push({ id: newLineIds[added.length], position: reads.recorded.length + added.length, item, after: values });
   });
 
   // A Requested Item and Stock Material pair once among the lines in effect.
-  const seen = new Map<string, string>();
+  const seen = new Map<string, { field: string; repeated: RefusalReason }>();
   // The lines it leaves out first: two of them never share a pair, so the problem names a line the request sends.
-  for (const { field, item, values } of [...after.filter(({ sent }) => !sent), ...after.filter(({ sent }) => sent)]) {
+  for (const { field, repeated, item, values } of [...after.filter(({ sent }) => !sent), ...after.filter(({ sent }) => sent)]) {
     const pair = `${item.id} ${values.stock_material_id}`;
     const earlier = seen.get(pair);
     if (earlier !== undefined) {
-      refuse(`${field}.stock_material_id`, `names the Requested Item and Stock Material of ${earlier} again`);
+      refuse(`${field}.stock_material_id`, `names the Requested Item and Stock Material of ${earlier.field} again`, earlier.repeated);
     }
-    seen.set(pair, field);
+    seen.set(pair, { field, repeated });
   }
 
   // The Issued Quantity of each Requested Item it changes, every Material Issue in effect counted as corrected, at most
@@ -322,8 +321,11 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     const allowed = item.allowed_quantity!;
     if (values.request_unit_quantity !== before && issued > scaledOfStored(allowed)) {
       refuse(`${field}.quantity`, `takes its Requested Item's Issued Quantity to ${formatDecimal(issued)} ${item.request_unit.name}, beyond its Allowed Quantity of ${allowed} ${item.request_unit.name}`, {
+        code: 'ABOVE_ALLOWED_QUANTITY',
         allowed_quantity: allowed,
+        // As corrected.
         issued_quantity: formatDecimal(issued),
+        request_unit: item.request_unit,
       });
     }
   }
@@ -333,7 +335,11 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
   for (const { field, values } of stocked) {
     const openingBalance = reads.openingBalances.get(values.stock_material_id);
     if (openingBalance !== undefined && facts.issue_date <= openingBalance.as_of_date) {
-      refuse(field, `names ${reads.names.get(values.stock_material_id)!}, whose Opening Balance ${openingBalance.opening_balance_number} is as of ${openingBalance.as_of_date}: issue_date must be after it`, {
+      const name = reads.names.get(values.stock_material_id)!;
+      refuse(field, `names ${name}, whose Opening Balance ${openingBalance.opening_balance_number} is as of ${openingBalance.as_of_date}: issue_date must be after it`, {
+        code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+        date_field: 'issue_date',
+        stock_material: { id: values.stock_material_id, name },
         in_effect_opening_balance: openingBalance,
       });
     }
@@ -344,6 +350,9 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       held.push({
         field: 'issue_date',
         message: `issue_date would come after the Material Return Date of ${returnNumbers(heldBy)}`,
+        code: 'AFTER_RETURN_DATE',
+        // The earliest: the day the Issue Date must not pass.
+        return_date: heldBy.map(({ return_date: date }) => date).sort()[0],
         held_by: heldBy.map(named),
       });
     }

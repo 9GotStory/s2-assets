@@ -115,6 +115,10 @@ const refusalOf = (err: unknown) => {
   return null;
 };
 
+// #369, #370: the answer to a refused write of the issue form or the Issue Correction form: a 400 the form can cause
+// carries the one problem it names. A void's does not.
+const formRefusalOf = (err: unknown) => (err instanceof ValidationError ? validationErrorBody(err) : refusalOf(err));
+
 /**
  * F012-T1 (#305): the Supply Officer's Material Issue (การจ่ายวัสดุ) of a Material Request, and the form that records it
  * (#304 Q3, Q5, P7, P9).
@@ -142,8 +146,7 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
       const recorded = await materialIssueService.record(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken });
       return reply.status(201).send(recorded);
     } catch (err) {
-      // #369: with the one problem it names, where the issue form can cause it.
-      const refusal = err instanceof ValidationError ? validationErrorBody(err) : refusalOf(err);
+      const refusal = formRefusalOf(err);
       if (!refusal) {
         throw err;
       }
@@ -279,7 +282,7 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
     try {
       return reply.status(200).send(await materialIssueService.correct(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
     } catch (err) {
-      const refusal = refusalOf(err);
+      const refusal = formRefusalOf(err);
       if (!refusal) {
         throw err;
       }

@@ -35,7 +35,7 @@ import {
   requestNumberLine,
 } from '../components/materialRequestFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
-import { RefusalItems, RefusalReasonLine } from '../components/RefusalProblems';
+import { LineRefusals, RefusalItems } from '../components/RefusalProblems';
 import type { RefusalNames, RefusalProblem } from '../components/refusalText';
 
 const LOAD_ERRORS: Record<number, string> = {
@@ -48,7 +48,6 @@ const sectionStyle: React.CSSProperties = { border: '1px solid #e5e7eb', borderR
 const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#4b5563', margin: '0.25rem 0 0 0' };
 const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.375rem 0.5rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
 const cellStyle: React.CSSProperties = { padding: '0.375rem 0.5rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
-const problemStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' };
 const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem', marginBottom: '1rem' };
 const primaryStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const secondaryStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem', textDecoration: 'none' };
@@ -113,17 +112,6 @@ const REFUSAL_NAMES: RefusalNames = {
   line: () => '',
   record: MATERIAL_ISSUE_LABEL,
 };
-
-const LineProblems: React.FC<{ problems: RefusalProblem[] | undefined; testId: string }> = ({ problems, testId }) =>
-  problems === undefined ? null : (
-    <div data-testid={testId}>
-      {problems.map((problem, index) => (
-        <p key={index} role="alert" style={problemStyle}>
-          <RefusalReasonLine problem={problem} names={REFUSAL_NAMES} />
-        </p>
-      ))}
-    </div>
-  );
 
 const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
@@ -364,7 +352,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                                       <ConversionNote line={lineOf(item, stockMaterial, (quantities[key] ?? '').trim())} testId={`issue-row-conversion-${item.position}-${index}`} />
                                     </>
                                   )}
-                                  <LineProblems problems={lineProblems[key]} testId={`issue-row-problems-${item.position}-${index}`} />
+                                  <LineRefusals problems={lineProblems[key]} names={REFUSAL_NAMES} testId={`issue-row-problems-${item.position}-${index}`} />
                                 </td>
                               </tr>
                             );
@@ -493,7 +481,7 @@ const MaterialIssueCreateContent: React.FC<{ id: string }> = ({ id }) => {
                             <td style={cellStyle}>
                               {line.quantity} {line.unit.name}
                               {line.unit.unit_id !== line.item.request_unit.unit_id && typeof line.inRequestUnit === 'bigint' && ` (= ${formatScaled(line.inRequestUnit)} ${line.item.request_unit.name})`}
-                              <LineProblems problems={lineProblems[line.key]} testId={`issue-summary-problems-${index}`} />
+                              <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`issue-summary-problems-${index}`} />
                             </td>
                           </tr>
                         ))}

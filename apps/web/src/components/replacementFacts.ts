@@ -71,16 +71,6 @@ export interface ReplacementContext {
   lines: ReplacementContextLine[];
 }
 
-// One rule a Replacement breaks, as NOT_REPLACEABLE names it (SQ2, SQ3).
-export interface ReplacementProblem {
-  field: string;
-  message: string;
-  material_return_line_id?: string;
-  replaceable?: string;
-  request_unit?: ReplacementUnit;
-  in_effect_opening_balance?: { opening_balance_id: string; opening_balance_number: string; as_of_date: string };
-}
-
 // The void of a Replacement Line: the reason, who voided it and when.
 export interface VoidedReplacementFacts {
   reason: string;

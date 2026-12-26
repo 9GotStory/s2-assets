@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
-import { errorBody, parseWrite } from './write-request.ts';
+import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { NegativeRunningBalanceError } from '../services/negative-running-balance.ts';
 import { InsufficientStockError } from '../services/negative-stock.ts';
@@ -101,7 +101,8 @@ export const replacementRoutes: FastifyPluginAsync<ReplacementRoutesOptions> = a
     try {
       return reply.status(201).send(await replacementService.record(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
     } catch (err) {
-      const refusal = refusalOf(err);
+      // #370: with the one problem it names, where the Replacement form can cause it.
+      const refusal = err instanceof ValidationError ? validationErrorBody(err) : refusalOf(err);
       if (!refusal) {
         throw err;
       }

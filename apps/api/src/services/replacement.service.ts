@@ -7,7 +7,8 @@ import { materialRequestForIssue } from './material-request-issuable.ts';
 import { materialReturnForReplacement, type ReturnLineForReplacement } from './material-return-read.service.ts';
 import { refuseNewNegativeRunningBalance } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
-import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
+import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { requestableMaterialForDecision, type RequestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { requestableMaterialNamesOf } from './requestable-material-read.service.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
@@ -61,26 +62,14 @@ export interface RecordedReplacement {
   replacement_number: string;
 }
 
-// One rule a Replacement breaks against what it reads under its locks: the field it names and why; a line beyond its
-// Return Line's Replaceable carries that Return Line and its Replaceable in the Request Unit (SQ2, R3); a date on or
-// before an Opening Balance's As-of Date carries that Opening Balance (SQ3).
-export interface ReplacementProblem {
-  field: string;
-  message: string;
-  material_return_line_id?: string;
-  replaceable?: string;
-  request_unit?: { unit_id: string; name: string };
-  in_effect_opening_balance?: InEffectOpeningBalance;
-}
-
 // A Replacement that breaks rules read under its locks, every problem at once, in the shape of NOT_RETURNABLE (SQ2);
 // nothing is written.
 export class ReplacementNotReplaceableError extends Error {
   statusCode = 409;
   code = 'NOT_REPLACEABLE';
-  problems: ReplacementProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: ReplacementProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Replacement cannot be saved: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'ReplacementNotReplaceableError';
     this.problems = problems;
@@ -231,7 +220,7 @@ const activeUnitsOf = (units: StockMaterialUnit[]): ReplacementContextUnit[] =>
 
 // The Replacement Lines of the write naming one Return Line, across Stock Materials, above its Replaceable in the Request
 // Unit: a problem on each of them, carrying the Return Line and its Replaceable (R3). Exactly equal is accepted.
-const beyondReplaceable = (lines: ReplaceableLine[]): ReplacementProblem[] => {
+const beyondReplaceable = (lines: ReplaceableLine[]): RefusalProblem[] => {
   const totals = new Map<string, bigint>();
   for (const { returnLine, scaled } of lines) {
     totals.set(returnLine.id, (totals.get(returnLine.id) ?? 0n) + scaled);
@@ -241,6 +230,7 @@ const beyondReplaceable = (lines: ReplaceableLine[]): ReplacementProblem[] => {
     .map(({ position, returnLine }) => ({
       field: `lines[${position}].quantity`,
       message: `lines[${position}].quantity takes its Return Line at position ${returnLine.position} beyond its replaceable of ${returnLine.replaceable} ${returnLine.request_unit.name}`,
+      code: 'ABOVE_REPLACEABLE',
       material_return_line_id: returnLine.id,
       replaceable: returnLine.replaceable,
       request_unit: returnLine.request_unit,
@@ -337,7 +327,7 @@ export class ReplacementService {
    */
   async record(actorId: string, returnId: string, input: RecordReplacementInput, { retryToken }: { retryToken: string }): Promise<RecordedReplacement> {
     if (!isCalendarDate(input.replacement_date)) {
-      throw new ValidationError('replacement_date must be a date (YYYY-MM-DD)');
+      throw new ValidationError('replacement_date must be a date (YYYY-MM-DD)', { field: 'replacement_date', code: 'NOT_A_DATE' });
     }
     const header = {
       replacement_date: input.replacement_date,
@@ -371,7 +361,7 @@ export class ReplacementService {
       const requestId = found.material_request_id;
       if (requestId === null) {
         throw new ReplacementNotReplaceableError([
-          { field: 'material_return_id', message: `Material Return ${found.return_number} has no Material Request: nothing is replaced from it` },
+          { field: 'material_return_id', message: `Material Return ${found.return_number} has no Material Request: nothing is replaced from it`, code: 'MATERIAL_RETURN_WITHOUT_REQUEST' },
         ]);
       }
       const lockedRequest = await lockedMaterialRequest(client, requestId);
@@ -392,48 +382,52 @@ export class ReplacementService {
       const openingBalances = await openingBalancesInEffectOf(client, [...lockedStockMaterials.keys()]);
       const today = bangkokDate(this.clock());
 
-      const problems: ReplacementProblem[] = [];
+      const problems: RefusalProblem[] = [];
       if (materialReturn.is_voided) {
-        problems.push({ field: 'material_return_id', message: `Material Return ${materialReturn.return_number} is voided: nothing is replaced from it` });
+        problems.push({ field: 'material_return_id', message: `Material Return ${materialReturn.return_number} is voided: nothing is replaced from it`, code: 'MATERIAL_RETURN_VOIDED' });
       }
       if (lines.length === 0) {
-        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+        problems.push({ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' });
       }
       if (header.reason === null) {
-        problems.push({ field: 'reason', message: 'reason is required' });
+        problems.push({ field: 'reason', message: 'reason is required', code: 'REQUIRED' });
       }
       if (header.replacement_date > today) {
-        problems.push({ field: 'replacement_date', message: `replacement_date must not be after today (${today}, Asia/Bangkok)` });
+        problems.push({ field: 'replacement_date', message: `replacement_date must not be after today (${today}, Asia/Bangkok)`, code: 'AFTER_TODAY', today });
       }
       if (header.replacement_date < materialReturn.return_date) {
         problems.push({
           field: 'replacement_date',
           message: `replacement_date must not be before the Material Return Date (${materialReturn.return_date}) of Material Return ${materialReturn.return_number}`,
+          code: 'BEFORE_RETURN_DATE',
+          return_date: materialReturn.return_date,
         });
       }
       const replaceable: ReplaceableLine[] = [];
       for (const line of lines) {
         const at = `lines[${line.position}]`;
-        const refuse = (field: string, message: string, extra: Partial<ReplacementProblem> = {}) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...extra });
+        const refuse = (field: string, message: string, reason: RefusalReason) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...reason });
         // An Unusable Return Line in effect of this Material Return (Q7, MRQ-39).
         const returnLine = returnLines.get(line.material_return_line_id);
         if (returnLine === undefined) {
-          refuse('material_return_line_id', 'is not a Return Line of this Material Return');
+          refuse('material_return_line_id', 'is not a Return Line of this Material Return', { code: 'UNKNOWN_RETURN_LINE' });
           continue;
         }
         if (returnLine.is_usable) {
-          refuse('material_return_line_id', 'is a Usable Return Line: only what came back Unusable is replaced');
+          refuse('material_return_line_id', 'is a Usable Return Line: only what came back Unusable is replaced', { code: 'USABLE_RETURN_LINE' });
           continue;
         }
         if (returnLine.is_voided) {
-          refuse('material_return_line_id', 'is a voided Return Line');
+          refuse('material_return_line_id', 'is a voided Return Line', { code: 'VOIDED_RETURN_LINE' });
           continue;
         }
         // The Stock Material that came back, or a current Compatible Stock Material of its Requestable Material, Inactive
         // or not (Q7).
         const requestable = requestables.get(returnLine.requestable_material_id)!;
         if (line.stock_material_id !== returnLine.stock_material.id && !requestable.compatible_stock_material_ids.includes(line.stock_material_id)) {
-          refuse('stock_material_id', 'is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material');
+          refuse('stock_material_id', 'is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material', {
+            code: 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL',
+          });
           continue;
         }
         const name = lockedStockMaterials.get(line.stock_material_id)!;
@@ -441,6 +435,9 @@ export class ReplacementService {
         const openingBalance = openingBalances.get(line.stock_material_id);
         if (openingBalance !== undefined && header.replacement_date <= openingBalance.as_of_date) {
           refuse('stock_material_id', `names ${name}, whose Opening Balance ${openingBalance.opening_balance_number} is as of ${openingBalance.as_of_date}: replacement_date must be after it`, {
+            code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+            date_field: 'replacement_date',
+            stock_material: { id: line.stock_material_id, name },
             in_effect_opening_balance: openingBalance,
           });
           continue;
@@ -450,29 +447,29 @@ export class ReplacementService {
         // active Unit always has its Conversion Factor (0026).
         const requestUnit = materialUnits.find(({ unit_id }) => unit_id === returnLine.request_unit.unit_id);
         if (!requestUnit?.is_active) {
-          refuse('stock_material_id', `names ${name}, which does not count the Request Unit as an active Unit`);
+          refuse('stock_material_id', `names ${name}, which does not count the Request Unit as an active Unit`, { code: 'REQUEST_UNIT_NOT_ACTIVE', request_unit: returnLine.request_unit });
           continue;
         }
         // The Unit handed over, an active Unit of the Stock Material, then every rule of the converter in it, then the
         // quantity exactly in the Request Unit (Q25).
         const handedOver = materialUnits.find(({ unit_id }) => unit_id === line.unit_id);
         if (handedOver === undefined) {
-          refuse('unit_id', 'names a Unit its Stock Material does not have');
+          refuse('unit_id', 'names a Unit its Stock Material does not have', { code: 'UNKNOWN_UNIT' });
           continue;
         }
         if (!handedOver.is_active) {
-          refuse('unit_id', 'names a Unit that is not active on its Stock Material');
+          refuse('unit_id', 'names a Unit that is not active on its Stock Material', { code: 'INACTIVE_UNIT' });
           continue;
         }
         const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
         if (!normalized.ok) {
-          refuse('quantity', QUANTITY_REFUSALS[normalized.reason]);
+          refuse('quantity', QUANTITY_REFUSALS[normalized.reason], { code: normalized.reason });
           continue;
         }
         const baseScaled = scaledOfStored(normalized.base_quantity);
         const requestFactor = scaledOfStored(requestUnit.conversion_factor!);
         if ((baseScaled * SCALE) % requestFactor !== 0n) {
-          refuse('quantity', `does not come out in the Request Unit (${returnLine.request_unit.name}) within four decimal places`);
+          refuse('quantity', `does not come out in the Request Unit (${returnLine.request_unit.name}) within four decimal places`, { code: 'NOT_EXACT_IN_REQUEST_UNIT', request_unit: returnLine.request_unit });
           continue;
         }
         const scaled = (baseScaled * SCALE) / requestFactor;

@@ -11,6 +11,7 @@ import {
   ISSUE_DATE_LABEL,
   ISSUE_NOTE_MAX_LENGTH,
   ISSUED_QUANTITY_LABEL,
+  MATERIAL_ISSUE_FIELD_LABELS,
   MATERIAL_ISSUE_LABEL,
   RECIPIENT_NAME_LABEL,
   RECIPIENT_NAME_MAX_LENGTH,
@@ -21,13 +22,14 @@ import {
   type IssueCorrectionContext,
   type IssueCorrectionContextItem,
   type IssueCorrectionContextLine,
-  type IssueCorrectionProblem,
 } from '../components/materialIssueFacts';
 import { useCsrfToken } from '../components/materialQueries';
 import { RECALCULATE_LABEL } from '../components/materialReceiptFacts';
 import { ALLOWED_QUANTITY_LABEL, REQUESTED_ITEM_LABEL, requestedItemAt } from '../components/materialRequestFacts';
-import { RETURN_MATERIAL_LABEL, returnNumberLine } from '../components/materialReturnFacts';
+import { returnNumberLine } from '../components/materialReturnFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { LineRefusals } from '../components/RefusalProblems';
+import type { RefusalNames, RefusalProblem } from '../components/refusalText';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { STRUCK_ROW, VoidedTag } from '../components/VoidedTag';
 
@@ -41,7 +43,6 @@ const sectionStyle: React.CSSProperties = { border: '1px solid #e5e7eb', borderR
 const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#4b5563', margin: '0.25rem 0 0 0' };
 const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.375rem 0.5rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
 const cellStyle: React.CSSProperties = { padding: '0.375rem 0.5rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
-const problemStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' };
 const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem', marginBottom: '1rem' };
 const primaryStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const secondaryStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem', textDecoration: 'none', cursor: 'pointer' };
@@ -80,33 +81,13 @@ interface AddedEntry {
 // The same quantity, however it is written; what is not a decimal is a change, which the server refuses.
 const sameQuantity = (a: string, b: string): boolean => scaled(a.trim()) === scaled(b);
 
-// What a problem says: the Requested Item's figures when a line would take it beyond its Allowed Quantity (#304 P6),
-// the server's message otherwise; each Material Return it names links to its page. Only a line's problem names the
-// figures, so only a line's gives its Request Unit.
-const ProblemItem: React.FC<{ problem: IssueCorrectionProblem; requestUnit?: Unit }> = ({ problem, requestUnit }) => (
-  <p role="alert" style={problemStyle}>
-    {problem.allowed_quantity !== undefined
-      ? `ทำให้${ISSUED_QUANTITY_LABEL} ${problem.issued_quantity} ${requestUnit!.name} เกิน${ALLOWED_QUANTITY_LABEL} ${problem.allowed_quantity} ${requestUnit!.name}`
-      : problem.message}
-    {(problem.held_by ?? problem.voided_material_returns ?? []).map(({ material_return_id: returnId, return_number: number }) => (
-      <React.Fragment key={returnId}>
-        {' '}
-        <Link to={`/material-returns/${returnId}`} style={linkStyle}>
-          {RETURN_MATERIAL_LABEL} {returnNumberLine(number)}
-        </Link>
-      </React.Fragment>
-    ))}
-  </p>
-);
+// #370 SQ1: a line's number, on the entry, in the summary and where another line's problem names it.
+const recordedLineAt = (position: number): string => `รายการที่ ${position + 1}`;
+const addedLineAt = (index: number): string => `รายการที่เพิ่ม ${index + 1}`;
 
-const Problems: React.FC<{ problems: IssueCorrectionProblem[] | undefined; requestUnit?: Unit; testId: string }> =({ problems, requestUnit, testId }) =>
-  problems === undefined ? null : (
-    <div data-testid={testId}>
-      {problems.map((problem) => (
-        <ProblemItem key={`${problem.field} ${problem.message}`} problem={problem} requestUnit={requestUnit} />
-      ))}
-    </div>
-  );
+const REASON_LABEL = 'เหตุผลที่แก้ไข';
+
+const lineNumberStyle: React.CSSProperties = { fontSize: '0.8125rem', fontWeight: 600, color: '#374151', margin: 0 };
 
 interface FormProps {
   id: string;
@@ -144,9 +125,22 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
   const [note, setNote] = useState(recordedNote);
   const [entryError, setEntryError] = useState<string | null>(null);
   // The problems a refusal names, by where they show: `line:<id>`, `added:<key>`, or `other`. A refusal names a line by
-  // its place in the request sent.
-  const [problems, setProblems] = useState<Record<string, IssueCorrectionProblem[]>>({});
+  // its place in the request sent; `refusedAdded` is the added lines of the request it refused.
+  const [problems, setProblems] = useState<Record<string, RefusalProblem[]>>({});
+  const [refusedAdded, setRefusedAdded] = useState<number[]>([]);
   const sentRef = useRef<{ lines: string[]; added: number[] }>({ lines: [], added: [] });
+  // An added line of the refused request by its place on the form now, -1 once it is taken out.
+  const placeNow = (index: number): number => added.findIndex(({ key }) => key === refusedAdded[index]);
+  // #370 R6: what the form calls the fields a refusal names. One of a line shows on that line, so it names no line.
+  const names: RefusalNames = {
+    fields: { ...MATERIAL_ISSUE_FIELD_LABELS, reason: REASON_LABEL },
+    line: () => '',
+    addedLine: (index) => addedLineAt(placeNow(index)),
+    record: MATERIAL_ISSUE_LABEL,
+  };
+  // The problems at `place`, without one that repeats an added line since taken out: it repeats nothing now.
+  const problemsAt = (place: string): RefusalProblem[] | undefined =>
+    problems[place]?.filter((problem) => problem.code !== 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE' || placeNow(problem.added_line) !== -1);
 
   // An Issue Line in effect counts toward its Requested Item's Issued Quantity, which its Allowed Quantity bounds: its
   // Requested Item is always among those with one. A voided line's may not be.
@@ -194,7 +188,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
       return;
     }
     if (reason.trim() === '') {
-      setEntryError('กรุณากรอกเหตุผลที่แก้ไข');
+      setEntryError(`กรุณากรอก${REASON_LABEL}`);
       return;
     }
     setEntryError(null);
@@ -222,31 +216,34 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
   };
 
   // Where a problem shows: on the line or added line its field names, or above them.
-  const placeOf = ({ field }: IssueCorrectionProblem): string => {
-    const at = /^(lines|added_lines)\[(\d+)\]/.exec(field);
+  const placeOf = ({ field }: RefusalProblem): string => {
+    const at = /^(lines|added_lines)\[(\d+)\]/.exec(field ?? '');
     if (at === null) {
       return 'other';
     }
     return at[1] === 'lines' ? `line:${sentRef.current.lines[Number(at[2])]}` : `added:${sentRef.current.added[Number(at[2])]}`;
   };
 
-  // NOT_CORRECTABLE and HELD_BY_LATER_RECORD name each problem by its field (#339 R5, R6): one of a line shows on that
-  // line, here and back on the entry, the others above them; INSUFFICIENT_STOCK lists each Stock Material short.
+  // A refusal names each problem by its field, NOT_CORRECTABLE and HELD_BY_LATER_RECORD every one at once (#339 R5, R6)
+  // and one before the rules its own alone (#370 R2): one of a line shows on that line, here and back on the entry, the
+  // others above them; INSUFFICIENT_STOCK lists each Stock Material short. Any other refusal shows its message, as the
+  // save form does.
   const refusedList = (body: any): React.ReactNode => {
     const shortfall = stockShortfallRefusal(body, 'material-issue-correct-shortfalls');
     if (shortfall !== null) {
       return shortfall;
     }
-    if (body?.code !== 'NOT_CORRECTABLE' && body?.code !== 'HELD_BY_LATER_RECORD') {
+    if (!Array.isArray(body?.problems)) {
       return null;
     }
-    const named: IssueCorrectionProblem[] = body.problems;
+    const named: RefusalProblem[] = body.problems;
     const placed = Object.fromEntries([...new Set(named.map(placeOf))].map((place) => [place, named.filter((problem) => placeOf(problem) === place)]));
     setProblems(placed);
+    setRefusedAdded(sentRef.current.added);
     return (
       <>
         <p style={{ margin: 0 }}>ยังบันทึกการ{ISSUE_CORRECTION_LABEL}ไม่ได้ กรุณากด "แก้ไข" แล้วแก้ตามที่ระบุ</p>
-        <Problems problems={placed.other} testId="material-issue-correct-problems" />
+        <LineRefusals problems={placed.other} names={names} testId="material-issue-correct-problems" />
       </>
     );
   };
@@ -263,7 +260,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
               {entryError}
             </div>
           )}
-          <Problems problems={problems.other} testId="material-issue-correct-entry-problems" />
+          <LineRefusals problems={problems.other} names={names} testId="material-issue-correct-entry-problems" />
 
           <section style={sectionStyle} aria-label="รายการที่จ่าย">
             <h2 style={{ fontSize: '1rem', fontWeight: 600, color: '#111827', margin: 0 }}>รายการที่จ่าย</h2>
@@ -282,7 +279,10 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                     if (line.is_voided) {
                       return (
                         <tr key={line.id} data-testid={`correct-line-${line.position}`} style={{ borderBottom: '1px solid #f3f4f6', ...STRUCK_ROW }}>
-                          <td style={cellStyle}>{items.get(line.requested_item_id)?.requestable_material.name}</td>
+                          <td style={cellStyle}>
+                            <p style={lineNumberStyle}>{recordedLineAt(line.position)}</p>
+                            {items.get(line.requested_item_id)?.requestable_material.name}
+                          </td>
                           <td style={cellStyle}>
                             {line.stock_material.name}
                             <VoidedTag testId={`correct-line-${line.position}-voided`} />
@@ -298,6 +298,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                     return (
                       <tr key={line.id} data-testid={`correct-line-${line.position}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
                         <td style={cellStyle}>
+                          <p style={lineNumberStyle}>{recordedLineAt(line.position)}</p>
                           {requestedItemAt(item.position)}: {item.requestable_material.name}
                           {/* Q14: what came back of the line, and each Material Return in effect holding it. */}
                           {line.held_by.length > 0 && (
@@ -316,7 +317,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                         <td style={cellStyle}>
                           <select
                             id={`correct-line-stock-material-${line.position}`}
-                            aria-label={`${STOCK_MATERIAL_LABEL} รายการที่ ${line.position + 1}`}
+                            aria-label={`${STOCK_MATERIAL_LABEL} ${recordedLineAt(line.position)}`}
                             value={entry.stockMaterialId}
                             onChange={(e) => setEntry(line.id, { stockMaterialId: e.target.value, unitId: unitTakenWith(line, e.target.value), recalculate: false })}
                             style={{ ...fieldInputStyle, width: 'auto', maxWidth: '100%' }}
@@ -333,14 +334,14 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                             id={`correct-line-quantity-${line.position}`}
                             type="text"
                             inputMode="decimal"
-                            aria-label={`จำนวนที่จ่าย รายการที่ ${line.position + 1}`}
+                            aria-label={`จำนวนที่จ่าย ${recordedLineAt(line.position)}`}
                             value={entry.quantity}
                             onChange={(e) => setEntry(line.id, { quantity: e.target.value })}
                             style={{ ...fieldInputStyle, width: '8rem' }}
                           />{' '}
                           <select
                             id={`correct-line-unit-${line.position}`}
-                            aria-label={`${UNIT_LABEL} รายการที่ ${line.position + 1}`}
+                            aria-label={`${UNIT_LABEL} ${recordedLineAt(line.position)}`}
                             value={entry.unitId}
                             onChange={(e) => setEntry(line.id, { unitId: e.target.value, recalculate: false })}
                             style={{ ...fieldInputStyle, width: 'auto' }}
@@ -363,7 +364,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                               {RECALCULATE_LABEL}
                             </label>
                           )}
-                          <Problems problems={problems[`line:${line.id}`]} requestUnit={item.request_unit} testId={`correct-line-problems-${line.position}`} />
+                          <LineRefusals problems={problemsAt(`line:${line.id}`)} names={names} testId={`correct-line-problems-${line.position}`} />
                         </td>
                       </tr>
                     );
@@ -380,9 +381,10 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
               const item = itemOf(entry.requestedItemId);
               return (
                 <div key={entry.key} data-testid={`correct-added-${index}`} style={{ padding: '0.5rem 0' }}>
+                  <p style={{ ...lineNumberStyle, marginBottom: '0.25rem' }}>{addedLineAt(index)}</p>
                   <select
                     id={`correct-added-item-${index}`}
-                    aria-label={`${REQUESTED_ITEM_LABEL} รายการที่เพิ่ม ${index + 1}`}
+                    aria-label={`${REQUESTED_ITEM_LABEL} ${addedLineAt(index)}`}
                     value={entry.requestedItemId}
                     onChange={(e) => setAddedEntry(entry.key, { requestedItemId: e.target.value, stockMaterialId: '', unitId: undefined })}
                     style={{ ...fieldInputStyle, width: 'auto', maxWidth: '100%' }}
@@ -399,7 +401,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem', alignItems: 'center' }}>
                     <select
                       id={`correct-added-stock-material-${index}`}
-                      aria-label={`${STOCK_MATERIAL_LABEL} รายการที่เพิ่ม ${index + 1}`}
+                      aria-label={`${STOCK_MATERIAL_LABEL} ${addedLineAt(index)}`}
                       value={entry.stockMaterialId}
                       onChange={(e) => setAddedEntry(entry.key, { stockMaterialId: e.target.value, unitId: unitChoices(choiceOf(item.stock_materials, e.target.value))[0]?.unit_id })}
                       style={{ ...fieldInputStyle, width: 'auto', maxWidth: '100%' }}
@@ -415,14 +417,14 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                       id={`correct-added-quantity-${index}`}
                       type="text"
                       inputMode="decimal"
-                      aria-label={`จำนวนที่จ่าย รายการที่เพิ่ม ${index + 1}`}
+                      aria-label={`จำนวนที่จ่าย ${addedLineAt(index)}`}
                       value={entry.quantity}
                       onChange={(e) => setAddedEntry(entry.key, { quantity: e.target.value })}
                       style={{ ...fieldInputStyle, width: '8rem' }}
                     />
                     <select
                       id={`correct-added-unit-${index}`}
-                      aria-label={`${UNIT_LABEL} รายการที่เพิ่ม ${index + 1}`}
+                      aria-label={`${UNIT_LABEL} ${addedLineAt(index)}`}
                       value={entry.unitId}
                       onChange={(e) => setAddedEntry(entry.key, { unitId: e.target.value })}
                       style={{ ...fieldInputStyle, width: 'auto' }}
@@ -437,7 +439,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                       เอาออก
                     </button>
                   </div>
-                  <Problems problems={problems[`added:${entry.key}`]} requestUnit={item.request_unit} testId={`correct-added-problems-${index}`} />
+                  <LineRefusals problems={problemsAt(`added:${entry.key}`)} names={names} testId={`correct-added-problems-${index}`} />
                 </div>
               );
             })}
@@ -491,7 +493,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
             </div>
             <div>
               <label htmlFor="material-issue-correct-reason" style={fieldLabelStyle}>
-                เหตุผลที่แก้ไข
+                {REASON_LABEL}
               </label>
               <textarea id="material-issue-correct-reason" value={reason} maxLength={2000} rows={3} onChange={(e) => setReason(e.target.value)} style={fieldInputStyle} />
             </div>
@@ -541,10 +543,10 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                 const entry = entries[line.id];
                 return (
                   <li key={line.id} data-testid={`correct-summary-line-${line.position}`}>
-                    รายการที่ {line.position + 1}: {line.stock_material.name} {line.quantity} {line.unit.name} → {choiceOf(line.choices, entry.stockMaterialId)!.name} {entry.quantity.trim()}{' '}
+                    {recordedLineAt(line.position)}: {line.stock_material.name} {line.quantity} {line.unit.name} → {choiceOf(line.choices, entry.stockMaterialId)!.name} {entry.quantity.trim()}{' '}
                     {unitName(lineUnits(line, entry), entry.unitId)}
                     {entry.recalculate && ` — ${RECALCULATE_LABEL}`}
-                    <Problems problems={problems[`line:${line.id}`]} requestUnit={itemOf(line.requested_item_id).request_unit} testId={`correct-summary-problems-${line.position}`} />
+                    <LineRefusals problems={problemsAt(`line:${line.id}`)} names={names} testId={`correct-summary-problems-${line.position}`} />
                   </li>
                 );
               })}
@@ -553,8 +555,8 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
                 const choice = choiceOf(item.stock_materials, entry.stockMaterialId)!;
                 return (
                   <li key={entry.key} data-testid={`correct-summary-added-${index}`}>
-                    เพิ่มรายการ ({requestedItemAt(item.position)}): {choice.name} {entry.quantity.trim()} {unitName(unitChoices(choice), entry.unitId)}
-                    <Problems problems={problems[`added:${entry.key}`]} requestUnit={item.request_unit} testId={`correct-summary-added-problems-${index}`} />
+                    {addedLineAt(index)} ({requestedItemAt(item.position)}): {choice.name} {entry.quantity.trim()} {unitName(unitChoices(choice), entry.unitId)}
+                    <LineRefusals problems={problemsAt(`added:${entry.key}`)} names={names} testId={`correct-summary-added-problems-${index}`} />
                   </li>
                 );
               })}
