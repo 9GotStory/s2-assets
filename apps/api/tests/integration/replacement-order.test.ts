@@ -287,7 +287,7 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(confirmed.statusCode, JSON.stringify(confirmed.json())).toBe(200);
       expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({ code: 'NOT_REPLACEABLE', message: expect.stringMatching(new RegExp(`^The Replacement cannot be saved: .*As-of Date \\(${today()}\\)`)) });
+      expect(res.json()).toMatchObject({ code: 'NOT_REPLACEABLE', message: expect.stringMatching(new RegExp(`^The Replacement cannot be saved: .* is as of ${today()}: replacement_date must be after it$`)) });
       expect(res.json().problems).toEqual([expect.objectContaining({ field: 'lines[0].stock_material_id', in_effect_opening_balance: expect.objectContaining({ opening_balance_id: draft, as_of_date: today() }) })]);
     });
 
