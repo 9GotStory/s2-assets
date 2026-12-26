@@ -417,7 +417,7 @@ describe('Replacement (Seam A - F013-T5)', () => {
 
       await invalid(await post({ lines: [{ ...line, quantity: 1 }] }), /^Invalid request payload: lines\.0\.quantity/);
       await invalid(await post({ lines: [{ ...line, is_usable: false }] }), /^Invalid request payload: lines\.0/);
-      await invalid(await post({ lines: Array.from({ length: 201 }, () => line) }), /^Invalid request payload: lines/);
+      await invalid(await post({ lines: Array.from({ length: 201 }, () => ({ ...line, material_return_line_id: crypto.randomUUID() })) }), /^Invalid request payload: lines/);
       await invalid(await post({ expected_version: undefined }), /^Invalid request payload: expected_version/);
       await invalid(await post({ reason: undefined }), /^Invalid request payload: reason/);
       await invalid(await post({ lines: undefined }), /^Invalid request payload: lines/);

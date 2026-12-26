@@ -91,6 +91,7 @@ describe('Material Return order (Seam A - F013-T1)', () => {
 
     expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
     expect(second.statusCode).toBe(409);
+    expect(second.json()).toMatchObject({ code: 'NOT_RETURNABLE', message: expect.stringMatching(/^The Material Return cannot be saved: lines\[0\]\.quantity .* beyond its returnable of 1 รีม$/) });
     expect(second.json().problems).toEqual([
       expect.objectContaining({ field: 'lines[0].quantity', material_issue_line_id: lineId, returnable: '1', base_unit: { unit_id: ream, name: 'รีม' } }),
     ]);

@@ -636,18 +636,22 @@ describe('Opening Balance holders with a Material Issue (Seam A - F012-T8, F013-
       const draft = await openingBalances.draft(openingBalances.complete([openingBalances.line(paper.id, ream, '1')]));
       const held = await openingBalances.confirm(draft, 1);
       expect(held.statusCode).toBe(409);
-      expect(held.json().problems).toEqual([heldByIssue('lines[0].stock_material_id', paper, issue)]);
+      const byIssue = heldByIssue('lines[0].stock_material_id', paper, issue);
+      expect(held.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${byIssue.message}` });
+      expect(held.json().problems).toEqual([byIssue]);
 
       expect((await voidIssue(issue.id, { version: 1 })).statusCode).toBe(200);
 
       const next = await openingBalances.confirm(draft, 1);
       expect(next.statusCode).toBe(409);
+      const message = `lines[0].stock_material_id names ${paper.name}, a Stock Material named by Material Return ${returnNumber} in effect`;
+      expect(next.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${message}` });
       expect(next.json().problems).toEqual([
         {
           field: 'lines[0].stock_material_id',
           code: 'STOCK_MATERIAL_HELD',
           stock_material: paper,
-          message: `lines[0].stock_material_id names ${paper.name}, a Stock Material named by Material Return ${returnNumber} in effect`,
+          message,
           in_effect_material_return: { material_return_id: returnId, return_number: returnNumber },
         },
       ]);

@@ -466,6 +466,7 @@ describe('Receipt Correction write order (Seam A - F010-T6)', () => {
       );
       expect(res.statusCode).toBe(200);
       expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: expect.stringMatching(new RegExp(`^The Opening Balance cannot be confirmed: .* from Material Receipt ${number}$`)) });
       expect(refused.json().problems).toEqual([
         {
           field: 'lines[0].stock_material_id',

@@ -297,6 +297,10 @@ describe('Opening Balance correction and void (Seam A - F010-T7)', () => {
       const held = await draft(complete([line(pens.id, pens.ream, '9')]));
       const refused = await confirm(held, 1);
       expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({
+        code: 'NOT_CONFIRMABLE',
+        message: `The Opening Balance cannot be confirmed: lines[0].stock_material_id names ${pens.name}, a Stock Material with a Stock Movement in effect, from Material Receipt ${receiptNumber}`,
+      });
       expect(refused.json().problems).toMatchObject([{ field: 'lines[0].stock_material_id', in_effect_material_receipt: { receipt_number: receiptNumber } }]);
     });
   });

@@ -109,7 +109,7 @@ describe('Material Issue reads (Seam A - F012-T2)', () => {
         is_voided: false,
       });
 
-      const top =await api.get(officer, '/material-issues?limit=2');
+      const top = await api.get(officer, '/material-issues?limit=2');
       const next = await api.get(officer, '/material-issues?limit=2&offset=2');
 
       expect(top.statusCode).toBe(200);

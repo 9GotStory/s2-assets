@@ -36,7 +36,7 @@ describe('Starting a Loan (Seam A - F004-T1)', () => {
     ...overrides,
   });
 
-  const start =(payload: Record<string, unknown>, token: string = crypto.randomUUID(), actor: Actor = custodian) =>
+  const start = (payload: Record<string, unknown>, token: string = crypto.randomUUID(), actor: Actor = custodian) =>
     api.post(actor, '/loans', payload, { 'x-retry-token': token });
 
   const loansOf = async (assetId: string) => {

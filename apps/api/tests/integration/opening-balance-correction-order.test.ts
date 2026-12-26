@@ -650,9 +650,9 @@ describe('Opening Balance correction and void write order (Seam A - F010-T7)', (
       const [fixed, res] = await behind('stock_materials', pens.id, () => correct(id, payload), () => confirm(opening, 1));
       expectOk(fixed);
       expect(res.statusCode).toBe(409);
-      expect(res.json().problems).toEqual([
-        heldByBalance('lines[0].stock_material_id', pens, { id, number }),
-      ]);
+      const held = heldByBalance('lines[0].stock_material_id', pens, { id, number });
+      expect(res.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${held.message}` });
+      expect(res.json().problems).toEqual([held]);
     });
 
     it('changes a Base Unit only after a correction adds a line of its Stock Material, then refuses it (F010-T5)', async () => {

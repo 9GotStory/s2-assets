@@ -313,10 +313,21 @@ const REFUSAL_STATUS_ALONE = {
 
 // #370 retro item 2 (decision 8089819825): a test that asserts a refusal's `problems` and no status. The `code` and
 // `message` of a problem let it through both rules above, while the refusal's own go unread: three tests of #370 passed
-// them so in review S1. The review still checks the refusal's `code` and `message`. A test made by it.each goes unseen.
+// them so in review S1. #371 retro item 1 (decision 8096644452): nor one that asserts the status and no body of its own,
+// `expect(<res>.json())`: three order tests of #371 passed so in review S1. One such body lets the whole test through, so
+// the review still checks each refusal in it. A test made by it.each goes unseen.
 const REFUSAL_PROBLEMS_ALONE = {
-  selector: "CallExpression[callee.name=/^(it|test)$/] > :function > BlockStatement:not(:has(Identifier[name='statusCode'])) CallExpression[callee.name='expect'] > MemberExpression.arguments[property.name='problems']:has(CallExpression[callee.property.name='json'])",
-  message: "Assert the refusal's status, code and message beside its problems: another refusal may answer the same problems (CODING_STANDARDS.md, #370 retro).",
+  selector:
+    "CallExpression[callee.name=/^(it|test)$/] > :function > BlockStatement:matches(:not(:has(Identifier[name='statusCode'])), :not(:has(CallExpression[callee.name='expect'] > CallExpression.arguments[callee.property.name='json']))) CallExpression[callee.name='expect'] > MemberExpression.arguments[property.name='problems']:has(CallExpression[callee.property.name='json'])",
+  message:
+    "Assert the refusal's status, and expect(<res>.json()) with its code and message, beside its problems: another refusal may answer the same problems (CODING_STANDARDS.md, #370 and #371 retros).",
+};
+
+// #371 retro item 1 (decision 8096644452): a cap case built of one entry many times, which a rule on repeats may refuse too
+// (#371's review S2: 201 copies of one Return Line).
+const CAP_OF_COPIES = {
+  selector: "CallExpression[callee.object.name='Array'][callee.property.name='from'] > ArrowFunctionExpression.arguments[params.length=0][body.type=/^(Identifier|Literal)$/]",
+  message: 'Make each entry over the cap distinct, such as () => ({ ...line, id: crypto.randomUUID() }): a rule on repeats may refuse copies (CODING_STANDARDS.md, #371 retro).',
 };
 
 // Integration files from before REFUSAL_STATUS_ALONE (#342 retro).
@@ -444,7 +455,7 @@ const REFUSAL_BODY_HALF_EXEMPT = [
 
 // A later block replaces no-restricted-syntax whole, so the blocks on the integration files share these.
 const integrationRule = (...guards) => ({
-  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, REFUSAL_PROBLEMS_ALONE, ABSENCE_OF_A_NUMBER, ...guards],
+  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, REFUSAL_PROBLEMS_ALONE, CAP_OF_COPIES, ABSENCE_OF_A_NUMBER, ...guards],
 });
 
 export default tseslint.config(
@@ -464,6 +475,11 @@ export default tseslint.config(
     files: ['**/*.ts', '**/*.tsx'],
     rules: {
       'no-empty': ['error', { allowEmptyCatch: true }],
+      // #371 retro item 2 (decision 8096644452): the Edit tool drops a space its new text ends with, which left four
+      // `x =await` and `f(a,{` in #371. ESLint 9 has these three deprecated: a major upgrade may drop them.
+      'comma-spacing': 'error',
+      'keyword-spacing': 'error',
+      'space-infix-ops': 'error',
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/ban-ts-comment': 'off',
       '@typescript-eslint/no-unused-vars': [

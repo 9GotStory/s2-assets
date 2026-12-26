@@ -350,6 +350,7 @@ describe('Material Issue void order (Seam A - F013-T6)', () => {
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(200);
       expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: expect.stringContaining(`a Stock Material named by Material Return ${returnNumber} in effect`) });
       expect(res.json().problems).toEqual([
         expect.objectContaining({ field: 'lines[0].stock_material_id', in_effect_material_return: { material_return_id: returnId, return_number: returnNumber } }),
       ]);
