@@ -384,7 +384,7 @@ test.describe.serial('Material Return and Stock Adjustment refusals in Thai: Rea
       { ...at('lines'), code: 'NO_LINE' },
       { ...at('lines'), code: 'TOO_MANY_LINES', max_lines: 200 },
       { ...at('adjustment_date'), code: 'NOT_A_DATE' },
-      { ...at('evidence_note'), code: 'TOO_LONG', max_length: 1000 },
+      { ...at('evidence_note'), code: 'TOO_LONG', max_length: 2000 },
       { ...at('lines[0].stock_material_id'), code: 'UNKNOWN_STOCK_MATERIAL' },
       { ...at('lines[1].stock_material_id'), code: 'REPEATED_ADJUSTED_STOCK_MATERIAL', repeated_line: 0, stock_material },
     ];
@@ -393,7 +393,7 @@ test.describe.serial('Material Return and Stock Adjustment refusals in Thai: Rea
       'ต้องมีอย่างน้อย 1 รายการ',
       'มีรายการได้ไม่เกิน 200 รายการ',
       'วันที่ปรับยอดยังไม่ได้ระบุหรือไม่ใช่วันที่ที่ถูกต้อง',
-      'หมายเหตุหลักฐานยาวได้ไม่เกิน 1000 ตัวอักษร',
+      'หมายเหตุหลักฐานยาวได้ไม่เกิน 2000 ตัวอักษร',
     ]);
     await showsWhatItDoesNotKnow('stock-adjustment', adjustment);
   });

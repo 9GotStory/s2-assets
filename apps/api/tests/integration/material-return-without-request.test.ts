@@ -333,6 +333,7 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
       const tooMany = Array.from({ length: 201 }, () => ({ ...body.lines[0], stock_material_id: crypto.randomUUID() }));
 
       for (const [label, payload, message] of [
+        ['a body of null', 'null', 'source_note'],
         ['no ที่มา key', { return_date: body.return_date, lines: body.lines }, 'source_note'],
         ['a version', { ...body, expected_version: 1 }, 'expected_version'],
         ['a line naming an Issue Line', { ...body, lines: [{ ...body.lines[0], material_issue_line_id: crypto.randomUUID() }] }, 'material_issue_line_id'],
