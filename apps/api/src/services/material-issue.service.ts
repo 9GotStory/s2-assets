@@ -10,7 +10,7 @@ import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { requestableMaterialForDecision, type RequestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { materialReturnsHoldingIssueLines, returnsOfIssueLines, type InEffectMaterialReturn } from './material-return-read.service.ts';
-import { eachReturnOnce, planIssueCorrection, type HeldProblem, type IssueCorrectionFacts, type IssueCorrectionProblem } from './material-issue-correction.ts';
+import { eachReturnOnce, planIssueCorrection, type HeldProblem, type IssueCorrectionFacts } from './material-issue-correction.ts';
 import { refuseNewNegativeRunningBalance } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
@@ -148,9 +148,9 @@ export const MAX_ISSUE_LINES = 200;
 export class MaterialIssueNotCorrectableError extends Error {
   statusCode = 409;
   code = 'NOT_CORRECTABLE';
-  problems: IssueCorrectionProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: IssueCorrectionProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Material Issue cannot be corrected: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'MaterialIssueNotCorrectableError';
     this.problems = problems;
@@ -679,7 +679,11 @@ export class MaterialIssueService {
         }
       });
       if (recorded.length + facts.added_lines.length > MAX_ISSUE_LINES) {
-        throw new ValidationError(`added_lines must leave the Material Issue at most ${MAX_ISSUE_LINES} Issue Lines, voided ones included`);
+        throw new ValidationError(`added_lines must leave the Material Issue at most ${MAX_ISSUE_LINES} Issue Lines, voided ones included`, {
+          field: 'added_lines',
+          code: 'TOO_MANY_LINES',
+          max_lines: MAX_ISSUE_LINES,
+        });
       }
       const inEffect = recorded.filter(({ is_voided: voided }) => !voided);
       const items = new Map((await requestedItemsForIssue(client, requestId)).map((item) => [item.id, item]));
@@ -735,7 +739,7 @@ export class MaterialIssueService {
         throw new MaterialIssueHeldError(eachReturnOnce(plan.held.flatMap(({ held_by: holders }) => holders)), plan.held);
       }
       if (plan.history === null) {
-        throw new ValidationError('This Issue Correction changes nothing');
+        throw new ValidationError('This Issue Correction changes nothing', { field: null, code: 'CHANGES_NOTHING' });
       }
       // Its net effect per Stock Material must not leave today's Current Stock below nothing (R7): each Reversal gives
       // back what its line took, and each new Stock Movement takes.
@@ -874,7 +878,7 @@ const handOverIssueLine = async (client: pg.PoolClient, lineId: string, values: 
 const correctionFactsOf = (input: CorrectIssueInput): IssueCorrectionFacts => {
   const reason = normalizeText(input.reason, 'reason', CORRECTION_REASON_MAX_LENGTH, '');
   if (reason === null) {
-    throw new ValidationError('reason must not be blank');
+    throw new ValidationError('reason must not be blank', { field: 'reason', code: 'REQUIRED' });
   }
   const named = new Map<string, number>();
   const lines = (input.lines ?? []).map((line, index) => {

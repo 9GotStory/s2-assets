@@ -115,6 +115,10 @@ const refusalOf = (err: unknown) => {
   return null;
 };
 
+// #369, #370: the answer to a refused write of the issue form or the Issue Correction form: a 400 the form can cause
+// carries the one problem it names. A void's does not.
+const formRefusalOf = (err: unknown) => (err instanceof ValidationError ? validationErrorBody(err) : refusalOf(err));
+
 /**
  * F012-T1 (#305): the Supply Officer's Material Issue (การจ่ายวัสดุ) of a Material Request, and the form that records it
  * (#304 Q3, Q5, P7, P9).
@@ -142,8 +146,7 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
       const recorded = await materialIssueService.record(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken });
       return reply.status(201).send(recorded);
     } catch (err) {
-      // #369: with the one problem it names, where the issue form can cause it.
-      const refusal = err instanceof ValidationError ? validationErrorBody(err) : refusalOf(err);
+      const refusal = formRefusalOf(err);
       if (!refusal) {
         throw err;
       }
@@ -273,13 +276,18 @@ export const materialIssueRoutes: FastifyPluginAsync<MaterialIssueRoutesOptions>
     }
     const parsed = parseWrite(CorrectIssueSchema, request);
     if ('refusal' in parsed) {
-      return reply.status(400).send(parsed.refusal);
+      // #370 R2: the form takes any number of added lines, so it can go past the schema's cap too.
+      const added = (request.body as { added_lines?: unknown } | null)?.added_lines;
+      const tooMany = Array.isArray(added) && added.length > MAX_ISSUE_LINES;
+      return reply
+        .status(400)
+        .send(tooMany ? validationErrorBody(new ValidationError(parsed.refusal.message, { field: 'added_lines', code: 'TOO_MANY_LINES', max_lines: MAX_ISSUE_LINES })) : parsed.refusal);
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
     try {
       return reply.status(200).send(await materialIssueService.correct(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
     } catch (err) {
-      const refusal = refusalOf(err);
+      const refusal = formRefusalOf(err);
       if (!refusal) {
         throw err;
       }

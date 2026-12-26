@@ -1,12 +1,25 @@
 import React from 'react';
+import { Link } from 'react-router';
 import { InEffectHolderLink } from './InEffectHolderLink';
+import { RETURN_MATERIAL_LABEL, returnNumberLine } from './materialReturnFacts';
 import { refusalText, type RefusalNames, type RefusalProblem } from './refusalText';
 
-/** #369: one reason a write was refused, in Thai, with the record that holds a Stock Material linked. */
+/**
+ * #369: one reason a write was refused, in Thai, with the record that holds a Stock Material linked, and each Material
+ * Return it names (#370).
+ */
 export const RefusalReasonLine: React.FC<{ problem: RefusalProblem; names: RefusalNames }> = ({ problem, names }) => (
   <>
     {refusalText(problem, names)}
     <InEffectHolderLink problem={problem} />
+    {(problem.held_by ?? problem.voided_material_returns ?? []).map(({ material_return_id: returnId, return_number: number }) => (
+      <React.Fragment key={returnId}>
+        {' '}
+        <Link to={`/material-returns/${returnId}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+          {RETURN_MATERIAL_LABEL} {returnNumberLine(number)}
+        </Link>
+      </React.Fragment>
+    ))}
   </>
 );
 
@@ -20,6 +33,18 @@ export const RefusalItems: React.FC<{ problems: RefusalProblem[]; names: Refusal
     ))}
   </>
 );
+
+/** #369, #370: `problems` where they show on a line of a form, or above its lines; nothing when there are none. */
+export const LineRefusals: React.FC<{ problems: RefusalProblem[] | undefined; names: RefusalNames; testId: string }> = ({ problems = [], names, testId }) =>
+  problems.length === 0 ? null : (
+    <div data-testid={testId}>
+      {problems.map((problem, index) => (
+        <p key={index} role="alert" style={{ fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' }}>
+          <RefusalReasonLine problem={problem} names={names} />
+        </p>
+      ))}
+    </div>
+  );
 
 /**
  * #367: every reason a write was refused, in Thai: what a form's `refusedList` shows for the refusal `body`, or null when

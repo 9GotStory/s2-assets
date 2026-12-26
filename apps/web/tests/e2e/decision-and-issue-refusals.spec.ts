@@ -1,14 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
+import { materialRecords } from './support/material-records.ts';
 import { bangkokToday, daysAgo, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { MaterialIssueService } from '../../../api/src/services/material-issue.service.ts';
-import { MaterialRequestDecisionService } from '../../../api/src/services/material-request-decision.service.ts';
-import { MaterialRequestService } from '../../../api/src/services/material-request.service.ts';
-import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import type { RefusalProblem } from '../../../api/src/services/refusal-reason.ts';
-import { RequestableMaterialService } from '../../../api/src/services/requestable-material.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 
 // #365 T3 (#369, start decision 8073927608, SQ2): the reasons a Decision (ผลการพิจารณา) and a Material Issue
@@ -26,61 +23,7 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
   let packId: string;
   let sheetId: string;
 
-  // A Stock Material named `name` counted in รีม, and in ห่อ of half a รีม: its id.
-  const inReams = async (name: string) =>
-    (
-      await new StockMaterialService({ db: pool }).create(
-        officerUserId,
-        { name, base_unit: { unit_id: reamId, whole_number_only: false }, alternate_units: [{ unit_id: packId, conversion_factor: '0.5', whole_number_only: false }] },
-        retry()
-      )
-    ).stock_material_id;
-
-  // The Opening Balance of `asOfDate` holding `quantity` of `material` in `unit`, confirmed: its id and number.
-  const holding = async (material: string, quantity: string, asOfDate = daysAgo(10), unit = reamId) => {
-    const balances = new OpeningBalanceService({ db: pool });
-    const { opening_balance_id: id } = await balances.create(
-      officerUserId,
-      { as_of_date: asOfDate, source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: material, unit_id: unit, quantity }] },
-      retry()
-    );
-    const { opening_balance_number: number } = await balances.confirm(officerUserId, id, { expected_version: 1 }, retry());
-    return { id, number };
-  };
-
-  // A Requestable Material named `name`, counted in รีม, with `materials` as its Compatible Stock Materials: its id, and
-  // what ends the last of them.
-  const requestable = async (name: string, wholeNumberOnly: boolean, materials: string[]) => {
-    const requestables = new RequestableMaterialService({ db: pool });
-    const { requestable_material_id: id } = await requestables.create(officerUserId, { name, request_unit_id: reamId, whole_number_only: wholeNumberOnly }, retry());
-    for (const [index, material] of materials.entries()) {
-      await requestables.addCompatibleStockMaterial(officerUserId, id, { stock_material_id: material, expected_version: index + 1 }, retry());
-    }
-    const endLast = () => requestables.endCompatibleStockMaterial(officerUserId, id, materials.at(-1)!, { expected_version: materials.length + 1 }, retry());
-    return { id, endLast };
-  };
-
-  // The Requester's Material Request of 10 รีม of each of `requestables`: its id and its Requested Items' ids.
-  const requestOf = async (...requestables: string[]) => {
-    const { material_request_id: id } = await new MaterialRequestService({ db: pool }).create(
-      requesterUserId,
-      { requested_items: requestables.map((requestable_material_id) => ({ requestable_material_id, requested_quantity: '10' })) },
-      retry()
-    );
-    const itemIds = (await pool.query('SELECT id FROM requested_items WHERE material_request_id = $1 ORDER BY position', [id])).rows.map((row) => row.id as string);
-    return { id, itemIds };
-  };
-
-  // ให้จ่าย on the Requested Item `itemId` at `version`: `plan` gives each Stock Material's quantity in รีม.
-  const allow = (requestId: string, itemId: string, version: number, plan: Record<string, string>, reason: string) =>
-    new MaterialRequestDecisionService({ db: pool }).decide(
-      officerUserId,
-      requestId,
-      itemId,
-      { expected_version: version, outcome: 'ALLOWED', planned_allocations: Object.entries(plan).map(([stock_material_id, quantity]) => ({ stock_material_id, quantity })), reason },
-      { mayCancelAs: null, mayDecide: true, mayViewPlan: true, mayIssue: true },
-      retry()
-    );
+  let records: ReturnType<typeof materialRecords>;
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
@@ -92,6 +35,7 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
     reamId = (await lists.add(officerUserId, 'unit', { name: 'รีม' }, retry())).id;
     packId = (await lists.add(officerUserId, 'unit', { name: 'ห่อ' }, retry())).id;
     sheetId = (await lists.add(officerUserId, 'unit', { name: 'แผ่น' }, retry())).id;
+    records = materialRecords({ pool, officerUserId, requesterUserId, reamId, packId });
   });
 
   test.afterAll(() => stack?.close());
@@ -157,6 +101,7 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
     context,
   }) => {
     test.setTimeout(120_000);
+    const { inReams, requestable, requestOf } = records;
     const store = await inReams('กระดาษพิจารณา (คลัง)');
     const spare = await inReams('กระดาษพิจารณา (สำรอง)');
     const paper = await requestable('กระดาษพิจารณา', true, [store, spare]);
@@ -209,6 +154,7 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
     context,
   }) => {
     test.setTimeout(120_000);
+    const { inReams, holding, requestable, requestOf, allow } = records;
     const store = await inReams('กระดาษแก้ผล (คลัง)');
     await holding(store, '20');
     const paper = await requestable('กระดาษแก้ผล', true, [store]);
@@ -251,6 +197,7 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
     context,
   }) => {
     test.setTimeout(180_000);
+    const { inReams, holding, requestable, requestOf, allow } = records;
     const [store, counted, fresh, ended, sheets] = ['กระดาษจ่าย (คลัง)', 'กระดาษจ่าย (นับวันนี้)', 'กระดาษจ่าย (ใหม่)', 'กระดาษจ่าย (เลิก)', 'กระดาษสี (แผ่น)'];
     const [storeId, countedId, freshId, endedId] = [await inReams(store), await inReams(counted), await inReams(fresh), await inReams(ended)];
     // Counted in แผ่น, whole, with รีม of 300 แผ่น: a single แผ่น is no exact รีม.
@@ -360,6 +307,7 @@ test.describe.serial('Decision and Material Issue refusals in Thai: Real SPA -> 
 
   test('Journey #369.4: the reasons neither form can cause on its own read in Thai too, on the row or line they are about or above it, and one whose code the page does not know shows the API’s message', async ({ page, context }) => {
     test.setTimeout(120_000);
+    const { inReams, holding, requestable, requestOf, allow } = records;
     const store = 'กระดาษจำลอง (คลัง)';
     const storeId = await inReams(store);
     await holding(storeId, '20');

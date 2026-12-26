@@ -1,5 +1,6 @@
 import type { QuantityRefusal } from './base-quantity.ts';
 import type { RequestedItemState } from './material-request-state.ts';
+import type { InEffectMaterialReturn } from './material-return-read.service.ts';
 import type { InEffectHolder } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 
@@ -32,7 +33,16 @@ export type RefusalReason =
         | 'NOT_COMPATIBLE_STOCK_MATERIAL'
         | 'NO_STOCK_MOVEMENT'
         // An Issue Line names a Requested Item its Material Request does not have.
-        | 'UNKNOWN_REQUESTED_ITEM';
+        | 'UNKNOWN_REQUESTED_ITEM'
+        // #370: nothing is replaced from a Material Return without a Material Request, or a voided one.
+        | 'MATERIAL_RETURN_WITHOUT_REQUEST'
+        | 'MATERIAL_RETURN_VOIDED'
+        // A Replacement Line names a Return Line the Material Return does not have, a Usable one or a voided one.
+        | 'UNKNOWN_RETURN_LINE'
+        | 'USABLE_RETURN_LINE'
+        | 'VOIDED_RETURN_LINE'
+        // What a Replacement hands out is neither what came back nor a current Compatible Stock Material.
+        | 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL';
     }
   | { code: 'TOO_LONG'; max_length: number }
   | { code: 'TOO_MANY_LINES'; max_lines: number }
@@ -50,7 +60,12 @@ export type RefusalReason =
   | { code: 'INACTIVE_LIST_ENTRY'; list_entry: { id: string; name: string } }
   // The record's date, in its field `date_field`, is on or before the As-of Date of the Stock Material's Opening Balance
   // in effect.
-  | { code: 'DATE_NOT_AFTER_OPENING_BALANCE'; date_field: 'received_date' | 'issue_date'; stock_material: { id: string; name: string }; in_effect_opening_balance: InEffectOpeningBalance }
+  | {
+      code: 'DATE_NOT_AFTER_OPENING_BALANCE';
+      date_field: 'received_date' | 'issue_date' | 'replacement_date';
+      stock_material: { id: string; name: string };
+      in_effect_opening_balance: InEffectOpeningBalance;
+    }
   // #369: the Request Unit is no active Unit of the Stock Material.
   | ({ code: 'REQUEST_UNIT_NOT_ACTIVE' } & InRequestUnit)
   // A fraction of the Request Unit, given in that Unit, while the Requestable Material counts in whole numbers.
@@ -74,13 +89,33 @@ export type RefusalReason =
   | ({ code: 'ABOVE_REQUESTED_QUANTITY' | 'REQUIRED_BELOW_REQUESTED_QUANTITY'; allowed_quantity: string; requested_quantity: string } & InRequestUnit)
   // A Decision Revision's Allowed Quantity, 0 for ไม่ให้จ่าย, below the Issued Quantity (F012-T4, #308 R2).
   | ({ code: 'BELOW_ISSUED_QUANTITY'; allowed_quantity: string; issued_quantity: string } & InRequestUnit)
+  // #370: what an Issue Correction adds. A line of the Requested Item and Stock Material of a recorded line, in the
+  // request or not, or of the added line at index `added_line`.
+  | { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE'; recorded_position: number }
+  | { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE'; added_line: number }
+  // An added line for a Requested Item that is not decided, or ไม่ให้จ่าย.
+  | { code: 'NO_ALLOWED_QUANTITY'; requested_item_state: RequestedItemState }
+  // The Requested Item's Issued Quantity as corrected goes beyond its Allowed Quantity.
+  | ({ code: 'ABOVE_ALLOWED_QUANTITY'; allowed_quantity: string; issued_quantity: string } & InRequestUnit)
+  // The Material Returns in effect that hold a line to its Stock Material, or to the quantity they took back, in its Base
+  // Unit; and those dated before the Issue Date, the earliest on `return_date`.
+  | { code: 'STOCK_MATERIAL_HELD_BY_RETURN'; held_by: InEffectMaterialReturn[] }
+  | { code: 'BELOW_RETURNED_QUANTITY'; returned_quantity: string; base_unit: { unit_id: string; name: string }; held_by: InEffectMaterialReturn[] }
+  | { code: 'AFTER_RETURN_DATE'; return_date: string; held_by: InEffectMaterialReturn[] }
+  // Voided Material Returns alone keep the line on its Stock Material (#339 SQ1); what to do instead differs when it is
+  // the only line in effect (#339 D2).
+  | { code: 'STOCK_MATERIAL_NAMED_BY_VOIDED_RETURN'; only_line_in_effect: boolean; voided_material_returns: InEffectMaterialReturn[] }
+  // What a Replacement adds. Its date is before the Material Return Date, and the lines of a Return Line go beyond its
+  // Replaceable together.
+  | { code: 'BEFORE_RETURN_DATE'; return_date: string }
+  | ({ code: 'ABOVE_REPLACEABLE'; material_return_line_id: string; replaceable: string } & InRequestUnit)
   // Another record in effect holds the Stock Material.
   | ({ code: 'STOCK_MATERIAL_HELD' } & HeldStockMaterial)
   // The As-of Date is on or after `record_date`, the date of a record in effect of the Stock Material.
   | ({ code: 'AS_OF_DATE_NOT_BEFORE_RECORD'; record_date: string } & HeldStockMaterial);
 
 // One reason a write is refused, named by its field: a header field, `lines`, or `lines[<i>].<field>`; a Decision's lines
-// are its `planned_allocations` (#369).
+// are its `planned_allocations` (#369), and the lines an Issue Correction adds its `added_lines` (#370).
 export type RefusalProblem = { field: string; message: string } & RefusalReason;
 
 // What a ValidationError refuses, beside its message; no field when it refuses the request as a whole.

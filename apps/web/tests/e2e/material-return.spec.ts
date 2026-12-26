@@ -22,6 +22,7 @@ import { MaterialReceiptService } from '../../../api/src/services/material-recei
 import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
 import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { holdRead } from './support/held-read.ts';
+import { thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
@@ -1410,7 +1411,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await page.locator('#replacement-date').fill(tomorrow);
     await page.locator('#replacement-review').click();
     await page.locator('#replacement-submit').click();
-    const afterToday = `replacement_date must not be after today (${bangkokToday()}, Asia/Bangkok)`;
+    const afterToday = `วันที่จ่ายทดแทนต้องไม่หลังวันนี้ (${thai(bangkokToday())})`;
     await expect(page.locator('[data-testid="replacement-summary-problems-0"]')).toHaveText('เกินจำนวนที่ทดแทนได้อีก 1 รีม');
     await expect(page.locator('[data-testid="replacement-problems"]')).toHaveText(afterToday);
     await page.getByRole('button', { name: 'แก้ไข' }).click();
@@ -2173,7 +2174,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await submit.click();
     const laterProblems = page.locator('[data-testid="correct-summary-problems-0"]');
     const backLink = `รับคืนวัสดุ เลขที่รับคืน ${back.return_number}`;
-    await expect(laterProblems).toHaveText(`lines[0].quantity would take the line below the 2 its Material Returns took back (Material Return ${back.return_number}) ${backLink}`);
+    await expect(laterProblems).toHaveText(`จำนวนที่จ่ายต้องไม่น้อยกว่าที่รับคืนแล้ว 2 แฟ้ม ${backLink}`);
     await laterProblems.getByRole('link').click();
     await expect(page).toHaveURL(`${targetBaseUrl}/material-returns/${back.material_return_id}`);
     // Voided, the Material Return still keeps the line in its Stock Material: the change is refused with a link to it.
@@ -2187,7 +2188,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await review.click();
     await submit.click();
     await expect(laterProblems).toHaveText(
-      `lines[0].stock_material_id cannot change: Material Return ${back.return_number}, voided, named the line, the only one in effect; void the Material Issue and record it again in the Stock Material instead ${backLink}`
+      `เปลี่ยนวัสดุไม่ได้ เพราะเคยรับคืนวัสดุของรายการนี้ แม้ยกเลิกการรับคืนแล้ว ให้ยกเลิกการจ่ายวัสดุนี้ทุกรายการ แล้วบันทึกการจ่ายวัสดุใหม่ด้วยวัสดุที่ถูกต้องแทน ${backLink}`
     );
 
     // The Material Issue with a voided line, which stays shown as ยกเลิกแล้ว with no field. The reason typed is kept
@@ -2224,7 +2225,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await reason.fill('ตรวจอัตราแปลง');
     await review.click();
     await submit.click();
-    await expect(page.locator('[data-testid="material-issue-correct-form-error"]')).toHaveText('This Issue Correction changes nothing');
+    await expect(page.locator('[data-testid="material-issue-correct-problems"]')).toHaveText('ยังไม่มีการแก้ไขใดให้บันทึก');
     await page.locator('#material-issue-correct-cancel').click();
     await reason.fill('');
     await recalculate.uncheck();
@@ -2257,10 +2258,10 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await issueDate.fill(daysAgo(4));
     await reason.fill('บันทึกตกหล่น');
     await review.click();
-    await expect(summary).toHaveText([/^วันที่จ่าย \d{1,2} \S+ \d{4} → \d{1,2} \S+ \d{4}$/, `เพิ่มรายการ (รายการที่ขอที่ 1): ${spareName} 7 แฟ้ม`, 'เหตุผล: บันทึกตกหล่น']);
+    await expect(summary).toHaveText([/^วันที่จ่าย \d{1,2} \S+ \d{4} → \d{1,2} \S+ \d{4}$/, `รายการที่เพิ่ม 1 (รายการที่ขอที่ 1): ${spareName} 7 แฟ้ม`, 'เหตุผล: บันทึกตกหล่น']);
     await expect(page.locator('#material-issue-correct-entry')).toHaveCount(0);
     await submit.click();
-    const dateProblem = `issue_date must not be before the day the Material Request was made (${daysAgo(3)}, Asia/Bangkok)`;
+    const dateProblem = `วันที่จ่ายต้องไม่ก่อนวันที่สร้างคำขอเบิก (${thai(daysAgo(3))})`;
     await expect(page.locator('[data-testid="correct-summary-added-problems-0"]')).toHaveText('ทำให้จ่ายแล้ว 21 แฟ้ม เกินจำนวนที่ให้จ่าย 20 แฟ้ม');
     await expect(page.locator('[data-testid="material-issue-correct-problems"]')).toHaveText(dateProblem);
     await page.locator('#material-issue-correct-cancel').click();
@@ -2276,7 +2277,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(summary).toHaveText([
       /^วันที่จ่าย /,
       `รายการที่ 1: ${storeName} 10 แฟ้ม → ${storeName} 12 แฟ้ม — คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน`,
-      `เพิ่มรายการ (รายการที่ขอที่ 1): ${spareName} 4 แฟ้ม`,
+      `รายการที่เพิ่ม 1 (รายการที่ขอที่ 1): ${spareName} 4 แฟ้ม`,
       'เหตุผล: บันทึกตกหล่น',
     ]);
     await submit.click();
@@ -2298,7 +2299,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
       'ผู้รับวัสดุ - → คุณสมศรี',
       'หมายเหตุ - → ส่งที่ห้องประชุม',
       `รายการที่ 1: ${storeName} 10 แฟ้ม → ${spareName} 4 แฟ้ม`,
-      `เพิ่มรายการ (รายการที่ขอที่ 1): ${storeName} 6 แฟ้ม`,
+      `รายการที่เพิ่ม 1 (รายการที่ขอที่ 1): ${storeName} 6 แฟ้ม`,
       'เหตุผล: บันทึกตกหล่น',
     ]);
     await submit.click();
@@ -3203,7 +3204,6 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const retry = () => ({ retryToken: crypto.randomUUID() });
     const a3 = await stockMaterialIdOf('กระดาษ A3 (คลัง)');
     const yesterday = new Date(Date.parse(`${bangkokToday()}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-    const thai = (date: string) => new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`));
     // กระดาษ A3 (คลัง) holds the 6 รีม J3 left: 5 as of 30 September, 2 come back and 1 taken off today. A Material Request
     // of 6 รีม ให้จ่าย from it: an Inactive Stock Material cannot become a Compatible Stock Material, so it is reactivated
     // for that and made Inactive again. The Material Request was made three days ago (planted: no write makes one in the

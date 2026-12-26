@@ -717,6 +717,9 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         heldBy([first, second], {
           field: 'lines[0].quantity',
           message: `lines[0].quantity would take the line below the 2 its Material Returns took back (Material Return ${first.return_number}, Material Return ${second.return_number})`,
+          code: 'BELOW_RETURNED_QUANTITY',
+          returned_quantity: '2',
+          base_unit: { unit_id: ream, name: 'รีม' },
           held_by: [first, second],
         }),
         issueId,
@@ -732,6 +735,28 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect((await materialIssueOf(issueId)).lines[0]).toMatchObject({ quantity: '1', base_quantity: '1' });
     });
 
+    // #370 R3: the figure is in the Base Unit, whatever Unit the line is in.
+    it('gives what came back of a line in the Base Unit of its Stock Material', async () => {
+      const requestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
+      const paper = await stockedInSheets(requestable, '5000');
+      const { id, issueId, lineId } = await issuedFor(requestable, paper, '5', '3');
+      const held = ref(await givenBack(id, [[lineId, true, '2', ream]]));
+
+      const res = await correctIssue(issueId, { lines: [[lineId, paper, pack, '5']], version: 1 });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject(
+        heldBy([held], {
+          field: 'lines[0].quantity',
+          message: `lines[0].quantity would take the line below the 1000 its Material Returns took back (Material Return ${held.return_number})`,
+          code: 'BELOW_RETURNED_QUANTITY',
+          returned_quantity: '1000',
+          base_unit: { unit_id: sheet, name: 'แผ่น' },
+          held_by: [held],
+        })
+      );
+    });
+
     it('refuses moving a line a Material Return in effect names to another Stock Material', async () => {
       const { requestable, id, issueId, planned, other, lines } = await twoLines();
       const third = await stocked(requestable, '10');
@@ -741,7 +766,12 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       await expectRefused(
         await correctIssue(issueId, { lines: [[lines[1], third, ream, '1']], version: 1 }),
         409,
-        heldBy([held], { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`, held_by: [held] }),
+        heldBy([held], {
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`,
+          code: 'STOCK_MATERIAL_HELD_BY_RETURN',
+          held_by: [held],
+        }),
         issueId,
         id,
         [planned, other, third],
@@ -761,6 +791,7 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const moved = (index: number, { material_return_id, return_number }: typeof first) => ({
         field: `lines[${index}].stock_material_id`,
         message: `lines[${index}].stock_material_id would move the line from the Stock Material that Material Return ${return_number} took back`,
+        code: 'STOCK_MATERIAL_HELD_BY_RETURN',
         held_by: [{ material_return_id, return_number }],
       });
 
@@ -789,6 +820,8 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         heldBy([first, second], {
           field: 'issue_date',
           message: `issue_date would come after the Material Return Date of Material Return ${first.return_number}, Material Return ${second.return_number}`,
+          code: 'AFTER_RETURN_DATE',
+          return_date: returnDay,
           held_by: [first, second],
         }),
         issueId,
@@ -800,6 +833,32 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const res = await correctIssue(issueId, { header: { issue_date: returnDay }, version: 1 });
       expect(res.statusCode, res.body).toBe(200);
       expect((await materialIssueOf(issueId)).issue_date).toBe(returnDay);
+    });
+
+    // #370 R4: the Issue Date must not pass the earliest, which neither the lowest nor the highest Return Number has here.
+    it('gives the earliest Material Return Date an Issue Date would come after, and leaves out a Material Return dated on or after it', async () => {
+      const requestable = await requestableIn(ream);
+      const { id, issueId, lineId } = await issuedFor(requestable, await stocked(requestable, '10'), '5', '4');
+      const earliest = daysBefore(today(), 6);
+      const returnedOn = async (returnDate: string) => ref(await givenBack(id, [[lineId, true, '1', ream]], { returnDate }));
+      const first = await returnedOn(daysBefore(today(), 4));
+      const second = await returnedOn(earliest);
+      const third = await returnedOn(daysBefore(today(), 5));
+      await returnedOn(daysBefore(today(), 3));
+
+      const res = await correctIssue(issueId, { header: { issue_date: daysBefore(today(), 3) }, version: 1 });
+
+      const holders = [first, second, third];
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject(
+        heldBy(holders, {
+          field: 'issue_date',
+          message: `issue_date would come after the Material Return Date of ${holders.map(({ return_number: number }) => `Material Return ${number}`).join(', ')}`,
+          code: 'AFTER_RETURN_DATE',
+          return_date: earliest,
+          held_by: holders,
+        })
+      );
     });
   });
 
@@ -817,6 +876,8 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         notCorrectable({
           field: 'lines[0].stock_material_id',
           message: `lines[0].stock_material_id cannot change: Material Return ${voided.return_number}, voided, named the line; void the Issue Line and add a line in the Stock Material instead`,
+          code: 'STOCK_MATERIAL_NAMED_BY_VOIDED_RETURN',
+          only_line_in_effect: false,
           voided_material_returns: [voided],
         }),
         issueId,
@@ -843,6 +904,8 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         notCorrectable({
           field: 'lines[0].stock_material_id',
           message: `lines[0].stock_material_id cannot change: Material Return ${voided.return_number}, voided, named the line, the only one in effect; void the Material Issue and record it again in the Stock Material instead`,
+          code: 'STOCK_MATERIAL_NAMED_BY_VOIDED_RETURN',
+          only_line_in_effect: true,
           voided_material_returns: [voided],
         }),
         issueId,
@@ -867,8 +930,10 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         notCorrectable({
           field: 'lines[0].quantity',
           message: "lines[0].quantity takes its Requested Item's Issued Quantity to 6 รีม, beyond its Allowed Quantity of 5 รีม",
+          code: 'ABOVE_ALLOWED_QUANTITY',
           allowed_quantity: '5',
           issued_quantity: '6',
+          request_unit: { unit_id: ream, name: 'รีม' },
         }),
         issueId,
         id,
@@ -890,8 +955,10 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         notCorrectable({
           field: 'lines[0].quantity',
           message: "lines[0].quantity takes its Requested Item's Issued Quantity to 6 รีม, beyond its Allowed Quantity of 5 รีม",
+          code: 'ABOVE_ALLOWED_QUANTITY',
           allowed_quantity: '5',
           issued_quantity: '6',
+          request_unit: { unit_id: ream, name: 'รีม' },
         }),
         issueId,
         id,
@@ -916,8 +983,10 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         notCorrectable({
           field: 'lines[0].quantity',
           message: "lines[0].quantity takes its Requested Item's Issued Quantity to 120000000000000 รีม, beyond its Allowed Quantity of 5 รีม",
+          code: 'ABOVE_ALLOWED_QUANTITY',
           allowed_quantity: '5',
           issued_quantity: '120000000000000',
+          request_unit: { unit_id: ream, name: 'รีม' },
         }),
         issueId,
         id,
@@ -942,8 +1011,10 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         notCorrectable({
           field: 'lines[0].quantity',
           message: "lines[0].quantity takes its Requested Item's Issued Quantity to 6 รีม, beyond its Allowed Quantity of 5 รีม",
+          code: 'ABOVE_ALLOWED_QUANTITY',
           allowed_quantity: '5',
           issued_quantity: '6',
+          request_unit: { unit_id: ream, name: 'รีม' },
         }),
         issueId,
         id,
@@ -968,7 +1039,7 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       await expectRefused(
         await correctIssue(issueId, { addedLines: [[pensItem, pen, ream, '1'], [inkItem, bottle, ream, '1']], version: 1 }),
         409,
-        notCorrectable({ field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id is DENIED, with no Allowed Quantity' }),
+        notCorrectable({ field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id is DENIED, with no Allowed Quantity', code: 'NO_ALLOWED_QUANTITY', requested_item_state: 'DENIED' }),
         issueId,
         id,
         [planned, pen, bottle],
@@ -1026,14 +1097,26 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const before = await snapshotOf(issueId, id, [received, opened]);
 
       // A line the request leaves out moves with the Issue Date, which its problem names.
+      const notAfterAsOf = { code: 'DATE_NOT_AFTER_OPENING_BALANCE', date_field: 'issue_date', stock_material: { id: opened, name: openedName }, in_effect_opening_balance: inEffect };
       const asOf = {
         field: 'issue_date',
         message: `issue_date names ${openedName}, whose Opening Balance ${openingBalance.number} is as of ${requestDay()}: issue_date must be after it`,
-        in_effect_opening_balance: inEffect,
+        ...notAfterAsOf,
       };
       for (const [issueDate, problems] of [
-        [daysBefore(today(), -1), [{ field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` }]],
-        [daysBefore(requestDay(), 1), [{ field: 'issue_date', message: `issue_date must not be before the day the Material Request was made (${requestDay()}, Asia/Bangkok)` }, asOf]],
+        [daysBefore(today(), -1), [{ field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() }]],
+        [
+          daysBefore(requestDay(), 1),
+          [
+            {
+              field: 'issue_date',
+              message: `issue_date must not be before the day the Material Request was made (${requestDay()}, Asia/Bangkok)`,
+              code: 'BEFORE_REQUEST_DATE',
+              request_date: requestDay(),
+            },
+            asOf,
+          ],
+        ],
         [requestDay(), [asOf]],
       ] as const) {
         await expectRefused(await correctIssue(issueId, { header: { issue_date: issueDate }, version: 1 }), 409, notCorrectable(...problems), issueId, id, [received, opened], before);
@@ -1048,7 +1131,7 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         ...notCorrectable({
           field: 'lines[0].stock_material_id',
           message: `lines[0].stock_material_id names ${openedName}, whose Opening Balance ${openingBalance.number} is as of ${requestDay()}: issue_date must be after it`,
-          in_effect_opening_balance: inEffect,
+          ...notAfterAsOf,
         }),
       });
       const afterAsOf = await correctIssue(issueId, { header: { issue_date: daysBefore(requestDay(), -1) }, version: 2 });
@@ -1089,15 +1172,17 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         }),
         409,
         notCorrectable(
-          { field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` },
-          { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
-          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit its Stock Material does not have' },
-          { field: 'added_lines[0].requested_item_id', message: 'added_lines[0].requested_item_id is not a Requested Item of this Material Request' },
-          { field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id is PENDING, with no Allowed Quantity' },
-          { field: 'added_lines[2].stock_material_id', message: 'added_lines[2].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+          { field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() },
+          { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material', code: 'NOT_COMPATIBLE_STOCK_MATERIAL' },
+          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit its Stock Material does not have', code: 'UNKNOWN_UNIT' },
+          { field: 'added_lines[0].requested_item_id', message: 'added_lines[0].requested_item_id is not a Requested Item of this Material Request', code: 'UNKNOWN_REQUESTED_ITEM' },
+          { field: 'added_lines[1].requested_item_id', message: 'added_lines[1].requested_item_id is PENDING, with no Allowed Quantity', code: 'NO_ALLOWED_QUANTITY', requested_item_state: 'PENDING' },
+          { field: 'added_lines[2].stock_material_id', message: 'added_lines[2].stock_material_id is not a Compatible Stock Material of the Requestable Material', code: 'NOT_COMPATIBLE_STOCK_MATERIAL' },
           {
             field: 'added_lines[3].quantity',
             message: 'added_lines[3].quantity must be a whole number, as its Requestable Material counts in whole numbers',
+            code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+            request_unit: { unit_id: ream, name: 'รีม' },
           }
         ),
         issueId,
@@ -1114,7 +1199,12 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       await expectRefused(
         await correctIssue(issueId, { lines: [[lines[0], other, ream, '2']], version: 1 }),
         409,
-        notCorrectable({ field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id names the Requested Item and Stock Material of the Issue Line at position 1 again' }),
+        notCorrectable({
+          field: 'lines[0].stock_material_id',
+          message: 'lines[0].stock_material_id names the Requested Item and Stock Material of the Issue Line at position 1 again',
+          code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE',
+          recorded_position: 1,
+        }),
         issueId,
         id,
         [planned, other],
@@ -1123,11 +1213,42 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       await expectRefused(
         await correctIssue(issueId, { addedLines: [[itemId, planned, ream, '1']], version: 1 }),
         409,
-        notCorrectable({ field: 'added_lines[0].stock_material_id', message: 'added_lines[0].stock_material_id names the Requested Item and Stock Material of the Issue Line at position 0 again' }),
+        notCorrectable({
+          field: 'added_lines[0].stock_material_id',
+          message: 'added_lines[0].stock_material_id names the Requested Item and Stock Material of the Issue Line at position 0 again',
+          code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE',
+          recorded_position: 0,
+        }),
         issueId,
         id,
         [planned, other],
         before
+      );
+    });
+
+    // #370 R6: the page numbers a recorded line by its position, whatever its place in the request, and an added one apart.
+    it('names the line a repeat repeats by its position when the request sends it as recorded, and by its place among the added ones otherwise', async () => {
+      const { requestable, itemId, issueId, planned, lines } = await twoLines();
+      const [third, fourth] = [await stocked(requestable, '10'), await stocked(requestable, '10')];
+
+      const res = await correctIssue(issueId, {
+        // Within the Allowed Quantity of 5 รีม together.
+        lines: [[lines[1], third, ream, '1'], [lines[0], planned, ream, '1']],
+        addedLines: [[itemId, fourth, ream, '1'], [itemId, third, ream, '1'], [itemId, fourth, ream, '1']],
+        version: 1,
+      });
+
+      const repeats = (index: number, earlier: string, figures: Record<string, unknown>) => ({
+        field: `added_lines[${index}].stock_material_id`,
+        message: `added_lines[${index}].stock_material_id names the Requested Item and Stock Material of ${earlier} again`,
+        ...figures,
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject(
+        notCorrectable(
+          repeats(1, 'lines[0]', { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE', recorded_position: 1 }),
+          repeats(2, 'added_lines[0]', { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE', added_line: 0 })
+        )
       );
     });
 
@@ -1140,14 +1261,14 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const { material_issue_id: issueId } = await issued(id, [[itemId, paper, '10', pack]]);
       const lineId = (await materialIssueOf(issueId)).lines[0].id as string;
       const recalculated = await correctIssue(issueId, { lines: [[lineId, paper, pack, '10', true]], version: 1 });
-      expect(recalculated.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message: 'This Issue Correction changes nothing' });
+      expect(recalculated.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message: 'This Issue Correction changes nothing', problems: [{ field: null, code: 'CHANGES_NOTHING', message: 'This Issue Correction changes nothing' }] });
       await unitChanged(paper, pack, { is_active: false });
       const before = await snapshotOf(issueId, id, [paper]);
 
       await expectRefused(
         await correctIssue(issueId, { lines: [[lineId, paper, pack, '10', true]], version: 1 }),
         409,
-        notCorrectable({ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' }),
+        notCorrectable({ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' }),
         issueId,
         id,
         [paper],
@@ -1171,13 +1292,24 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         await expectRefused(await correctIssue(issueId, { lines: [line], version: 1 }), 409, notCorrectable(problem), issueId, id, [paper], before);
       };
 
-      await refused([lineId, paper, ream, 'abc'], { field: 'lines[0].quantity', message: 'lines[0].quantity must be a decimal number' });
-      await refused([lineId, paper, sheet, '0.0001'], { field: 'lines[0].quantity', message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places' });
+      const requestUnit = { unit_id: ream, name: 'รีม' };
+      await refused([lineId, paper, ream, 'abc'], { field: 'lines[0].quantity', message: 'lines[0].quantity must be a decimal number', code: 'NOT_A_DECIMAL' });
+      await refused([lineId, paper, sheet, '0.0001'], {
+        field: 'lines[0].quantity',
+        message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places',
+        code: 'NOT_EXACT_IN_REQUEST_UNIT',
+        request_unit: requestUnit,
+      });
       // Its compatibility ended, รีม may go Inactive on it: the line keeps its Stock Material, but takes no other Unit.
       expect((await end(requestable, paper)).statusCode).toBe(200);
       await unitChanged(paper, ream, { is_active: false });
       const { name } = await materials.materialOf(paper);
-      await refused([lineId, paper, sheet, '500'], { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id names ${name}, which does not count the Request Unit as an active Unit` });
+      await refused([lineId, paper, sheet, '500'], {
+        field: 'lines[0].stock_material_id',
+        message: `lines[0].stock_material_id names ${name}, which does not count the Request Unit as an active Unit`,
+        code: 'REQUEST_UNIT_NOT_ACTIVE',
+        request_unit: requestUnit,
+      });
     });
   });
 
@@ -1238,11 +1370,16 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
 
       await refusedWith(
         { issue_date: daysBefore(today(), -1) },
-        notCorrectable({ field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` })
+        notCorrectable({ field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() })
       );
       await refusedWith(
         {},
-        heldBy([held], { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`, held_by: [held] })
+        heldBy([held], {
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id would move the line from the Stock Material that Material Return ${held.return_number} took back`,
+          code: 'STOCK_MATERIAL_HELD_BY_RETURN',
+          held_by: [held],
+        })
       );
       const short = await correctIssue(issueId, { lines: [[lines[1], scarce, ream, '2']], version: 1 });
       expect(short.json()).toMatchObject({
@@ -1264,27 +1401,30 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       const { id, itemId, issueId, planned, other, lines } = await twoLines();
       const another = await twoLines();
       const before = await snapshotOf(issueId, id, [planned, other]);
-      const validation = (message: unknown) => ({ code: 'VALIDATION_FAILED', message });
+      // #370 R2: with its one problem where the form can cause it, and none where it cannot.
+      const validation = (message: unknown, problem?: Record<string, unknown>) => ({ code: 'VALIDATION_FAILED', message, ...(problem !== undefined && { problems: [{ ...problem, message }] }) });
       const page = await materialIssueOf(issueId);
       const send = (body: Record<string, unknown>, headers: Record<string, string> = { 'x-retry-token': crypto.randomUUID() }) =>
         api.post(officer, `/material-issues/${issueId}/correct`, { expected_version: 1, reason: 'บันทึกผิด', issue_date: page.issue_date, ...body }, headers);
       // Distinct added lines beside the two the Material Issue has.
       const addedPositions = (length: number) => Array.from({ length }, () => ({ requested_item_id: crypto.randomUUID(), stock_material_id: planned, unit_id: ream, quantity: '1' }));
 
-      for (const [reason, message] of [
-        [' \n ', 'reason must not be blank'],
-        ['', 'reason must not be blank'],
-        ['ก'.repeat(2001), 'reason must be at most 2000 characters'],
+      for (const [reason, message, problem] of [
+        [' \n ', 'reason must not be blank', { code: 'REQUIRED' }],
+        ['', 'reason must not be blank', { code: 'REQUIRED' }],
+        ['ก'.repeat(2001), 'reason must be at most 2000 characters', { code: 'TOO_LONG', max_length: 2000 }],
+        ['นับ\u0007ผิด', 'reason must not contain control characters', { code: 'CONTROL_CHARACTERS' }],
       ] as const) {
-        await expectRefused(await correctIssue(issueId, { reason, header: { note: 'ตรวจแล้ว' }, version: 1 }), 400, validation(message), issueId, id, [planned, other], before);
+        const body = validation(message, { field: 'reason', ...problem });
+        await expectRefused(await correctIssue(issueId, { reason, header: { note: 'ตรวจแล้ว' }, version: 1 }), 400, body, issueId, id, [planned, other], before);
       }
-      for (const [label, body, message] of [
+      for (const [label, body, message, problem] of [
         ['no reason', { reason: undefined }, expect.stringMatching(/^Invalid request payload: reason: /)],
         ['no version', { expected_version: undefined }, expect.stringMatching(/^Invalid request payload: expected_version: /)],
         ['no Issue Date', { issue_date: undefined }, expect.stringMatching(/^Invalid request payload: issue_date: /)],
-        ['an Issue Date that is no date', { issue_date: '2026-02-30' }, 'issue_date must be a date (YYYY-MM-DD)'],
-        ['a long ผู้รับวัสดุ', { recipient_name: 'ก'.repeat(201) }, 'recipient_name must be at most 200 characters'],
-        ['a long note', { note: 'ก'.repeat(2001) }, 'note must be at most 2000 characters'],
+        ['an Issue Date that is no date', { issue_date: '2026-02-30' }, 'issue_date must be a date (YYYY-MM-DD)', { field: 'issue_date', code: 'NOT_A_DATE' }],
+        ['a long ผู้รับวัสดุ', { recipient_name: 'ก'.repeat(201) }, 'recipient_name must be at most 200 characters', { field: 'recipient_name', code: 'TOO_LONG', max_length: 200 }],
+        ['a long note', { note: 'ก'.repeat(2001) }, 'note must be at most 2000 characters', { field: 'note', code: 'TOO_LONG', max_length: 2000 }],
         ['a field it does not take', { voided_line_ids: [] }, expect.stringMatching(/^Invalid request payload: .*voided_line_ids/)],
         ['recalculate not a boolean', { lines: [{ line_id: lines[0], stock_material_id: planned, unit_id: ream, quantity: '1', recalculate: 'yes' }] }, expect.stringMatching(/^Invalid request payload: lines\.0\.recalculate: /)],
         ['more than 200 lines', { lines: Array.from({ length: 201 }, () => ({ line_id: crypto.randomUUID(), stock_material_id: planned, unit_id: ream, quantity: '1' })) }, expect.stringMatching(/^Invalid request payload: lines: /)],
@@ -1320,12 +1460,19 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
           'more than 200 positions',
           { added_lines: addedPositions(199) },
           'added_lines must leave the Material Issue at most 200 Issue Lines, voided ones included',
+          { field: 'added_lines', code: 'TOO_MANY_LINES', max_lines: 200 },
         ],
-        ['nothing changed', {}, 'This Issue Correction changes nothing'],
-      ] as const) {
-        const res = await send(body as Record<string, unknown>);
+        [
+          'more than 200 added lines',
+          { added_lines: addedPositions(201) },
+          expect.stringMatching(/^Invalid request payload: added_lines: /),
+          { field: 'added_lines', code: 'TOO_MANY_LINES', max_lines: 200 },
+        ],
+        ['nothing changed', {}, 'This Issue Correction changes nothing', { field: null, code: 'CHANGES_NOTHING' }],
+      ] as [string, Record<string, unknown>, unknown, Record<string, unknown>?][]) {
+        const res = await send(body);
         expect(res.statusCode, label).toBe(400);
-        expect(res.json(), label).toEqual({ statusCode: 400, error: 'VALIDATION_FAILED', ...validation(message) });
+        expect(res.json(), label).toEqual({ statusCode: 400, error: 'VALIDATION_FAILED', ...validation(message, problem) });
       }
       // 200 positions pass the cap and are read as lines.
       const atCap = await send({ added_lines: addedPositions(198) });

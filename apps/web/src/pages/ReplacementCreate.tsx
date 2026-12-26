@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { scaled } from '../components/exactDecimal';
-import { InEffectHolderLink } from '../components/InEffectHolderLink';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { CURRENT_STOCK_LABEL, INACTIVE_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
 import { RECIPIENT_NAME_LABEL } from '../components/materialIssueFacts';
@@ -11,6 +10,8 @@ import { readJson, useCsrfToken } from '../components/materialQueries';
 import { MATERIAL_REQUEST_LABEL, MATERIAL_REQUEST_STALE_MESSAGE, REQUESTED_ITEM_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { RETURN_MATERIAL_LABEL, UNUSABLE_LABEL, returnNumberLine } from '../components/materialReturnFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { LineRefusals, RefusalItems } from '../components/RefusalProblems';
+import { VOIDED_RETURN_NOT_REPLACED, type RefusalNames, type RefusalProblem } from '../components/refusalText';
 import {
   CONFIRM_REPLACEMENT_LABEL,
   RECIPIENT_NAME_MAX_LENGTH,
@@ -23,7 +24,6 @@ import {
   type ReplacementContext,
   type ReplacementContextLine,
   type ReplacementContextStockMaterial,
-  type ReplacementProblem,
 } from '../components/replacementFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 
@@ -37,7 +37,6 @@ const sectionStyle: React.CSSProperties = { border: '1px solid #e5e7eb', borderR
 const factStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#4b5563', margin: '0.25rem 0 0 0' };
 const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.375rem 0.5rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
 const cellStyle: React.CSSProperties = { padding: '0.375rem 0.5rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
-const problemStyle: React.CSSProperties = { fontSize: '0.8125rem', color: '#991b1b', margin: '0.25rem 0 0 0' };
 const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem', marginBottom: '1rem' };
 const primaryStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const secondaryStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem', textDecoration: 'none' };
@@ -54,23 +53,18 @@ interface ReplacementLineEntry {
   unit: { unit_id: string; name: string };
 }
 
-// A problem as its line shows it: past the Replaceable, what may still be replaced in the Request Unit, as the refusal
-// gives it (R3); the Opening Balance it names linked (SQ3); the server's message otherwise.
-const ProblemLine: React.FC<{ problem: ReplacementProblem }> = ({ problem }) => (
-  <p role="alert" style={problemStyle}>
-    {problem.replaceable === undefined ? problem.message : `เกินจำนวนที่${REPLACEABLE_LABEL} ${problem.replaceable} ${problem.request_unit!.name}`}
-    <InEffectHolderLink problem={problem} />
-  </p>
-);
-
-const LineProblems: React.FC<{ problems: ReplacementProblem[] | undefined; testId: string }> = ({ problems, testId }) =>
-  problems === undefined ? null : (
-    <div data-testid={testId}>
-      {problems.map((problem) => (
-        <ProblemLine key={problem.message} problem={problem} />
-      ))}
-    </div>
-  );
+// #370: what the form calls the fields a refusal names; one of a line shows on that line, so it names no line.
+const REFUSAL_NAMES: RefusalNames = {
+  fields: {
+    replacement_date: REPLACEMENT_DATE_LABEL,
+    reason: REPLACEMENT_REASON_LABEL,
+    recipient_name: RECIPIENT_NAME_LABEL,
+    note: 'หมายเหตุ',
+    quantity: `จำนวนที่${REPLACE_LABEL}`,
+  },
+  line: () => '',
+  record: REPLACE_LABEL,
+};
 
 const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
@@ -90,8 +84,8 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
   const [entryError, setEntryError] = useState<string | null>(null);
   // The problems a refusal names on each line, by Return Line, and the others; a refusal names a line by its place in
   // the request sent.
-  const [lineProblems, setLineProblems] = useState<Record<string, ReplacementProblem[]>>({});
-  const [otherProblems, setOtherProblems] = useState<ReplacementProblem[]>([]);
+  const [lineProblems, setLineProblems] = useState<Record<string, RefusalProblem[]>>({});
+  const [otherProblems, setOtherProblems] = useState<RefusalProblem[]>([]);
   const sentRef = useRef<ReplacementLineEntry[]>([]);
 
   const read = useQuery<ReplacementContext, Error & { status?: number }>({
@@ -166,22 +160,22 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
     };
   };
 
-  // NOT_REPLACEABLE names every problem at once, each by its field (SQ2): one of a line shows on that line, here and back
-  // on the entry, the others above the summary; INSUFFICIENT_STOCK lists คงเหลือ and the shortfall (R4).
+  // A refusal names each problem by its field, NOT_REPLACEABLE every one at once (SQ2) and one before any lock its own
+  // alone (#370 R2): one of a line shows on that line, here and back on the entry, the others above the summary;
+  // INSUFFICIENT_STOCK lists คงเหลือ and the shortfall (R4).
   const refusedList = (body: any): React.ReactNode => {
-    if (body?.code !== 'NOT_REPLACEABLE') {
+    if (!Array.isArray(body?.problems)) {
       return stockShortfallRefusal(body, 'replacement-shortfalls');
     }
-    const byLine: Record<string, ReplacementProblem[]> = {};
-    const others: ReplacementProblem[] = [];
-    for (const problem of body.problems as ReplacementProblem[]) {
-      const at = /^lines\[(\d+)\]/.exec(problem.field);
+    const byLine: Record<string, RefusalProblem[]> = {};
+    const others: RefusalProblem[] = [];
+    for (const problem of body.problems as RefusalProblem[]) {
+      const at = /^lines\[(\d+)\]/.exec(problem.field ?? '');
       const line = at === null ? undefined : sentRef.current[Number(at[1])];
       if (line === undefined) {
         others.push(problem);
       } else {
-        // A line is refused for one problem: its first rule that fails, or its Replaceable passed (R2, R3).
-        byLine[line.returnLine.id] = [problem];
+        byLine[line.returnLine.id] = [...(byLine[line.returnLine.id] ?? []), problem];
       }
     }
     setLineProblems(byLine);
@@ -189,13 +183,7 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
     return (
       <>
         <p style={{ margin: 0 }}>ยังบันทึกการ{REPLACE_LABEL}ไม่ได้ กรุณากด "แก้ไข" แล้วแก้ตามที่ระบุ</p>
-        {others.length > 0 && (
-          <div data-testid="replacement-problems" style={{ marginTop: '0.5rem' }}>
-            {others.map((problem) => (
-              <ProblemLine key={problem.message} problem={problem} />
-            ))}
-          </div>
-        )}
+        <LineRefusals problems={others} names={REFUSAL_NAMES} testId="replacement-problems" />
       </>
     );
   };
@@ -238,7 +226,8 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
 
             {offered.length === 0 && (
               <p id="replacement-none" style={{ color: '#4b5563', fontSize: '0.875rem' }}>
-                ไม่มีรายการ{UNUSABLE_LABEL}ที่{REPLACEABLE_LABEL}
+                {/* #370 SQ2: voided, perhaps while the form was open; it has no line in effect. */}
+                {context.is_voided ? VOIDED_RETURN_NOT_REPLACED : `ไม่มีรายการ${UNUSABLE_LABEL}ที่${REPLACEABLE_LABEL}`}
               </p>
             )}
 
@@ -250,11 +239,9 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
                   </div>
                 )}
                 {otherProblems.length > 0 && (
-                  <div role="alert" data-testid="replacement-entry-problems" style={alertStyle}>
-                    {otherProblems.map((problem) => (
-                      <ProblemLine key={problem.message} problem={problem} />
-                    ))}
-                  </div>
+                  <ul role="alert" data-testid="replacement-entry-problems" style={{ ...alertStyle, paddingLeft: '2rem' }}>
+                    <RefusalItems problems={otherProblems} names={REFUSAL_NAMES} />
+                  </ul>
                 )}
                 {offered.map((line, index) => {
                   const stockMaterial = stockMaterialOf(line);
@@ -323,7 +310,7 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
                                   </option>
                                 ))}
                               </select>
-                              <LineProblems problems={lineProblems[line.id]} testId={`replacement-row-problems-${index}`} />
+                              <LineRefusals problems={lineProblems[line.id]} names={REFUSAL_NAMES} testId={`replacement-row-problems-${index}`} />
                             </td>
                           </tr>
                         </tbody>
@@ -455,7 +442,7 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
                             <td style={cellStyle}>{stockMaterialName(line.stockMaterial)}</td>
                             <td style={cellStyle}>
                               {line.quantity} {line.unit.name}
-                              <LineProblems problems={lineProblems[line.returnLine.id]} testId={`replacement-summary-problems-${index}`} />
+                              <LineRefusals problems={lineProblems[line.returnLine.id]} names={REFUSAL_NAMES} testId={`replacement-summary-problems-${index}`} />
                             </td>
                           </tr>
                         ))}

@@ -106,18 +106,6 @@ export interface IssueContext {
   requested_items: IssueContextRequestedItem[];
 }
 
-// One rule an Issue Correction broke, naming its field, such as lines[0].quantity, with the figures that put it right
-// (#304 P6; F013-T7, #339 R5, R6, SQ1): the Requested Item's Allowed and Issued Quantities, the voided Material Returns
-// that keep a line's Stock Material, and the Material Returns in effect holding it.
-export interface IssueCorrectionProblem {
-  field: string;
-  message: string;
-  allowed_quantity?: string;
-  issued_quantity?: string;
-  voided_material_returns?: NamedMaterialReturn[];
-  held_by?: NamedMaterialReturn[];
-}
-
 // F012-T2 (#306 R2): an Issue Line as a Material Issue's page shows it: its Requested Item under its Requestable
 // Material's name with its Request Unit, the Stock Material handed over, the quantity and Unit handed over, what it counts
 // in the Request Unit and its Base Quantity in the Base Unit, each name as it is now.

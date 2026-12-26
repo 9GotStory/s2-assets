@@ -86,7 +86,8 @@ describe('Replacement (Seam A - F013-T5)', () => {
     expect(res.json().problems).toEqual(problems);
     expect(await snapshotOf(id, stockMaterials)).toEqual(before);
   };
-  const problem = (field: string, message: string) => ({ field, message: `${field} ${message}` });
+  // #370: each problem with the code of its rule and the figures of its Thai text.
+  const problem = (field: string, message: string, code: string, figures: Record<string, unknown> = {}) => ({ field, message: `${field} ${message}`, code, ...figures });
 
   beforeAll(async () => {
     api = await startApiHarness({ clock });
@@ -140,7 +141,7 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const { id, returnId, returnLineId } = await returnedUnusable(requestable, returned, '5', '5', '3');
       await replaced(returnId, [[returnLineId, returned, '1', ream]]);
       const beyond = (position: number, replaceable: string) => ({
-        ...problem(`lines[${position}].quantity`, `takes its Return Line at position 0 beyond its replaceable of ${replaceable} รีม`),
+        ...problem(`lines[${position}].quantity`, `takes its Return Line at position 0 beyond its replaceable of ${replaceable} รีม`, 'ABOVE_REPLACEABLE'),
         material_return_line_id: returnLineId,
         replaceable,
         request_unit: { unit_id: ream, name: 'รีม' },
@@ -213,16 +214,16 @@ describe('Replacement (Seam A - F013-T5)', () => {
         stockMaterials,
         before,
         [
-          { field: 'reason', message: 'reason is required' },
-          { field: 'replacement_date', message: `replacement_date must not be after today (${today()}, Asia/Bangkok)` },
-          problem('lines[0].material_return_line_id', 'is a Usable Return Line: only what came back Unusable is replaced'),
-          problem('lines[1].material_return_line_id', 'is a voided Return Line'),
-          problem('lines[2].material_return_line_id', 'is not a Return Line of this Material Return'),
-          problem('lines[3].stock_material_id', 'is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material'),
-          problem('lines[4].stock_material_id', 'is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material'),
+          problem('reason', 'is required', 'REQUIRED'),
+          problem('replacement_date', `must not be after today (${today()}, Asia/Bangkok)`, 'AFTER_TODAY', { today: today() }),
+          problem('lines[0].material_return_line_id', 'is a Usable Return Line: only what came back Unusable is replaced', 'USABLE_RETURN_LINE'),
+          problem('lines[1].material_return_line_id', 'is a voided Return Line', 'VOIDED_RETURN_LINE'),
+          problem('lines[2].material_return_line_id', 'is not a Return Line of this Material Return', 'UNKNOWN_RETURN_LINE'),
+          problem('lines[3].stock_material_id', 'is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material', 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL'),
+          problem('lines[4].stock_material_id', 'is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material', 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL'),
         ]
       );
-      await expectNotReplaceable(await replace(returnId, []), id, stockMaterials, before, [{ field: 'lines', message: 'lines must hold at least one line' }]);
+      await expectNotReplaceable(await replace(returnId, []), id, stockMaterials, before, [problem('lines', 'must hold at least one line', 'NO_LINE')]);
 
       // The one that came back, its compatibility ended, and an Inactive Compatible Stock Material (Q7).
       expect((await end(requestable, returned)).statusCode).toBe(200);
@@ -245,7 +246,7 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const before = await snapshotOf(id, [returned]);
 
       await expectNotReplaceable(await replace(returnId, [[returnLineId, returned, '3', sheet]]), id, [returned], before, [
-        problem('lines[0].stock_material_id', `names ${(await materials.materialOf(returned)).name}, which does not count the Request Unit as an active Unit`),
+        problem('lines[0].stock_material_id', `names ${(await materials.materialOf(returned)).name}, which does not count the Request Unit as an active Unit`, 'REQUEST_UNIT_NOT_ACTIVE', { request_unit: { unit_id: ream, name: 'รีม' } }),
       ]);
     });
 
@@ -282,13 +283,13 @@ describe('Replacement (Seam A - F013-T5)', () => {
         stockMaterials,
         before,
         [
-          problem('lines[0].quantity', 'must be a decimal number'),
-          problem('lines[1].unit_id', 'names a Unit that is not active on its Stock Material'),
-          problem('lines[2].unit_id', 'names a Unit its Stock Material does not have'),
+          problem('lines[0].quantity', 'must be a decimal number', 'NOT_A_DECIMAL'),
+          problem('lines[1].unit_id', 'names a Unit that is not active on its Stock Material', 'INACTIVE_UNIT'),
+          problem('lines[2].unit_id', 'names a Unit its Stock Material does not have', 'UNKNOWN_UNIT'),
           // 1 แผ่น is a third of a รีม: refused, never rounded (Q25).
-          problem('lines[3].quantity', 'does not come out in the Request Unit (รีม) within four decimal places'),
-          problem('lines[4].quantity', 'gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers'),
-          problem('lines[5].quantity', 'must have at most four decimal places'),
+          problem('lines[3].quantity', 'does not come out in the Request Unit (รีม) within four decimal places', 'NOT_EXACT_IN_REQUEST_UNIT', { request_unit: { unit_id: ream, name: 'รีม' } }),
+          problem('lines[4].quantity', 'gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers', 'BASE_QUANTITY_NOT_WHOLE'),
+          problem('lines[5].quantity', 'must have at most four decimal places', 'TOO_MANY_DECIMAL_PLACES'),
         ]
       );
 
@@ -311,7 +312,12 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const before = await snapshotOf(id, [stockMaterial]);
 
       await expectNotReplaceable(await replace(returnId, [[returnLineId, stockMaterial, '1', ream]], { replacementDate: daysBefore(returnDay(), 1) }), id, [stockMaterial], before, [
-        { field: 'replacement_date', message: `replacement_date must not be before the Material Return Date (${returnDay()}) of Material Return ${(await api.get(officer, `/material-returns/${returnId}`)).json().return_number}` },
+        problem(
+          'replacement_date',
+          `must not be before the Material Return Date (${returnDay()}) of Material Return ${(await api.get(officer, `/material-returns/${returnId}`)).json().return_number}`,
+          'BEFORE_RETURN_DATE',
+          { return_date: returnDay() }
+        ),
       ]);
 
       await replaced(returnId, [[returnLineId, stockMaterial, '1', ream]], { replacementDate: returnDay() });
@@ -327,6 +333,7 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const asOf = daysBefore(today(), 3);
       const openingBalance = await openingBalances.confirmed([openingBalances.line(opened, ream, '10')], { as_of_date: asOf });
       const { id, returnId, returnLineId } = await returnedUnusable(requestable, returned, '3', '3', '3');
+      const { name: openedName } = await materials.materialOf(opened);
       const before = await snapshotOf(id, [returned, opened]);
 
       await expectNotReplaceable(
@@ -342,10 +349,16 @@ describe('Replacement (Seam A - F013-T5)', () => {
         [returned, opened],
         before,
         [
-          {
-            ...problem('lines[1].stock_material_id', `names ${(await materials.materialOf(opened)).name}, whose Opening Balance ${openingBalance.number} is as of ${asOf}: replacement_date must be after it`),
-            in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number, as_of_date: asOf },
-          },
+          problem(
+            'lines[1].stock_material_id',
+            `names ${openedName}, whose Opening Balance ${openingBalance.number} is as of ${asOf}: replacement_date must be after it`,
+            'DATE_NOT_AFTER_OPENING_BALANCE',
+            {
+              date_field: 'replacement_date',
+              stock_material: { id: opened, name: openedName },
+              in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number, as_of_date: asOf },
+            }
+          ),
         ]
       );
 
@@ -360,15 +373,17 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const looseLine = (await api.get(officer, `/material-returns/${looseId}`)).json().lines[0].id as string;
       const loose = await replace(looseId, [[looseLine, stockMaterial, '1', ream]], { version: 1 });
       expect(loose.statusCode, loose.body).toBe(409);
-      expect(loose.json().problems).toEqual([{ field: 'material_return_id', message: `Material Return ${looseNumber} has no Material Request: nothing is replaced from it` }]);
+      expect(loose.json().problems).toEqual([
+        { field: 'material_return_id', message: `Material Return ${looseNumber} has no Material Request: nothing is replaced from it`, code: 'MATERIAL_RETURN_WITHOUT_REQUEST' },
+      ]);
 
       const { id, returnId, returnLineId } = await returnedUnusable(requestable, stockMaterial, '2', '2', '1');
       const returnNumber = (await api.get(officer, `/material-returns/${returnId}`)).json().return_number;
       expect((await voidReturn(returnId)).statusCode).toBe(200);
       const before = await snapshotOf(id, [stockMaterial]);
       await expectNotReplaceable(await replace(returnId, [[returnLineId, stockMaterial, '1', ream]]), id, [stockMaterial], before, [
-        { field: 'material_return_id', message: `Material Return ${returnNumber} is voided: nothing is replaced from it` },
-        problem('lines[0].material_return_line_id', 'is a voided Return Line'),
+        { field: 'material_return_id', message: `Material Return ${returnNumber} is voided: nothing is replaced from it`, code: 'MATERIAL_RETURN_VOIDED' },
+        problem('lines[0].material_return_line_id', 'is a voided Return Line', 'VOIDED_RETURN_LINE'),
       ]);
 
       const missing = await replace(crypto.randomUUID(), [[returnLineId, stockMaterial, '1', ream]], { version: 1 });
@@ -385,9 +400,11 @@ describe('Replacement (Seam A - F013-T5)', () => {
       const { id, returnId, returnLineId } = await returnedUnusable(requestable, stockMaterial, '3', '3', '3');
       const before = await snapshotOf(id, [stockMaterial]);
       const line = { material_return_line_id: returnLineId, stock_material_id: stockMaterial, quantity: '1', unit_id: ream };
-      const invalid = async (res: { statusCode: number; json: () => any }, message: unknown) => {
+      // #370 R2: with its one problem where the form can cause it, and none where it cannot.
+      const invalid = async (res: { statusCode: number; json: () => any }, message: unknown, reason?: Record<string, unknown>) => {
         expect(res.statusCode).toBe(400);
         expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: message instanceof RegExp ? expect.stringMatching(message) : message });
+        expect(res.json().problems).toEqual(reason && [{ ...reason, message }]);
         expect(await snapshotOf(id, [stockMaterial])).toEqual(before);
       };
       const post = (body: Record<string, unknown>, token: string | null = crypto.randomUUID()) =>
@@ -408,14 +425,15 @@ describe('Replacement (Seam A - F013-T5)', () => {
       await invalid(await post({ lines: [line, { ...line, material_return_line_id: 'บรรทัด' }] }), 'lines[1].material_return_line_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, stock_material_id: 'กระดาษ' }] }), 'lines[1].stock_material_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, unit_id: 'รีม' }] }), 'lines[1].unit_id must be a valid UUID');
-      await invalid(await post({ replacement_date: '2026-02-30' }), 'replacement_date must be a date (YYYY-MM-DD)');
-      await invalid(await post({ replacement_date: `${today()}T00:00:00Z` }), 'replacement_date must be a date (YYYY-MM-DD)');
-      await invalid(await post({ recipient_name: 'ก'.repeat(201) }), 'recipient_name must be at most 200 characters');
-      await invalid(await post({ recipient_name: 'สมหญิง\nรับแทน' }), 'recipient_name must not contain control characters');
-      await invalid(await post({ reason: 'ก'.repeat(2001) }), 'reason must be at most 2000 characters');
-      await invalid(await post({ reason: 'ชำรุด\u0007' }), 'reason must not contain control characters');
-      await invalid(await post({ note: 'ก'.repeat(2001) }), 'note must be at most 2000 characters');
-      await invalid(await post({ note: 'ใช้\u0007ไม่ได้' }), 'note must not contain control characters');
+      const notADate = { field: 'replacement_date', code: 'NOT_A_DATE' };
+      await invalid(await post({ replacement_date: '2026-02-30' }), 'replacement_date must be a date (YYYY-MM-DD)', notADate);
+      await invalid(await post({ replacement_date: `${today()}T00:00:00Z` }), 'replacement_date must be a date (YYYY-MM-DD)', notADate);
+      await invalid(await post({ recipient_name: 'ก'.repeat(201) }), 'recipient_name must be at most 200 characters', { field: 'recipient_name', code: 'TOO_LONG', max_length: 200 });
+      await invalid(await post({ recipient_name: 'สมหญิง\nรับแทน' }), 'recipient_name must not contain control characters', { field: 'recipient_name', code: 'CONTROL_CHARACTERS' });
+      await invalid(await post({ reason: 'ก'.repeat(2001) }), 'reason must be at most 2000 characters', { field: 'reason', code: 'TOO_LONG', max_length: 2000 });
+      await invalid(await post({ reason: 'ชำรุด\u0007' }), 'reason must not contain control characters', { field: 'reason', code: 'CONTROL_CHARACTERS' });
+      await invalid(await post({ note: 'ก'.repeat(2001) }), 'note must be at most 2000 characters', { field: 'note', code: 'TOO_LONG', max_length: 2000 });
+      await invalid(await post({ note: 'ใช้\u0007ไม่ได้' }), 'note must not contain control characters', { field: 'note', code: 'CONTROL_CHARACTERS' });
       // Two hundred lines pass the shape, and the rules read under the lock name each.
       const twoHundred = await post({ lines: Array.from({ length: 200 }, () => ({ ...line, material_return_line_id: crypto.randomUUID() })) });
       expect(twoHundred.statusCode).toBe(409);
@@ -560,7 +578,7 @@ describe('Replacement (Seam A - F013-T5)', () => {
       ];
 
       // A rule broken as well: NOT_REPLACEABLE alone.
-      await expectNotReplaceable(await replace(returnId, lines, { reason: '' }), id, [returned, exact], before, [{ field: 'reason', message: 'reason is required' }]);
+      await expectNotReplaceable(await replace(returnId, lines, { reason: '' }), id, [returned, exact], before, [problem('reason', 'is required', 'REQUIRED')]);
       const res = await replace(returnId, lines);
 
       expect(res.statusCode, res.body).toBe(409);
