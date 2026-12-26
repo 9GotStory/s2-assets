@@ -574,19 +574,24 @@ describe('Material Issue void (Seam A - F013-T6)', () => {
       const { id, itemId, issueId, planned, lines } = await twoLines();
       const { material_issue_id: wholeId } = await issued(id, [[itemId, planned, '1']]);
       const wholeLine = (await materialIssueOf(wholeId)).lines[0].id as string;
-      expect((await returnContextOf(id)).issue_lines.map(({ id: found }: any) => found)).toEqual([...lines, wholeLine]);
+      const opened = await returnContextOf(id);
+      expect(opened.issue_lines.map(({ id: found }: any) => found)).toEqual([...lines, wholeLine]);
 
-      expect((await voidIssue(issueId, { lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
+      expect((await voidIssue(issueId,{ lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
       expect((await voidIssue(wholeId, { version: 1 })).statusCode).toBe(200);
 
       expect((await returnContextOf(id)).issue_lines.map(({ id: found }: any) => found)).toEqual([lines[0]]);
+      // A form opened before the voids is refused as stale, before the line it names is looked at (#371 R8).
+      const stale = await giveBack(id, [[lines[1], true, '1', ream]], { version: opened.version });
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Material Request changed since it was read' });
       for (const lineId of [lines[1], wholeLine]) {
-        const refused = await giveBack(id, [[lineId, true, '1', ream]]);
+        const refused =await giveBack(id, [[lineId, true, '1', ream]]);
         expect(refused.statusCode).toBe(409);
         expect(refused.json()).toMatchObject({
           code: 'NOT_RETURNABLE',
           message: 'The Material Return cannot be saved: lines[0].material_issue_line_id is not an Issue Line in effect of this Material Request',
-          problems: [{ field: 'lines[0].material_issue_line_id', message: 'lines[0].material_issue_line_id is not an Issue Line in effect of this Material Request' }],
+          problems: [{ field: 'lines[0].material_issue_line_id', message: 'lines[0].material_issue_line_id is not an Issue Line in effect of this Material Request', code: 'UNKNOWN_ISSUE_LINE' }],
         });
       }
       expect((await giveBack(id, [[lines[0], true, '1', ream]])).statusCode).toBe(201);
