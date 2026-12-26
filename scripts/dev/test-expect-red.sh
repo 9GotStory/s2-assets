@@ -19,7 +19,9 @@
 #   - a cap of a route's shape (.max(, .min() --uncovered asks a break of, and a RED by an earlier journey of the ticket
 #     a break names (#340 retro);
 #   - the time limit: the breaks it leaves, the command that runs them, and their fingerprints (#368 retro);
-#   - the lines of a block that moved unchanged, which --uncovered lists apart (#368 retro).
+#   - the lines of a block that moved unchanged, which --uncovered lists apart (#368 retro);
+#   - a break that cannot be applied, refused before any runs; the commit and the tree the table names; and one wait for
+#     a quiet host in a batch (#369 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -78,11 +80,17 @@ stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Ob
 stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
 # Fails as a journey does in a run that e2e.sh started on a busy host (#341 retro).
 stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.40 after 2 minutes; starting, so a journey may run past its timeout\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n"; exit 1'
+# The same, and it writes down the minutes it was told to wait, four seconds standing in for them (#369 retro).
+stand_in "$tmp/busy.sh" "echo \"\$E2E_QUIET_MINUTES\" >>'$tmp/waits'
+[ \"\$E2E_QUIET_MINUTES\" = 0 ] || sleep 4
+printf \"e2e.sh: the host's load is still 12.40 after \$E2E_QUIET_MINUTES minutes; starting, so a journey may run past its timeout\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n\"; exit 1"
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
 stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
 # A red test that takes two seconds (#368 retro).
 stand_in "$tmp/two-seconds.sh" 'sleep 2; exit 1'
+# A red test beside which someone edits another file of the tree (#369 retro).
+stand_in "$tmp/edits.sh" 'echo "an edit meanwhile" >>b.txt; exit 1'
 
 unset EXPECT_RED_MINUTES
 export XDG_CACHE_HOME=$tmp/cache
@@ -277,6 +285,16 @@ check 'Runs counts the failed runs from the summary (#293 retro), and names the 
   '| runs-loaded | RED | 1 of 1 failed, host load 12.40 | ' \
   '| runs-vitest | RED | 1 of 40 failed | '
 check_left_behind 'Runs'
+# The second of two web breaks on a busy host is told to wait no minutes (#369 retro, decision 8083604027). Were the
+# first one's wait counted as its length, the second would end past the limit of 7.2 seconds and be left.
+breaks busy "[$(says_of busy-first 'the alert' "$tmp/busy.sh" 'Journey T1:'), $(says_of busy-second 'the alert' "$tmp/busy.sh" 'Journey T1:')]"
+export E2E_QUIET_MINUTES=2 EXPECT_RED_MINUTES=0.12
+run --batch "$tmp/busy.json"
+unset E2E_QUIET_MINUTES EXPECT_RED_MINUTES
+check 'a batch waits for a quiet host once, and does not count that wait as the length of a break' 0 \
+  '| busy-first | RED | 1 of 1 failed, host load 12.40 | ' '| busy-second | RED | 1 of 1 failed, host load 12.40 | '
+[[ $(<"$tmp/waits") == $'2\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
+report 'the break after a busy one starts at once' "$problem" ''
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \
@@ -410,10 +428,30 @@ check 'an earlier journey of the same ticket is RED, of another ticket RED EARLI
   '| K-other | RED EARLIER |' 'Journey F001-T2.2: did not run: the serial spec stopped at 1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3'
 check_left_behind 'RED by an earlier journey of the ticket'
 
+# The line under the table names the commit and the tree the breaks ran on (#369 retro, decision 8083604027).
+at_head="breaks run at $(git rev-parse --short HEAD), tree"
+run --batch "$tmp/quick.json"
+check 'a batch says it ran on a clean tree' 1 "$at_head clean" '!at the end'
 echo 'an uncommitted change' >>a.txt
+run --batch "$tmp/quick.json"
+check 'a batch says it ran on uncommitted changes' 1 "$at_head dirty: a.txt" '!at the end'
 run --batch "$tmp/quick.json" --worktree
 check '--worktree refuses uncommitted changes' 2 'these tracked files have uncommitted changes: a.txt'
 git checkout -q a.txt
+breaks edited "[$(break_of edited README.md "$tmp/edits.sh")]"
+run --batch "$tmp/edited.json"
+check 'a batch says when the tree changed while it ran' 0 "$at_head clean; at the end at $(git rev-parse --short HEAD), tree dirty: b.txt"
+git checkout -q b.txt
+run --batch "$tmp/isolation.json" --worktree
+check 'a batch in a worktree names its commit above the table alone' 1 'in a worktree:' '!breaks run at'
+# A break that cannot be applied stops the batch before its first break, unless the batch leaves it out (#369 retro).
+breaks moved "[$(break_of V-there README.md false), {\"name\": \"V-moved\", \"file\": \"a.txt\", \"old\": \"a line a.txt does not hold\", \"new\": \"BROKEN\", \"test\": [\"false\"]},
+  $(break_of V-no-file gone.txt false)]"
+run --batch "$tmp/moved.json"
+check 'a break whose old text is not there, or whose file is gone, before any break runs' 2 \
+  'no break ran: V-moved: the old text of edit 1 occurs 0 times in a.txt, not once; V-no-file: gone.txt does not exist' '!: breaking '
+run --batch "$tmp/moved.json" --only there
+check 'a break the batch leaves out does not stop it' 0 '| V-there | RED |'
 run --batch "$tmp/paths.json" --worktree
 check '--worktree refuses an absolute path and ..' 2 'name its files from the top of the tree' 'P-absolute, P-dotdot'
 run --batch "$tmp/isolation.json" --worktree
