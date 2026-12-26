@@ -194,11 +194,13 @@ describe('Opening Balance holders with a Material Return without a Material Requ
       const res = await openingBalances.confirm(id, 1);
 
       expect(res.statusCode, res.body).toBe(409);
-      expect(res.json().problems).toEqual([
+      const held = [
         heldByBalance('lines[0].stock_material_id', opened, balance),
         heldByReceipt('lines[1].stock_material_id', received, receipt),
         heldByIssue('lines[2].stock_material_id', handed, issue),
-      ]);
+      ];
+      expect(res.json()).toMatchObject({ code: 'NOT_CONFIRMABLE', message: `The Opening Balance cannot be confirmed: ${held.map(({ message }) => message).join('; ')}` });
+      expect(res.json().problems).toEqual(held);
     });
   });
 

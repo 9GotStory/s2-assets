@@ -181,7 +181,7 @@ class HttpError extends Error {
   }
 }
 
-const readJson = async <T,>(url: string, signal: AbortSignal): Promise<T> => {
+const readJson = async <T, >(url: string, signal: AbortSignal): Promise<T> => {
   const res = await fetch(url, { credentials: 'include', signal });
   if (!res.ok) {
     throw new HttpError(res.status);

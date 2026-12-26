@@ -98,7 +98,7 @@ const draftLineName = (line: DraftLine, lines: DraftLine[]): string => {
 };
 
 // A read that fails with its HTTP status.
-const readJson = async <T,>(path: string, signal?: AbortSignal): Promise<T> => {
+const readJson = async <T, >(path: string, signal?: AbortSignal): Promise<T> => {
   const res = await fetch(path, { credentials: 'include', signal });
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status}`) as Error & { status?: number };

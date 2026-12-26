@@ -26,7 +26,7 @@ export interface ResultReassignmentFormProps {
   onPermissionRevoked?: (statusCode?: number) => void;
 }
 
-const readJson = async <T,>(url: string, signal: AbortSignal, onPermissionRevoked?: (statusCode?: number) => void): Promise<T> => {
+const readJson = async <T, >(url: string, signal: AbortSignal, onPermissionRevoked?: (statusCode?: number) => void): Promise<T> => {
   const res = await fetch(url, { credentials: 'include', signal });
   if (!res.ok) {
     // A lost session or grant fails closed, as the Asset page does.

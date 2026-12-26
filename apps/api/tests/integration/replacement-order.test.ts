@@ -123,6 +123,7 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(first.statusCode, JSON.stringify(first.json())).toBe(201);
       expect(second.statusCode).toBe(409);
+      expect(second.json()).toMatchObject({ code: 'NOT_REPLACEABLE', message: expect.stringMatching(/^The Replacement cannot be saved: lines\[0\]\.quantity .* beyond its replaceable of 1 รีม$/) });
       expect(second.json().problems).toEqual([expect.objectContaining({ field: 'lines[0].quantity', material_return_line_id: returnLineId, replaceable: '1' })]);
       expect((await requestOf(id, officer)).requested_items[0].replaced_quantity).toBe('2');
     });
@@ -167,6 +168,7 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(voided.statusCode, JSON.stringify(voided.json())).toBe(200);
       expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'NOT_REPLACEABLE', message: 'The Replacement cannot be saved: lines[0].material_return_line_id is a voided Return Line' });
       expect(res.json().problems).toEqual([{ field: 'lines[0].material_return_line_id', message: 'lines[0].material_return_line_id is a voided Return Line', code: 'VOIDED_RETURN_LINE' }]);
     });
 
@@ -184,6 +186,10 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(voided.statusCode, JSON.stringify(voided.json())).toBe(200);
       expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'NOT_REPLACEABLE',
+        message: `The Replacement cannot be saved: Material Return ${returnNumber} is voided: nothing is replaced from it; lines[0].material_return_line_id is a voided Return Line`,
+      });
       expect(res.json().problems).toEqual([
         { field: 'material_return_id', message: `Material Return ${returnNumber} is voided: nothing is replaced from it`, code: 'MATERIAL_RETURN_VOIDED' },
         { field: 'lines[0].material_return_line_id', message: 'lines[0].material_return_line_id is a voided Return Line', code: 'VOIDED_RETURN_LINE' },
@@ -220,6 +226,11 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(ended.statusCode, JSON.stringify(ended.json())).toBe(200);
       expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'NOT_REPLACEABLE',
+        message:
+          'The Replacement cannot be saved: lines[0].stock_material_id is neither the Stock Material that came back nor a current Compatible Stock Material of the Requestable Material',
+      });
       expect(res.json().problems).toEqual([
         {
           field: 'lines[0].stock_material_id',
@@ -241,6 +252,10 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(changed.statusCode).toBe(200);
       expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'NOT_REPLACEABLE',
+        message: 'The Replacement cannot be saved: lines[0].unit_id names a Unit that is not active on its Stock Material',
+      });
       expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' }]);
     });
 
@@ -272,6 +287,7 @@ describe('Replacement order (Seam A - F013-T5)', () => {
 
       expect(confirmed.statusCode, JSON.stringify(confirmed.json())).toBe(200);
       expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ code: 'NOT_REPLACEABLE', message: expect.stringMatching(new RegExp(`^The Replacement cannot be saved: .*As-of Date \\(${today()}\\)`)) });
       expect(res.json().problems).toEqual([expect.objectContaining({ field: 'lines[0].stock_material_id', in_effect_opening_balance: expect.objectContaining({ opening_balance_id: draft, as_of_date: today() }) })]);
     });
 

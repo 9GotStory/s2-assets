@@ -72,7 +72,8 @@ the field name is in all of them: in F008-T7 (#180), an overlong note and a cont
 both asserted only by "note". In F006-T1 (#126), the filter-cap case sent 101 random UUIDs, which the
 unknown-entry check refused as well, and it stayed green with the cap removed. It now names one
 real entry 1001 times. In F008-T3 (#178), the Alternate Unit cap case sent 101 copies of one Unit,
-which the duplicate rule refused too; it now sends 101 distinct Units.
+which the duplicate rule refused too; it now sends 101 distinct Units. ESLint flags `Array.from` with a
+callback that gives one name back (`CAP_OF_COPIES`, #371 retro).
 
 A refusal test asserts the body's `code` and `message`, beside its status: the error handler answers a
 thrown service error with the same status in its own envelope, so a status alone stays green when the
@@ -83,8 +84,8 @@ from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches o
 its text, or the part a helper checks, never `expect.any(String)`: `REFUSAL_MESSAGE_ANY` flags it beside any code in
 every integration file (#309 retro: a 403's any-string message passed in #309's review S1). A test that asserts a 4xx
 and reads nothing of its body is flagged by `REFUSAL_STATUS_ALONE` (#342 retro); one read of a `code` or a `message` lets
-the whole test through, so the review still checks each refusal in it. A test that asserts `problems` and no status is
-flagged by `REFUSAL_PROBLEMS_ALONE` (#370 retro).
+the whole test through, so the review still checks each refusal in it. A test that asserts `problems` with
+no status, or with no `expect(res.json())` of its own, is flagged by `REFUSAL_PROBLEMS_ALONE` (#370, #371 retros).
 
 A retry-token mismatch case replays the token with one field of the payload changed, one case per field
 the fingerprint covers, so each case goes red when that field leaves the fingerprint. In F009-T5 (#207),
