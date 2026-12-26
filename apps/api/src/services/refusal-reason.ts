@@ -115,7 +115,7 @@ export type RefusalReason =
   | ({ code: 'AS_OF_DATE_NOT_BEFORE_RECORD'; record_date: string } & HeldStockMaterial);
 
 // One reason a write is refused, named by its field: a header field, `lines`, or `lines[<i>].<field>`; a Decision's lines
-// are its `planned_allocations` (#369).
+// are its `planned_allocations` (#369), and the lines an Issue Correction adds its `added_lines` (#370).
 export type RefusalProblem = { field: string; message: string } & RefusalReason;
 
 // What a ValidationError refuses, beside its message; no field when it refuses the request as a whole.

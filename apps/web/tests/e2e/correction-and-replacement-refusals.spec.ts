@@ -143,7 +143,7 @@ test.describe.serial('Issue Correction and Replacement refusals in Thai: Real SP
         await expectThaiAlone(page.locator('#replacement-form'));
         await page.locator('#replacement-cancel').click();
         await expect(page.locator('[data-testid="replacement-row-problems-0"] p')).toHaveText(onLine);
-        await expect(page.locator('[data-testid="replacement-entry-problems"] p')).toHaveText(above);
+        await expect(page.locator('[role="alert"][data-testid="replacement-entry-problems"] li')).toHaveText(above);
         await expectThaiAlone(page.locator('#replacement-entry'));
       },
     };

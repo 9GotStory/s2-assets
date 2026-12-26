@@ -10,7 +10,7 @@ import { readJson, useCsrfToken } from '../components/materialQueries';
 import { MATERIAL_REQUEST_LABEL, MATERIAL_REQUEST_STALE_MESSAGE, REQUESTED_ITEM_LABEL, requestNumberLine } from '../components/materialRequestFacts';
 import { RETURN_MATERIAL_LABEL, UNUSABLE_LABEL, returnNumberLine } from '../components/materialReturnFacts';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
-import { LineRefusals } from '../components/RefusalProblems';
+import { LineRefusals, RefusalItems } from '../components/RefusalProblems';
 import { VOIDED_RETURN_NOT_REPLACED, type RefusalNames, type RefusalProblem } from '../components/refusalText';
 import {
   CONFIRM_REPLACEMENT_LABEL,
@@ -238,7 +238,11 @@ const ReplacementCreateContent: React.FC<{ id: string }> = ({ id }) => {
                     {entryError}
                   </div>
                 )}
-                <LineRefusals problems={otherProblems} names={REFUSAL_NAMES} testId="replacement-entry-problems" />
+                {otherProblems.length > 0 && (
+                  <ul role="alert" data-testid="replacement-entry-problems" style={{ ...alertStyle, paddingLeft: '2rem' }}>
+                    <RefusalItems problems={otherProblems} names={REFUSAL_NAMES} />
+                  </ul>
+                )}
                 {offered.map((line, index) => {
                   const stockMaterial = stockMaterialOf(line);
                   return (

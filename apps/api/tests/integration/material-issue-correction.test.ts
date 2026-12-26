@@ -744,16 +744,17 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
 
       const res = await correctIssue(issueId, { lines: [[lineId, paper, pack, '5']], version: 1 });
 
-      expect(res.json().problems).toEqual([
-        {
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject(
+        heldBy([held], {
           field: 'lines[0].quantity',
           message: `lines[0].quantity would take the line below the 1000 its Material Returns took back (Material Return ${held.return_number})`,
           code: 'BELOW_RETURNED_QUANTITY',
           returned_quantity: '1000',
           base_unit: { unit_id: sheet, name: 'แผ่น' },
           held_by: [held],
-        },
-      ]);
+        })
+      );
     });
 
     it('refuses moving a line a Material Return in effect names to another Stock Material', async () => {
@@ -847,7 +848,17 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
 
       const res = await correctIssue(issueId, { header: { issue_date: daysBefore(today(), 3) }, version: 1 });
 
-      expect(res.json().problems).toEqual([expect.objectContaining({ field: 'issue_date', code: 'AFTER_RETURN_DATE', return_date: earliest, held_by: [first, second, third] })]);
+      const holders = [first, second, third];
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject(
+        heldBy(holders, {
+          field: 'issue_date',
+          message: `issue_date would come after the Material Return Date of ${holders.map(({ return_number: number }) => `Material Return ${number}`).join(', ')}`,
+          code: 'AFTER_RETURN_DATE',
+          return_date: earliest,
+          held_by: holders,
+        })
+      );
     });
   });
 
@@ -1232,10 +1243,13 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
         message: `added_lines[${index}].stock_material_id names the Requested Item and Stock Material of ${earlier} again`,
         ...figures,
       });
-      expect(res.json().problems).toEqual([
-        repeats(1, 'lines[0]', { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE', recorded_position: 1 }),
-        repeats(2, 'added_lines[0]', { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE', added_line: 0 }),
-      ]);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject(
+        notCorrectable(
+          repeats(1, 'lines[0]', { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_RECORDED_LINE', recorded_position: 1 }),
+          repeats(2, 'added_lines[0]', { code: 'REQUESTED_ITEM_AND_STOCK_MATERIAL_OF_ADDED_LINE', added_line: 0 })
+        )
+      );
     });
 
     it('keeps a quantity-only fix on a Unit no longer active, and refuses "คำนวณใหม่ด้วยอัตราแปลงปัจจุบัน" on it with NOT_CORRECTABLE before "changes nothing"', async () => {
@@ -1446,6 +1460,12 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
           'more than 200 positions',
           { added_lines: addedPositions(199) },
           'added_lines must leave the Material Issue at most 200 Issue Lines, voided ones included',
+          { field: 'added_lines', code: 'TOO_MANY_LINES', max_lines: 200 },
+        ],
+        [
+          'more than 200 added lines',
+          { added_lines: addedPositions(201) },
+          expect.stringMatching(/^Invalid request payload: added_lines: /),
           { field: 'added_lines', code: 'TOO_MANY_LINES', max_lines: 200 },
         ],
         ['nothing changed', {}, 'This Issue Correction changes nothing', { field: null, code: 'CHANGES_NOTHING' }],
