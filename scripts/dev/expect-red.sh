@@ -120,7 +120,13 @@
 # e2e.sh waits up to 10 minutes for a quiet host, all that a foreground call has. On a busy host run web breaks with
 # E2E_QUIET_MINUTES=2 (e2e.sh): a run that then starts at a load of 6 or more says so in its Runs column, as "1 of 1
 # failed, host load 12.40". The load alone can fail a journey, so that RED counts beside a pass of the same journey
-# with nothing broken, run the same way (#341 retro, decision 8012877045).
+# with nothing broken, run the same way (#341 retro, decision 8012877045). Once one break of a batch has waited its
+# minutes out, those after it start at once: in #369 six web breaks each waited 2 minutes and then started on the busy
+# host all the same, 12 of 20 minutes (#369 retro, decision 8083604027).
+#
+# A batch refuses to start (exit 2) when an old text of a break it would run does not occur exactly once, and its last
+# line under the table names the commit it ran at and whether the tree was clean: only a clean one is evidence for that
+# commit (#369 retro, decision 8083604027).
 #
 # A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
 # arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
@@ -306,15 +312,40 @@ for b in json.load(open(sys.argv[1], encoding='utf-8')):
 EOF
 }
 
+# text_problems <breaks.json>: prints a JSON list with, for each break in turn, null, or why its edits cannot be applied:
+# each old text occurs exactly once, the edits applied in order, as a run applies them (#210 retro).
+text_problems() {
+  python3 -I - "$1" <<'EOF'
+import json, sys
+
+def problem_of(b):
+    texts = {}
+    for i, e in enumerate(b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}], 1):
+        if e['file'] not in texts:
+            try:
+                texts[e['file']] = open(e['file'], encoding='utf-8').read()
+            except FileNotFoundError:
+                return f"{b['name']}: {e['file']} does not exist"
+        count = texts[e['file']].count(e['old'])
+        if count != 1:
+            return f"{b['name']}: the old text of edit {i} occurs {count} times in {e['file']}, not once"
+        texts[e['file']] = texts[e['file']].replace(e['old'], e['new'])
+    return None
+
+print(json.dumps([problem_of(b) for b in json.load(open(sys.argv[1], encoding='utf-8'))]))
+EOF
+}
+
 if [[ ${1-} == --uncovered ]]; then
   if (($# != 3)) || [[ ! -f $3 ]] || ! git rev-parse --verify --quiet "$2^{commit}" >/dev/null; then
     note 'usage: expect-red.sh --uncovered <base> <breaks.json>'
     exit 2
   fi
   journeys=$(journey_problems "$3")
-  exec python3 -I - "$2" "$3" "$journeys" <<'EOF'
+  texts=$(text_problems "$3")
+  exec python3 -I - "$2" "$3" "$journeys" "$texts" <<'EOF'
 import json, re, subprocess, sys
-base, batch, journeys = sys.argv[1:]
+base, batch, journeys, texts = sys.argv[1:]
 SCOPE = ['apps/*/src/*', 'packages/*/src/*', 'apps/*/tests/e2e/support/*']
 # git paints a line of a block that moved unchanged, its indentation aside, in a colour of its own (#368 retro).
 MOVED = '\x1b[36m+'
@@ -440,23 +471,11 @@ for path in changed:
         order_tests += 1
         if not any(part in found.group(2) for part in named):
             uncovered.append(f'{path}:{start}: an order test no break names in "red": {found.group(2)[:120]}')
-# Each break's old text occurs exactly once, its edits applied in order as --batch applies them, so that no break of
-# the batch ends in ERROR (#210 retro).
+# Each break's edits can be applied, as --batch checks them too (text_problems).
 misplaced = []
-for b in breaks:
-    texts = {}
-    for i, e in enumerate(b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}], 1):
-        if e['file'] not in texts:
-            try:
-                texts[e['file']] = open(e['file'], encoding='utf-8').read()
-            except FileNotFoundError:
-                misplaced.append(f"{b['name']}: {e['file']} does not exist")
-                break
-        count = texts[e['file']].count(e['old'])
-        if count != 1:
-            misplaced.append(f"{b['name']}: the old text of edit {i} occurs {count} times in {e['file']}, not once")
-            break
-        texts[e['file']] = texts[e['file']].replace(e['old'], e['new'])
+for b, problem in zip(breaks, json.loads(texts)):
+    if problem:
+        misplaced.append(problem)
     # The same test as --batch's: a web break names its journey (#238 retro).
     if re.search(r'\be2e\.sh\b', ' '.join(b['test'])) and not b.get('red'):
         misplaced.append(f"{b['name']}: a web break names its journey in \"red\", as \"Journey F010-T7.2:\"")
@@ -490,6 +509,9 @@ if [[ ${1-} == --batch ]]; then
   # The wait for the tree counts too: the call that started the batch has been running since.
   export EXPECT_RED_STARTED=$EPOCHSECONDS
   [[ " ${*:3} " == *' --worktree '* ]] || hold_tree
+  # Once the tree is held, so that no other run's break is in the files it reads.
+  EXPECT_RED_TEXTS=$(text_problems "$2")
+  export EXPECT_RED_TEXTS
   scripts/dev/memory-note.sh expect-red.sh
   exec python3 -I - "$0" "${@:2}" <<'EOF'
 import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
@@ -580,6 +602,8 @@ except ValueError:
     usage(f"EXPECT_RED_MINUTES={os.environ['EXPECT_RED_MINUTES']} is no number of minutes")
 breaks = json.load(open(batch, encoding='utf-8'))
 listed = len(breaks)
+# Why a break's edits cannot be applied, by the break's identity, which the selections below keep.
+unplaced = {id(b): problem for b, problem in zip(breaks, json.loads(os.environ.pop('EXPECT_RED_TEXTS'))) if problem}
 
 # Where each script in scripts/ci looks for the test files it is given: vitest runs in the API app, Playwright in the
 # Web app. Any other command names its files from the top of the tree.
@@ -655,6 +679,10 @@ if in_worktree:
     outside = [b['name'] for b in breaks if any(os.path.isabs(e['file']) or os.path.normpath(e['file']).split(os.sep)[0] == '..' for e in edits_of(b))]
     if outside:
         refuse(f'--worktree applies each break in a worktree, so name its files from the top of the tree, not as an absolute path or with ..: {", ".join(outside)}')
+# Before any break runs: in #369 a batch met an old text its review fixes had moved only after four breaks (#369 retro).
+misplaced = [unplaced[id(b)] for b in breaks if id(b) in unplaced]
+if misplaced:
+    refuse(f'no break ran: {"; ".join(misplaced)}')
 note(f"running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {breaks[-1]['name']}")
 
 def runs_of(out):
@@ -761,9 +789,14 @@ def run_breaks(applier):
             detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
         detail = detail[:160]
         note(f"{b['name']}: {result}")
+        # e2e.sh waited its minutes out on a busy host: the web breaks after this one start at once, and say the load.
+        busy = re.search(r"the host's load is still [\d.]+ after (\d+) minutes", out)
+        if busy:
+            os.environ['E2E_QUIET_MINUTES'] = '0'
         first_error = (errors[0][:120] if errors and result != 'STAYED GREEN' else '').replace('|', '¦')
         rows.append(f"| {b['name']} | {result} | {runs_of(out)} | {detail.replace('|', '¦')} | {first_error} |")
-        longest = max(longest, time.time() - began)
+        # That wait is not one a later break repeats, so it does not count in how long a break takes.
+        longest = max(longest, time.time() - began - (int(busy.group(1)) * 60 if busy else 0))
     return rows, worst
 
 def make_worktree(head):
@@ -780,7 +813,12 @@ def make_worktree(head):
         refuse(f'git worktree add {path} failed: {added.stderr.strip()}')
     return path
 
-head = git('rev-parse', '--short', 'HEAD').stdout.strip()
+def tree_state():
+    """The commit and the tree a batch in place tests, as scripts/ci/common.sh words them, with the changed files."""
+    changes = [line[3:] for line in git('status', '--porcelain').stdout.splitlines()]
+    return git('rev-parse', '--short', 'HEAD').stdout.strip(), f'dirty: {", ".join(changes)}' if changes else 'clean'
+
+head, tree = tree_state()
 worktree, stopped, removed = None, None, True
 for sig in STOPS:
     signal.signal(sig, stop)
@@ -830,7 +868,12 @@ if worktree:
 print('| Break | Result | Runs | First failing test, or the last output | First Error: line |')
 print('|---|---|---|---|---|')
 print('\n'.join(rows))
-rest = [b['name'] for b in breaks[len(rows):]]
+if not worktree:
+    # What the table is evidence for: in #369 a batch ran on fixes whose commit a hook had refused (#369 retro).
+    ended = tree_state()
+    print(f'\nexpect-red.sh: breaks run at {head}, tree {tree}'
+          + ('' if ended == (head, tree) else f'; at the end at {ended[0]}, tree {ended[1]}'))
+rest =[b['name'] for b in breaks[len(rows):]]
 if rest:
     # The names alone select the rest, so --part and --changed-since have done their work.
     only = shlex.quote(f"^({'|'.join(map(re.escape, rest))})$")
