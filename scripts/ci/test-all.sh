@@ -95,7 +95,8 @@ fresh
 ALL_SH_MINUTES=9 all
 check 'nothing has run long: a call starts what ends within its limit' "$calls" "$every"
 fresh
-ALL_SH_MINUTES=5 all --base HEAD
+# Over quality.sh's 5 minutes and under a quarter of integration.sh's 7, with a minute to spare on either side.
+ALL_SH_MINUTES=6 all --base HEAD
 check 'a call ends before a part that may run past its limit' "$calls" $'security-scan.sh\nquality.sh --base HEAD'
 check 'parts left: exit 3' "$code" 3
 has 'it names the command that runs the rest' 'scripts/ci/all.sh --base HEAD'
