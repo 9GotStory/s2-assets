@@ -147,6 +147,10 @@ describe('Stock Adjustment order (Seam A - F013-T8)', () => {
 
       expect(changed.statusCode).toBe(200);
       expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'NOT_ADJUSTABLE',
+        message: 'The Stock Adjustment cannot be saved: lines[0].unit_id names a Unit that is not active on its Stock Material',
+      });
       expect(res.json().problems).toEqual([{ field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' }]);
     });
 

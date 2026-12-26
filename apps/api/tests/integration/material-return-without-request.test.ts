@@ -249,7 +249,7 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
       const stranger = crypto.randomUUID();
       const again = { code: 'REPEATED_RETURNED_STOCK_MATERIAL', stock_material: { id: material.id, name: material.name } };
 
-      await expectNotReturnable(await takeBack('คืน', []),[material.id], before, [{ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' }]);
+      await expectNotReturnable(await takeBack('คืน', []), [material.id], before, [{ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' }]);
       await expectNotReturnable(await takeBack('คืน', [[material.id, true, '1', ream], [stranger, true, '1', ream]]), [material.id], before, [
         { field: 'lines[1].stock_material_id', message: 'lines[1].stock_material_id is not a Stock Material', code: 'UNKNOWN_STOCK_MATERIAL' },
       ]);
@@ -294,6 +294,11 @@ describe('Material Return without a Material Request (Seam A - F013-T3)', () => 
         unit(1, 'names a Unit that is not active on its Stock Material', 'INACTIVE_UNIT'),
       ]);
       await expectNotReturnable(await takeBack('คืน', [[material.id, true, '1', stranger]]), [material.id], before, [unit(0, 'names a Unit its Stock Material does not have', 'UNKNOWN_UNIT')]);
+      // One past what NUMERIC(18, 4) holds: the quantity itself, then the Base Quantity (3 แผ่น a รีม).
+      await expectNotReturnable(await takeBack('คืน', [[material.id, true, '100000000000000', sheet], [material.id, false, '33333333333334', ream]]), [material.id], before, [
+        quantity(0, 'is too large', 'OUT_OF_RANGE'),
+        quantity(1, 'gives a Base Quantity that is too large', 'BASE_QUANTITY_OUT_OF_RANGE'),
+      ]);
 
       await takenBack('คืน', [[material.id, true, '2', ream], [material.id, false, '2', pack]]);
       expect((await stockOf(material.id)).material.current_stock).toBe('6');

@@ -577,7 +577,7 @@ describe('Material Issue void (Seam A - F013-T6)', () => {
       const opened = await returnContextOf(id);
       expect(opened.issue_lines.map(({ id: found }: any) => found)).toEqual([...lines, wholeLine]);
 
-      expect((await voidIssue(issueId,{ lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
+      expect((await voidIssue(issueId, { lineIds: [lines[1]], version: 1 })).statusCode).toBe(200);
       expect((await voidIssue(wholeId, { version: 1 })).statusCode).toBe(200);
 
       expect((await returnContextOf(id)).issue_lines.map(({ id: found }: any) => found)).toEqual([lines[0]]);
@@ -586,7 +586,7 @@ describe('Material Issue void (Seam A - F013-T6)', () => {
       expect(stale.statusCode).toBe(409);
       expect(stale.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Material Request changed since it was read' });
       for (const lineId of [lines[1], wholeLine]) {
-        const refused =await giveBack(id, [[lineId, true, '1', ream]]);
+        const refused = await giveBack(id, [[lineId, true, '1', ream]]);
         expect(refused.statusCode).toBe(409);
         expect(refused.json()).toMatchObject({
           code: 'NOT_RETURNABLE',

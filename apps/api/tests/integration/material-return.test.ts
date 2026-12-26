@@ -385,7 +385,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
       const requestable = await requestableIn(ream);
       const stockMaterial = await stocked(requestable, '10');
       const { id, issueNumber, lineId } = await issuedFor(requestable, stockMaterial, '5', '2');
-      const other =await issuedFor(requestable, stockMaterial, '5', '2');
+      const other = await issuedFor(requestable, stockMaterial, '5', '2');
       const { material_request_id: emptyId } = await created([item(requestable, '1')]);
       const before = await snapshotOf(id, [stockMaterial]);
       const notInEffect = (position: number) => ({
@@ -504,6 +504,17 @@ describe('Material Return (Seam A - F013-T1)', () => {
         [stockMaterial],
         before,
         [unit(0, 'names a Unit that is not active on its Stock Material', 'INACTIVE_UNIT'), unit(1, 'names a Unit its Stock Material does not have', 'UNKNOWN_UNIT')]
+      );
+      // One past what NUMERIC(18, 4) holds: the quantity itself, then the Base Quantity (3 แผ่น a รีม).
+      await expectNotReturnable(
+        await giveBack(id, [
+          [lineId, true, '100000000000000', sheet],
+          [lineId, false, '33333333333334', ream],
+        ]),
+        id,
+        [stockMaterial],
+        before,
+        [quantity(0, 'is too large', 'OUT_OF_RANGE'), quantity(1, 'gives a Base Quantity that is too large', 'BASE_QUANTITY_OUT_OF_RANGE')]
       );
       // 1 แผ่น is a third of a รีม and 2 แผ่น two thirds: refused, never rounded (Q25).
       await expectNotReturnable(
@@ -650,7 +661,7 @@ describe('Material Return (Seam A - F013-T1)', () => {
       await invalid(await post({ lines: [{ ...line, is_usable: 'true' }] }), /^Invalid request payload: lines\.0\.is_usable/);
       await invalid(await post({ lines: [{ ...line, quantity: 1 }] }), /^Invalid request payload: lines\.0\.quantity/);
       await invalid(await post({ lines: [{ ...line, stock_material_id: stockMaterial }] }), /^Invalid request payload: lines\.0/);
-      await invalid(await post({ lines: Array.from({ length: 201 }, () => line) }), /^Invalid request payload: lines: /, { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 200 });
+      await invalid(await post({ lines: Array.from({ length: 201 }, () => ({ ...line, material_issue_line_id: crypto.randomUUID() })) }), /^Invalid request payload: lines: /, { field: 'lines', code: 'TOO_MANY_LINES', max_lines: 200 });
       await invalid(await post({ expected_version: undefined }), /^Invalid request payload: expected_version/);
       await invalid(await post({ lines: [line, { ...line, material_issue_line_id: 'บรรทัด' }] }), 'lines[1].material_issue_line_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, unit_id: 'รีม' }] }), 'lines[1].unit_id must be a valid UUID');
