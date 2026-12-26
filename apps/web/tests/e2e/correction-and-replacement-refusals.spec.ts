@@ -297,7 +297,9 @@ test.describe.serial('Issue Correction and Replacement refusals in Thai: Real SP
     await expect(page.locator('[data-testid="correct-line-0"]').getByText('รายการที่ 1', { exact: true })).toBeVisible();
     await add(0, other, '4');
     await reason.fill('บันทึกผิดวัสดุ');
-    await send();
+    await page.locator('#material-issue-correct-review').click();
+    await expect(page.locator('[data-testid="correct-summary-added-0"]')).toHaveText('รายการที่เพิ่ม 1 (รายการที่ขอที่ 1): กระดาษคืนยกเลิก (อื่น) 4 รีม');
+    await page.locator('#material-issue-correct-submit').click();
     await expect(page.locator('#material-issue-corrected')).toHaveText('บันทึกการแก้ไขรายการที่บันทึกผิดแล้ว');
   });
 
@@ -375,10 +377,13 @@ test.describe.serial('Issue Correction and Replacement refusals in Thai: Real SP
       await page.locator(field).fill('ผู้รับแทน');
     }
 
-    // Put right in place, it saves.
+    // Put right in place, it saves, and nothing is left to replace of a Material Return in effect.
+    await quantity.fill('2');
     await send();
     await expect(page).toHaveURL(/\/replacements\/[0-9a-f-]{36}$/);
     await expect(page.getByRole('heading', { level: 1 })).toContainText('จ่ายทดแทน');
+    await page.goto(`${targetBaseUrl}/material-returns/${back.material_return_id}/replacements/new`);
+    await expect(page.locator('#replacement-none')).toHaveText('ไม่มีรายการใช้ต่อไม่ได้ที่ทดแทนได้อีก');
   });
 
   test('Journey #370.4: a Material Return voided while its Replacement form is open refuses the save as stale, and the form read again says in Thai that it is voided and nothing is replaced from it', async ({ page, context }) => {
