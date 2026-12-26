@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { AllowedCountNotice } from './AllowedCountNotice';
+import { STOCK_MATERIAL_REFUSAL_NAMES } from './catalogRefusalNames';
 import { LoanSaveForm } from './LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
+import { refusalProblems } from './RefusalProblems';
 import { INACTIVE_LABEL, REACTIVATE_LABEL, type StockMaterialDetail } from './materialFacts';
 
 export interface StockMaterialStatusFormProps {
@@ -26,20 +28,21 @@ export const StockMaterialStatusForm: React.FC<StockMaterialStatusFormProps> = (
   const [note, setNote] = useState('');
 
   const inactivating = action === 'inactivate';
+  const actionLabel = inactivating ? INACTIVE_LABEL : REACTIVATE_LABEL;
   return (
     <LoanSaveForm
       idPrefix="stock-material-status"
-      heading={inactivating ? INACTIVE_LABEL : REACTIVATE_LABEL}
+      heading={actionLabel}
       saveUrl={`/stock-materials/${encodeURIComponent(material.id)}/${action}`}
       csrfToken={csrfToken}
       requestError={() => null}
       // A reactivation takes no note (0025_material_catalog).
       requestBody={() => (inactivating ? { expected_version: material.version, note: note.trim() || null } : { expected_version: material.version })}
-      refusedList={() => null}
+      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, `ยัง${actionLabel}ไม่ได้ กรุณาแก้ตามรายการนี้`, 'stock-material-status-problems')}
       forbiddenMessage="คุณไม่มีสิทธิ์เปลี่ยนสถานะวัสดุ"
       refusedMessage="ไม่สามารถเปลี่ยนสถานะวัสดุได้"
       staleMessage="มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่"
-      submitLabel={inactivating ? INACTIVE_LABEL : REACTIVATE_LABEL}
+      submitLabel={actionLabel}
       onRefresh={onRefresh}
       onSaved={onSaved}
       onCancel={onCancel}

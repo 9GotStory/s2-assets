@@ -47,13 +47,13 @@ const AMOUNT_REFUSALS: Record<DecimalRefusal, string> = {
 export const baseUnitAmountOf = (text: string, field: string, baseIsWhole: boolean): string => {
   const amount = parseDecimal(text);
   if (!amount.ok) {
-    throw new ValidationError(`${field} ${AMOUNT_REFUSALS[amount.reason]}`);
+    throw new ValidationError(`${field} ${AMOUNT_REFUSALS[amount.reason]}`, { field, code: amount.reason });
   }
   if (amount.scaled <= 0n) {
-    throw new ValidationError(`${field} must be greater than 0`);
+    throw new ValidationError(`${field} must be greater than 0`, { field, code: 'NOT_GREATER_THAN_ZERO' });
   }
   if (baseIsWhole && !isWhole(amount.scaled)) {
-    throw new ValidationError(`${field} must be a whole number while the Base Unit is whole-number-only`);
+    throw new ValidationError(`${field} must be a whole number while the Base Unit is whole-number-only`, { field, code: 'FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT' });
   }
   return formatDecimal(amount.scaled);
 };

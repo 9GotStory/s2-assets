@@ -1,6 +1,6 @@
 import { thaiDate } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
-import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
 import { ISSUE_DATE_LABEL, ISSUED_QUANTITY_LABEL, issueNumberLine, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import {
@@ -54,6 +54,7 @@ interface ReasonFigures {
   OUT_OF_RANGE: unknown;
   NOT_GREATER_THAN_ZERO: unknown;
   LESS_THAN_ZERO: unknown;
+  FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT: unknown;
   FRACTION_IN_WHOLE_NUMBER_UNIT: unknown;
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: unknown;
   BASE_QUANTITY_OUT_OF_RANGE: unknown;
@@ -111,8 +112,9 @@ export type RefusalProblem = { field: string | null; message: string } & InEffec
 
 // What a form or page calls the things a problem names.
 export interface RefusalNames {
-  // Each field by its name in the request, a line's field without its `lines[<i>].`, `added_lines[<i>].` or
-  // `planned_allocations[<i>].`.
+  // Each field by its name in the request, a line's field without its `lines[<i>].`, `added_lines[<i>].`,
+  // `planned_allocations[<i>].` or `alternate_units[<i>].`; and the lines as a whole, where the form calls them something
+  // other than รายการ.
   fields: Record<string, string>;
   // The line at `index` of the request, as the person sees it: its number, or its Stock Material; '' where the problem
   // shows on the line itself.
@@ -141,7 +143,7 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   TOO_LONG: ({ max_length }, field) => `${field}ยาวได้ไม่เกิน ${max_length} ตัวอักษร`,
   CONTROL_CHARACTERS: (_, field) => `${field}มีอักขระที่ใช้ไม่ได้`,
   NO_LINE: () => 'ต้องมีอย่างน้อย 1 รายการ',
-  TOO_MANY_LINES: ({ max_lines }) => `มีรายการได้ไม่เกิน ${max_lines} รายการ`,
+  TOO_MANY_LINES: ({ max_lines }, field = 'รายการ') => `มี${field}ได้ไม่เกิน ${max_lines} รายการ`,
   // Where a line is called by its Stock Material, the line it repeats has the same name.
   REPEATED_STOCK_MATERIAL: ({ repeated_line }, _field, names, line) =>
     names.line(repeated_line) === line ? 'มีวัสดุนี้มากกว่า 1 รายการ' : `ใช้วัสดุเดียวกับ${names.line(repeated_line)}`,
@@ -159,7 +161,8 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   REPEATED_STOCK_MATERIAL_AND_UNIT: ({ repeated_line }, _field, names, line) =>
     names.line(repeated_line) === line ? `มีวัสดุและ${UNIT_LABEL}นี้มากกว่า 1 รายการ` : `ใช้วัสดุและ${UNIT_LABEL}เดียวกับ${names.line(repeated_line)}`,
   STOCK_MATERIAL_AND_UNIT_OF_VOIDED_LINE: ({ recorded_position }) => `ใช้วัสดุและ${UNIT_LABEL}เดียวกับรายการที่ ${recorded_position + 1} ที่ยกเลิก`,
-  INACTIVE_LIST_ENTRY: ({ list_entry }, field) => `${field} "${list_entry.name}" ${INACTIVE_LABEL}แล้ว`,
+  // Where a line is called by the entry's name, the name is not said again (#382 SQ1).
+  INACTIVE_LIST_ENTRY: ({ list_entry }, field, _names, line) => (line === list_entry.name ? `${field}นี้${INACTIVE_LABEL}แล้ว` : `${field} "${list_entry.name}" ${INACTIVE_LABEL}แล้ว`),
   // The Opening Balance itself follows as a link (InEffectHolderLink).
   DATE_NOT_AFTER_OPENING_BALANCE: ({ date_field, stock_material, in_effect_opening_balance }, _field, { fields }) =>
     `${fields[date_field]}ต้องหลัง ${thaiDate(in_effect_opening_balance.as_of_date)} เพราะ ${stock_material.name} มี${OPENING_BALANCE_LABEL} ณ วันนั้น`,
@@ -174,6 +177,8 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   OUT_OF_RANGE: (_, field) => `${field}มากเกินไป`,
   NOT_GREATER_THAN_ZERO: (_, field) => `${field}ต้องมากกว่า 0`,
   LESS_THAN_ZERO: (_, field) => `${field}ต้องไม่น้อยกว่า 0`,
+  // #382: a Stock Material's Conversion Factor or Minimum Stock.
+  FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT: (_, field) => `${field}ต้องเป็นจำนวนเต็ม เพราะ${BASE_UNIT_LABEL}${WHOLE_NUMBER_UNIT_LABEL}`,
   FRACTION_IN_WHOLE_NUMBER_UNIT: (_, field) => `${field}ต้องเป็นจำนวนเต็มใน${UNIT_LABEL}นี้`,
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`,
   BASE_QUANTITY_OUT_OF_RANGE: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มากเกินไป`,
@@ -243,7 +248,7 @@ export const refusalText = (problem: RefusalProblem, names: RefusalNames): strin
   if (!Object.hasOwn(TEXTS, problem.code)) {
     return problem.message;
   }
-  const [, index, name] = /^(?:(?:lines|planned_allocations)\[(\d+)\]\.|added_lines\[\d+\]\.)?(.*)$/.exec(problem.field ?? '')!;
+  const [, index, name] = /^(?:(?:lines|planned_allocations|alternate_units)\[(\d+)\]\.|added_lines\[\d+\]\.)?(.*)$/.exec(problem.field ?? '')!;
   const line = index === undefined ? '' : names.line(Number(index));
   const text = (TEXTS[problem.code] as ReasonText<RefusalProblem>)(problem, names.fields[name], names, line);
   if (text === null) {

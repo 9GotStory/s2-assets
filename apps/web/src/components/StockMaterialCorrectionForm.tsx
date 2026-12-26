@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { STOCK_MATERIAL_REFUSAL_NAMES } from './catalogRefusalNames';
 import { ListEntrySelect } from './ListEntryFields';
 import { LoanSaveForm } from './LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
+import { refusalProblems } from './RefusalProblems';
 import { BRAND_LABEL, MATERIAL_CORRECTION_LABEL, MODEL_LABEL, SPECIFICATION_LABEL, STOCK_MATERIAL_LABEL, type StockMaterialDetail } from './materialFacts';
 import { useBrandList } from './materialQueries';
 
@@ -79,7 +81,7 @@ export const StockMaterialCorrectionForm: React.FC<StockMaterialCorrectionFormPr
         specification: specification.trim() || null,
         reason: reason.trim(),
       })}
-      refusedList={() => null}
+      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, 'ยังบันทึกการแก้ไขไม่ได้ กรุณาแก้ตามรายการนี้', 'stock-material-correction-problems')}
       forbiddenMessage="คุณไม่มีสิทธิ์แก้ไขข้อมูลวัสดุ"
       refusedMessage="ไม่สามารถบันทึกการแก้ไขได้"
       staleMessage="มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่"
