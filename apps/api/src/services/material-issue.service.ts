@@ -2,14 +2,15 @@ import * as crypto from 'node:crypto';
 import pg from 'pg';
 import { bangkokDate, isCalendarDate, normalizeLine, normalizeText } from './assignment.service.ts';
 import { formatDecimal, scaledOfStored } from './exact-decimal.ts';
-import { issueLineQuantityOf, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
+import { issueLineQuantityOf, issueLineRefusalMessage, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
 import { materialRequestForIssue, requestedItemsForIssue, type RequestedItemForIssue } from './material-request-issuable.ts';
 import { ISSUABLE_STATES } from './material-request-state.ts';
 import { lockedMaterialRequest, materialRequestStateOf, recordHistory, refuseStale } from './material-request.service.ts';
-import { openingBalancesInEffectOf, type InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
+import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { requestableMaterialForDecision, type RequestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { materialReturnsHoldingIssueLines, returnsOfIssueLines, type InEffectMaterialReturn } from './material-return-read.service.ts';
-import { eachReturnOnce, planIssueCorrection, type HeldProblem, type IssueCorrectionFacts } from './material-issue-correction.ts';
+import { eachReturnOnce, planIssueCorrection, type HeldProblem, type IssueCorrectionFacts, type IssueCorrectionProblem } from './material-issue-correction.ts';
 import { refuseNewNegativeRunningBalance } from './negative-running-balance.ts';
 import { refuseNegativeStock } from './negative-stock.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
@@ -54,35 +55,14 @@ export interface RecordedMaterialIssue {
   issue_number: string;
 }
 
-// One rule a Material Issue breaks against the data read under its locks: the field it names and why, with the current
-// figures a person needs to put it right (#304 P6; #305 R5).
-export interface IssueProblem {
-  field: string;
-  message: string;
-  // The Requested Item's Remaining-to-Issue in its Request Unit, on a line above it.
-  remaining_to_issue?: string;
-  // The Stock Material's Current Stock and how far its lines together go beyond it, in its Base Unit, on a short line.
-  current_stock?: string;
-  shortfall?: string;
-  base_unit?: { unit_id: string; name: string };
-  // The Opening Balance in effect whose As-of Date the Issue Date must follow.
-  in_effect_opening_balance?: InEffectOpeningBalance;
-  // F013-T7 (#339 R5): on an Issue Correction's line taking its Requested Item beyond its Allowed Quantity, both figures
-  // in the Request Unit, the Issued Quantity as corrected.
-  allowed_quantity?: string;
-  issued_quantity?: string;
-  // F013-T7 (#339 SQ1): the voided Material Returns that keep a line on its Stock Material.
-  voided_material_returns?: InEffectMaterialReturn[];
-}
-
-// A Material Issue that breaks rules read under its locks, every problem at once, in the shape of NOT_DECIDABLE (P6);
-// nothing is written.
+// A Material Issue that breaks rules read under its locks, every problem at once, in the shape of NOT_DECIDABLE (P6),
+// each with its code and the current figures a person needs to put it right (#305 R5; #369); nothing is written.
 export class MaterialIssueNotIssuableError extends Error {
   statusCode = 409;
   code = 'NOT_ISSUABLE';
-  problems: IssueProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: IssueProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Material Issue cannot be saved: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'MaterialIssueNotIssuableError';
     this.problems = problems;
@@ -168,9 +148,9 @@ export const MAX_ISSUE_LINES = 200;
 export class MaterialIssueNotCorrectableError extends Error {
   statusCode = 409;
   code = 'NOT_CORRECTABLE';
-  problems: IssueProblem[];
+  problems: IssueCorrectionProblem[];
 
-  constructor(problems: IssueProblem[]) {
+  constructor(problems: IssueCorrectionProblem[]) {
     super(`The Material Issue cannot be corrected: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'MaterialIssueNotCorrectableError';
     this.problems = problems;
@@ -240,7 +220,7 @@ interface IssueFacts {
 // stored as absent when blank (P11); a wrong one answers 400 (#305 SQ1).
 const headerOf = (input: Pick<RecordIssueInput, 'issue_date' | 'recipient_name' | 'note'>) => {
   if (!isCalendarDate(input.issue_date)) {
-    throw new ValidationError('issue_date must be a date (YYYY-MM-DD)');
+    throw new ValidationError('issue_date must be a date (YYYY-MM-DD)', { field: 'issue_date', code: 'NOT_A_DATE' });
   }
   return {
     issue_date: input.issue_date,
@@ -398,46 +378,52 @@ export class MaterialIssueService {
       const today = bangkokDate(this.clock());
       const { request_date: requestDate } = (await materialRequestForIssue(client, requestId))!;
 
-      const problems: IssueProblem[] = [];
+      const problems: RefusalProblem[] = [];
       if (lines.length === 0) {
-        problems.push({ field: 'lines', message: 'lines must hold at least one line' });
+        problems.push({ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' });
       }
       if (header.issue_date > today) {
-        problems.push({ field: 'issue_date', message: `issue_date must not be after today (${today}, Asia/Bangkok)` });
+        problems.push({ field: 'issue_date', message: `issue_date must not be after today (${today}, Asia/Bangkok)`, code: 'AFTER_TODAY', today });
       }
       if (header.issue_date < requestDate) {
-        problems.push({ field: 'issue_date', message: `issue_date must not be before the day the Material Request was made (${requestDate}, Asia/Bangkok)` });
+        problems.push({
+          field: 'issue_date',
+          message: `issue_date must not be before the day the Material Request was made (${requestDate}, Asia/Bangkok)`,
+          code: 'BEFORE_REQUEST_DATE',
+          request_date: requestDate,
+        });
       }
       const seen = new Map<string, number>();
       const issuable: IssuableLine[] = [];
       for (const line of lines) {
         const at = `lines[${line.position}]`;
-        const refuse = (field: string, message: string, extra: Partial<IssueProblem> = {}) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...extra });
+        const refuse = (field: string, message: string, reason: RefusalReason) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...reason });
         const item = items.get(line.requested_item_id);
         if (item === undefined) {
-          refuse('requested_item_id', 'is not a Requested Item of this Material Request');
+          refuse('requested_item_id', 'is not a Requested Item of this Material Request', { code: 'UNKNOWN_REQUESTED_ITEM' });
           continue;
         }
         if (!ISSUABLE_STATES.includes(item.state)) {
-          refuse('requested_item_id', `is ${item.state}, with no Remaining-to-Issue`);
+          refuse('requested_item_id', `is ${item.state}, with no Remaining-to-Issue`, { code: 'NO_REMAINING_TO_ISSUE', requested_item_state: item.state });
           continue;
         }
         const pair = `${line.requested_item_id} ${line.stock_material_id}`;
-        if (seen.has(pair)) {
-          refuse('stock_material_id', `names the Requested Item and Stock Material of lines[${seen.get(pair)}] again`);
+        const earlier = seen.get(pair);
+        if (earlier !== undefined) {
+          refuse('stock_material_id', `names the Requested Item and Stock Material of lines[${earlier}] again`, { code: 'REPEATED_REQUESTED_ITEM_AND_STOCK_MATERIAL', repeated_line: earlier });
           continue;
         }
         seen.set(pair, line.position);
         const requestable = requestables.get(item.requestable_material_id)!;
         // A current Compatible Stock Material, Inactive or not, planned or not (Q7, Q12).
         if (!requestable.compatible_stock_material_ids.includes(line.stock_material_id)) {
-          refuse('stock_material_id', 'is not a Compatible Stock Material of the Requestable Material');
+          refuse('stock_material_id', 'is not a Compatible Stock Material of the Requestable Material', { code: 'NOT_COMPATIBLE_STOCK_MATERIAL' });
           continue;
         }
         const name = lockedStockMaterials.get(line.stock_material_id)!;
         const { current_stock: currentStock } = figures.get(line.stock_material_id)!;
         if (currentStock === null) {
-          refuse('stock_material_id', `names ${name}, which has no Stock Movement`);
+          refuse('stock_material_id', `names ${name}, which has no Stock Movement`, { code: 'NO_STOCK_MOVEMENT' });
           continue;
         }
         const materialUnits = units.get(line.stock_material_id)!;
@@ -445,12 +431,15 @@ export class MaterialIssueService {
         // Unit always has its Conversion Factor (0026).
         const requestUnit = materialUnits.find(({ unit_id }) => unit_id === item.request_unit.unit_id);
         if (!requestUnit?.is_active) {
-          refuse('stock_material_id', `names ${name}, which does not count the Request Unit as an active Unit`);
+          refuse('stock_material_id', `names ${name}, which does not count the Request Unit as an active Unit`, { code: 'REQUEST_UNIT_NOT_ACTIVE', request_unit: item.request_unit });
           continue;
         }
         const openingBalance = openingBalances.get(line.stock_material_id);
         if (openingBalance !== undefined && header.issue_date <= openingBalance.as_of_date) {
           refuse('stock_material_id', `names ${name}, whose Opening Balance ${openingBalance.opening_balance_number} is as of ${openingBalance.as_of_date}: issue_date must be after it`, {
+            code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+            date_field: 'issue_date',
+            stock_material: { id: line.stock_material_id, name },
             in_effect_opening_balance: openingBalance,
           });
           continue;
@@ -460,7 +449,7 @@ export class MaterialIssueService {
         const unitId = line.unit_id ?? item.request_unit.unit_id;
         const refusal = unitRefusal(materialUnits, unitId);
         if (refusal !== null) {
-          refuse('unit_id', refusal);
+          refuse('unit_id', issueLineRefusalMessage(refusal), refusal);
           continue;
         }
         const counted = issueLineQuantityOf(materialUnits, unitId, line.quantity, {
@@ -469,7 +458,7 @@ export class MaterialIssueService {
           whole_number_only: requestable.whole_number_only,
         });
         if (!counted.ok) {
-          refuse('quantity', counted.refusal);
+          refuse('quantity', issueLineRefusalMessage(counted.refusal), counted.refusal);
           continue;
         }
         issuable.push({
@@ -916,7 +905,7 @@ const correctionFactsOf = (input: CorrectIssueInput): IssueCorrectionFacts => {
 };
 
 // Per Requested Item, its lines together above its Remaining-to-Issue: a problem on each of them, carrying it (Q8).
-const beyondRemaining = (lines: IssuableLine[]): IssueProblem[] => {
+const beyondRemaining = (lines: IssuableLine[]): RefusalProblem[] => {
   const totals = new Map<string, bigint>();
   for (const { item, scaled } of lines) {
     totals.set(item.id, (totals.get(item.id) ?? 0n) + scaled);
@@ -926,13 +915,15 @@ const beyondRemaining = (lines: IssuableLine[]): IssueProblem[] => {
     .map(({ position, item }) => ({
       field: `lines[${position}].quantity`,
       message: `lines[${position}].quantity takes its Requested Item beyond its Remaining-to-Issue of ${item.remaining_to_issue} ${item.request_unit.name}`,
+      code: 'ABOVE_REMAINING_TO_ISSUE',
       remaining_to_issue: item.remaining_to_issue!,
+      request_unit: item.request_unit,
     }));
 };
 
 // Per Stock Material, the Base Quantities of its lines together above its Current Stock: a problem on each of them,
 // carrying Current Stock and the shortfall in the Base Unit (Q8, MSL-12). Exactly equal is accepted.
-const beyondStock = (lines: IssuableLine[], figures: Map<string, { current_stock: string | null }>, units: Map<string, StockMaterialUnit[]>): IssueProblem[] => {
+const beyondStock = (lines: IssuableLine[], figures: Map<string, { current_stock: string | null }>, units: Map<string, StockMaterialUnit[]>): RefusalProblem[] => {
   const totals = new Map<string, bigint>();
   for (const { stock_material_id: id, base_scaled: baseScaled } of lines) {
     totals.set(id, (totals.get(id) ?? 0n) + baseScaled);
@@ -948,6 +939,7 @@ const beyondStock = (lines: IssuableLine[], figures: Map<string, { current_stock
       {
         field: `lines[${position}].quantity`,
         message: `lines[${position}].quantity takes more than the Current Stock of ${currentStock} ${base.name}, short by ${formatDecimal(shortfall)} ${base.name}`,
+        code: 'ABOVE_CURRENT_STOCK',
         current_stock: currentStock,
         shortfall: formatDecimal(shortfall),
         base_unit: { unit_id: base.unit_id, name: base.name },

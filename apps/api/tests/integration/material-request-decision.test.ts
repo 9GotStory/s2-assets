@@ -53,6 +53,13 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
     expect(await requestOf(id, reader)).toEqual(before);
   };
 
+  // A decide refused as VALIDATION_FAILED over its reason with `message`, carrying it as its one problem with `reason`,
+  // why in a code and its figures (#369), and nothing written.
+  const expectReasonRefused = async (res: Answer, message: string, reason: Record<string, unknown>, id: string, before: unknown) => {
+    expect(res.json()).toEqual({ statusCode: 400, code: 'VALIDATION_FAILED', error: 'VALIDATION_FAILED', message, problems: [{ field: 'reason', message, ...reason }] });
+    await expectRefused(res, 400, 'VALIDATION_FAILED', message, id, before);
+  };
+
   // The whole body of a write refused with the current state (#270 P5): Feature 002's shape with the Material Request's
   // version and state now, the Requested Item's state when the write names one, and the version it expected.
   const refusalBody = (code: string, message: string, current: Record<string, unknown>, expectedVersion: number) => ({
@@ -147,16 +154,17 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       const url = `/material-requests/${id}/requested-items/${items[0]}/decision`;
       const message = 'reason is required when the outcome is DENIED';
 
-      await expectRefused(await api.post(officer, url, { expected_version: version, outcome: 'DENIED' }, { 'x-retry-token': crypto.randomUUID() }), 400, 'VALIDATION_FAILED', message, id, before);
-      await expectRefused(await decide(id, items[0], { version, reason: null }), 400, 'VALIDATION_FAILED', message, id, before);
-      await expectRefused(await decide(id, items[0], { version, reason: ' \n\t ' }), 400, 'VALIDATION_FAILED', message, id, before);
+      const required = { code: 'REQUIRED' };
+      await expectReasonRefused(await api.post(officer, url, { expected_version: version, outcome: 'DENIED' }, { 'x-retry-token': crypto.randomUUID() }), message, required, id, before);
+      await expectReasonRefused(await decide(id, items[0], { version, reason: null }), message, required, id, before);
+      await expectReasonRefused(await decide(id, items[0], { version, reason: ' \n\t ' }), message, required, id, before);
     });
 
     it('takes a reason of 500 characters, trimmed, and refuses one character more, writing nothing', async () => {
       const { id, version, items } = await pendingRequest(1);
       const before = await requestOf(id, officer);
 
-      await expectRefused(await decide(id, items[0], { version, reason: 'ก'.repeat(501) }), 400, 'VALIDATION_FAILED', 'reason must be at most 500 characters', id, before);
+      await expectReasonRefused(await decide(id, items[0], { version, reason: 'ก'.repeat(501) }), 'reason must be at most 500 characters', { code: 'TOO_LONG', max_length: 500 }, id, before);
       expect((await decide(id, items[0], { version, reason: ` ${'ก'.repeat(500)} ` })).statusCode).toBe(200);
       expect((await requestOf(id, officer)).requested_items[0].decision.reason).toBe('ก'.repeat(500));
     });
@@ -165,7 +173,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       const { id, version, items } = await pendingRequest(1);
       const before = await requestOf(id, officer);
 
-      await expectRefused(await decide(id, items[0], { version, reason: 'ไม่มี\u0007งบ' }), 400, 'VALIDATION_FAILED', 'reason must not contain control characters', id, before);
+      await expectReasonRefused(await decide(id, items[0], { version, reason: 'ไม่มี\u0007งบ' }), 'reason must not contain control characters', { code: 'CONTROL_CHARACTERS' }, id, before);
       expect((await decide(id, items[0], { version, reason: 'ไม่มี\tงบ\nขอบคุณ' })).statusCode).toBe(200);
       expect((await requestOf(id, officer)).requested_items[0].decision.reason).toBe('ไม่มี\tงบ\nขอบคุณ');
     });

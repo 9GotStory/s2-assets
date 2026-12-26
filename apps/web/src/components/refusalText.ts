@@ -1,8 +1,19 @@
 import { thaiDate } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
-import { BASE_UNIT_LABEL, INACTIVE_LABEL, UNIT_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL } from './materialFacts';
+import { ISSUED_QUANTITY_LABEL, REMAINING_TO_ISSUE_LABEL } from './materialIssueFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
+import {
+  ALLOWED_QUANTITY_LABEL,
+  CREATE_MATERIAL_REQUEST_LABEL,
+  MATERIAL_REQUEST_LABEL,
+  REQUESTED_ITEM_LABEL,
+  REQUESTED_ITEM_STATE_LABELS,
+  REQUESTED_QUANTITY_LABEL,
+  type RequestedItemState,
+} from './materialRequestFacts';
 import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
+import { COMPATIBLE_STOCK_MATERIAL_LABEL, REQUEST_UNIT_LABEL } from './requestableMaterialFacts';
 
 // #367 (#365): why a material write was refused, in Thai, from the problem's code and figures. The API's codes are in
 // apps/api/src/services/refusal-reason.ts; tests/e2e/support/refusal-reasons.ts fails the typecheck when one of them, or
@@ -10,6 +21,9 @@ import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
 
 // The Stock Material a problem is about, and the record in effect that holds it.
 type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEffectHolder;
+
+// The Request Unit a Requested Item's quantities are in.
+type InRequestUnit = { request_unit: { name: string } };
 
 // Each code with the figures its text needs.
 interface ReasonFigures {
@@ -42,6 +56,21 @@ interface ReasonFigures {
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: unknown;
   BASE_QUANTITY_OUT_OF_RANGE: unknown;
   BASE_QUANTITY_NOT_WHOLE: unknown;
+  NOT_COMPATIBLE_STOCK_MATERIAL: unknown;
+  NO_STOCK_MOVEMENT: unknown;
+  UNKNOWN_REQUESTED_ITEM: unknown;
+  REQUEST_UNIT_NOT_ACTIVE: InRequestUnit;
+  FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL: InRequestUnit;
+  NOT_EXACT_IN_REQUEST_UNIT: InRequestUnit;
+  REQUEST_UNIT_QUANTITY_NOT_WHOLE: { request_unit_quantity: string } & InRequestUnit;
+  BEFORE_REQUEST_DATE: { request_date: string };
+  NO_REMAINING_TO_ISSUE: { requested_item_state: RequestedItemState };
+  REPEATED_REQUESTED_ITEM_AND_STOCK_MATERIAL: unknown;
+  ABOVE_REMAINING_TO_ISSUE: { remaining_to_issue: string } & InRequestUnit;
+  ABOVE_CURRENT_STOCK: { current_stock: string; shortfall: string; base_unit: { name: string } };
+  ABOVE_REQUESTED_QUANTITY: { allowed_quantity: string; requested_quantity: string } & InRequestUnit;
+  REQUIRED_BELOW_REQUESTED_QUANTITY: { allowed_quantity: string; requested_quantity: string } & InRequestUnit;
+  BELOW_ISSUED_QUANTITY: { allowed_quantity: string; issued_quantity: string } & InRequestUnit;
 }
 
 export type RefusalReason = { [Code in keyof ReasonFigures]: { code: Code } & ReasonFigures[Code] }[keyof ReasonFigures];
@@ -51,9 +80,10 @@ export type RefusalProblem = { field: string | null; message: string } & InEffec
 
 // What a form or page calls the things a problem names.
 export interface RefusalNames {
-  // Each field by its name in the request, a line's field without its `lines[<i>].`.
+  // Each field by its name in the request, a line's field without its `lines[<i>].` or `planned_allocations[<i>].`.
   fields: Record<string, string>;
-  // The line at `index` of the request, as the person sees it: its number, or its Stock Material.
+  // The line at `index` of the request, as the person sees it: its number, or its Stock Material; '' where the problem
+  // shows on the line itself.
   line: (index: number) => string;
   // The record the write is about, such as "ยอดตั้งต้น".
   record: string;
@@ -107,6 +137,26 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`,
   BASE_QUANTITY_OUT_OF_RANGE: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มากเกินไป`,
   BASE_QUANTITY_NOT_WHOLE: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}ต้องเป็นจำนวนเต็ม`,
+  // #369: the decide form's and the issue form's.
+  NOT_COMPATIBLE_STOCK_MATERIAL: () => `วัสดุนี้ไม่ใช่${COMPATIBLE_STOCK_MATERIAL_LABEL}ของ${REQUESTED_ITEM_LABEL}แล้ว`,
+  NO_STOCK_MOVEMENT: () => `วัสดุนี้${NO_STOCK_MOVEMENT_LABEL}`,
+  UNKNOWN_REQUESTED_ITEM: () => `${REQUESTED_ITEM_LABEL}นี้ไม่อยู่ใน${MATERIAL_REQUEST_LABEL}นี้`,
+  REQUEST_UNIT_NOT_ACTIVE: ({ request_unit }) => `วัสดุนี้ไม่มี${REQUEST_UNIT_LABEL} (${request_unit.name}) หรือ${INACTIVE_LABEL}หน่วยนี้แล้ว`,
+  FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL: ({ request_unit }, field) => `${field}ต้องเป็นจำนวนเต็ม${request_unit.name}`,
+  NOT_EXACT_IN_REQUEST_UNIT: ({ request_unit }, field) => `${field}ไม่ลงตัวเป็น${request_unit.name}ในทศนิยม 4 ตำแหน่ง`,
+  REQUEST_UNIT_QUANTITY_NOT_WHOLE: ({ request_unit_quantity, request_unit }, field) =>
+    `${field}คิดเป็น ${request_unit_quantity} ${request_unit.name} ต้องเป็นจำนวนเต็ม${request_unit.name}`,
+  BEFORE_REQUEST_DATE: ({ request_date }, field) => `${field}ต้องไม่ก่อนวันที่${CREATE_MATERIAL_REQUEST_LABEL} (${thaiDate(request_date)})`,
+  NO_REMAINING_TO_ISSUE: ({ requested_item_state }) => `${REQUESTED_ITEM_LABEL}นี้${REQUESTED_ITEM_STATE_LABELS[requested_item_state]} ไม่มี${REMAINING_TO_ISSUE_LABEL}`,
+  REPEATED_REQUESTED_ITEM_AND_STOCK_MATERIAL: () => `มี${REQUESTED_ITEM_LABEL}และวัสดุนี้มากกว่า 1 รายการ`,
+  ABOVE_REMAINING_TO_ISSUE: ({ remaining_to_issue, request_unit }) => `เกิน${REMAINING_TO_ISSUE_LABEL} ${remaining_to_issue} ${request_unit.name}`,
+  ABOVE_CURRENT_STOCK: ({ current_stock, shortfall, base_unit }) => `มากกว่า${CURRENT_STOCK_LABEL} ${current_stock} ${base_unit.name} (ขาดอีก ${shortfall} ${base_unit.name})`,
+  ABOVE_REQUESTED_QUANTITY: ({ allowed_quantity, requested_quantity, request_unit }) =>
+    `${ALLOWED_QUANTITY_LABEL} ${allowed_quantity} ${request_unit.name} เกิน${REQUESTED_QUANTITY_LABEL} ${requested_quantity} ${request_unit.name}`,
+  REQUIRED_BELOW_REQUESTED_QUANTITY: ({ allowed_quantity, requested_quantity, request_unit }, field) =>
+    `ต้องระบุ${field} เพราะ${ALLOWED_QUANTITY_LABEL} ${allowed_quantity} ${request_unit.name} น้อยกว่า${REQUESTED_QUANTITY_LABEL} ${requested_quantity} ${request_unit.name}`,
+  BELOW_ISSUED_QUANTITY: ({ allowed_quantity, issued_quantity, request_unit }) =>
+    `${ALLOWED_QUANTITY_LABEL} ${allowed_quantity} ${request_unit.name} น้อยกว่าที่${ISSUED_QUANTITY_LABEL} ${issued_quantity} ${request_unit.name}`,
 };
 
 /**
@@ -117,7 +167,7 @@ export const refusalText = (problem: RefusalProblem, names: RefusalNames): strin
   if (!Object.hasOwn(TEXTS, problem.code)) {
     return problem.message;
   }
-  const [, index, name] = /^(?:lines\[(\d+)\]\.)?(.*)$/.exec(problem.field ?? '')!;
+  const [, index, name] = /^(?:(?:lines|planned_allocations)\[(\d+)\]\.)?(.*)$/.exec(problem.field ?? '')!;
   const line = index === undefined ? '' : names.line(Number(index));
   const text = (TEXTS[problem.code] as ReasonText<RefusalProblem>)(problem, names.fields[name], names, line);
   if (text === null) {

@@ -217,11 +217,11 @@ export function normalizeText(value: unknown, field: string, maxLength: number, 
 // One line of text: trimmed, blank as none, bounded, and with no control character, even at its ends.
 export const normalizeLine = (value: string | null | undefined, field: string, maxLength: number): string | null => {
   if (hasStrictControlChars(value ?? '')) {
-    throw new ValidationError(`${field} must not contain control characters`);
+    throw new ValidationError(`${field} must not contain control characters`, { field, code: 'CONTROL_CHARACTERS' });
   }
   const text = value?.trim() ?? '';
   if (text.length > maxLength) {
-    throw new ValidationError(`${field} must be at most ${maxLength} characters`);
+    throw new ValidationError(`${field} must be at most ${maxLength} characters`, { field, code: 'TOO_LONG', max_length: maxLength });
   }
   return text.length > 0 ? text : null;
 };

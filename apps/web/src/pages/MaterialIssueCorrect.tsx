@@ -21,7 +21,7 @@ import {
   type IssueCorrectionContext,
   type IssueCorrectionContextItem,
   type IssueCorrectionContextLine,
-  type IssueProblem,
+  type IssueCorrectionProblem,
 } from '../components/materialIssueFacts';
 import { useCsrfToken } from '../components/materialQueries';
 import { RECALCULATE_LABEL } from '../components/materialReceiptFacts';
@@ -81,9 +81,9 @@ interface AddedEntry {
 const sameQuantity = (a: string, b: string): boolean => scaled(a.trim()) === scaled(b);
 
 // What a problem says: the Requested Item's figures when a line would take it beyond its Allowed Quantity (#304 P6),
-// the server's message otherwise, as the issue form shows it; each Material Return it names links to its page. Only a
-// line's problem names the figures, so only a line's gives its Request Unit.
-const ProblemItem: React.FC<{ problem: IssueProblem; requestUnit?: Unit }> = ({ problem, requestUnit }) => (
+// the server's message otherwise; each Material Return it names links to its page. Only a line's problem names the
+// figures, so only a line's gives its Request Unit.
+const ProblemItem: React.FC<{ problem: IssueCorrectionProblem; requestUnit?: Unit }> = ({ problem, requestUnit }) => (
   <p role="alert" style={problemStyle}>
     {problem.allowed_quantity !== undefined
       ? `ทำให้${ISSUED_QUANTITY_LABEL} ${problem.issued_quantity} ${requestUnit!.name} เกิน${ALLOWED_QUANTITY_LABEL} ${problem.allowed_quantity} ${requestUnit!.name}`
@@ -99,7 +99,7 @@ const ProblemItem: React.FC<{ problem: IssueProblem; requestUnit?: Unit }> = ({ 
   </p>
 );
 
-const Problems: React.FC<{ problems: IssueProblem[] | undefined; requestUnit?: Unit; testId: string }> =({ problems, requestUnit, testId }) =>
+const Problems: React.FC<{ problems: IssueCorrectionProblem[] | undefined; requestUnit?: Unit; testId: string }> =({ problems, requestUnit, testId }) =>
   problems === undefined ? null : (
     <div data-testid={testId}>
       {problems.map((problem) => (
@@ -145,7 +145,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
   const [entryError, setEntryError] = useState<string | null>(null);
   // The problems a refusal names, by where they show: `line:<id>`, `added:<key>`, or `other`. A refusal names a line by
   // its place in the request sent.
-  const [problems, setProblems] = useState<Record<string, IssueProblem[]>>({});
+  const [problems, setProblems] = useState<Record<string, IssueCorrectionProblem[]>>({});
   const sentRef = useRef<{ lines: string[]; added: number[] }>({ lines: [], added: [] });
 
   // An Issue Line in effect counts toward its Requested Item's Issued Quantity, which its Allowed Quantity bounds: its
@@ -222,7 +222,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
   };
 
   // Where a problem shows: on the line or added line its field names, or above them.
-  const placeOf = ({ field }: IssueProblem): string => {
+  const placeOf = ({ field }: IssueCorrectionProblem): string => {
     const at = /^(lines|added_lines)\[(\d+)\]/.exec(field);
     if (at === null) {
       return 'other';
@@ -240,7 +240,7 @@ const IssueCorrectionForm: React.FC<FormProps> = ({ id, context, csrfToken, reas
     if (body?.code !== 'NOT_CORRECTABLE' && body?.code !== 'HELD_BY_LATER_RECORD') {
       return null;
     }
-    const named: IssueProblem[] = body.problems;
+    const named: IssueCorrectionProblem[] = body.problems;
     const placed = Object.fromEntries([...new Set(named.map(placeOf))].map((place) => [place, named.filter((problem) => placeOf(problem) === place)]));
     setProblems(placed);
     return (

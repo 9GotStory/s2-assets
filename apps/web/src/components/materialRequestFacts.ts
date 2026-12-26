@@ -147,12 +147,6 @@ export interface DecisionContextPlannedEntry {
   is_compatible: boolean;
 }
 
-// F011-T2 (#272): one rule a plan broke, naming its field, such as planned_allocations[0].quantity (#270 P5).
-export interface DecisionProblem {
-  field: string;
-  message: string;
-}
-
 // F009-T4 writes CREATED; F009-T5 writes a Requested Item's Cancel and a Material Request's, each naming the Requested
 // Items it Cancelled; F011-T1 a Requested Item decided, naming it (#270 P9); F011-T4 its Decision revised, naming it;
 // F012-T1 a Material Issue, naming the Requested Items it handed over for and its Issue Number (#304 P9); F013-T1 a

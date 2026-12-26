@@ -14,9 +14,8 @@ cd "$(dirname "$0")/.."
 CODES=apps/web/src/components/refusalText.ts
 TESTS=apps/api/tests/integration
 
-declare -A EXEMPT=(
-  [UNKNOWN_UNIT]="a Unit its Stock Material lacks is refused before the quantity is read, and no Unit of a Stock Material is removed"
-)
+# As [CODE]="why no request causes it".
+declare -A EXEMPT=()
 
 codes=$(sed -n '/^interface ReasonFigures {/,/^}/p' "$CODES" | sed -nE 's/^  ([A-Z][A-Z_]+):.*/\1/p')
 [[ -n $codes ]] || { echo "check-refusal-codes: no code of ReasonFigures found in $CODES" >&2; exit 1; }

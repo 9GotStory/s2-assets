@@ -19,6 +19,13 @@ export const REMAINING_TO_ISSUE_LABEL = 'ค้างจ่าย';
 export const PARTLY_ISSUED_LABEL = 'จ่ายบางส่วน';
 export const ISSUE_COMPLETE_LABEL = 'จ่ายเสร็จแล้ว';
 export const RECIPIENT_NAME_LABEL = 'ผู้รับวัสดุ';
+// #369: the fields a refusal names and an Issue Correction records a change of, as the Material Issue pages call them.
+export const MATERIAL_ISSUE_FIELD_LABELS: Record<string, string> = {
+  issue_date: ISSUE_DATE_LABEL,
+  recipient_name: RECIPIENT_NAME_LABEL,
+  note: 'หมายเหตุ',
+  quantity: 'จำนวนที่จ่าย',
+};
 // #304 Q3: the summary's submit; nothing is saved before it.
 export const CONFIRM_ISSUE_LABEL = 'ยืนยันการจ่าย';
 // #304 P11: ผู้รับวัสดุ is at most 200 characters and the note at most 2000.
@@ -99,18 +106,12 @@ export interface IssueContext {
   requested_items: IssueContextRequestedItem[];
 }
 
-// One rule a Material Issue broke, naming its field, such as lines[0].quantity, with the figures that put it right
-// (#304 P6).
-export interface IssueProblem {
+// One rule an Issue Correction broke, naming its field, such as lines[0].quantity, with the figures that put it right
+// (#304 P6; F013-T7, #339 R5, R6, SQ1): the Requested Item's Allowed and Issued Quantities, the voided Material Returns
+// that keep a line's Stock Material, and the Material Returns in effect holding it.
+export interface IssueCorrectionProblem {
   field: string;
   message: string;
-  remaining_to_issue?: string;
-  current_stock?: string;
-  shortfall?: string;
-  base_unit?: { unit_id: string; name: string };
-  in_effect_opening_balance?: InEffectOpeningBalance;
-  // F013-T7 (#339 R5, R6, SQ1): an Issue Correction's: the Requested Item's Allowed and Issued Quantities, the voided
-  // Material Returns that keep a line's Stock Material, and the Material Returns in effect holding it.
   allowed_quantity?: string;
   issued_quantity?: string;
   voided_material_returns?: NamedMaterialReturn[];

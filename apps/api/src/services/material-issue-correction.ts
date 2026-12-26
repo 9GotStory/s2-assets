@@ -1,6 +1,5 @@
 import { formatDecimal, parseDecimal, scaledOfStored } from './exact-decimal.ts';
-import { issueLineQuantityOf, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
-import type { IssueProblem } from './material-issue.service.ts';
+import { issueLineQuantityOf, issueLineRefusalMessage, unitRefusal, type IssueLineValues, type RecordedIssueLine } from './issue-line-quantity.ts';
 import type { RequestedItemForIssue } from './material-request-issuable.ts';
 import type { InEffectMaterialReturn, IssueLineReturns } from './material-return-read.service.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
@@ -83,6 +82,20 @@ export interface PlannedAddedLine {
   after: IssueLineValues;
 }
 
+// One rule an Issue Correction breaks: the field it names and why, with the figures a person needs to put it right (R5).
+export interface IssueCorrectionProblem {
+  field: string;
+  message: string;
+  // The Opening Balance in effect whose As-of Date the Issue Date must follow.
+  in_effect_opening_balance?: InEffectOpeningBalance;
+  // On a line taking its Requested Item beyond its Allowed Quantity, both figures in the Request Unit, the Issued
+  // Quantity as corrected.
+  allowed_quantity?: string;
+  issued_quantity?: string;
+  // The voided Material Returns that keep a line on its Stock Material (SQ1).
+  voided_material_returns?: InEffectMaterialReturn[];
+}
+
 // A rule of Q14 a line or the Issue Date breaks, with the Material Returns in effect that hold it (R6).
 export interface HeldProblem {
   field: string;
@@ -91,7 +104,7 @@ export interface HeldProblem {
 }
 
 export interface IssueCorrectionPlan {
-  problems: IssueProblem[];
+  problems: IssueCorrectionProblem[];
   held: HeldProblem[];
   changed: PlannedChangedLine[];
   added: PlannedAddedLine[];
@@ -122,10 +135,10 @@ export const eachReturnOnce = <T extends InEffectMaterialReturn>(returns: T[]): 
  * The Issue Correction of the Material Issue read as `reads`, sending `facts`: added lines take the ids `newLineIds`.
  */
 export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCorrectionReads, newLineIds: string[]): IssueCorrectionPlan {
-  const problems: IssueProblem[] = [];
+  const problems: IssueCorrectionProblem[] = [];
   const held: HeldProblem[] = [];
   const dateChanged = facts.issue_date !== reads.header.issue_date;
-  const refuse = (field: string, message: string, extra: Partial<IssueProblem> = {}) => problems.push({ field, message: `${field} ${message}`, ...extra });
+  const refuse = (field: string, message: string, extra: Partial<IssueCorrectionProblem> = {}) => problems.push({ field, message: `${field} ${message}`, ...extra });
 
   if (facts.issue_date > reads.today) {
     refuse('issue_date', `must not be after today (${reads.today}, Asia/Bangkok)`);
@@ -150,7 +163,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
     if (snapshot === null) {
       const refusal = unitRefusal(units, unitId);
       if (refusal !== null) {
-        refuse(`${field}.unit_id`, refusal);
+        refuse(`${field}.unit_id`, issueLineRefusalMessage(refusal));
         return null;
       }
       // The Request Unit an active Unit of it, whose Conversion Factor counts the line in the Request Unit; an active
@@ -172,7 +185,7 @@ export function planIssueCorrection(facts: IssueCorrectionFacts, reads: IssueCor
       whole_number_only: reads.requestables.get(item.id)!.whole_number_only,
     });
     if (!counted.ok) {
-      refuse(`${field}.quantity`, counted.refusal);
+      refuse(`${field}.quantity`, issueLineRefusalMessage(counted.refusal));
       return null;
     }
     return { values: { stock_material_id: stockMaterialId, ...counted.amounts }, scaled: counted.scaled };

@@ -20,6 +20,7 @@ import { MaterialIssueService } from '../../../api/src/services/material-issue.s
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { holdRead } from './support/held-read.ts';
+import { thai } from './support/refusal-journey.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
 
@@ -545,18 +546,18 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#material-issue-summary-note')).toHaveText('ส่งพร้อมใบนำส่ง');
     await expect(page.locator('[data-testid="issue-summary-line-0"] td')).toHaveText(['แฟ้มเอกสาร', 'แฟ้มเอกสาร (เก่า) (หยุดใช้)', '1 แฟ้ม']);
     await page.locator('#material-issue-submit').click();
-    const dateProblem = `issue_date must not be before the day the Material Request was made (${bangkokToday()}, Asia/Bangkok)`;
+    const dateProblem = `วันที่จ่ายต้องไม่ก่อนวันที่สร้างคำขอเบิก (${thai(bangkokToday())})`;
     await expect(page.locator('[data-testid="material-issue-problems"] li')).toHaveText([dateProblem]);
     await expect(page.locator('[data-testid="issue-summary-problems-0"]')).toHaveCount(0);
     await page.locator('#material-issue-cancel').click();
     await expect(page.locator('[data-testid="material-issue-entry-problems"] li')).toHaveText([dateProblem]);
     await issueDate.fill(bangkokToday());
 
-    // A ผู้รับวัสดุ with a control character is refused with the server's message, as the save form shows any refusal.
+    // A ผู้รับวัสดุ with a control character is refused by its name, above the lines too (#369).
     await page.locator('#material-issue-recipient').fill('ผู้รับ\tแทน');
     await page.locator('#material-issue-review').click();
     await page.locator('#material-issue-submit').click();
-    await expect(page.locator('[data-testid="material-issue-form-error"]')).toHaveText('recipient_name must not contain control characters');
+    await expect(page.locator('[data-testid="material-issue-problems"] li')).toHaveText(['ผู้รับวัสดุมีอักขระที่ใช้ไม่ได้']);
     await page.locator('#material-issue-cancel').click();
     await page.locator('#material-issue-recipient').fill('');
     const newRow = rows.filter({ hasText: 'แฟ้มเอกสาร (ใหม่)' });
@@ -1009,7 +1010,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(409);
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
-    await expect(page.locator('[data-testid="requested-item-decide-problems"]')).toHaveText('planned_allocations add up to 1, below the Issued Quantity 2');
+    await expect(page.locator('[data-testid="requested-item-decide-problems"]')).toHaveText('จำนวนที่ให้จ่าย 1 แฟ้ม น้อยกว่าที่จ่ายแล้ว 2 แฟ้ม');
 
     // SQ1.4: at จ่ายแล้ว it saves, and แฟ้มเอกสาร is จ่ายเสร็จแล้ว with nothing left to issue.
     await quantity.fill('2');

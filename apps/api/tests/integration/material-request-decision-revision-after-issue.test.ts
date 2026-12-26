@@ -59,11 +59,21 @@ describe('Decision Revision after a Material Issue (Seam A - F012-T4)', () => {
     expect(await requestOf(id, officer)).toEqual(before);
   };
 
-  // R2: the problem of a plan adding up to `allowed`, below the Issued Quantity `issuedQuantity`, which it carries.
+  // R2: the problem of a plan adding up to `allowed`, below the Issued Quantity `issuedQuantity`: it carries both (#369).
   const belowIssued = (allowed: string, issuedQuantity: string) => ({
     field: 'planned_allocations',
     message: `planned_allocations add up to ${allowed}, below the Issued Quantity ${issuedQuantity}`,
+    code: 'BELOW_ISSUED_QUANTITY',
+    allowed_quantity: allowed,
     issued_quantity: issuedQuantity,
+    request_unit: { unit_id: ream, name: 'รีม' },
+  });
+
+  // The problem of the plan's row `row`, whose Stock Material is no longer compatible.
+  const notCompatible = (row: number) => ({
+    field: `planned_allocations[${row}].stock_material_id`,
+    message: `planned_allocations[${row}].stock_material_id is not a Compatible Stock Material of the Requestable Material`,
+    code: 'NOT_COMPATIBLE_STOCK_MATERIAL',
   });
 
   // Whether the Material Request `id` is listed under จ่ายบางส่วน and จ่ายเสร็จแล้ว, in "คำขอเบิก" and in its Requester's
@@ -178,21 +188,28 @@ describe('Decision Revision after a Material Issue (Seam A - F012-T4)', () => {
       expect(noReason.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: 'reason is required on a Decision Revision' });
       expect(await requestOf(id, officer)).toEqual(before);
       await expectNotDecidable(await reviseAllow(id, itemId, [[stockMaterial, '5.0001']]), id, before, [
-        { field: 'planned_allocations', message: 'planned_allocations add up to 5.0001, above the Requested Quantity 5' },
+        {
+          field: 'planned_allocations',
+          message: 'planned_allocations add up to 5.0001, above the Requested Quantity 5',
+          code: 'ABOVE_REQUESTED_QUANTITY',
+          allowed_quantity: '5.0001',
+          requested_quantity: '5',
+          request_unit: { unit_id: ream, name: 'รีม' },
+        },
       ]);
       await expectNotDecidable(await reviseAllow(id, itemId, [[stockMaterial, '4']], { reason: 'งบประมาณจำกัด' }), id, before, [
-        { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' },
+        { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them', code: 'CHANGES_NOTHING' },
       ]);
       // The Stock Material that was issued from is no longer compatible: a plan naming it is refused on its row, and one
       // that leaves it out saves.
       expect((await end(requestable, stockMaterial)).statusCode).toBe(200);
       const ended = await requestOf(id, officer);
       await expectNotDecidable(await reviseAllow(id, itemId, [[other, '1'], [stockMaterial, '2']]), id, ended, [
-        { field: 'planned_allocations[1].stock_material_id', message: 'planned_allocations[1].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+        notCompatible(1),
       ]);
       // R2's order: the plan's own problems first, then the Issued Quantity, which the whole plan is summed against.
       await expectNotDecidable(await reviseAllow(id, itemId, [[other, '1'], [stockMaterial, '0.5']]), id, ended, [
-        { field: 'planned_allocations[1].stock_material_id', message: 'planned_allocations[1].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+        notCompatible(1),
         belowIssued('1.5', '2'),
       ]);
       const saved = await reviseAllow(id, itemId, [[other, '3']]);

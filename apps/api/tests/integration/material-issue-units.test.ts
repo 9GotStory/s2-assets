@@ -227,8 +227,8 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         [stockMaterial, inactivePack],
         before,
         [
-          { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit its Stock Material does not have' },
-          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material' },
+          { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit its Stock Material does not have', code: 'UNKNOWN_UNIT' },
+          { field: 'lines[1].unit_id', message: 'lines[1].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' },
         ]
       );
     });
@@ -252,8 +252,8 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         [wholePacks, quarterPacks],
         before,
         [
-          { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' },
-          { field: 'lines[1].quantity', message: 'lines[1].quantity gives a Base Quantity with more than four decimal places' },
+          { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT' },
+          { field: 'lines[1].quantity', message: 'lines[1].quantity gives a Base Quantity with more than four decimal places', code: 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES' },
         ]
       );
       // Whole, 1 ห่อ is 100 แผ่น and 0.2 รีม.
@@ -269,7 +269,12 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       const before = await snapshotOf(id, [thirds]);
 
       await expectNotIssuable(await issue(id, [[itemId, thirds, '1', pack]]), id, [thirds], before, [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places' },
+        {
+          field: 'lines[0].quantity',
+          message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places',
+          code: 'NOT_EXACT_IN_REQUEST_UNIT',
+          request_unit: { unit_id: ream, name: 'รีม' },
+        },
       ]);
       await issued(id, [[itemId, thirds, '3', pack]]);
       expect(await storedLines(itemId)).toEqual([
@@ -285,10 +290,17 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       const before = await snapshotOf(id, [halves]);
 
       await expectNotIssuable(await issue(id, [[itemId, halves, '60000000000000', sheet]]), id, [halves], before, [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity takes its Requested Item beyond its Remaining-to-Issue of 2 รีม', remaining_to_issue: '2' },
+        {
+          field: 'lines[0].quantity',
+          message: 'lines[0].quantity takes its Requested Item beyond its Remaining-to-Issue of 2 รีม',
+          code: 'ABOVE_REMAINING_TO_ISSUE',
+          remaining_to_issue: '2',
+          request_unit: { unit_id: ream, name: 'รีม' },
+        },
         {
           field: 'lines[0].quantity',
           message: 'lines[0].quantity takes more than the Current Stock of 5000 แผ่น, short by 59999999995000 แผ่น',
+          code: 'ABOVE_CURRENT_STOCK',
           current_stock: '5000',
           shortfall: '59999999995000',
           base_unit: { unit_id: sheet, name: 'แผ่น' },
@@ -306,6 +318,9 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         {
           field: 'lines[0].quantity',
           message: 'lines[0].quantity comes to 0.6 รีม in the Request Unit, which is not a whole number, as its Requestable Material counts in whole numbers',
+          code: 'REQUEST_UNIT_QUANTITY_NOT_WHOLE',
+          request_unit_quantity: '0.6',
+          request_unit: { unit_id: ream, name: 'รีม' },
         },
       ]);
       await issued(id, [[itemId, stockMaterial, '5', pack]]);
@@ -346,14 +361,19 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
         [thirds, inactivePack],
         before,
         [
-          { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material' },
-          { field: 'lines[1].quantity', message: 'lines[1].quantity must be a whole number in its Unit' },
+          { field: 'lines[0].unit_id', message: 'lines[0].unit_id names a Unit that is not active on its Stock Material', code: 'INACTIVE_UNIT' },
+          { field: 'lines[1].quantity', message: 'lines[1].quantity must be a whole number in its Unit', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT' },
         ]
       );
       // 1 ห่อ is a third of a รีม, which is neither exact nor whole: exactness first.
       const otherBefore = await snapshotOf(other.id, [thirds]);
       await expectNotIssuable(await issue(other.id, [[other.itemId, thirds, '1', pack]]), other.id, [thirds], otherBefore, [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places' },
+        {
+          field: 'lines[0].quantity',
+          message: 'lines[0].quantity does not come out in the Request Unit (รีม) within four decimal places',
+          code: 'NOT_EXACT_IN_REQUEST_UNIT',
+          request_unit: { unit_id: ream, name: 'รีม' },
+        },
       ]);
     });
   });
@@ -371,7 +391,9 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       const over = (n: number) => ({
         field: `lines[${n}].quantity`,
         message: `lines[${n}].quantity takes its Requested Item beyond its Remaining-to-Issue of 1 รีม`,
+        code: 'ABOVE_REMAINING_TO_ISSUE',
         remaining_to_issue: '1',
+        request_unit: { unit_id: ream, name: 'รีม' },
       });
 
       // 3 ห่อ is 0.6 รีม; with 0.5 รีม that is 1.1 รีม.
@@ -405,6 +427,7 @@ describe('Material Issue in another Unit and outside the plan (Seam A - F012-T3)
       const short = (n: number) => ({
         field: `lines[${n}].quantity`,
         message: `lines[${n}].quantity takes more than the Current Stock of 799 แผ่น, short by 1 แผ่น`,
+        code: 'ABOVE_CURRENT_STOCK',
         current_stock: '799',
         shortfall: '1',
         base_unit: { unit_id: sheet, name: 'แผ่น' },

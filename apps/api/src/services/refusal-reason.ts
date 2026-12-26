@@ -1,4 +1,5 @@
 import type { QuantityRefusal } from './base-quantity.ts';
+import type { RequestedItemState } from './material-request-state.ts';
 import type { InEffectHolder } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 
@@ -9,6 +10,9 @@ import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 
 // The Stock Material a problem is about, and the record in effect that holds it.
 type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEffectHolder;
+
+// The Request Unit of the Requested Item a problem is about, in which its quantities are given.
+export type InRequestUnit = { request_unit: { unit_id: string; name: string } };
 
 export type RefusalReason =
   | {
@@ -23,7 +27,12 @@ export type RefusalReason =
         | 'LESS_THAN_ZERO'
         // A correction that voids every line of its record.
         | 'EVERY_LINE_VOIDED'
-        | 'CHANGES_NOTHING';
+        | 'CHANGES_NOTHING'
+        // #369: a Stock Material that is no current Compatible Stock Material of the Requestable Material.
+        | 'NOT_COMPATIBLE_STOCK_MATERIAL'
+        | 'NO_STOCK_MOVEMENT'
+        // An Issue Line names a Requested Item its Material Request does not have.
+        | 'UNKNOWN_REQUESTED_ITEM';
     }
   | { code: 'TOO_LONG'; max_length: number }
   | { code: 'TOO_MANY_LINES'; max_lines: number }
@@ -41,13 +50,37 @@ export type RefusalReason =
   | { code: 'INACTIVE_LIST_ENTRY'; list_entry: { id: string; name: string } }
   // The record's date, in its field `date_field`, is on or before the As-of Date of the Stock Material's Opening Balance
   // in effect.
-  | { code: 'DATE_NOT_AFTER_OPENING_BALANCE'; date_field: 'received_date'; stock_material: { id: string; name: string }; in_effect_opening_balance: InEffectOpeningBalance }
+  | { code: 'DATE_NOT_AFTER_OPENING_BALANCE'; date_field: 'received_date' | 'issue_date'; stock_material: { id: string; name: string }; in_effect_opening_balance: InEffectOpeningBalance }
+  // #369: the Request Unit is no active Unit of the Stock Material.
+  | ({ code: 'REQUEST_UNIT_NOT_ACTIVE' } & InRequestUnit)
+  // A fraction of the Request Unit, given in that Unit, while the Requestable Material counts in whole numbers.
+  | ({ code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL' } & InRequestUnit)
+  // A quantity in another Unit that comes to more than four decimal places of the Request Unit, or to
+  // `request_unit_quantity` of it, a fraction, while the Requestable Material counts in whole numbers (ADR 0005).
+  | ({ code: 'NOT_EXACT_IN_REQUEST_UNIT' } & InRequestUnit)
+  | ({ code: 'REQUEST_UNIT_QUANTITY_NOT_WHOLE'; request_unit_quantity: string } & InRequestUnit)
+  // The Issue Date is before the day the Material Request was made, in Asia/Bangkok.
+  | { code: 'BEFORE_REQUEST_DATE'; request_date: string }
+  // The Requested Item, in the state `requested_item_state`, has nothing left to issue.
+  | { code: 'NO_REMAINING_TO_ISSUE'; requested_item_state: RequestedItemState }
+  // The Requested Item and Stock Material are those of an earlier line of the request, at index `repeated_line`.
+  | { code: 'REPEATED_REQUESTED_ITEM_AND_STOCK_MATERIAL'; repeated_line: number }
+  // The lines of a Requested Item go beyond its Remaining-to-Issue together, and those of a Stock Material beyond its
+  // Current Stock by `shortfall`, in its Base Unit.
+  | ({ code: 'ABOVE_REMAINING_TO_ISSUE'; remaining_to_issue: string } & InRequestUnit)
+  | { code: 'ABOVE_CURRENT_STOCK'; current_stock: string; shortfall: string; base_unit: { unit_id: string; name: string } }
+  // A Decision's Allowed Quantity, what its Planned Allocations add up to, against the Requested Quantity: above it, or
+  // below it with no reason.
+  | ({ code: 'ABOVE_REQUESTED_QUANTITY' | 'REQUIRED_BELOW_REQUESTED_QUANTITY'; allowed_quantity: string; requested_quantity: string } & InRequestUnit)
+  // A Decision Revision's Allowed Quantity, 0 for ไม่ให้จ่าย, below the Issued Quantity (F012-T4, #308 R2).
+  | ({ code: 'BELOW_ISSUED_QUANTITY'; allowed_quantity: string; issued_quantity: string } & InRequestUnit)
   // Another record in effect holds the Stock Material.
   | ({ code: 'STOCK_MATERIAL_HELD' } & HeldStockMaterial)
   // The As-of Date is on or after `record_date`, the date of a record in effect of the Stock Material.
   | ({ code: 'AS_OF_DATE_NOT_BEFORE_RECORD'; record_date: string } & HeldStockMaterial);
 
-// One reason a write is refused, named by its field: a header field, `lines`, or `lines[<i>].<field>`.
+// One reason a write is refused, named by its field: a header field, `lines`, or `lines[<i>].<field>`; a Decision's lines
+// are its `planned_allocations` (#369).
 export type RefusalProblem = { field: string; message: string } & RefusalReason;
 
 // What a ValidationError refuses, beside its message; no field when it refuses the request as a whole.

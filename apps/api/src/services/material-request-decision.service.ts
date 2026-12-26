@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { normalizeQuantity } from './base-quantity.ts';
+import { joinUnitEntry } from './catalog-list-entries.ts';
 import { formatDecimal, isWhole, scaledOfStored } from './exact-decimal.ts';
 import { currentDecisionOf, decisionContextIn, type DecisionContext, type PlannedEntry as StoredEntry } from './material-request-decision-context.ts';
 import { issuedQuantity } from './material-issue-issued-quantity.ts';
@@ -16,6 +17,7 @@ import {
   StateRefusalError,
   type CurrentState,
 } from './material-request.service.ts';
+import type { InRequestUnit, RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { requestableMaterialForDecision } from './requestable-material-for-decision.ts';
 import { commitOnce, rollbackQuietly } from './retryable-write.ts';
 import { NotFoundError } from './service-errors.ts';
@@ -52,22 +54,14 @@ interface PlannedEntry {
   scaled: bigint;
 }
 
-// One rule a plan breaks against the data read under the lock: the field it names and why (#270 P5).
-export interface DecisionProblem {
-  field: string;
-  message: string;
-  // F012-T4 (#304 P6; #308 R2): the Requested Item's Issued Quantity in its Request Unit, on a plan below it.
-  issued_quantity?: string;
-}
-
 // F011-T2 (#272): a plan that breaks rules depending on the data read under the lock, every problem at once, in the
-// shape of Feature 010's NOT_CONFIRMABLE (#270 P5); nothing is written.
+// shape of Feature 010's NOT_CONFIRMABLE (#270 P5), each with its code and figures (#369); nothing is written.
 export class DecisionNotDecidableError extends Error {
   statusCode = 409;
   code = 'NOT_DECIDABLE';
-  problems: DecisionProblem[];
+  problems: RefusalProblem[];
 
-  constructor(problems: DecisionProblem[]) {
+  constructor(problems: RefusalProblem[]) {
     super(`The Decision cannot be saved: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'DecisionNotDecidableError';
     this.problems = problems;
@@ -78,7 +72,7 @@ export class DecisionNotDecidableError extends Error {
 const reasonOf = (value: unknown, outcome: DecideInput['outcome']): string | null => {
   const reason = normalizeText(value, 'reason', DECISION_REASON_MAX_LENGTH, '');
   if (reason === null && outcome === 'DENIED') {
-    throw new ValidationError('reason is required when the outcome is DENIED');
+    throw new ValidationError('reason is required when the outcome is DENIED', { field: 'reason', code: 'REQUIRED' });
   }
   return reason;
 };
@@ -87,7 +81,7 @@ const reasonOf = (value: unknown, outcome: DecideInput['outcome']): string | nul
 const revisionReasonOf = (value: unknown): string => {
   const reason = normalizeText(value, 'reason', DECISION_REASON_MAX_LENGTH, '');
   if (reason === null) {
-    throw new ValidationError('reason is required on a Decision Revision');
+    throw new ValidationError('reason is required on a Decision Revision', { field: 'reason', code: 'REQUIRED' });
   }
   return reason;
 };
@@ -103,10 +97,14 @@ const planOf = (input: DecideInput): PlannedEntry[] => {
     throw new ValidationError('planned_allocations must be empty when the outcome is DENIED');
   }
   if (input.outcome === 'ALLOWED' && entries.length === 0) {
-    throw new ValidationError('planned_allocations must hold at least one Planned Allocation when the outcome is ALLOWED');
+    throw new ValidationError('planned_allocations must hold at least one Planned Allocation when the outcome is ALLOWED', { field: 'planned_allocations', code: 'NO_LINE' });
   }
   if (entries.length > MAX_PLANNED_ALLOCATIONS) {
-    throw new ValidationError(`planned_allocations must hold at most ${MAX_PLANNED_ALLOCATIONS} Planned Allocations`);
+    throw new ValidationError(`planned_allocations must hold at most ${MAX_PLANNED_ALLOCATIONS} Planned Allocations`, {
+      field: 'planned_allocations',
+      code: 'TOO_MANY_LINES',
+      max_lines: MAX_PLANNED_ALLOCATIONS,
+    });
   }
   const rows = new Map<string, number>();
   return entries.map((entry, row) => {
@@ -223,18 +221,25 @@ export class MaterialRequestDecisionService {
       const { allocations, problems } = await decidablePlan(client, itemId, plan, reason);
       // F012-T4 (#304 MRQ-34, Q9; #308 R2): the Allowed Quantity never below the Issued Quantity, read after the lock, so
       // ไม่ให้จ่าย, which allows nothing, is refused once something is issued.
-      const issued = await issuedQuantityOf(client, itemId);
+      const { issued_quantity: issued, request_unit: requestUnit } = await issuedInRequestUnitOf(client, itemId);
       const allowed = allowedQuantityOf(plan);
       if (allowed < scaledOfStored(issued)) {
         problems.push({
           field: 'planned_allocations',
           message: `planned_allocations add up to ${formatDecimal(allowed)}, below the Issued Quantity ${issued}`,
+          code: 'BELOW_ISSUED_QUANTITY',
+          allowed_quantity: formatDecimal(allowed),
           issued_quantity: issued,
+          request_unit: requestUnit,
         });
       }
       // Nothing changed (SQ3): the same Stock Materials with the same quantities, and the same reason.
       if (reason === decision.reason && samePlan(plan, decision.planned_allocations)) {
-        problems.push({ field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' });
+        problems.push({
+          field: 'reason',
+          message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them',
+          code: 'CHANGES_NOTHING',
+        });
       }
       refuseProblems(problems);
       await recordDecision(client, actorId, itemId, decision.number + 1, reason, allocations);
@@ -265,10 +270,18 @@ const lockedState = async (client: pg.PoolClient, requestId: string, itemId: str
   return { version: stored.version, state: await materialRequestStateOf(client, requestId), requested_item_state: itemState };
 };
 
-// F012-T4 (#308 R2): the Issued Quantity of the Requested Item `itemId` in its Request Unit, through T1's one SQL source
-// (#304 P4), as PostgreSQL gives it with no trailing zeros.
-const issuedQuantityOf = async (client: pg.PoolClient, itemId: string): Promise<string> =>
-  (await client.query(`SELECT trim_scale(${issuedQuantity('i')})::text AS issued_quantity FROM requested_items i WHERE i.id = $1`, [itemId])).rows[0].issued_quantity;
+// F012-T4 (#308 R2): the Issued Quantity of the Requested Item `itemId` and the Request Unit it is in, through T1's one
+// SQL source (#304 P4), as PostgreSQL gives it with no trailing zeros.
+const issuedInRequestUnitOf = async (client: pg.PoolClient, itemId: string): Promise<{ issued_quantity: string } & InRequestUnit> => {
+  const { rows } = await client.query(
+    `SELECT trim_scale(${issuedQuantity('i')})::text AS issued_quantity, ru.id AS request_unit_id, ru.name AS request_unit_name
+     FROM requested_items i
+     ${joinUnitEntry('ru', 'i.request_unit_id')}
+     WHERE i.id = $1`,
+    [itemId]
+  );
+  return { issued_quantity: rows[0].issued_quantity, request_unit: { unit_id: rows[0].request_unit_id, name: rows[0].request_unit_name } };
+};
 
 // Whether the plan `plan` names the Stock Materials of the stored plan `current`, each with the same quantity, compared
 // exactly (SQ3).
@@ -278,7 +291,7 @@ const samePlan = (plan: PlannedEntry[], current: StoredEntry[]): boolean => {
 };
 
 // Refuses a plan with `problems`, every one at once (#270 P5).
-const refuseProblems = (problems: DecisionProblem[]): void => {
+const refuseProblems = (problems: RefusalProblem[]): void => {
   if (problems.length > 0) {
     throw new DecisionNotDecidableError(problems);
   }
@@ -324,37 +337,47 @@ const decidablePlan = async (
   itemId: string,
   plan: PlannedEntry[],
   reason: string | null
-): Promise<{ allocations: PlannedAllocationRow[]; problems: DecisionProblem[] }> => {
+): Promise<{ allocations: PlannedAllocationRow[]; problems: RefusalProblem[] }> => {
   if (plan.length === 0) {
     return { allocations: [], problems: [] };
   }
-  const requested = (await client.query('SELECT requestable_material_id, request_unit_id, requested_quantity FROM requested_items WHERE id = $1', [itemId])).rows[0];
+  const requested = (
+    await client.query(
+      `SELECT i.requestable_material_id, i.request_unit_id, ru.name AS request_unit_name, i.requested_quantity
+       FROM requested_items i
+       ${joinUnitEntry('ru', 'i.request_unit_id')}
+       WHERE i.id = $1`,
+      [itemId]
+    )
+  ).rows[0];
+  const requestUnit = { unit_id: requested.request_unit_id, name: requested.request_unit_name };
   const requestable = await requestableMaterialForDecision(client, requested.requestable_material_id, { locked: true });
   await lockStockMaterialsShared(client, plan.map(({ stock_material_id }) => stock_material_id));
   const compatible = new Set(requestable.compatible_stock_material_ids);
-  const problems: DecisionProblem[] = [];
+  const problems: RefusalProblem[] = [];
   const allocations: PlannedAllocationRow[] = [];
   for (const [row, entry] of plan.entries()) {
     const at = `planned_allocations[${row}]`;
+    const refuse = (field: string, message: string, refusal: RefusalReason) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...refusal });
     // A current Compatible Stock Material, Inactive or not (Q5, Q18).
     if (!compatible.has(entry.stock_material_id)) {
-      problems.push({ field: `${at}.stock_material_id`, message: `${at}.stock_material_id is not a Compatible Stock Material of the Requestable Material` });
+      refuse('stock_material_id', 'is not a Compatible Stock Material of the Requestable Material', { code: 'NOT_COMPATIBLE_STOCK_MATERIAL' });
       continue;
     }
     const units = await stockMaterialUnitsOf(client, entry.stock_material_id);
     // The Request Unit an active Unit of it; an active Unit always has its Conversion Factor (0026; #272 start decision SQ4).
     if (!units.find(({ unit_id }) => unit_id === requested.request_unit_id)?.is_active) {
-      problems.push({ field: `${at}.stock_material_id`, message: `${at}.stock_material_id does not count the Request Unit as an active Unit` });
+      refuse('stock_material_id', 'does not count the Request Unit as an active Unit', { code: 'REQUEST_UNIT_NOT_ACTIVE', request_unit: requestUnit });
       continue;
     }
     // A whole number while the Requestable Material counts in whole numbers (MC-07), then the converter's rules (SQ2).
     if (requestable.whole_number_only && !isWhole(entry.scaled)) {
-      problems.push({ field: `${at}.quantity`, message: `${at}.quantity must be a whole number, as its Requestable Material counts in whole numbers` });
+      refuse('quantity', 'must be a whole number, as its Requestable Material counts in whole numbers', { code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL', request_unit: requestUnit });
       continue;
     }
     const normalized = normalizeQuantity(units, requested.request_unit_id, entry.quantity);
     if (!normalized.ok) {
-      problems.push({ field: `${at}.quantity`, message: `${at}.quantity ${QUANTITY_REFUSALS[normalized.reason]}` });
+      refuse('quantity', QUANTITY_REFUSALS[normalized.reason], { code: normalized.reason });
       continue;
     }
     allocations.push({
@@ -369,11 +392,22 @@ const decidablePlan = async (
   // (Q8, #272 start decision SQ1).
   const allowed = allowedQuantityOf(plan);
   const requestedQuantity = scaledOfStored(requested.requested_quantity);
+  const figures = { allowed_quantity: formatDecimal(allowed), requested_quantity: formatDecimal(requestedQuantity), request_unit: requestUnit };
   if (allowed > requestedQuantity) {
-    problems.push({ field: 'planned_allocations', message: `planned_allocations add up to ${formatDecimal(allowed)}, above the Requested Quantity ${formatDecimal(requestedQuantity)}` });
+    problems.push({
+      field: 'planned_allocations',
+      message: `planned_allocations add up to ${figures.allowed_quantity}, above the Requested Quantity ${figures.requested_quantity}`,
+      code: 'ABOVE_REQUESTED_QUANTITY',
+      ...figures,
+    });
   }
   if (allowed < requestedQuantity && reason === null) {
-    problems.push({ field: 'reason', message: `reason is required when the Allowed Quantity ${formatDecimal(allowed)} is below the Requested Quantity ${formatDecimal(requestedQuantity)}` });
+    problems.push({
+      field: 'reason',
+      message: `reason is required when the Allowed Quantity ${figures.allowed_quantity} is below the Requested Quantity ${figures.requested_quantity}`,
+      code: 'REQUIRED_BELOW_REQUESTED_QUANTITY',
+      ...figures,
+    });
   }
   return { allocations, problems };
 };

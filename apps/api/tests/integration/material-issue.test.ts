@@ -314,7 +314,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const { id } = await allowedFor(requestable, '5', [[stockMaterial, '5']]);
       const before = await snapshotOf(id, [stockMaterial]);
 
-      await expectNotIssuable(await issue(id, []), id, [stockMaterial], before, [{ field: 'lines', message: 'lines must hold at least one line' }]);
+      await expectNotIssuable(await issue(id, []), id, [stockMaterial], before, [{ field: 'lines', message: 'lines must hold at least one line', code: 'NO_LINE' }]);
     });
 
     it('refuses a Requested Item of another Material Request, and one with no Remaining-to-Issue: Pending, ไม่ให้จ่าย, Cancelled and จ่ายเสร็จแล้ว', async () => {
@@ -341,11 +341,13 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         stock,
         before,
         [
-          { field: 'lines[0].requested_item_id', message: 'lines[0].requested_item_id is not a Requested Item of this Material Request' },
-          { field: 'lines[1].requested_item_id', message: 'lines[1].requested_item_id is PENDING, with no Remaining-to-Issue' },
-          { field: 'lines[2].requested_item_id', message: 'lines[2].requested_item_id is DENIED, with no Remaining-to-Issue' },
-          { field: 'lines[3].requested_item_id', message: 'lines[3].requested_item_id is CANCELLED, with no Remaining-to-Issue' },
-          { field: 'lines[4].requested_item_id', message: 'lines[4].requested_item_id is ISSUE_COMPLETE, with no Remaining-to-Issue' },
+          { field: 'lines[0].requested_item_id', message: 'lines[0].requested_item_id is not a Requested Item of this Material Request', code: 'UNKNOWN_REQUESTED_ITEM' },
+          ...['PENDING', 'DENIED', 'CANCELLED', 'ISSUE_COMPLETE'].map((state, index) => ({
+            field: `lines[${index + 1}].requested_item_id`,
+            message: `lines[${index + 1}].requested_item_id is ${state}, with no Remaining-to-Issue`,
+            code: 'NO_REMAINING_TO_ISSUE',
+            requested_item_state: state,
+          })),
         ]
       );
     });
@@ -366,8 +368,8 @@ describe('Material Issue (Seam A - F012-T1)', () => {
 
       await expectNotIssuable(
         await issue(id, [
-          [itemId, planned, '1'],
           [itemId, elsewhere, '1'],
+          [itemId, planned, '1'],
           [itemId, ended, '1'],
           [itemId, empty, '1'],
           [itemId.toUpperCase(), planned.toUpperCase(), '1'],
@@ -376,10 +378,15 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         [planned, ended, empty, elsewhere],
         before,
         [
-          { field: 'lines[1].stock_material_id', message: 'lines[1].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
-          { field: 'lines[2].stock_material_id', message: 'lines[2].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
-          { field: 'lines[3].stock_material_id', message: `lines[3].stock_material_id names ${emptyName}, which has no Stock Movement` },
-          { field: 'lines[4].stock_material_id', message: 'lines[4].stock_material_id names the Requested Item and Stock Material of lines[0] again' },
+          { field: 'lines[0].stock_material_id', message: 'lines[0].stock_material_id is not a Compatible Stock Material of the Requestable Material', code: 'NOT_COMPATIBLE_STOCK_MATERIAL' },
+          { field: 'lines[2].stock_material_id', message: 'lines[2].stock_material_id is not a Compatible Stock Material of the Requestable Material', code: 'NOT_COMPATIBLE_STOCK_MATERIAL' },
+          { field: 'lines[3].stock_material_id', message: `lines[3].stock_material_id names ${emptyName}, which has no Stock Movement`, code: 'NO_STOCK_MOVEMENT' },
+          {
+            field: 'lines[4].stock_material_id',
+            message: 'lines[4].stock_material_id names the Requested Item and Stock Material of lines[1] again',
+            code: 'REPEATED_REQUESTED_ITEM_AND_STOCK_MATERIAL',
+            repeated_line: 1,
+          },
         ]
       );
     });
@@ -398,7 +405,12 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const before = await snapshotOf(id, [stockMaterial]);
 
       await expectNotIssuable(await issue(id, [[itemId, stockMaterial, '1']]), id, [stockMaterial], before, [
-        { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id names ${name}, which does not count the Request Unit as an active Unit` },
+        {
+          field: 'lines[0].stock_material_id',
+          message: `lines[0].stock_material_id names ${name}, which does not count the Request Unit as an active Unit`,
+          code: 'REQUEST_UNIT_NOT_ACTIVE',
+          request_unit: { unit_id: ream, name: 'รีม' },
+        },
       ]);
     });
 
@@ -423,10 +435,10 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         stock,
         before,
         [
-          { field: 'lines[0].quantity', message: 'lines[0].quantity must be a decimal number' },
-          { field: 'lines[1].quantity', message: 'lines[1].quantity must be greater than 0' },
-          { field: 'lines[2].quantity', message: 'lines[2].quantity must be greater than 0' },
-          { field: 'lines[3].quantity', message: 'lines[3].quantity must have at most four decimal places' },
+          { field: 'lines[0].quantity', message: 'lines[0].quantity must be a decimal number', code: 'NOT_A_DECIMAL' },
+          { field: 'lines[1].quantity', message: 'lines[1].quantity must be greater than 0', code: 'NOT_GREATER_THAN_ZERO' },
+          { field: 'lines[2].quantity', message: 'lines[2].quantity must be greater than 0', code: 'NOT_GREATER_THAN_ZERO' },
+          { field: 'lines[3].quantity', message: 'lines[3].quantity must have at most four decimal places', code: 'TOO_MANY_DECIMAL_PLACES' },
         ]
       );
     });
@@ -437,7 +449,12 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const whole = await allowedFor(wholeRequestable, '5', [[wholeStock, '5']]);
       const before = await snapshotOf(whole.id, [wholeStock]);
       await expectNotIssuable(await issue(whole.id, [[whole.itemId, wholeStock, '1.5']]), whole.id, [wholeStock], before, [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number, as its Requestable Material counts in whole numbers' },
+        {
+          field: 'lines[0].quantity',
+          message: 'lines[0].quantity must be a whole number, as its Requestable Material counts in whole numbers',
+          code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+          request_unit: { unit_id: ream, name: 'รีม' },
+        },
       ]);
 
       const fractionRequestable = await requestableIn(ream, undefined, { wholeNumberOnly: false });
@@ -445,7 +462,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const fraction = await allowedFor(fractionRequestable, '5', [[wholeUnitStock, '5']]);
       const beforeFraction = await snapshotOf(fraction.id, [wholeUnitStock]);
       await expectNotIssuable(await issue(fraction.id, [[fraction.itemId, wholeUnitStock, '1.5']]), fraction.id, [wholeUnitStock], beforeFraction, [
-        { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit' },
+        { field: 'lines[0].quantity', message: 'lines[0].quantity must be a whole number in its Unit', code: 'FRACTION_IN_WHOLE_NUMBER_UNIT' },
       ]);
       // The same fraction where neither counts in whole numbers.
       const free = await stocked(fractionRequestable, '5000', { units: inSheets({ wholeNumberOnly: false }) });
@@ -469,8 +486,8 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         [halfSheets, wholeSheets],
         before,
         [
-          { field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity with more than four decimal places' },
-          { field: 'lines[1].quantity', message: 'lines[1].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' },
+          { field: 'lines[0].quantity', message: 'lines[0].quantity gives a Base Quantity with more than four decimal places', code: 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES' },
+          { field: 'lines[1].quantity', message: 'lines[1].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers', code: 'BASE_QUANTITY_NOT_WHOLE' },
         ]
       );
     });
@@ -486,7 +503,9 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const over = (position: number, remaining: string) => ({
         field: `lines[${position}].quantity`,
         message: `lines[${position}].quantity takes its Requested Item beyond its Remaining-to-Issue of ${remaining} รีม`,
+        code: 'ABOVE_REMAINING_TO_ISSUE',
         remaining_to_issue: remaining,
+        request_unit: { unit_id: ream, name: 'รีม' },
       });
       let before = await snapshotOf(id, [first, second]);
       await expectNotIssuable(await issue(id, [[itemId, first, '6']]), id, [first, second], before, [over(0, '5')]);
@@ -523,6 +542,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       const short = (position: number, currentStock: string, shortfall: string, unit: [string, string]) => ({
         field: `lines[${position}].quantity`,
         message: `lines[${position}].quantity takes more than the Current Stock of ${currentStock} ${unit[1]}, short by ${shortfall} ${unit[1]}`,
+        code: 'ABOVE_CURRENT_STOCK',
         current_stock: currentStock,
         shortfall,
         base_unit: { unit_id: unit[0], name: unit[1] },
@@ -561,15 +581,23 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       let before = await snapshotOf(id, [received, opened]);
 
       await expectNotIssuable(await issue(id, [[itemId, received, '1']], { issueDate: dayAfter(today()) }), id, [received, opened], before, [
-        { field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` },
+        { field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() },
       ]);
       await expectNotIssuable(await issue(id, [[itemId, received, '1']], { issueDate: dayBefore(requestDay()) }), id, [received, opened], before, [
-        { field: 'issue_date', message: `issue_date must not be before the day the Material Request was made (${requestDay()}, Asia/Bangkok)` },
+        {
+          field: 'issue_date',
+          message: `issue_date must not be before the day the Material Request was made (${requestDay()}, Asia/Bangkok)`,
+          code: 'BEFORE_REQUEST_DATE',
+          request_date: requestDay(),
+        },
       ]);
       await expectNotIssuable(await issue(id, [[itemId, opened, '1']], { issueDate: requestDay() }), id, [received, opened], before, [
         {
           field: 'lines[0].stock_material_id',
           message: `lines[0].stock_material_id names ${openedName}, whose Opening Balance ${openingBalance.number} is as of ${requestDay()}: issue_date must be after it`,
+          code: 'DATE_NOT_AFTER_OPENING_BALANCE',
+          date_field: 'issue_date',
+          stock_material: { id: opened, name: openedName },
           in_effect_opening_balance: { opening_balance_id: openingBalance.id, opening_balance_number: openingBalance.number, as_of_date: requestDay() },
         },
       ]);
@@ -602,9 +630,15 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         [stockMaterial, empty],
         before,
         [
-          { field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)` },
-          { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id names ${emptyName}, which has no Stock Movement` },
-          { field: 'lines[1].quantity', message: 'lines[1].quantity takes its Requested Item beyond its Remaining-to-Issue of 5 รีม', remaining_to_issue: '5' },
+          { field: 'issue_date', message: `issue_date must not be after today (${today()}, Asia/Bangkok)`, code: 'AFTER_TODAY', today: today() },
+          { field: 'lines[0].stock_material_id', message: `lines[0].stock_material_id names ${emptyName}, which has no Stock Movement`, code: 'NO_STOCK_MOVEMENT' },
+          {
+            field: 'lines[1].quantity',
+            message: 'lines[1].quantity takes its Requested Item beyond its Remaining-to-Issue of 5 รีม',
+            code: 'ABOVE_REMAINING_TO_ISSUE',
+            remaining_to_issue: '5',
+            request_unit: { unit_id: ream, name: 'รีม' },
+          },
         ]
       );
     });
@@ -620,6 +654,11 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: typeof message === 'string' ? message : expect.stringMatching(message) });
         expect(await snapshotOf(id, [stockMaterial])).toEqual(before);
       };
+      // One the issue form can cause carries its one problem, with `reason`, why in a code and its figures (#369).
+      const invalidField = async (res: Answer, field: string, message: string, reason: Record<string, unknown>) => {
+        await invalid(res, `${field} ${message}`);
+        expect(res.json().problems).toEqual([{ field, message: `${field} ${message}`, ...reason }]);
+      };
       const post = (body: Record<string, unknown>) =>
         api.post(officer, `/material-requests/${id}/material-issues`, { expected_version: 2, issue_date: today(), lines: [line], ...body }, { 'x-retry-token': crypto.randomUUID() });
 
@@ -630,12 +669,12 @@ describe('Material Issue (Seam A - F012-T1)', () => {
       await invalid(await post({ lines: [{ ...line, requested_item_id: 'กระดาษ' }] }), 'lines[0].requested_item_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, stock_material_id: '1' }] }), 'lines[1].stock_material_id must be a valid UUID');
       await invalid(await post({ lines: [line, { ...line, unit_id: 'รีม' }] }), 'lines[1].unit_id must be a valid UUID');
-      await invalid(await post({ issue_date: '2026-02-30' }), 'issue_date must be a date (YYYY-MM-DD)');
-      await invalid(await post({ issue_date: `${today()}T00:00:00Z` }), 'issue_date must be a date (YYYY-MM-DD)');
-      await invalid(await post({ recipient_name: 'ก'.repeat(201) }), 'recipient_name must be at most 200 characters');
-      await invalid(await post({ recipient_name: 'สมใจ\nรับแทน' }), 'recipient_name must not contain control characters');
-      await invalid(await post({ note: 'ก'.repeat(2001) }), 'note must be at most 2000 characters');
-      await invalid(await post({ note: 'ใช้\u0007ใน' }), 'note must not contain control characters');
+      await invalidField(await post({ issue_date: '2026-02-30' }), 'issue_date', 'must be a date (YYYY-MM-DD)', { code: 'NOT_A_DATE' });
+      await invalidField(await post({ issue_date: `${today()}T00:00:00Z` }), 'issue_date', 'must be a date (YYYY-MM-DD)', { code: 'NOT_A_DATE' });
+      await invalidField(await post({ recipient_name: 'ก'.repeat(201) }), 'recipient_name', 'must be at most 200 characters', { code: 'TOO_LONG', max_length: 200 });
+      await invalidField(await post({ recipient_name: 'สมใจ\nรับแทน' }), 'recipient_name', 'must not contain control characters', { code: 'CONTROL_CHARACTERS' });
+      await invalidField(await post({ note: 'ก'.repeat(2001) }), 'note', 'must be at most 2000 characters', { code: 'TOO_LONG', max_length: 2000 });
+      await invalidField(await post({ note: 'ใช้\u0007ใน' }), 'note', 'must not contain control characters', { code: 'CONTROL_CHARACTERS' });
       // Two hundred lines pass the shape, and the rules read under the lock name each.
       const twoHundred = await post({ lines: Array.from({ length: 200 }, () => ({ ...line, requested_item_id: crypto.randomUUID() })) });
       expect(twoHundred.statusCode).toBe(409);

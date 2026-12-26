@@ -559,7 +559,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(400);
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
-    await expect(copier.getByRole('alert')).toHaveText(/^planned_allocations\[\d\]\.quantity must be a decimal number$/);
+    await expect(copier.getByRole('alert')).toHaveText('จำนวนที่จะจ่ายต้องเป็นตัวเลข และไม่ใส่จุลภาค (,)');
     await expect(stock.getByRole('alert')).toHaveCount(0);
     expect(decisions).toHaveLength(2);
 
@@ -579,7 +579,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(409);
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
-    const fraction = /^planned_allocations\[\d\]\.quantity must be a whole number, as its Requestable Material counts in whole numbers$/;
+    const fraction = 'จำนวนที่จะจ่ายต้องเป็นจำนวนเต็มรีม';
     await expect(stock.getByRole('alert')).toHaveText(fraction);
     await expect(copier.getByRole('alert')).toHaveCount(0);
     const others = page.locator('[data-testid="requested-item-decide-problems"]');
@@ -597,7 +597,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     refused = page.waitForResponse((res: any) => isDecision(res.request()));
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(409);
-    await expect(others).toHaveText('planned_allocations add up to 5.5, above the Requested Quantity 5');
+    await expect(others).toHaveText('จำนวนที่ให้จ่าย 5.5 รีม เกินจำนวนที่ขอ 5 รีม');
     await expect(stock.getByRole('alert')).toHaveText(fraction);
     await expect(copier.getByRole('alert')).toHaveCount(0);
     expect(decisions).toHaveLength(4);
@@ -898,9 +898,7 @@ test.describe.serial('Material Request decision journeys: Real SPA -> Composed A
     await page.locator('#requested-item-decide-submit').click();
     expect((await refused).status()).toBe(409);
     await expect(page.locator('[data-testid="requested-item-decide-refused"]')).toContainText('ยังบันทึกผลการพิจารณาไม่ได้');
-    await expect(page.locator('[data-testid="requested-item-decide-problems"]')).toHaveText(
-      'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them'
-    );
+    await expect(page.locator('[data-testid="requested-item-decide-problems"]')).toHaveText('ยังไม่มีการแก้ไขใดให้บันทึก');
     await expect(page.locator('[data-testid^="requested-item-earlier-decision-1-"]')).toHaveCount(1);
     await spare.fill('1');
     const lessSaved = page.waitForResponse(isRevision);

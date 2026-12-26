@@ -261,8 +261,31 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
     return { id, version, itemId: (await requestOf(id)).requested_items[0].id as string };
   };
 
+  // The problems of the plan's row `row` a queued write leaves it with, each with its code and figures (#369).
+  const notCompatible = (row: number) => ({
+    field: `planned_allocations[${row}].stock_material_id`,
+    message: `planned_allocations[${row}].stock_material_id is not a Compatible Stock Material of the Requestable Material`,
+    code: 'NOT_COMPATIBLE_STOCK_MATERIAL',
+  });
+  const fraction = (row: number) => ({
+    field: `planned_allocations[${row}].quantity`,
+    message: `planned_allocations[${row}].quantity must be a whole number, as its Requestable Material counts in whole numbers`,
+    code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+    request_unit: { unit_id: ream, name: 'รีม' },
+  });
+  const fractionOfUnit = (row: number) => ({
+    field: `planned_allocations[${row}].quantity`,
+    message: `planned_allocations[${row}].quantity must be a whole number in its Unit`,
+    code: 'FRACTION_IN_WHOLE_NUMBER_UNIT',
+  });
+  const baseQuantityNotWhole = (row: number) => ({
+    field: `planned_allocations[${row}].quantity`,
+    message: `planned_allocations[${row}].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers`,
+    code: 'BASE_QUANTITY_NOT_WHOLE',
+  });
+
   // The whole body of a decide refused as NOT_DECIDABLE with `problems` (#270 P5).
-  const notDecidable = (problems: { field: string; message: string }[]) => ({
+  const notDecidable = (problems: { field: string; message: string; code: string }[]) => ({
     statusCode: 409,
     code: 'NOT_DECIDABLE',
     error: 'NOT_DECIDABLE',
@@ -297,7 +320,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
       expect(ended.statusCode).toBe(200);
       expect(res.json()).toEqual(
-        notDecidable([{ field: 'planned_allocations[0].stock_material_id', message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' }])
+        notDecidable([notCompatible(0)])
       );
     });
 
@@ -329,10 +352,6 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
       );
 
       expect(changed.statusCode).toBe(200);
-      const fraction = (row: number) => ({
-        field: `planned_allocations[${row}].quantity`,
-        message: `planned_allocations[${row}].quantity must be a whole number, as its Requestable Material counts in whole numbers`,
-      });
       expect(res.json()).toEqual(notDecidable([fraction(0), fraction(1)]));
     });
 
@@ -345,7 +364,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
       const [changed, res] = await decideAfter('stock_materials', planned, () => materials.replaceUnits(planned, units), () => allow(id, itemId, [[planned, '2.5']], { version }));
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number in its Unit' }]));
+      expect(res.json()).toEqual(notDecidable([fractionOfUnit(0)]));
     });
 
     it('D12: waits for a Units write changing the Conversion Factor and then keeps the plan at the new factor', async () => {
@@ -374,7 +393,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
       expect(changed.statusCode).toBe(200);
       expect(res.json()).toEqual(
-        notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' }])
+        notDecidable([baseQuantityNotWhole(0)])
       );
     });
   });
@@ -414,7 +433,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
   // F011-T4 (#274): a revise takes the decide's locks and reads after them (rows O1–O22 of the #274 start reading,
   // decision SQ4); a Cancel and a decide read what a revise leaves.
   const NOT_REVISABLE = 'The Requested Item is neither allowed nor denied';
-  const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them' };
+  const NOTHING_CHANGED = { field: 'reason', message: 'reason and planned_allocations are those of the current Decision: a Decision Revision changes one of them', code: 'CHANGES_NOTHING' };
 
   // A Requested Item asking for 2 of a Requestable Material offered with one Compatible Stock Material, decided
   // ไม่ให้จ่าย, or ให้จ่าย in full when `allowed`: its Material Request, the version the decide left, its id and the Stock
@@ -582,7 +601,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
       expect(ended.statusCode).toBe(200);
       expect(res.json()).toEqual(
-        notDecidable([{ field: 'planned_allocations[0].stock_material_id', message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' }])
+        notDecidable([notCompatible(0)])
       );
     });
 
@@ -613,7 +632,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
       expect(changed.statusCode).toBe(200);
       expect(res.json()).toEqual(
-        notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number, as its Requestable Material counts in whole numbers' }])
+        notDecidable([fraction(0)])
       );
     });
 
@@ -632,7 +651,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
       const [changed, res] = await reviseAfterUnits('500', '2.5', { alternate: { whole_number_only: true } }, '2.5');
 
       expect(changed.statusCode).toBe(200);
-      expect(res.json()).toEqual(notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity must be a whole number in its Unit' }]));
+      expect(res.json()).toEqual(notDecidable([fractionOfUnit(0)]));
     });
 
     it('O14: waits for a Units write changing the Conversion Factor and then keeps the plan at the new factor', async () => {
@@ -651,7 +670,7 @@ describe('Decision order (Seam A - F011-T1, F011-T2)', () => {
 
       expect(changed.statusCode).toBe(200);
       expect(res.json()).toEqual(
-        notDecidable([{ field: 'planned_allocations[0].quantity', message: 'planned_allocations[0].quantity gives a Base Quantity that is not whole, as its Base Unit counts in whole numbers' }])
+        notDecidable([baseQuantityNotWhole(0)])
       );
     });
   });

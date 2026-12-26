@@ -10,6 +10,7 @@ import {
   ISSUE_CORRECTION_LABEL,
   ISSUE_DATE_LABEL,
   MATERIAL_ISSUE_HISTORY_KIND_LABELS,
+  MATERIAL_ISSUE_FIELD_LABELS,
   MATERIAL_ISSUE_LABEL,
   RECIPIENT_NAME_LABEL,
   issueNumberLine,
@@ -64,12 +65,9 @@ const heldRefusal = (body: any): React.ReactNode =>
 
 // F013-T7 (#339 R10, SQ4): the name of each field an Issue Correction records a change of.
 const CORRECTION_FIELD_LABELS: Record<string, string> = {
-  issue_date: ISSUE_DATE_LABEL,
-  recipient_name: RECIPIENT_NAME_LABEL,
-  note: 'หมายเหตุ',
+  ...MATERIAL_ISSUE_FIELD_LABELS,
   stock_material: STOCK_MATERIAL_LABEL,
   unit: UNIT_LABEL,
-  quantity: 'จำนวนที่จ่าย',
   base_unit: BASE_UNIT_LABEL,
   conversion_factor: CONVERSION_FACTOR_LABEL,
   base_quantity: `จำนวน (${BASE_UNIT_LABEL})`,

@@ -307,7 +307,14 @@ describe('Cancel of a remainder (Seam A - F012-T5)', () => {
       const res: Answer = await issue(id, [[partly, stockMaterial, '1']], { version: before.request.version });
 
       expect(res.statusCode).toBe(409);
-      const problems = [{ field: 'lines[0].requested_item_id', message: 'lines[0].requested_item_id is ISSUE_COMPLETE, with no Remaining-to-Issue' }];
+      const problems = [
+        {
+          field: 'lines[0].requested_item_id',
+          message: 'lines[0].requested_item_id is ISSUE_COMPLETE, with no Remaining-to-Issue',
+          code: 'NO_REMAINING_TO_ISSUE',
+          requested_item_state: 'ISSUE_COMPLETE',
+        },
+      ];
       expect(res.json()).toMatchObject({ code: 'NOT_ISSUABLE', message: `The Material Issue cannot be saved: ${problems[0].message}` });
       expect(res.json().problems).toEqual(problems);
       expect({ request: await requestOf(id, officer), stock: await stockOf(stockMaterial) }).toEqual(before);

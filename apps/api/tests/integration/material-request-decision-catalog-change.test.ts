@@ -312,7 +312,11 @@ describe('Counts and warnings when the catalog changes (Seam A - F011-T6)', () =
       message: 'The Decision cannot be saved: planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material',
     });
     expect(kept.json().problems).toEqual([
-      { field: 'planned_allocations[0].stock_material_id', message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material' },
+      {
+        field: 'planned_allocations[0].stock_material_id',
+        message: 'planned_allocations[0].stock_material_id is not a Compatible Stock Material of the Requestable Material',
+        code: 'NOT_COMPATIBLE_STOCK_MATERIAL',
+      },
     ]);
     expect(await requestOf(request.id, officer)).toEqual(before);
 
