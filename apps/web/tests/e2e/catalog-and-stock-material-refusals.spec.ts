@@ -276,12 +276,20 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     await addsInside(page, 'material-receipt-new-source-type', 'วิธีได้มา', 'ซื้อ');
     await expect(page.locator('#material-receipt-source-party option:checked')).toHaveText('ร้านเครื่องเขียน');
 
+    let answer: { status: number; json: object };
     await page.route(
       (url) => url.pathname === '/source-types',
-      (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 400, json: { statusCode: 400, code: 'VALIDATION_FAILED', message: 'name is refused' } }) : route.fallback())
+      (route) => (route.request().method() === 'POST' ? route.fulfill(answer) : route.fallback())
     );
     await page.locator('#material-receipt-new-source-type').fill('รับบริจาค');
-    await page.locator('#material-receipt-new-source-type-add').click();
-    await expect(page.locator('[data-testid="material-receipt-new-source-type-message"]')).toHaveText('name is refused');
+    for (const [given, shown] of [
+      [{ status: 400, json: { statusCode: 400, code: 'VALIDATION_FAILED', message: 'name is refused' } }, 'name is refused'],
+      // The error handler's answer, with no message of its own to show.
+      [{ status: 403, json: { error: { code: 'FORBIDDEN', message: 'Forbidden' } } }, 'ไม่สามารถเพิ่มวิธีได้มาได้'],
+    ] as const) {
+      answer = given;
+      await page.locator('#material-receipt-new-source-type-add').click();
+      await expect(page.locator('[data-testid="material-receipt-new-source-type-message"]')).toHaveText(shown);
+    }
   });
 });
