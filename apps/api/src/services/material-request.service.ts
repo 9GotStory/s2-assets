@@ -101,10 +101,10 @@ const requestedQuantityOf = (value: string, field: string): bigint => {
       TOO_MANY_DECIMAL_PLACES: 'must have at most four decimal places',
       OUT_OF_RANGE: 'is too large',
     };
-    throw new ValidationError(`${field} ${reasons[parsed.reason]}`);
+    throw new ValidationError(`${field} ${reasons[parsed.reason]}`, { field, code: parsed.reason });
   }
   if (parsed.scaled <= 0n) {
-    throw new ValidationError(`${field} must be greater than 0`);
+    throw new ValidationError(`${field} must be greater than 0`, { field, code: 'NOT_GREATER_THAN_ZERO' });
   }
   return parsed.scaled;
 };
@@ -262,10 +262,15 @@ export class MaterialRequestService {
           throw new RequestableMaterialNotOfferedError(position);
         }
         // The quantity was read once already, so reading it again cannot refuse it.
-        if (requestable.whole_number_only && !isWhole(requestedQuantityOf(requested.requested_quantity, `${field}.requested_quantity`))) {
-          throw new ValidationError(`${field}.requested_quantity must be a whole number, as its Requestable Material counts in whole numbers`);
+        const quantityField = `${field}.requested_quantity`;
+        if (requestable.whole_number_only && !isWhole(requestedQuantityOf(requested.requested_quantity, quantityField))) {
+          throw new ValidationError(`${quantityField} must be a whole number, as its Requestable Material counts in whole numbers`, {
+            field: quantityField,
+            code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+            request_unit: requestable.request_unit,
+          });
         }
-        return requestable.request_unit_id;
+        return requestable.request_unit.unit_id;
       });
 
       const res = await client.query('INSERT INTO material_requests (requested_by, note) VALUES ($1, $2) RETURNING id, request_number::text, version', [actorId, facts.note]);

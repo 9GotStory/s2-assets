@@ -1,6 +1,6 @@
 import { thaiDate } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
-import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, MINIMUM_STOCK_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, MINIMUM_STOCK_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
 import { ISSUE_DATE_LABEL, ISSUED_QUANTITY_LABEL, issueNumberLine, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import {
@@ -57,6 +57,9 @@ interface ReasonFigures {
   FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT: unknown;
   MINIMUM_STOCK_WITH_FRACTION: { minimum_stock: string };
   REQUEST_UNIT_OF_REQUESTABLE_MATERIALS: { requestable_materials: { name: string }[] };
+  REQUEST_UNIT_USED_BY_REQUESTED_ITEMS: unknown;
+  REQUEST_UNIT_NOT_OF_COMPATIBLE_STOCK_MATERIALS: { stock_materials: { name: string }[] } & InRequestUnit;
+  INACTIVE_STOCK_MATERIAL: { stock_material: { name: string } };
   FRACTION_IN_WHOLE_NUMBER_UNIT: unknown;
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: unknown;
   BASE_QUANTITY_OUT_OF_RANGE: unknown;
@@ -115,9 +118,11 @@ export type RefusalProblem = { field: string | null; message: string } & InEffec
 // What a form or page calls the things a problem names.
 export interface RefusalNames {
   // Each field by its name in the request, a line's field without its `lines[<i>].`, `added_lines[<i>].`,
-  // `planned_allocations[<i>].` or `alternate_units[<i>].`; and the lines as a whole, where the form calls them something
-  // other than รายการ.
+  // `planned_allocations[<i>].`, `alternate_units[<i>].` or `requested_items[<i>].`; and the lines as a whole, where the
+  // form calls them something other than รายการ.
   fields: Record<string, string>;
+  // A line's field that the form calls something other than the record's own field of the same name (#384).
+  lineFields?: Record<string, string>;
   // The line at `index` of the request, as the person sees it: its number, its Stock Material, or an Alternate Unit's
   // Unit; '' where the problem shows on the line itself, and on a form with no lines.
   line: (index: number) => string;
@@ -133,6 +138,9 @@ export interface RefusalNames {
 export const VOIDED_RETURN_NOT_REPLACED = `${RETURN_MATERIAL_LABEL}นี้ยกเลิกแล้ว จึง${REPLACE_LABEL}ไม่ได้`;
 
 const usableLabel = (isUsable: boolean): string => (isUsable ? USABLE_LABEL : UNUSABLE_LABEL);
+
+// The names of `records`, each in quotes.
+const quotedNames = (records: { name: string }[]): string => records.map(({ name }) => `"${name}"`).join(', ');
 
 // Each code's text, given what `names` calls the problem's field and its line; null when it names a kind of record not
 // known here.
@@ -190,7 +198,12 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   // #383: the Units form's (SQ1).
   MINIMUM_STOCK_WITH_FRACTION: ({ minimum_stock }) => `${BASE_UNIT_LABEL}ตั้งเป็น${WHOLE_NUMBER_UNIT_LABEL}ไม่ได้ เพราะ${MINIMUM_STOCK_LABEL} ${minimum_stock} มีทศนิยม`,
   REQUEST_UNIT_OF_REQUESTABLE_MATERIALS: ({ requestable_materials }) =>
-    `${INACTIVE_LABEL}ไม่ได้ เพราะเป็น${REQUEST_UNIT_LABEL}ของ ${requestable_materials.map(({ name }) => `"${name}"`).join(', ')} ต้อง${END_COMPATIBLE_STOCK_MATERIAL_LABEL}วัสดุนี้จาก${COMPATIBLE_STOCK_MATERIAL_LABEL}ของรายการเหล่านั้นก่อน`,
+    `${INACTIVE_LABEL}ไม่ได้ เพราะเป็น${REQUEST_UNIT_LABEL}ของ ${quotedNames(requestable_materials)} ต้อง${END_COMPATIBLE_STOCK_MATERIAL_LABEL}วัสดุนี้จาก${COMPATIBLE_STOCK_MATERIAL_LABEL}ของรายการเหล่านั้นก่อน`,
+  // #384: the forms of a Requestable Material and its Compatible Stock Materials (SQ1).
+  REQUEST_UNIT_USED_BY_REQUESTED_ITEMS: () => `เปลี่ยน${REQUEST_UNIT_LABEL}ไม่ได้ เพราะมี${REQUESTED_ITEM_LABEL}ใช้วัสดุนี้แล้ว`,
+  REQUEST_UNIT_NOT_OF_COMPATIBLE_STOCK_MATERIALS: ({ request_unit, stock_materials }) =>
+    `เปลี่ยน${REQUEST_UNIT_LABEL}เป็น "${request_unit.name}" ไม่ได้ เพราะ${COMPATIBLE_STOCK_MATERIAL_LABEL} ${quotedNames(stock_materials)} ไม่มีหน่วยนี้หรือ${INACTIVE_LABEL}หน่วยนี้แล้ว ต้องเพิ่มหรือเปิดใช้หน่วยนี้ในวัสดุเหล่านั้น หรือ${END_COMPATIBLE_STOCK_MATERIAL_LABEL}วัสดุเหล่านั้นก่อน`,
+  INACTIVE_STOCK_MATERIAL: ({ stock_material }) => `${STOCK_MATERIAL_LABEL} "${stock_material.name}" ${INACTIVE_LABEL}แล้ว`,
   FRACTION_IN_WHOLE_NUMBER_UNIT: (_, field) => `${field}ต้องเป็นจำนวนเต็มใน${UNIT_LABEL}นี้`,
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`,
   BASE_QUANTITY_OUT_OF_RANGE: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มากเกินไป`,
@@ -260,9 +273,10 @@ export const refusalText = (problem: RefusalProblem, names: RefusalNames): strin
   if (!Object.hasOwn(TEXTS, problem.code)) {
     return problem.message;
   }
-  const [, index, name] = /^(?:(?:lines|planned_allocations|alternate_units)\[(\d+)\]\.|added_lines\[\d+\]\.)?(.*)$/.exec(problem.field ?? '')!;
+  const [, index, name] = /^(?:(?:lines|planned_allocations|alternate_units|requested_items)\[(\d+)\]\.|added_lines\[\d+\]\.)?(.*)$/.exec(problem.field ?? '')!;
   const line = index === undefined ? '' : names.line(Number(index));
-  const text = (TEXTS[problem.code] as ReasonText<RefusalProblem>)(problem, names.fields[name], names, line);
+  const field = (index === undefined ? undefined : names.lineFields?.[name]) ?? names.fields[name];
+  const text = (TEXTS[problem.code] as ReasonText<RefusalProblem>)(problem, field, names, line);
   if (text === null) {
     return problem.message;
   }

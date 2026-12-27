@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { refusalProblems } from '../components/RefusalProblems';
+import type { RefusalNames, RefusalProblem } from '../components/refusalText';
 import { useCsrfToken } from '../components/materialQueries';
 import { wholeNumberLine } from '../components/materialFacts';
 import { REQUESTABLE_MATERIAL_LABEL } from '../components/requestableMaterialFacts';
@@ -28,32 +30,26 @@ interface RequestedRow {
   note: string;
 }
 
-// What a refusal of a Requested Quantity says, by the end of the server's message.
-const QUANTITY_REFUSALS: [string, string][] = [
-  ['must be a whole number', `${REQUESTED_QUANTITY_LABEL}ต้องเป็นจำนวนเต็ม`],
-  ['must be greater than 0', `${REQUESTED_QUANTITY_LABEL}ต้องมากกว่า 0`],
-  ['must have at most four decimal places', `${REQUESTED_QUANTITY_LABEL}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`],
-  ['must be a decimal number', `${REQUESTED_QUANTITY_LABEL}ต้องเป็นตัวเลข`],
-  ['is too large', `${REQUESTED_QUANTITY_LABEL}มากเกินไป`],
-];
+const NOTE_LABEL = 'หมายเหตุ';
+const MATERIAL_REQUEST_NOTE_LABEL = `${NOTE_LABEL}${MATERIAL_REQUEST_LABEL}`;
 
-// A refusal that names a Requested Item, in the words of the form, or null for any other. The body is null when the
-// answer is not JSON.
-const refusedRequestedItem = (body: { code?: string; message?: string; position?: number } | null): React.ReactNode => {
-  // Every NOT_OFFERED names the position of its Requested Item.
-  if (body?.code === 'NOT_OFFERED') {
-    return <span data-testid="material-request-refused-item">{`${requestedItemAt(body.position as number)}: ${REQUESTABLE_MATERIAL_LABEL}นี้ไม่เปิดให้ขอเบิกแล้ว`}</span>;
-  }
-  // A refusal of a Requested Item's field names it as requested_items[i].<field>; the Requested Quantity's reasons are
-  // put in Thai, any other is shown as the server words it.
-  const named = /^requested_items\[(\d+)\]\.\w+ (.*)$/.exec(String(body?.message));
-  if (named === null) {
-    return null;
-  }
-  const [, position, reason] = named;
-  const quantityRefusal = QUANTITY_REFUSALS.find(([start]) => reason.startsWith(start));
-  return <span data-testid="material-request-refused-item">{`${requestedItemAt(Number(position))}: ${quantityRefusal ? quantityRefusal[1] : reason}`}</span>;
+// What the form calls the fields a refusal names (#384).
+const REFUSAL_NAMES: RefusalNames = {
+  fields: { requested_quantity: REQUESTED_QUANTITY_LABEL, note: MATERIAL_REQUEST_NOTE_LABEL },
+  lineFields: { note: NOTE_LABEL },
+  line: requestedItemAt,
+  record: MATERIAL_REQUEST_LABEL,
 };
+
+// Why the save was refused, in the words of the form, or null when the answer gives no reason. The body is null when the
+// answer is not JSON.
+const refusedList = (body: { code?: string; position?: number; problems?: RefusalProblem[] } | null): React.ReactNode =>
+  // Every NOT_OFFERED names the position of its Requested Item.
+  body?.code === 'NOT_OFFERED' ? (
+    <span data-testid="material-request-refused-item">{`${requestedItemAt(body.position as number)}: ${REQUESTABLE_MATERIAL_LABEL}นี้ไม่เปิดให้ขอเบิกแล้ว`}</span>
+  ) : (
+    refusalProblems(body, REFUSAL_NAMES, CREATE_MATERIAL_REQUEST_LABEL, 'material-request-problems')
+  );
 
 const cellStyle: React.CSSProperties = { padding: '0.5rem 0.75rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
 const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
@@ -150,7 +146,7 @@ const MaterialRequestCreateContent: React.FC = () => {
             csrfToken={csrfToken}
             requestError={requestError}
             requestBody={requestBody}
-            refusedList={refusedRequestedItem}
+            refusedList={refusedList}
             forbiddenMessage={`คุณไม่มีสิทธิ์${CREATE_MATERIAL_REQUEST_LABEL}`}
             refusedMessage={`ไม่สามารถ${CREATE_MATERIAL_REQUEST_LABEL}ได้`}
             onSaved={async (body) => {
@@ -235,7 +231,7 @@ const MaterialRequestCreateContent: React.FC = () => {
                           <th style={headStyle}>ที่</th>
                           <th style={headStyle}>{REQUESTABLE_MATERIAL_LABEL}</th>
                           <th style={headStyle}>{REQUESTED_QUANTITY_LABEL}</th>
-                          <th style={headStyle}>หมายเหตุ (ไม่บังคับ)</th>
+                          <th style={headStyle}>{NOTE_LABEL} (ไม่บังคับ)</th>
                           <th style={headStyle} />
                         </tr>
                       </thead>
@@ -262,7 +258,7 @@ const MaterialRequestCreateContent: React.FC = () => {
                             </td>
                             <td style={cellStyle}>
                               <input
-                                aria-label={`หมายเหตุ ${row.requestable.name}`}
+                                aria-label={`${NOTE_LABEL} ${row.requestable.name}`}
                                 type="text"
                                 value={row.note}
                                 maxLength={500}
@@ -284,7 +280,7 @@ const MaterialRequestCreateContent: React.FC = () => {
 
                 <div>
                   <label htmlFor="material-request-note" style={fieldLabelStyle}>
-                    หมายเหตุ{MATERIAL_REQUEST_LABEL} (ไม่บังคับ)
+                    {MATERIAL_REQUEST_NOTE_LABEL} (ไม่บังคับ)
                   </label>
                   <textarea id="material-request-note" value={note} maxLength={2000} rows={3} onChange={(e) => setNote(e.target.value)} style={fieldInputStyle} />
                 </div>

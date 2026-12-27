@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AllowedCountNotice } from './AllowedCountNotice';
+import { REQUESTABLE_MATERIAL_REFUSAL_NAMES } from './catalogRefusalNames';
 import { LoanSaveForm } from './LoanSaveForm';
 import { PendingCountNotice } from './PendingCountNotice';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
+import { refusalProblems } from './RefusalProblems';
 import { STOCK_MATERIAL_LABEL } from './materialFacts';
 import {
   ADD_COMPATIBLE_STOCK_MATERIAL_LABEL,
@@ -79,7 +81,8 @@ export const CompatibleStockMaterialAddForm: React.FC<CompatibleStockMaterialFor
       csrfToken={csrfToken}
       requestError={() => (chosen === null ? `กรุณาเลือก${STOCK_MATERIAL_LABEL}` : null)}
       requestBody={() => ({ stock_material_id: chosen, expected_version: requestable.version })}
-      refusedList={() => null}
+      // Not the form's own words: "ยังเพิ่มวัสดุที่ใช้จ่ายได้ไม่ได้" would say ได้ twice (#384 R6).
+      refusedList={(body) => refusalProblems(body, REQUESTABLE_MATERIAL_REFUSAL_NAMES, `เพิ่ม${STOCK_MATERIAL_LABEL}นี้`, 'compatible-stock-material-add-problems')}
       forbiddenMessage={`คุณไม่มีสิทธิ์${ADD_COMPATIBLE_STOCK_MATERIAL_LABEL}`}
       refusedMessage={`ไม่สามารถ${ADD_COMPATIBLE_STOCK_MATERIAL_LABEL}ได้`}
       staleMessage={STALE_MESSAGE}

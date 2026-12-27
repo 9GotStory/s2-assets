@@ -72,14 +72,28 @@ const entryNameOf = (rawName: string): string => {
 const sourcePartyNoteOf = (rawNote: string | null | undefined): string | null => normalizeText(rawNote, 'note', SOURCE_PARTY_NOTE_MAX_LENGTH, '');
 
 /**
- * Locks the entry `id` of the list `kind` FOR SHARE, so a concurrent Inactive waits for the caller's write, as
- * findUnassignableEntry does for the Reference Lists (#175, Concurrency), and answers it with its name now, or null
- * when it is not on the list or Inactive (Q21). It locks an Inactive entry too, so that a reactivation under way is
- * waited for and seen (F008-T8): a lock in the WHERE clause would pass over a row whose stored version does not match.
+ * Why `field` cannot choose `entry` of the list `kind` (#175 Q21): it is Inactive, or null, on no list, which no form
+ * causes (#382 R3).
  */
-export async function selectableCatalogListEntry(client: pg.PoolClient, kind: CatalogListKind, id: string): Promise<NamedListEntry | null> {
+export const notSelectable = (field: string, kind: CatalogListKind, entry: NamedListEntry | null): ValidationError =>
+  new ValidationError(
+    `${field} must name an active ${CATALOG_LISTS[kind].concept} of the list`,
+    entry === null ? undefined : { field, code: 'INACTIVE_LIST_ENTRY', list_entry: { id: entry.id, name: entry.name } }
+  );
+
+/**
+ * Locks the entry `id` of the list `kind` FOR SHARE, so a concurrent Inactive waits for the caller's write, as
+ * findUnassignableEntry does for the Reference Lists (#175, Concurrency), and answers it with its name now; refuses one
+ * that is not on the list or Inactive (Q21), naming its `field`. It locks an Inactive entry too, so that a reactivation
+ * under way is waited for and seen (F008-T8): a lock in the WHERE clause would pass over a row whose stored version does
+ * not match.
+ */
+export async function selectableCatalogListEntry(client: pg.PoolClient, kind: CatalogListKind, id: string, field: string): Promise<NamedListEntry> {
   const entry = await lockedCatalogListEntry(client, kind, id);
-  return entry !== null && entry.is_active ? { id: entry.id, name: entry.name } : null;
+  if (!entry?.is_active) {
+    throw notSelectable(field, kind, entry);
+  }
+  return { id: entry.id, name: entry.name };
 }
 
 /**

@@ -558,7 +558,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
 
     // "กระดาษ A4" counts in whole numbers: the save is refused, naming its Requested Item, and keeps the form (Q10).
     await page.locator('#material-request-submit').click();
-    await expect(page.locator('[data-testid="material-request-refused-item"]')).toHaveText('รายการที่ขอที่ 1: จำนวนที่ขอต้องเป็นจำนวนเต็ม');
+    await expect(page.locator('[data-testid="material-request-problems"]')).toHaveText('รายการที่ขอที่ 1: จำนวนที่ขอต้องเป็นจำนวนเต็มรีม');
     await expect(page).toHaveURL(/\/my-material-requests\/new$/);
 
     await page.getByRole('textbox', { name: 'จำนวนที่ขอ กระดาษ A4' }).fill('2');
@@ -779,16 +779,13 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await page.getByRole('textbox', { name: 'จำนวนที่ขอ กระดาษ A4' }).fill('3');
     await page.getByRole('textbox', { name: 'จำนวนที่ขอ ซองจดหมายขอเบิก' }).fill('1');
 
-    // A refusal of a Requested Item's other field names it in the server's words; one that names none says what it is.
-    const saveUrl = /\/material-requests$/;
-    await page.route(saveUrl, (route: any) =>
-      route.request().method() === 'POST'
-        ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ code: 'VALIDATION_FAILED', message: 'requested_items[1].note must not contain control characters' }) })
-        : route.continue()
-    );
+    // A refusal of a Requested Item's note names it (#384); an answer with no `problems` shows its message.
+    const secondNote = page.getByRole('textbox', { name: 'หมายเหตุ ซองจดหมายขอเบิก' });
+    await secondNote.fill('สี\u0007ขาว');
     await page.locator('#material-request-submit').click();
-    await expect(page.locator('[data-testid="material-request-refused-item"]')).toHaveText('รายการที่ขอที่ 2: must not contain control characters');
-    await page.unroute(saveUrl);
+    await expect(page.locator('[data-testid="material-request-problems"]')).toHaveText('รายการที่ขอที่ 2: หมายเหตุมีอักขระที่ใช้ไม่ได้');
+    await secondNote.fill('');
+    const saveUrl = /\/material-requests$/;
     await page.route(saveUrl, (route: any) =>
       route.request().method() === 'POST'
         ? route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ code: 'VALIDATION_FAILED', message: 'note must be at most 2000 characters' }) })
@@ -796,7 +793,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     );
     await page.locator('#material-request-submit').click();
     await expect(page.locator('[data-testid="material-request-form-error"]')).toContainText('note must be at most 2000 characters');
-    await expect(page.locator('[data-testid="material-request-refused-item"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="material-request-refused"]')).toHaveCount(0);
     await page.unroute(saveUrl);
 
     // A Requestable Material no longer offered when the Requester saves is refused, naming its Requested Item (#202 Q9).
@@ -1257,7 +1254,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('[data-testid="requestable-material-details-request-unit-notice"]')).toContainText('เปลี่ยนหน่วยที่ขอได้เฉพาะเมื่อยังไม่มีรายการที่ขอใช้วัสดุนี้');
     await page.locator('#requestable-material-details-request-unit').selectOption({ label: otherUnit });
     await page.locator('#requestable-material-details-submit').click();
-    await expect(page.locator('[data-testid="requestable-material-details-form-error"]')).toContainText('request_unit_id cannot change while Requested Items use this Requestable Material');
+    await expect(page.locator('[data-testid="requestable-material-details-problems"]')).toHaveText('เปลี่ยนหน่วยที่ขอไม่ได้ เพราะมีรายการที่ขอใช้วัสดุนี้แล้ว');
     await page.locator('#requestable-material-details-cancel').click();
     await expect(page.locator('[data-testid="requestable-material-request-unit"]')).toHaveText('รีม');
 

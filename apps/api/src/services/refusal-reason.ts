@@ -13,7 +13,8 @@ import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
 // The Stock Material a problem is about, and the record in effect that holds it.
 type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEffectHolder;
 
-// The Request Unit of the Requested Item a problem is about, in which its quantities are given.
+// The Request Unit of the Requested Item a problem is about, in which its quantities are given, or of the Requestable
+// Material it is about (#384).
 export type InRequestUnit = { request_unit: { unit_id: string; name: string } };
 
 export type RefusalReason =
@@ -48,8 +49,14 @@ export type RefusalReason =
         | 'UNKNOWN_STOCK_MATERIAL'
         | 'UNKNOWN_ISSUE_LINE'
         // #382: a Conversion Factor or a Minimum Stock with a fraction while the Base Unit is whole-number-only.
-        | 'FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT';
+        | 'FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT'
+        // #384: Requested Items, Cancelled ones included, use the Requestable Material, so its Request Unit stays.
+        | 'REQUEST_UNIT_USED_BY_REQUESTED_ITEMS';
     }
+  // #384: these current Compatible Stock Materials do not have the new Request Unit among their active Units.
+  | ({ code: 'REQUEST_UNIT_NOT_OF_COMPATIBLE_STOCK_MATERIALS'; stock_materials: { id: string; name: string }[] } & InRequestUnit)
+  // The Stock Material is Inactive, so it cannot become a Compatible Stock Material.
+  | { code: 'INACTIVE_STOCK_MATERIAL'; stock_material: { id: string; name: string } }
   // #383: the Minimum Stock kept has a fraction, so the Base Unit cannot become whole-number-only.
   | { code: 'MINIMUM_STOCK_WITH_FRACTION'; minimum_stock: string }
   // The Alternate Unit is the Request Unit of these Requestable Materials, of which the Stock Material is a current
