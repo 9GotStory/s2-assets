@@ -257,7 +257,8 @@ const ListSection: React.FC<ListSectionProps> = ({ spec, list }) => {
     const inactivating = form.action === 'inactivate';
     // A read that shows another Supply Officer already took the action closes the form, as nothing is left for it to do
     // (#388, CODING_STANDARDS).
-    if (entry.is_active !== inactivating) {
+    const isTaken = entry.is_active !== inactivating;
+    if (isTaken) {
       return null;
     }
     return (

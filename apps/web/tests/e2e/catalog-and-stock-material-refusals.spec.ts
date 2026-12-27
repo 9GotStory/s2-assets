@@ -35,6 +35,15 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
 
   const { loginAs } = actorSwitch(() => sessionService, () => targetBaseUrl);
 
+  // Each shared list of the lists page, and what its entries are called.
+  const SHARED_LISTS = [
+    ['brand', 'ยี่ห้อ'],
+    ['material-category', 'หมวดวัสดุ'],
+    ['unit', 'หน่วยนับ'],
+    ['source-party', 'แหล่งที่มา'],
+    ['source-type', 'วิธีได้มา'],
+  ] as const;
+
   // A text pasted with a control character.
   const PASTED = 'ข้อความ\u0007ที่วาง';
 
@@ -91,13 +100,7 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     await loginAs(context, officerUserId);
     await page.goto(`${targetBaseUrl}/stock-materials/lists`);
 
-    for (const [kind, concept] of [
-      ['brand', 'ยี่ห้อ'],
-      ['material-category', 'หมวดวัสดุ'],
-      ['unit', 'หน่วยนับ'],
-      ['source-party', 'แหล่งที่มา'],
-      ['source-type', 'วิธีได้มา'],
-    ]) {
+    for (const [kind, concept] of SHARED_LISTS) {
       const name = page.locator(`#${kind}-name`);
       const saved = page.locator(`[data-testid="catalog-list-${kind}-saved"]`);
       await page.locator(`#${kind}-add`).click();
@@ -449,13 +452,7 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
   }) => {
     await loginAs(context, officerUserId);
 
-    for (const [kind, concept] of [
-      ['brand', 'ยี่ห้อ'],
-      ['material-category', 'หมวดวัสดุ'],
-      ['unit', 'หน่วยนับ'],
-      ['source-party', 'แหล่งที่มา'],
-      ['source-type', 'วิธีได้มา'],
-    ] as const) {
+    for (const [kind, concept] of SHARED_LISTS) {
       const name = `${concept}ที่เปลี่ยนสถานะพร้อมกัน`;
       const { id } = await lists.add(officerUserId, kind, { name }, retry());
       await page.goto(`${targetBaseUrl}/stock-materials/lists`);
