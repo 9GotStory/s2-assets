@@ -115,13 +115,14 @@ export async function catalogListHolds(client: pg.PoolClient, kind: CatalogListK
 }
 
 // Locks each named Unit FOR SHARE, so a concurrent Inactive or reactivation waits for the caller's write, as
-// selectableCatalogListEntry does, and answers the ids not on the list or Inactive, in the order given.
-export async function unselectableUnitsAmong(client: pg.PoolClient, unitIds: string[]): Promise<string[]> {
-  const unselectable: string[] = [];
+// selectableCatalogListEntry does, and answers the ids not on the list or Inactive, in the order given, each with the
+// entry it is on the list, null for none.
+export async function unselectableUnitsAmong(client: pg.PoolClient, unitIds: string[]): Promise<{ id: string; entry: NamedListEntry | null }[]> {
+  const unselectable: { id: string; entry: NamedListEntry | null }[] = [];
   for (const id of unitIds) {
-    const res = await client.query('SELECT is_active FROM units WHERE id = $1 FOR SHARE', [id]);
-    if (!res.rows[0]?.is_active) {
-      unselectable.push(id);
+    const entry = await lockedCatalogListEntry(client, 'unit', id);
+    if (!entry?.is_active) {
+      unselectable.push({ id, entry });
     }
   }
   return unselectable;

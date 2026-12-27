@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider, type UseQueryResult } from '@tanstack/react-query';
+import { listEntryRefusalNames } from '../components/catalogRefusalNames';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { refusalProblems } from '../components/RefusalProblems';
 import {
   ACTIVE_LABEL,
   ADD_BRAND_LABEL,
@@ -143,6 +145,10 @@ const ListSection: React.FC<ListSectionProps> = ({ spec, list }) => {
     );
   };
 
+  // Why the form `idPrefix`, which does `action`, was refused, or null when the answer gives no reason (#382).
+  const refusedFor = (body: any, idPrefix: string, action: string): React.ReactNode =>
+    refusalProblems(body, listEntryRefusalNames(concept), `ยัง${action}ไม่ได้ กรุณาแก้ตามรายการนี้`, `${idPrefix}-problems`);
+
   const nameField = (isLocked: boolean, label: string) => (
     <fieldset disabled={isLocked} style={{ border: 'none', padding: 0, margin: '0 0 1rem 0', minWidth: 0 }}>
       <label htmlFor={`${kind}-name`} style={fieldLabelStyle}>
@@ -175,7 +181,7 @@ const ListSection: React.FC<ListSectionProps> = ({ spec, list }) => {
           requestError={() => (name.trim() === '' ? `กรุณากรอกชื่อ${concept}` : null)}
           // The server trims the note and keeps a blank one as none.
           requestBody={() => (noted ? { name: name.trim(), note } : { name: name.trim() })}
-          refusedList={(body) => nameTaken(body, true)}
+          refusedList={(body) => nameTaken(body, true) ?? refusedFor(body, `${kind}-add`, addLabel)}
           forbiddenMessage={`คุณไม่มีสิทธิ์เพิ่ม${concept}`}
           refusedMessage={`ไม่สามารถเพิ่ม${concept}ได้`}
           submitLabel={addLabel}
@@ -205,7 +211,7 @@ const ListSection: React.FC<ListSectionProps> = ({ spec, list }) => {
           // The server compares the name as it stores it, trimmed (CODING_STANDARDS, an amend form).
           requestError={() => (name.trim() === '' ? `กรุณากรอกชื่อ${concept}ใหม่` : name.trim() === entry.name ? 'ชื่อใหม่ยังเหมือนชื่อเดิม' : null)}
           requestBody={() => ({ expected_version: entry.version, name: name.trim() })}
-          refusedList={(body) => nameTaken(body, false)}
+          refusedList={(body) => nameTaken(body, false) ?? refusedFor(body, `${kind}-rename`, `${RENAME_LABEL}${concept}`)}
           forbiddenMessage={`คุณไม่มีสิทธิ์${RENAME_LABEL}${concept}`}
           refusedMessage={`ไม่สามารถ${RENAME_LABEL}${concept}ได้`}
           staleMessage={STALE_MESSAGE}
@@ -235,7 +241,7 @@ const ListSection: React.FC<ListSectionProps> = ({ spec, list }) => {
           // The server compares the note as it stores it, trimmed and none when blank (CODING_STANDARDS, an amend form).
           requestError={() => (note.trim() === (entry.note ?? '') ? 'หมายเหตุใหม่ยังเหมือนหมายเหตุเดิม' : null)}
           requestBody={() => ({ expected_version: entry.version, note })}
-          refusedList={() => null}
+          refusedList={(body) => refusedFor(body, `${kind}-note`, EDIT_NOTE_LABEL)}
           forbiddenMessage={`คุณไม่มีสิทธิ์${EDIT_NOTE_LABEL}${concept}`}
           refusedMessage={`ไม่สามารถ${EDIT_NOTE_LABEL}${concept}ได้`}
           staleMessage={STALE_MESSAGE}

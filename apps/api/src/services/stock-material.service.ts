@@ -2,7 +2,7 @@ import pg from 'pg';
 import { REMARK_MAX_LENGTH, normalizeLine, normalizeText } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
 import { CATALOG_LISTS, type CatalogListKind, type NamedListEntry } from './catalog-list-entries.ts';
-import { catalogListEntryOf, selectableCatalogListEntry, unselectableUnitsAmong } from './catalog-list.service.ts';
+import { catalogListEntryOf, lockedCatalogListEntry, unselectableUnitsAmong } from './catalog-list.service.ts';
 import { stockFiguresOf } from './current-stock.ts';
 import { requestableMaterialsAskedIn } from './requestable-material-request-units.ts';
 import { commitOnce } from './retryable-write.ts';
@@ -165,18 +165,25 @@ const checkDuplicateCandidates = async (client: pg.PoolClient, name: string, exc
   }
 };
 
+// Why `field` cannot choose `entry` of the list `kind` (#175 Q21): it is Inactive, or null, on no list, which no form
+// causes (#382 R3).
+const notSelectable = (field: string, kind: CatalogListKind, entry: NamedListEntry | null): ValidationError =>
+  new ValidationError(
+    `${field} must name an active ${CATALOG_LISTS[kind].concept} of the list`,
+    entry === null ? undefined : { field, code: 'INACTIVE_LIST_ENTRY', list_entry: { id: entry.id, name: entry.name } }
+  );
+
 // Locks the entry `id` of the list `kind` FOR SHARE, so making it Inactive waits for this write or is seen by it, and
 // answers it under its name now; refuses one that is not an active entry of the list (#175 Q21), naming its field.
 const chosenEntry = async (client: pg.PoolClient, kind: CatalogListKind, id: string | null): Promise<NamedListEntry | null> => {
   if (id === null) {
     return null;
   }
-  const entry = await selectableCatalogListEntry(client, kind, id);
-  if (entry === null) {
-    const { column, concept } = CATALOG_LISTS[kind];
-    throw new ValidationError(`${column} must name an active ${concept} of the list`);
+  const entry = await lockedCatalogListEntry(client, kind, id);
+  if (!entry?.is_active) {
+    throw notSelectable(CATALOG_LISTS[kind].column, kind, entry);
   }
-  return entry;
+  return { id: entry.id, name: entry.name };
 };
 
 // What tells a Stock Material apart, as a create or a Material Correction states it (#175 Q2, Q11), once validated.
@@ -265,8 +272,8 @@ const assertSelectable = async (client: pg.PoolClient, units: UnitSetting[], isN
   const chosen = units.filter(isNewChoice).map(({ unit_id }) => unit_id);
   const [unselectable] = await unselectableUnitsAmong(client, chosen);
   if (unselectable !== undefined) {
-    const field = unitFieldOf(units.findIndex(({ unit_id }) => unit_id === unselectable));
-    throw new ValidationError(`${field}.unit_id must name an active Unit of the list`);
+    const field = unitFieldOf(units.findIndex(({ unit_id }) => unit_id === unselectable.id));
+    throw notSelectable(`${field}.unit_id`, 'unit', unselectable.entry);
   }
 };
 

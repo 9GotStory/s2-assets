@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
+import { listEntryRefusalNames } from './catalogRefusalNames';
 import type { ListEntry } from './materialFacts';
+import { refusalText } from './refusalText';
 
 // What adding an entry ended in: nothing yet, a message to show, or the request still out.
 type AddState = { status: 'idle' } | { status: 'sending' } | { status: 'message'; text: string; isError: boolean };
@@ -66,7 +68,9 @@ export const ListEntryAddField: React.FC<ListEntryAddFieldProps> = ({ id, path, 
       }
       return;
     }
-    setState({ status: 'message', text: body?.message || `ไม่สามารถเพิ่ม${concept}ได้`, isError: true });
+    // Refused for its name (#382); any other answer shows its message.
+    const reason = body?.problems ? refusalText(body.problems[0], listEntryRefusalNames(concept)) : body?.message;
+    setState({ status: 'message', text: reason || `ไม่สามารถเพิ่ม${concept}ได้`, isError: true });
   };
 
   return (

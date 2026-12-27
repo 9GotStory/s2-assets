@@ -426,7 +426,7 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     await expect(page.locator('#stock-material-minimum-stock + span')).toHaveText(can);
     await page.locator('#stock-material-minimum-stock').fill('1.5');
     await page.locator('#stock-material-submit').click();
-    await expect(page.locator('[data-testid="stock-material-form-error"]')).toContainText('minimum_stock must be a whole number');
+    await expect(page.locator('[data-testid="stock-material-problems"]')).toHaveText('จำนวนขั้นต่ำต้องเป็นจำนวนเต็ม เพราะหน่วยนับหลักนับเป็นจำนวนเต็มเท่านั้น');
     await page.locator('#stock-material-minimum-stock').fill('');
     await page.locator('#stock-material-submit').click();
 
@@ -790,10 +790,10 @@ test.describe.serial('Stock Material journeys: Real SPA -> Composed API -> Postg
     await page.locator('#brand-name').fill(` Horse ${tag} `);
     await page.locator('#brand-rename-submit').click();
     await expect(page.locator('[data-testid="brand-rename-form-error"]')).toContainText('ชื่อใหม่ยังเหมือนชื่อเดิม');
-    // A refusal other than a name in the list shows the server's reason.
+    // A refusal other than a name in the list says why, in the list's own word (#382).
     await page.locator('#brand-name').fill(`Horse\t${tag}`);
     await page.locator('#brand-rename-submit').click();
-    await expect(page.locator('[data-testid="brand-rename-form-error"]')).toContainText('name must not contain control characters');
+    await expect(page.locator('[data-testid="brand-rename-problems"]')).toHaveText('ชื่อยี่ห้อมีอักขระที่ใช้ไม่ได้');
     await page.locator('#brand-name').fill(`HORSE ${tag}`);
     await lists.rename(officerUserId, 'brand', brand.id, { expected_version: 3, name: `Horse ตราม้า ${tag}` }, { retryToken: crypto.randomUUID() });
     await page.locator('#brand-rename-submit').click();

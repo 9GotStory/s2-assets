@@ -46,7 +46,9 @@ export type RefusalReason =
         | 'NEITHER_RETURNED_NOR_COMPATIBLE_STOCK_MATERIAL'
         // #371: a line names no Stock Material there is, or no Issue Line in effect of the Material Request.
         | 'UNKNOWN_STOCK_MATERIAL'
-        | 'UNKNOWN_ISSUE_LINE';
+        | 'UNKNOWN_ISSUE_LINE'
+        // #382: a Conversion Factor or a Minimum Stock with a fraction while the Base Unit is whole-number-only.
+        | 'FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT';
     }
   | { code: 'TOO_LONG'; max_length: number }
   | { code: 'TOO_MANY_LINES'; max_lines: number }
@@ -129,7 +131,8 @@ export type RefusalReason =
   | ({ code: 'AS_OF_DATE_NOT_BEFORE_RECORD'; record_date: string } & HeldStockMaterial);
 
 // One reason a write is refused, named by its field: a header field, `lines`, or `lines[<i>].<field>`; a Decision's lines
-// are its `planned_allocations` (#369), and the lines an Issue Correction adds its `added_lines` (#370).
+// are its `planned_allocations` (#369), and the lines an Issue Correction adds its `added_lines` (#370). A Stock Material
+// has its `base_unit` and its `alternate_units` (#382).
 export type RefusalProblem = { field: string; message: string } & RefusalReason;
 
 // What a ValidationError refuses, beside its message; no field when it refuses the request as a whole.

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
-import { errorBody, parseWrite } from './write-request.ts';
+import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { CATALOG_LISTS, type CatalogListKind } from '../services/catalog-list-entries.ts';
 import { CatalogListNameTakenError, type CatalogListEntry, type CatalogListService } from '../services/catalog-list.service.ts';
@@ -44,7 +44,10 @@ const refusalOf = (err: unknown) => {
   if (err instanceof StaleBeforeConflictError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
-  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
+  if (err instanceof ValidationError) {
+    return validationErrorBody(err);
+  }
+  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
   return null;
