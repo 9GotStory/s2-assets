@@ -325,6 +325,7 @@ test.describe.serial('Opening Balance refusals in Thai: Real SPA -> Composed API
       'รายการที่ 12: จำนวนเมื่อแปลงเป็นหน่วยนับหลักมีทศนิยมได้ไม่เกิน 4 ตำแหน่ง',
       'รายการที่ 13: จำนวนเมื่อแปลงเป็นหน่วยนับหลักมากเกินไป',
     ]);
+    await expect(refused).toContainText('ยังยืนยันไม่ได้ กรุณาแก้ไขร่างตามรายการนี้');
     await expectThaiAlone(refused);
 
     // Each holder's link opens its record.
@@ -504,6 +505,7 @@ test.describe.serial('Opening Balance refusals in Thai: Real SPA -> Composed API
     await reason.fill('นับซ้ำ\u0007ทั้งหมด');
     await page.locator('#opening-balance-void-submit').click();
     await expect(page.locator('[data-testid="opening-balance-void-problems"] li')).toHaveText(['เหตุผลที่ยกเลิกมีอักขระที่ใช้ไม่ได้']);
+    await expect(page.locator('[data-testid="opening-balance-void-refused"]')).toContainText('ยังยกเลิกรายการไม่ได้ กรุณาแก้ตามรายการนี้');
     await expectThaiAlone(page.locator('[data-testid="opening-balance-void-refused"]'));
     await reason.fill('นับซ้ำทั้งหมด');
     await page.locator('#opening-balance-void-submit').click();
