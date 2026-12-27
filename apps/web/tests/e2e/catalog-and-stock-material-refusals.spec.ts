@@ -1,13 +1,16 @@
 import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
-import { expectThaiAlone, retry } from './support/refusal-journey.ts';
+import { daysAgo, expectThaiAlone, retry } from './support/refusal-journey.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
+import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
+import { RequestableMaterialService } from '../../../api/src/services/requestable-material.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 
 // #366 T1 (#382, start decision 8100326333, SQ2): the reasons a write of the shared catalog lists or of a Stock Material
 // is refused, in Thai: the lists page (#382.1), "เพิ่มวัสดุ" (#382.2), the three forms of a Stock Material's page (#382.3)
-// and an entry added from inside the Material Receipt form (#382.4). Each journey makes its own data.
+// and an entry added from inside the Material Receipt form (#382.4); and T2 (#383, start decision 8108657502, SQ3): its
+// "แก้ไขหน่วยนับ" (#383.1, #383.2). Each journey makes its own data.
 test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let stack: JourneyStack | undefined;
   let pool: JourneyStack['pool'];
@@ -48,6 +51,23 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     await page.locator(`#${prefix}-submit`).click();
     await expect(page.locator(`[data-testid="${prefix}-problems"] li`)).toHaveText([text]);
     await expectThaiAlone(page.locator(`[data-testid="${prefix}-refused"]`));
+  };
+
+  // Saves the form that sends `method` to `path`, answered as the API answers over 100 Alternate Units: choosing 101 Units
+  // one by one says nothing more.
+  const refusedOverTheCap = async (page: Page, method: string, path: string, refusedFor: (text: string) => Promise<void>) => {
+    const message = 'Invalid request payload: alternate_units: Too big: expected array to have <=100 items';
+    const saveUrl = (url: URL) => url.pathname === path;
+    await page.route(saveUrl, (route) =>
+      route.request().method() === method
+        ? route.fulfill({
+            status: 400,
+            json: { statusCode: 400, code: 'VALIDATION_FAILED', message, problems: [{ field: 'alternate_units', message, code: 'TOO_MANY_LINES', max_lines: 100 }] },
+          })
+        : route.fallback()
+    );
+    await refusedFor('มีหน่วยนับอื่นได้ไม่เกิน 100 รายการ');
+    await page.unroute(saveUrl);
   };
 
   // Adds an entry called `concept` with the field `id` inside a form: a name with a control character is refused in Thai,
@@ -164,19 +184,7 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     }
     await factor.fill('50');
 
-    // Over 100 Alternate Units, answered as the API answers them: choosing 101 Units one by one says nothing more.
-    const message = 'Invalid request payload: alternate_units: Too big: expected array to have <=100 items';
-    const saveUrl = (url: URL) => url.pathname === '/stock-materials';
-    await page.route(saveUrl, (route) =>
-      route.request().method() === 'POST'
-        ? route.fulfill({
-            status: 400,
-            json: { statusCode: 400, code: 'VALIDATION_FAILED', message, problems: [{ field: 'alternate_units', message, code: 'TOO_MANY_LINES', max_lines: 100 }] },
-          })
-        : route.fallback()
-    );
-    await refusedFor('มีหน่วยนับอื่นได้ไม่เกิน 100 รายการ');
-    await page.unroute(saveUrl);
+    await refusedOverTheCap(page, 'POST', '/stock-materials', refusedFor);
 
     // Another Supply Officer makes each entry chosen Inactive while the form is open.
     await lists.inactivate(officerUserId, 'unit', packId, { expected_version: 1 }, retry());
@@ -185,10 +193,10 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     await page.locator('#stock-material-alternate-0-factor').fill('5');
     await factor.fill('50');
     await lists.inactivate(officerUserId, 'unit', crateId, { expected_version: 1 }, retry());
-    await refusedFor('ลัง: หน่วยนับนี้หยุดใช้แล้ว');
+    await refusedFor('ลัง: หน่วยนับนี้หยุดใช้ในรายการหน่วยนับแล้ว');
     // Renamed as well, it is named as the form shows it and as it is now.
     await lists.rename(officerUserId, 'unit', crateId, { expected_version: 2, name: 'ลังใหญ่' }, retry());
-    await refusedFor('ลัง: หน่วยนับ "ลังใหญ่" หยุดใช้แล้ว');
+    await refusedFor('ลัง: หน่วยนับ "ลังใหญ่" หยุดใช้ในรายการหน่วยนับแล้ว');
     await page.locator('#stock-material-alternate-1-remove').click();
     await lists.inactivate(officerUserId, 'brand', brandId, { expected_version: 1 }, retry());
     await refusedFor('ยี่ห้อ "ตราช้าง" หยุดใช้แล้ว');
@@ -291,5 +299,146 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
       await page.locator('#material-receipt-new-source-type-add').click();
       await expect(page.locator('[data-testid="material-receipt-new-source-type-message"]')).toHaveText(shown);
     }
+  });
+
+  test('Journey #383.1: a Supply Officer changing a Stock Material’s Units reads each reason it is refused in Thai, an Alternate Unit’s under its Unit’s name and the Requestable Materials that ask for one by name, puts it right and saves', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    // Counted in รีม, of which 2.5 is the Minimum Stock, with three Alternate Units: ตั้ง, หยุดใช้ here and in the Unit
+    // list; มัด; and ห่อ, in which two Requestable Materials are asked for.
+    const [stackId, bundleId, wrapId, chestId] = await Promise.all(['ตั้ง', 'มัด', 'ห่อ', 'หีบ'].map(async (name) => (await lists.add(officerUserId, 'unit', { name }, retry())).id));
+    const materials = new StockMaterialService({ db: pool });
+    const base = { unit_id: reamId, whole_number_only: false };
+    const alternates = [
+      { unit_id: stackId, conversion_factor: '3', whole_number_only: true },
+      { unit_id: bundleId, conversion_factor: '10', whole_number_only: true },
+      { unit_id: wrapId, conversion_factor: '5', whole_number_only: true },
+    ];
+    const { stock_material_id: id } = await materials.create(officerUserId, { name: 'กระดาษสี', base_unit: base, alternate_units: alternates, minimum_stock: '2.5' }, retry());
+    await materials.replaceUnits(
+      officerUserId,
+      id,
+      { expected_version: 1, base_unit: base, alternate_units: alternates.map((unit) => ({ ...unit, is_active: unit.unit_id !== stackId })) },
+      retry()
+    );
+    await lists.inactivate(officerUserId, 'unit', stackId, { expected_version: 1 }, retry());
+    const requestables = new RequestableMaterialService({ db: pool });
+    for (const name of ['กระดาษงานประดิษฐ์', 'กระดาษทำปก']) {
+      const { requestable_material_id: requestableId, version } = await requestables.create(officerUserId, { name, request_unit_id: wrapId }, retry());
+      await requestables.addCompatibleStockMaterial(officerUserId, requestableId, { stock_material_id: id, expected_version: version }, retry());
+    }
+
+    await loginAs(context, officerUserId);
+    await page.goto(`${targetBaseUrl}/stock-materials/${id}`);
+    await page.locator('#stock-material-edit-units').click();
+    const refusedFor = refusalOf(page, 'stock-material-units');
+    const alternate = (index: number, part: 'unit' | 'factor' | 'inactive' | 'remove') => page.locator(`#stock-material-units-alternate-${index}-${part}`);
+    const [stack, bundle, wrap] = [0, 1, 2];
+    await expect(alternate(stack, 'unit')).toHaveText('ตั้ง');
+    await expect(alternate(bundle, 'unit')).toHaveText('มัด');
+    await expect(alternate(wrap, 'unit')).toHaveText('ห่อ');
+
+    await refusedFor('ยังไม่มีการแก้ไขใดให้บันทึก');
+    await expect(page.locator('[data-testid="stock-material-units-refused"]')).toContainText('ยังแก้ไขหน่วยนับไม่ได้ กรุณาแก้ตามรายการนี้');
+
+    const baseWhole = page.locator('#stock-material-units-base-unit-whole');
+    await baseWhole.check();
+    await refusedFor('หน่วยนับหลักตั้งเป็นนับเป็นจำนวนเต็มเท่านั้นไม่ได้ เพราะจำนวนขั้นต่ำ 2.5 มีทศนิยม');
+    for (const [typed, reason] of amounts('อัตราแปลง')) {
+      await alternate(bundle, 'factor').fill(typed);
+      await refusedFor(`มัด: ${reason}`);
+    }
+    await baseWhole.uncheck();
+
+    await alternate(bundle, 'factor').fill('');
+    await alternate(bundle, 'inactive').check();
+    await refusedFor('มัด: ยังไม่ได้ระบุอัตราแปลง');
+    await alternate(bundle, 'inactive').uncheck();
+    await alternate(bundle, 'factor').fill('12');
+
+    await alternate(wrap, 'inactive').check();
+    await refusedFor('ห่อ: หยุดใช้ไม่ได้ เพราะเป็นหน่วยที่ขอของ "กระดาษงานประดิษฐ์", "กระดาษทำปก" ต้องเลิกวัสดุนี้จากวัสดุที่ใช้จ่ายได้ของรายการเหล่านั้นก่อน');
+    await alternate(wrap, 'inactive').uncheck();
+
+    await alternate(stack, 'inactive').uncheck();
+    await refusedFor('ตั้ง: หน่วยนับนี้หยุดใช้ในรายการหน่วยนับแล้ว');
+    await alternate(stack, 'inactive').check();
+
+    await refusedOverTheCap(page, 'PUT', `/stock-materials/${id}/units`, refusedFor);
+
+    // Another Base Unit takes every อัตราแปลง and the จำนวนขั้นต่ำ again; รีม is then the first Alternate Unit.
+    const baseUnit = page.locator('#stock-material-units-base-unit');
+    await baseUnit.selectOption(chestId);
+    await expect(alternate(0, 'unit')).toHaveText('รีม');
+    await baseWhole.check();
+    for (const [index, factor] of ['2', '6', '24', '10'].entries()) {
+      await alternate(index, 'factor').fill(factor);
+    }
+    const minimumStock = page.locator('#stock-material-units-minimum-stock');
+    for (const [typed, reason] of amounts('จำนวนขั้นต่ำ')) {
+      await minimumStock.fill(typed);
+      await refusedFor(reason);
+    }
+    await minimumStock.fill('3');
+
+    // Another Supply Officer makes หีบ Inactive while the form is open; back to รีม, หีบ is left as a new Alternate Unit.
+    await lists.inactivate(officerUserId, 'unit', chestId, { expected_version: 1 }, retry());
+    await refusedFor('หน่วยนับหลัก "หีบ" หยุดใช้แล้ว');
+    await baseUnit.selectOption(reamId);
+    await expect(alternate(0, 'unit').locator('option:checked')).toHaveText('หีบ');
+    for (const [index, factor] of ['20', '3', '12', '5'].entries()) {
+      await alternate(index, 'factor').fill(factor);
+    }
+    await refusedFor('หีบ: หน่วยนับนี้หยุดใช้ในรายการหน่วยนับแล้ว');
+    await lists.rename(officerUserId, 'unit', chestId, { expected_version: 2, name: 'หีบเหล็ก' }, retry());
+    await refusedFor('หีบ: หน่วยนับ "หีบเหล็ก" หยุดใช้ในรายการหน่วยนับแล้ว');
+    await alternate(0, 'remove').click();
+
+    await page.locator('#stock-material-units-submit').click();
+    await expect(page.locator('#stock-material-units-form')).toHaveCount(0);
+    await expect(page.locator(`[data-testid="stock-material-unit-${bundleId}"]`)).toContainText('1 มัด = 12 รีม');
+    await expect(page.locator('[data-testid="stock-material-minimum-stock"]')).toHaveText('2.5 รีม');
+  });
+
+  test('Journey #383.2: a Supply Officer changing the Base Unit of a Stock Material that got its first Stock Movement after the form was opened reads in Thai why it stays, as the form says once it is read again', async ({
+    page,
+    context,
+  }) => {
+    const { id: sheetId } = await lists.add(officerUserId, 'unit', { name: 'แผ่น' }, retry());
+    const { stock_material_id: id } = await new StockMaterialService({ db: pool }).create(
+      officerUserId,
+      { name: 'กระดาษแข็ง', base_unit: { unit_id: reamId }, alternate_units: [{ unit_id: sheetId, conversion_factor: '2' }] },
+      retry()
+    );
+
+    await loginAs(context, officerUserId);
+    await page.goto(`${targetBaseUrl}/stock-materials/${id}`);
+    await page.locator('#stock-material-edit-units').click();
+    const baseUnit = page.locator('#stock-material-units-base-unit');
+    await expect(baseUnit).toBeEnabled();
+
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: balanceId } = await balances.create(
+      officerUserId,
+      { as_of_date: daysAgo(1), source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: id, unit_id: reamId, quantity: '4' }] },
+      retry()
+    );
+    await balances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
+
+    const reason = 'เปลี่ยนหน่วยนับหลักไม่ได้ เพราะวัสดุนี้มีรายการเคลื่อนไหวแล้ว';
+    await baseUnit.selectOption(sheetId);
+    await page.locator('#stock-material-units-alternate-0-factor').fill('5');
+    await page.locator('#stock-material-units-submit').click();
+    await expect(page.locator('[data-testid="stock-material-units-refused"]')).toHaveText(reason);
+    await expect(page.locator('[data-testid="stock-material-units-form-error"]')).toHaveCount(0);
+    await expect(baseUnit.locator('option:checked')).toHaveText('แผ่น');
+
+    await page.reload();
+    await page.locator('#stock-material-edit-units').click();
+    await expect(page.locator('#stock-material-units-base-unit-frozen-reason')).toHaveText(reason);
+    await expect(baseUnit).toBeDisabled();
+    await expect(baseUnit.locator('option:checked')).toHaveText('รีม');
   });
 });

@@ -59,10 +59,16 @@ describe('Base Unit freeze (Seam A - F010-T5)', () => {
     alternate_units: [{ unit_id: paper.ream, conversion_factor: '0.2', whole_number_only: false, is_active: true }],
   });
 
-  // The Base Unit freeze's refusal of the Stock Material whose Base Unit is `baseUnitId` (story 53).
+  // The Base Unit freeze's refusal of the Stock Material whose Base Unit is `baseUnitId` (story 53), whole: the Units form
+  // knows it by its code, so it has no `problems` (#383 R4).
   const expectFrozen = (res: { statusCode: number; json: () => any }, baseUnitId: string) => {
     expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: 'BASE_UNIT_FROZEN', message: `base_unit.unit_id must stay ${baseUnitId}: a Stock Material with a Stock Movement keeps its Base Unit` });
+    expect(res.json()).toEqual({
+      statusCode: 409,
+      code: 'BASE_UNIT_FROZEN',
+      error: 'BASE_UNIT_FROZEN',
+      message: `base_unit.unit_id must stay ${baseUnitId}: a Stock Material with a Stock Movement keeps its Base Unit`,
+    });
   };
 
   beforeAll(async () => {

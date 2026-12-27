@@ -244,7 +244,11 @@ const minimumStockAfterUnitsWrite = (stored: string | null, stated: string | nul
   }
   // Without trailing zeros, as the reads give it, a fraction is written with a point.
   if (baseIsWhole && stored?.includes('.')) {
-    throw new ValidationError(`base_unit.whole_number_only cannot be set while the Minimum Stock ${stored} has a fraction`);
+    throw new ValidationError(`base_unit.whole_number_only cannot be set while the Minimum Stock ${stored} has a fraction`, {
+      field: 'base_unit.whole_number_only',
+      code: 'MINIMUM_STOCK_WITH_FRACTION',
+      minimum_stock: stored,
+    });
   }
   return stored;
 };
@@ -507,14 +511,15 @@ export class StockMaterialService {
       }
       const minimumStockAfter = minimumStockAfterUnitsWrite(storedMinimumStock, minimumStock, baseUnitChanges, units[0].whole_number_only);
       if (units.length === before.length && units.every((unit) => sameSetting(stored.get(unit.unit_id)!, unit))) {
-        throw new ValidationError('This Units write changes nothing');
+        throw new ValidationError('This Units write changes nothing', { field: null, code: 'CHANGES_NOTHING' });
       }
       // A factor goes unknown only with the Base Unit it converted to; one still true is never discarded (#178
       // decision 1, comment 6999893572).
       if (!baseUnitChanges) {
         const blanked = units.findIndex((unit) => unit.conversion_factor === null && (stored.get(unit.unit_id)?.conversion_factor ?? null) !== null);
         if (blanked !== -1) {
-          throw new ValidationError(`${unitFieldOf(blanked)}.conversion_factor must stay known: only a Base Unit change leaves a factor unknown`);
+          const field = `${unitFieldOf(blanked)}.conversion_factor`;
+          throw new ValidationError(`${field} must stay known: only a Base Unit change leaves a factor unknown`, { field, code: 'REQUIRED' });
         }
       }
       // F009-T3 (#205): an Alternate Unit that a current Compatible Stock Material is asked for in stays active, so one
@@ -527,9 +532,12 @@ export class StockMaterialService {
       );
       const keptActiveIndex = units.findIndex((unit) => askedIn.has(unit.unit_id));
       if (keptActiveIndex !== -1) {
-        const names = askedIn.get(units[keptActiveIndex].unit_id)!.map((name) => JSON.stringify(name)).join(', ');
+        const field = `${unitFieldOf(keptActiveIndex)}.is_active`;
+        const requestables = askedIn.get(units[keptActiveIndex].unit_id)!;
+        const names = requestables.map(({ name }) => JSON.stringify(name)).join(', ');
         throw new ValidationError(
-          `${unitFieldOf(keptActiveIndex)}.is_active must stay true: the Unit is the Request Unit of the Requestable Materials ${names}, for which this Stock Material is a current Compatible Stock Material; end that compatibility first`
+          `${field} must stay true: the Unit is the Request Unit of the Requestable Materials ${names}, for which this Stock Material is a current Compatible Stock Material; end that compatibility first`,
+          { field, code: 'REQUEST_UNIT_OF_REQUESTABLE_MATERIALS', requestable_materials: requestables }
         );
       }
       // A Unit new to the Stock Material, a new Base Unit and a reactivated Alternate Unit are new choices; a Unit kept

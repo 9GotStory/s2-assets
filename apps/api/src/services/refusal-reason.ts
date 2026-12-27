@@ -50,6 +50,11 @@ export type RefusalReason =
         // #382: a Conversion Factor or a Minimum Stock with a fraction while the Base Unit is whole-number-only.
         | 'FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT';
     }
+  // #383: the Minimum Stock kept has a fraction, so the Base Unit cannot become whole-number-only.
+  | { code: 'MINIMUM_STOCK_WITH_FRACTION'; minimum_stock: string }
+  // The Alternate Unit is the Request Unit of these Requestable Materials, of which the Stock Material is a current
+  // Compatible Stock Material, so it stays active.
+  | { code: 'REQUEST_UNIT_OF_REQUESTABLE_MATERIALS'; requestable_materials: { id: string; name: string }[] }
   | { code: 'TOO_LONG'; max_length: number }
   | { code: 'TOO_MANY_LINES'; max_lines: number }
   // Today in Asia/Bangkok.

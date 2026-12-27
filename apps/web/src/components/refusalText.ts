@@ -1,6 +1,6 @@
 import { thaiDate } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
-import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, MINIMUM_STOCK_LABEL, NO_STOCK_MOVEMENT_LABEL, UNIT_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
 import { ISSUE_DATE_LABEL, ISSUED_QUANTITY_LABEL, issueNumberLine, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
 import { VOID_LINE_LABEL } from './materialReceiptFacts';
 import {
@@ -15,7 +15,7 @@ import {
 import { RETURN_DATE_LABEL, RETURN_MATERIAL_LABEL, UNUSABLE_LABEL, USABLE_LABEL } from './materialReturnFacts';
 import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
 import { REPLACE_LABEL, REPLACEABLE_LABEL } from './replacementFacts';
-import { COMPATIBLE_STOCK_MATERIAL_LABEL, REQUEST_UNIT_LABEL } from './requestableMaterialFacts';
+import { COMPATIBLE_STOCK_MATERIAL_LABEL, END_COMPATIBLE_STOCK_MATERIAL_LABEL, REQUEST_UNIT_LABEL } from './requestableMaterialFacts';
 
 // #367 (#365): why a material write was refused, in Thai, from the problem's code and figures. The API's codes are in
 // apps/api/src/services/refusal-reason.ts; tests/e2e/support/refusal-reasons.ts fails the typecheck when one of them, or
@@ -55,6 +55,8 @@ interface ReasonFigures {
   NOT_GREATER_THAN_ZERO: unknown;
   LESS_THAN_ZERO: unknown;
   FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT: unknown;
+  MINIMUM_STOCK_WITH_FRACTION: { minimum_stock: string };
+  REQUEST_UNIT_OF_REQUESTABLE_MATERIALS: { requestable_materials: { name: string }[] };
   FRACTION_IN_WHOLE_NUMBER_UNIT: unknown;
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: unknown;
   BASE_QUANTITY_OUT_OF_RANGE: unknown;
@@ -161,8 +163,14 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   REPEATED_STOCK_MATERIAL_AND_UNIT: ({ repeated_line }, _field, names, line) =>
     names.line(repeated_line) === line ? `มีวัสดุและ${UNIT_LABEL}นี้มากกว่า 1 รายการ` : `ใช้วัสดุและ${UNIT_LABEL}เดียวกับ${names.line(repeated_line)}`,
   STOCK_MATERIAL_AND_UNIT_OF_VOIDED_LINE: ({ recorded_position }) => `ใช้วัสดุและ${UNIT_LABEL}เดียวกับรายการที่ ${recorded_position + 1} ที่ยกเลิก`,
-  // Where a line is called by the entry's name, the name is not said again (#382 SQ1).
-  INACTIVE_LIST_ENTRY: ({ list_entry }, field, _names, line) => (line === list_entry.name ? `${field}นี้${INACTIVE_LABEL}แล้ว` : `${field} "${list_entry.name}" ${INACTIVE_LABEL}แล้ว`),
+  // A line's entry is an Alternate Unit's: its row may have a หยุดใช้ of its own, so the text says the list (#383 SQ2), and
+  // where the line is called by the entry's name, the name is not said again (#382 SQ1).
+  INACTIVE_LIST_ENTRY: ({ list_entry }, field, _names, line) => {
+    if (line === '') {
+      return `${field} "${list_entry.name}" ${INACTIVE_LABEL}แล้ว`;
+    }
+    return `${field}${line === list_entry.name ? 'นี้' : ` "${list_entry.name}" `}${INACTIVE_LABEL}ในรายการ${field}แล้ว`;
+  },
   // The Opening Balance itself follows as a link (InEffectHolderLink).
   DATE_NOT_AFTER_OPENING_BALANCE: ({ date_field, stock_material, in_effect_opening_balance }, _field, { fields }) =>
     `${fields[date_field]}ต้องหลัง ${thaiDate(in_effect_opening_balance.as_of_date)} เพราะ ${stock_material.name} มี${OPENING_BALANCE_LABEL} ณ วันนั้น`,
@@ -179,6 +187,10 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   LESS_THAN_ZERO: (_, field) => `${field}ต้องไม่น้อยกว่า 0`,
   // #382: a Stock Material's Conversion Factor or Minimum Stock.
   FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT: (_, field) => `${field}ต้องเป็นจำนวนเต็ม เพราะ${BASE_UNIT_LABEL}${WHOLE_NUMBER_UNIT_LABEL}`,
+  // #383: the Units form's (SQ1).
+  MINIMUM_STOCK_WITH_FRACTION: ({ minimum_stock }) => `${BASE_UNIT_LABEL}ตั้งเป็น${WHOLE_NUMBER_UNIT_LABEL}ไม่ได้ เพราะ${MINIMUM_STOCK_LABEL} ${minimum_stock} มีทศนิยม`,
+  REQUEST_UNIT_OF_REQUESTABLE_MATERIALS: ({ requestable_materials }) =>
+    `${INACTIVE_LABEL}ไม่ได้ เพราะเป็น${REQUEST_UNIT_LABEL}ของ ${requestable_materials.map(({ name }) => `"${name}"`).join(', ')} ต้อง${END_COMPATIBLE_STOCK_MATERIAL_LABEL}วัสดุนี้จาก${COMPATIBLE_STOCK_MATERIAL_LABEL}ของรายการเหล่านั้นก่อน`,
   FRACTION_IN_WHOLE_NUMBER_UNIT: (_, field) => `${field}ต้องเป็นจำนวนเต็มใน${UNIT_LABEL}นี้`,
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มีทศนิยมได้ไม่เกิน 4 ตำแหน่ง`,
   BASE_QUANTITY_OUT_OF_RANGE: (_, field) => `${field}เมื่อแปลงเป็น${BASE_UNIT_LABEL}มากเกินไป`,
