@@ -7,7 +7,7 @@ import { unitNameOf, type UnitSetValue } from './UnitSetFields';
 /** An entry of the list whose entries are called `concept`, such as ยี่ห้อ. */
 export const listEntryRefusalNames = (concept: string): RefusalNames => ({ fields: { name: `ชื่อ${concept}`, note: 'หมายเหตุ' }, line: () => '', record: concept });
 
-/** A Stock Material, on a form with no Alternate Units. */
+/** A Stock Material, on a form with no Alternate Units; `unitSetRefusalNames` adds what calls each of them by name. */
 export const STOCK_MATERIAL_REFUSAL_NAMES: RefusalNames = {
   fields: {
     name: 'ชื่อวัสดุ',

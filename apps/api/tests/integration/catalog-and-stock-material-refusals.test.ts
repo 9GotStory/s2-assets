@@ -7,8 +7,8 @@ import { requestableMaterialHelpers } from './support/requestable-material-helpe
 
 // #366 T1 and T2 (#382, #383): what a refused write of a catalog list or of a Stock Material answers beside its English message, as
 // the web app's Thai text needs it: `problems`, with the one field refused, its code and its figures. That each rule
-// refuses, and writes nothing, is tested where the rule is (F008, F010-T1).
-describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
+// refuses, and writes nothing, is tested where the rule is (F008, F009-T3, F010-T1).
+describe('Catalog list and Stock Material refusals (Seam A - #382, #383)', () => {
   let api: ApiHarness;
   let officer: Actor;
 
@@ -177,7 +177,7 @@ describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
       // An Alternate Unit as a Units write states it: active, whole-number-only and of 5, unless `overrides` says otherwise.
       const alternate = (unitId: string, overrides: Record<string, unknown> = {}) => ({ unit_id: unitId, conversion_factor: '5', whole_number_only: true, is_active: true, ...overrides });
 
-      // A Units write at version 1 whose Base Unit `baseUnitId` is whole-number-only.
+      // A Units write at version 1 whose Base Unit `baseUnitId` is whole-number-only, unless `overrides` says otherwise.
       const units = (id: string, baseUnitId: string, alternates: Record<string, unknown>[], overrides: Record<string, unknown> = {}) =>
         replaceUnits(id, { expected_version: 1, base_unit: { unit_id: baseUnitId, whole_number_only: true }, alternate_units: alternates, ...overrides });
 

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
-import { refusalProblems } from '../components/RefusalProblems';
+import { CORRECT_DRAFT_REMEDY, refusalProblems } from '../components/RefusalProblems';
 import type { RefusalNames } from '../components/refusalText';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
@@ -297,7 +297,7 @@ const MaterialReceiptDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 refusedList={(body) =>
                   body?.code === 'NOT_FOUND'
                     ? MATERIAL_RECEIPT_GONE
-                    : refusalProblems(body, REFUSAL_NAMES, 'ยืนยัน', 'material-receipt-confirm-problems', 'กรุณาแก้ไขร่างตามรายการนี้')
+                    : refusalProblems(body, REFUSAL_NAMES, 'ยืนยัน', 'material-receipt-confirm-problems', CORRECT_DRAFT_REMEDY)
                 }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${MATERIAL_RECEIPT_LABEL}`}
                 refusedMessage={acting === 'confirm' ? `ไม่สามารถ${CONFIRM_RECEIPT_LABEL}ได้` : `ไม่สามารถ${REMOVE_DRAFT_LABEL}ได้`}

@@ -46,6 +46,9 @@ export const LineRefusals: React.FC<{ problems: RefusalProblem[] | undefined; na
     </div>
   );
 
+/** What to do about the reasons a confirm was refused: they are put right on the Draft's own form. */
+export const CORRECT_DRAFT_REMEDY = 'กรุณาแก้ไขร่างตามรายการนี้';
+
 /**
  * #367: every reason a write was refused, in Thai: what a form's `refusedList` shows for the refusal `body`, or null when
  * it carries no problems. Their heading says that `action` is not done and, as `remedy`, what to do about them (#383).
