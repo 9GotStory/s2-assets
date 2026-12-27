@@ -163,12 +163,15 @@ describe('Requestable Material and Material Request refusals (Seam A - #384)', (
     });
 
     it('gives no problems where no form causes the refusal', async () => {
-      const id = await requestableIn(ream);
+      const name = unique('วัสดุขอเบิก');
+      const id = await requestableIn(ream, name);
       const compatible = await stockMaterialWith([ream]);
       expect((await add(id, compatible)).statusCode).toBe(200);
       const nowhere = crypto.randomUUID();
 
       expectRefused(await create({ name: ' ' }), 'name must not be blank');
+      expectRefused(await create({ request_unit_id: 'รีม' }), 'request_unit_id must be a valid UUID');
+      expectRefused(await rename(id, name), 'This Rename changes nothing');
       expectRefused(await create({ request_unit_id: nowhere }), 'request_unit_id must name an active Unit of the list');
       expectRefused(await changeDetails(id, { request_unit_id: nowhere }), 'request_unit_id must name an active Unit of the list');
       expectRefused(await changeDetails(id, {}), 'This Other Details change changes nothing');
@@ -222,6 +225,9 @@ describe('Requestable Material and Material Request refusals (Seam A - #384)', (
       const notOffered = await requestableIn(ream);
 
       expectRefused(await createRequest({ requested_items: [] }), 'requested_items must hold at least one Requested Item');
+      const fiftyOne = Array.from({ length: 51 }, () => item(crypto.randomUUID()));
+      expectRefused(await createRequest({ requested_items: fiftyOne }), 'requested_items must hold at most 50 Requested Items');
+      expectRefused(await createRequest({ requested_items: [item('ปากกา')] }), 'requested_items[0].requestable_material_id must be a valid UUID');
       expectRefused(await createRequest({ requested_items: [item(nowhere)] }), 'requested_items[0].requestable_material_id must name a Requestable Material');
       expectRefused(await createRequest({ requested_items: [item(requestable), item(requestable)] }), 'requested_items[1].requestable_material_id repeats the Requestable Material of requested_items[0]');
       const res = await createRequest({ requested_items: [item(requestable), item(notOffered)] });
