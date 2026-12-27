@@ -222,7 +222,7 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 requestError={() => (reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null)}
                 requestBody={() => ({ expected_version: detail.version, reason })}
                 refusedList={(body) =>
-                  refusalProblems(body, REFUSAL_NAMES, `ยัง${VOID_LINE_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`, 'opening-balance-void-problems') ??
+                  refusalProblems(body, REFUSAL_NAMES, VOID_LINE_LABEL, 'opening-balance-void-problems') ??
                   stockShortfallRefusal(body, 'opening-balance-void-shortfalls')
                 }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
@@ -262,7 +262,7 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 refusedList={(body) =>
                   body?.code === 'NOT_FOUND'
                     ? OPENING_BALANCE_GONE
-                    : refusalProblems(body, REFUSAL_NAMES, 'ยังยืนยันไม่ได้ กรุณาแก้ไขร่างตามรายการนี้', 'opening-balance-confirm-problems')
+                    : refusalProblems(body, REFUSAL_NAMES, 'ยืนยัน', 'opening-balance-confirm-problems', 'กรุณาแก้ไขร่างตามรายการนี้')
                 }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
                 refusedMessage={acting === 'confirm' ? `ไม่สามารถ${CONFIRM_OPENING_BALANCE_LABEL}ได้` : `ไม่สามารถ${REMOVE_DRAFT_LABEL}ได้`}

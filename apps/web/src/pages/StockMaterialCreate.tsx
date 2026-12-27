@@ -112,7 +112,7 @@ const StockMaterialCreateContent: React.FC = () => {
               refusalProblems(
                 body,
                 { ...STOCK_MATERIAL_REFUSAL_NAMES, line: (index) => unitNameOf(unitList, unitSet.alternates[index].unit_id) },
-                `ยัง${ADD_STOCK_MATERIAL_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`,
+                ADD_STOCK_MATERIAL_LABEL,
                 'stock-material-problems'
               )
             }

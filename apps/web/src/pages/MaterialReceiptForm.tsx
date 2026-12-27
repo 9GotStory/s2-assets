@@ -367,7 +367,7 @@ const MaterialReceiptFormContent: React.FC<{ id: string | null; correcting: bool
                 : (refusalProblems(
                     body,
                     refusalNames,
-                    `ยัง${correcting ? 'บันทึกการแก้ไข' : SAVE_DRAFT_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`,
+                    correcting ? 'บันทึกการแก้ไข' : SAVE_DRAFT_LABEL,
                     `material-receipt-${correcting ? 'correction' : 'draft'}-problems`
                   ) ?? stockShortfallRefusal(body, 'material-receipt-correction-shortfalls'))
             }

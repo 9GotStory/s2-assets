@@ -147,7 +147,7 @@ const ListSection: React.FC<ListSectionProps> = ({ spec, list }) => {
 
   // Why the form `idPrefix`, which does `action`, was refused, or null when the answer gives no reason (#382).
   const refusedFor = (body: any, idPrefix: string, action: string): React.ReactNode =>
-    refusalProblems(body, listEntryRefusalNames(concept), `ยัง${action}ไม่ได้ กรุณาแก้ตามรายการนี้`, `${idPrefix}-problems`);
+    refusalProblems(body, listEntryRefusalNames(concept), action, `${idPrefix}-problems`);
 
   const nameField = (isLocked: boolean, label: string) => (
     <fieldset disabled={isLocked} style={{ border: 'none', padding: 0, margin: '0 0 1rem 0', minWidth: 0 }}>
