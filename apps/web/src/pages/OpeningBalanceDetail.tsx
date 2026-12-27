@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
-import { refusalProblems } from '../components/RefusalProblems';
+import { CORRECT_DRAFT_REMEDY, refusalProblems } from '../components/RefusalProblems';
 import type { RefusalNames } from '../components/refusalText';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { useCsrfToken } from '../components/materialQueries';
@@ -222,7 +222,7 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 requestError={() => (reason.trim() === '' ? 'กรุณากรอกเหตุผลที่ยกเลิก' : null)}
                 requestBody={() => ({ expected_version: detail.version, reason })}
                 refusedList={(body) =>
-                  refusalProblems(body, REFUSAL_NAMES, `ยัง${VOID_LINE_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`, 'opening-balance-void-problems') ??
+                  refusalProblems(body, REFUSAL_NAMES, VOID_LINE_LABEL, 'opening-balance-void-problems') ??
                   stockShortfallRefusal(body, 'opening-balance-void-shortfalls')
                 }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
@@ -262,7 +262,7 @@ const OpeningBalanceDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 refusedList={(body) =>
                   body?.code === 'NOT_FOUND'
                     ? OPENING_BALANCE_GONE
-                    : refusalProblems(body, REFUSAL_NAMES, 'ยังยืนยันไม่ได้ กรุณาแก้ไขร่างตามรายการนี้', 'opening-balance-confirm-problems')
+                    : refusalProblems(body, REFUSAL_NAMES, 'ยืนยัน', 'opening-balance-confirm-problems', CORRECT_DRAFT_REMEDY)
                 }
                 forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${OPENING_BALANCE_LABEL}`}
                 refusedMessage={acting === 'confirm' ? `ไม่สามารถ${CONFIRM_OPENING_BALANCE_LABEL}ได้` : `ไม่สามารถ${REMOVE_DRAFT_LABEL}ได้`}

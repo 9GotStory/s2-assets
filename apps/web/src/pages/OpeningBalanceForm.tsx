@@ -316,7 +316,7 @@ const OpeningBalanceFormContent: React.FC<{ id: string | null; correcting: boole
                 : (refusalProblems(
                     body,
                     refusalNames,
-                    `ยัง${correcting ? 'บันทึกการแก้ไข' : SAVE_DRAFT_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`,
+                    correcting ? 'บันทึกการแก้ไข' : SAVE_DRAFT_LABEL,
                     `opening-balance-${correcting ? 'correction' : 'draft'}-problems`
                   ) ?? stockShortfallRefusal(body, 'opening-balance-correction-shortfalls'))
             }

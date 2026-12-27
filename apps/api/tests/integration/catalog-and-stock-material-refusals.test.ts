@@ -1,24 +1,26 @@
 import * as crypto from 'node:crypto';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import type { RefusalReason } from '../../src/services/refusal-reason.ts';
+import type { ValidationProblem } from '../../src/services/refusal-reason.ts';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { materialHelpers } from './support/material-helpers.ts';
+import { requestableMaterialHelpers } from './support/requestable-material-helpers.ts';
 
-// #366 T1 (#382): what a refused write of a catalog list or of a Stock Material answers beside its English message, as
+// #366 T1 and T2 (#382, #383): what a refused write of a catalog list or of a Stock Material answers beside its English message, as
 // the web app's Thai text needs it: `problems`, with the one field refused, its code and its figures. That each rule
-// refuses, and writes nothing, is tested where the rule is (F008, F010-T1).
-describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
+// refuses, and writes nothing, is tested where the rule is (F008, F009-T3, F010-T1).
+describe('Catalog list and Stock Material refusals (Seam A - #382, #383)', () => {
   let api: ApiHarness;
   let officer: Actor;
 
   const { unitNamed, createMaterial, created, replaceUnits, changeDetails, correct, inactivate } = materialHelpers(() => ({ api, officer, reader: officer }));
+  const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader: officer }));
 
   const post = (url: string, payload: Record<string, unknown>) => api.post(officer, url, payload, { 'x-retry-token': crypto.randomUUID() });
 
   type Answer = Awaited<ReturnType<typeof post>>;
 
-  // The whole 400 answer: `message`, and `field` refused for `reason`, or no `problems` when no form causes it.
-  const expectRefused = (res: Answer, message: string, problem?: { field: string } & RefusalReason) => {
+  // The whole 400 answer: `message`, and its one problem, or no `problems` when no form causes it.
+  const expectRefused = (res: Answer, message: string, problem?: ValidationProblem) => {
     expect(res.statusCode, message).toBe(400);
     expect(res.json()).toEqual({
       statusCode: 400,
@@ -108,6 +110,15 @@ describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
       ['2.5', 'must be a whole number while the Base Unit is whole-number-only', 'FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT'],
     ] as const;
 
+    // The ids of `count` Units of their own, so that nothing but their number refuses the request that names them.
+    const newUnits = async (count: number): Promise<string[]> => {
+      const res = await api.pool.query(
+        `INSERT INTO units (name, created_by, updated_by) SELECT 'ห่อที่ ' || g || ' ' || $2, $1, $1 FROM generate_series(1, $3::int) g RETURNING id`,
+        [officer.id, crypto.randomUUID().slice(0, 8), count]
+      );
+      return res.rows.map(({ id }: { id: string }) => id);
+    };
+
     beforeAll(async () => {
       ream = await unitNamed('รีม');
       box = await unitNamed('กล่อง');
@@ -139,12 +150,7 @@ describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
     });
 
     it('names the most Alternate Units a create may carry when it carries more', async () => {
-      // 101 Units of their own, so that nothing but their number refuses the request.
-      const res = await api.pool.query(
-        `INSERT INTO units (name, created_by, updated_by) SELECT 'ห่อที่ ' || g || ' ' || $2, $1, $1 FROM generate_series(1, 101) g RETURNING id`,
-        [officer.id, crypto.randomUUID().slice(0, 8)]
-      );
-      const alternates = res.rows.map(({ id }: { id: string }) => ({ unit_id: id, conversion_factor: '5' }));
+      const alternates = (await newUnits(101)).map((unitId) => ({ unit_id: unitId, conversion_factor: '5' }));
 
       expectRefused(await createMaterial(paper({ alternate_units: alternates })), 'Invalid request payload: alternate_units: Too big: expected array to have <=100 items', {
         field: 'alternate_units',
@@ -166,23 +172,121 @@ describe('Catalog list and Stock Material refusals (Seam A - #382)', () => {
       expectRefused(await createMaterial(paper({ base_unit: { unit_id: 'รีม' } })), 'base_unit.unit_id must be a valid UUID');
     });
 
-    it('names the Alternate Unit and the reason of an amount or an Inactive Unit refused on a Units write too', async () => {
-      const id = await created(paper());
-      const bagName = unique('ถุง');
-      const bag = await unitNamed(bagName);
-      const units = (unitId: string, factor: string) =>
-        replaceUnits(id, {
-          expected_version: 1,
-          base_unit: { unit_id: ream, whole_number_only: true },
-          alternate_units: [{ unit_id: unitId, conversion_factor: factor, whole_number_only: true, is_active: true }],
-        });
-      expectRefused(await units(box, '0'), 'alternate_units[0].conversion_factor must be greater than 0', { field: 'alternate_units[0].conversion_factor', code: 'NOT_GREATER_THAN_ZERO' });
+    // #366 T2 (#383, start decision 8108657502).
+    describe('the Units write', () => {
+      // An Alternate Unit as a Units write states it: active, whole-number-only and of 5, unless `overrides` says otherwise.
+      const alternate = (unitId: string, overrides: Record<string, unknown> = {}) => ({ unit_id: unitId, conversion_factor: '5', whole_number_only: true, is_active: true, ...overrides });
 
-      expect((await post(`/units/${bag}/inactivate`, { expected_version: 1 })).statusCode).toBe(200);
-      expectRefused(await units(bag, '5'), 'alternate_units[0].unit_id must name an active Unit of the list', {
-        field: 'alternate_units[0].unit_id',
-        code: 'INACTIVE_LIST_ENTRY',
-        list_entry: { id: bag, name: bagName },
+      // A Units write at version 1 whose Base Unit `baseUnitId` is whole-number-only, unless `overrides` says otherwise.
+      const units = (id: string, baseUnitId: string, alternates: Record<string, unknown>[], overrides: Record<string, unknown> = {}) =>
+        replaceUnits(id, { expected_version: 1, base_unit: { unit_id: baseUnitId, whole_number_only: true }, alternate_units: alternates, ...overrides });
+
+      it('names the Alternate Unit and the reason of a Conversion Factor refused, an Inactive one’s included', async () => {
+        const id = await created(paper({ alternate_units: [{ unit_id: box, conversion_factor: '5' }] }));
+        const bag = await unitNamed('ถุงเล็ก');
+        for (const [factor, reason, code] of AMOUNTS) {
+          const added = 'alternate_units[1].conversion_factor';
+          expectRefused(await units(id, ream, [alternate(box), alternate(bag, { conversion_factor: factor })]), `${added} ${reason}`, { field: added, code });
+          const inactive = 'alternate_units[0].conversion_factor';
+          expectRefused(await units(id, ream, [alternate(box, { conversion_factor: factor, is_active: false })]), `${inactive} ${reason}`, { field: inactive, code });
+        }
+      });
+
+      it('names the reason of a Minimum Stock refused that is stated for a new Base Unit', async () => {
+        const id = await created(paper({ minimum_stock: '10' }));
+        for (const [amount, reason, code] of AMOUNTS) {
+          expectRefused(await units(id, box, [alternate(ream)], { minimum_stock: amount }), `minimum_stock ${reason}`, { field: 'minimum_stock', code });
+        }
+      });
+
+      it('names the Minimum Stock with a fraction that keeps the Base Unit from being whole-number-only', async () => {
+        const id = await created(paper({ base_unit: { unit_id: ream, whole_number_only: false }, minimum_stock: '2.50' }));
+        expectRefused(await units(id, ream, []), 'base_unit.whole_number_only cannot be set while the Minimum Stock 2.5 has a fraction', {
+          field: 'base_unit.whole_number_only',
+          code: 'MINIMUM_STOCK_WITH_FRACTION',
+          minimum_stock: '2.5',
+        });
+      });
+
+      it('names the Inactive Alternate Unit whose known Conversion Factor is left blank', async () => {
+        const bag = await unitNamed('ถุงใหญ่');
+        const id = await created(paper({ alternate_units: [box, bag].map((unit_id) => ({ unit_id, conversion_factor: '5' })) }));
+        const field = 'alternate_units[1].conversion_factor';
+        expectRefused(
+          await units(id, ream, [alternate(box), alternate(bag, { conversion_factor: null, is_active: false })]),
+          `${field} must stay known: only a Base Unit change leaves a factor unknown`,
+          { field, code: 'REQUIRED' }
+        );
+      });
+
+      it('says that a Units write changes nothing', async () => {
+        const id = await created(paper({ alternate_units: [{ unit_id: box, conversion_factor: '5' }] }));
+        expectRefused(await units(id, ream, [alternate(box)]), 'This Units write changes nothing', { field: null, code: 'CHANGES_NOTHING' });
+      });
+
+      it('names the first Alternate Unit made Inactive that is a Request Unit, and each Requestable Material that asks for it', async () => {
+        const bag = await unitNamed('ถุงกลาง');
+        const id = await created(paper({ alternate_units: [box, bag].map((unit_id) => ({ unit_id, conversion_factor: '5' })) }));
+        const [second, first, inBags] = [unique('ขอเบิก ข'), unique('ขอเบิก ก'), unique('ขอเบิก ค')];
+        const requestables: Record<string, string> = {};
+        for (const [name, unitId] of [
+          [second, box],
+          [first, box],
+          [inBags, bag],
+        ]) {
+          requestables[name] = await requestableIn(unitId, name);
+          expect((await add(requestables[name], id)).statusCode).toBe(200);
+        }
+        expectRefused(
+          await units(id, ream, [alternate(box, { is_active: false }), alternate(bag, { is_active: false })]),
+          `alternate_units[0].is_active must stay true: the Unit is the Request Unit of the Requestable Materials "${first}", "${second}", for which this Stock Material is a current Compatible Stock Material; end that compatibility first`,
+          {
+            field: 'alternate_units[0].is_active',
+            code: 'REQUEST_UNIT_OF_REQUESTABLE_MATERIALS',
+            requestable_materials: [first, second].map((name) => ({ id: requestables[name], name })),
+          }
+        );
+      });
+
+      it('names the Unit made Inactive in the Unit list that is added, made active again or chosen as the Base Unit', async () => {
+        const bagName = unique('ถุง');
+        const bag = await unitNamed(bagName);
+        const plain = await created(paper());
+        const withInactiveBag = await created(paper({ alternate_units: [{ unit_id: bag, conversion_factor: '5' }] }));
+        expect((await units(withInactiveBag, ream, [alternate(bag, { is_active: false })])).statusCode).toBe(200);
+        expect((await post(`/units/${bag}/inactivate`, { expected_version: 1 })).statusCode).toBe(200);
+
+        for (const [res, field] of [
+          [await units(plain, ream, [alternate(bag)]), 'alternate_units[0].unit_id'],
+          [await units(withInactiveBag, ream, [alternate(bag)], { expected_version: 2 }), 'alternate_units[0].unit_id'],
+          [await units(plain, bag, [alternate(ream)]), 'base_unit.unit_id'],
+        ] as const) {
+          expectRefused(res, `${field} must name an active Unit of the list`, { field, code: 'INACTIVE_LIST_ENTRY', list_entry: { id: bag, name: bagName } });
+        }
+      });
+
+      it('names the most Alternate Units it may carry when it carries more', async () => {
+        const id = await created(paper());
+        const alternates = (await newUnits(101)).map((unitId) => alternate(unitId));
+        expectRefused(await units(id, ream, alternates), 'Invalid request payload: alternate_units: Too big: expected array to have <=100 items', {
+          field: 'alternate_units',
+          code: 'TOO_MANY_LINES',
+          max_lines: 100,
+        });
+        // Another fault of the request's shape has no problem to name.
+        expectRefused(await units(id, ream, alternates.slice(0, 100), { code: 'M-1' }), 'Invalid request payload: : Unrecognized key: "code"');
+      });
+
+      it('names no problem for what no form sends', async () => {
+        const id = await created(paper({ alternate_units: [{ unit_id: box, conversion_factor: '5' }], minimum_stock: '10' }));
+        const bag = await unitNamed('ถุงผ้า');
+        expectRefused(await units(id, ream, []), `alternate_units must keep the Unit ${box}: a Unit of a Stock Material is never removed, only made Inactive`);
+        expectRefused(await units(id, ream, [alternate(box), alternate(box)]), 'alternate_units[1].unit_id names a Unit already in the set');
+        expectRefused(await units(id, ream, [alternate(box), alternate(ream)]), 'alternate_units[1].unit_id is the Base Unit, which cannot also be an Alternate Unit');
+        expectRefused(await units(id, ream, [alternate(box, { conversion_factor: null })]), 'alternate_units[0].conversion_factor is required for an active Alternate Unit');
+        expectRefused(await units(id, ream, [alternate(box), alternate('ถุงผ้า')]), 'alternate_units[1].unit_id must be a valid UUID');
+        expectRefused(await units(id, bag, [alternate(ream), alternate(box)]), 'minimum_stock must be stated again in the new Base Unit, as the Minimum Stock 10 counts the old one');
+        expectRefused(await units(id, ream, [alternate(box), alternate(bag)], { minimum_stock: '20' }), 'minimum_stock changes through other details unless the Base Unit changes');
       });
     });
 

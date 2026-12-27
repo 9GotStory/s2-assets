@@ -329,7 +329,7 @@ export const stockMaterialRoutes: FastifyPluginAsync<StockMaterialRoutesOptions>
     }
     const write = parseWrite(ReplaceUnitsSchema, request);
     if ('refusal' in write) {
-      return reply.status(400).send(write.refusal);
+      return reply.status(400).send(lineCapRefusal(write.refusal, request, 'alternate_units', ALTERNATE_UNITS_MAX));
     }
     try {
       const { retry_token: _retryToken, ...input } = write.data;

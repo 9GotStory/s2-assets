@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { STOCK_MATERIAL_REFUSAL_NAMES } from '../components/catalogRefusalNames';
+import { unitSetRefusalNames } from '../components/catalogRefusalNames';
 import { ListEntryAddField, ListEntrySelect } from '../components/ListEntryFields';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { MinimumStockField } from '../components/MinimumStockField';
@@ -108,14 +108,7 @@ const StockMaterialCreateContent: React.FC = () => {
             csrfToken={csrfToken}
             requestError={requestError}
             requestBody={requestBody}
-            refusedList={(body) =>
-              refusalProblems(
-                body,
-                { ...STOCK_MATERIAL_REFUSAL_NAMES, line: (index) => unitNameOf(unitList, unitSet.alternates[index].unit_id) },
-                `ยัง${ADD_STOCK_MATERIAL_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`,
-                'stock-material-problems'
-              )
-            }
+            refusedList={(body) => refusalProblems(body, unitSetRefusalNames(unitSet, unitList), ADD_STOCK_MATERIAL_LABEL, 'stock-material-problems')}
             forbiddenMessage="คุณไม่มีสิทธิ์เพิ่มวัสดุ"
             refusedMessage="ไม่สามารถเพิ่มวัสดุได้"
             onSaved={async (body) => {

@@ -68,7 +68,7 @@ export const StockMaterialDetailsEditor: React.FC<StockMaterialDetailsEditorProp
         note: note.trim() || null,
         minimum_stock: minimumStock.trim() || null,
       })}
-      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, `ยัง${EDIT_DETAILS_LABEL}ไม่ได้ กรุณาแก้ตามรายการนี้`, 'stock-material-details-problems')}
+      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, EDIT_DETAILS_LABEL, 'stock-material-details-problems')}
       forbiddenMessage="คุณไม่มีสิทธิ์แก้ไขข้อมูลวัสดุ"
       refusedMessage="ไม่สามารถบันทึกข้อมูลวัสดุได้"
       staleMessage="มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่"

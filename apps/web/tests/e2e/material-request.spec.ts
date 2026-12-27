@@ -443,7 +443,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('#requestable-material-status-action')).toHaveCount(0);
 
     // F009-T3 (#205 start decision 1): the Units form refuses making รีม Inactive on a Stock Material that "กระดาษ A4"
-    // is asked for in through it, naming "กระดาษ A4", and keeps the form open (#202 Q15, ADR 0002).
+    // is asked for in through it, naming "กระดาษ A4" in Thai (#383), and keeps the form open (#202 Q15, ADR 0002).
     const leaf = await new CatalogListService({ db: pool }).add(officerUserId, 'unit', { name: 'แผ่นกระดาษ' }, { retryToken: crypto.randomUUID() });
     const loosePaperId = (
       await stockMaterials.create(
@@ -466,7 +466,9 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('#stock-material-units-alternate-0-unit')).toHaveText('รีม');
     await page.locator('#stock-material-units-alternate-0-inactive').check();
     await page.locator('#stock-material-units-submit').click();
-    await expect(page.locator('[data-testid="stock-material-units-form-error"]')).toContainText('"กระดาษ A4"');
+    await expect(page.locator('[data-testid="stock-material-units-problems"] li')).toHaveText([
+      'รีม: หยุดใช้ไม่ได้ เพราะเป็นหน่วยที่ขอของ "กระดาษ A4" ต้องเลิกวัสดุนี้จากวัสดุที่ใช้จ่ายได้ของรายการเหล่านั้นก่อน',
+    ]);
     await expect(page.locator('#stock-material-units-form')).toBeVisible();
   });
 

@@ -46,14 +46,25 @@ export const LineRefusals: React.FC<{ problems: RefusalProblem[] | undefined; na
     </div>
   );
 
+/** What to do about the reasons a confirm was refused: they are put right on the Draft's own form. */
+export const CORRECT_DRAFT_REMEDY = 'กรุณาแก้ไขร่างตามรายการนี้';
+
 /**
  * #367: every reason a write was refused, in Thai: what a form's `refusedList` shows for the refusal `body`, or null when
- * it carries no problems. `heading` says what to do about them.
+ * it carries no problems. Their heading says that `action` is not done and, as `remedy`, what to do about them (#383).
  */
-export const refusalProblems = (body: { problems?: RefusalProblem[] } | null, names: RefusalNames, heading: string, testId: string): React.ReactNode =>
+export const refusalProblems = (
+  body: { problems?: RefusalProblem[] } | null,
+  names: RefusalNames,
+  action: string,
+  testId: string,
+  remedy = 'กรุณาแก้ตามรายการนี้'
+): React.ReactNode =>
   Array.isArray(body?.problems) ? (
     <>
-      <p style={{ margin: '0 0 0.5rem 0' }}>{heading}</p>
+      <p style={{ margin: '0 0 0.5rem 0' }}>
+        ยัง{action}ไม่ได้ {remedy}
+      </p>
       <ul data-testid={testId} style={{ margin: 0, paddingLeft: '1.25rem' }}>
         <RefusalItems problems={body.problems} names={names} />
       </ul>

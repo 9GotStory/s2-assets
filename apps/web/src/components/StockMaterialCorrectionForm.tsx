@@ -81,7 +81,7 @@ export const StockMaterialCorrectionForm: React.FC<StockMaterialCorrectionFormPr
         specification: specification.trim() || null,
         reason: reason.trim(),
       })}
-      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, 'ยังบันทึกการแก้ไขไม่ได้ กรุณาแก้ตามรายการนี้', 'stock-material-correction-problems')}
+      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, 'บันทึกการแก้ไข', 'stock-material-correction-problems')}
       forbiddenMessage="คุณไม่มีสิทธิ์แก้ไขข้อมูลวัสดุ"
       refusedMessage="ไม่สามารถบันทึกการแก้ไขได้"
       staleMessage="มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่"

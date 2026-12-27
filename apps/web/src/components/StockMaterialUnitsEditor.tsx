@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
+import { unitSetRefusalNames } from './catalogRefusalNames';
 import { LoanSaveForm } from './LoanSaveForm';
 import { MinimumStockField } from './MinimumStockField';
+import { refusalProblems } from './RefusalProblems';
 import { UnitSetFields, alternateRequestOf, unitNameOf, unitSetError, unitSetOf, type UnitSetValue } from './UnitSetFields';
 import { BASE_UNIT_LABEL, EDIT_UNITS_LABEL, MINIMUM_STOCK_LABEL, STOCK_MATERIAL_LABEL, minimumStockLine, type StockMaterialDetail } from './materialFacts';
 import { useUnitList } from './materialQueries';
 import { STOCK_MOVEMENT_LABEL } from './openingBalanceFacts';
 
 // F010-T5 (#236): why a Stock Material with a Stock Movement keeps its Base Unit (#231 Q15; start decision 2, comment
-// 7157351764).
+// 7157351764); shown too when the API refuses the change (#383).
 const BASE_UNIT_FROZEN_REASON = `เปลี่ยน${BASE_UNIT_LABEL}ไม่ได้ เพราะ${STOCK_MATERIAL_LABEL}นี้มี${STOCK_MOVEMENT_LABEL}แล้ว`;
 
 export interface StockMaterialUnitsEditorProps {
@@ -69,7 +71,10 @@ export const StockMaterialUnitsEditor: React.FC<StockMaterialUnitsEditorProps> =
         alternate_units: unitSet.alternates.map(alternateRequestOf),
         ...(asksMinimumStock ? { minimum_stock: minimumStock.trim() || null } : {}),
       })}
-      refusedList={() => null}
+      // In Thai (#383); or, when the first Stock Movement came after the form was opened, why the Base Unit stays.
+      refusedList={(body) =>
+        body?.code === 'BASE_UNIT_FROZEN' ? BASE_UNIT_FROZEN_REASON : refusalProblems(body, unitSetRefusalNames(unitSet, unitList), EDIT_UNITS_LABEL, 'stock-material-units-problems')
+      }
       forbiddenMessage="คุณไม่มีสิทธิ์แก้ไขหน่วยนับของวัสดุ"
       refusedMessage="ไม่สามารถบันทึกหน่วยนับได้"
       staleMessage="มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่"

@@ -38,7 +38,7 @@ export const StockMaterialStatusForm: React.FC<StockMaterialStatusFormProps> = (
       requestError={() => null}
       // A reactivation takes no note (0025_material_catalog).
       requestBody={() => (inactivating ? { expected_version: material.version, note: note.trim() || null } : { expected_version: material.version })}
-      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, `ยัง${actionLabel}ไม่ได้ กรุณาแก้ตามรายการนี้`, 'stock-material-status-problems')}
+      refusedList={(body) => refusalProblems(body, STOCK_MATERIAL_REFUSAL_NAMES, actionLabel, 'stock-material-status-problems')}
       forbiddenMessage="คุณไม่มีสิทธิ์เปลี่ยนสถานะวัสดุ"
       refusedMessage="ไม่สามารถเปลี่ยนสถานะวัสดุได้"
       staleMessage="มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่"
