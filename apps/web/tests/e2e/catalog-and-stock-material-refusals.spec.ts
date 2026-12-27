@@ -10,7 +10,8 @@ import { StockMaterialService } from '../../../api/src/services/stock-material.s
 // #366 T1 (#382, start decision 8100326333, SQ2): the reasons a write of the shared catalog lists or of a Stock Material
 // is refused, in Thai: the lists page (#382.1), "เพิ่มวัสดุ" (#382.2), the three forms of a Stock Material's page (#382.3)
 // and an entry added from inside the Material Receipt form (#382.4); and T2 (#383, start decision 8108657502, SQ3): its
-// "แก้ไขหน่วยนับ" (#383.1, #383.2). Each journey makes its own data.
+// "แก้ไขหน่วยนับ" (#383.1, #383.2). And the status form of the lists page, which closes once its action is taken (#388.1).
+// Each journey makes its own data.
 test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let stack: JourneyStack | undefined;
   let pool: JourneyStack['pool'];
@@ -33,6 +34,15 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
   test.afterAll(() => stack?.close());
 
   const { loginAs } = actorSwitch(() => sessionService, () => targetBaseUrl);
+
+  // Each shared list of the lists page, and what its entries are called.
+  const SHARED_LISTS = [
+    ['brand', 'ยี่ห้อ'],
+    ['material-category', 'หมวดวัสดุ'],
+    ['unit', 'หน่วยนับ'],
+    ['source-party', 'แหล่งที่มา'],
+    ['source-type', 'วิธีได้มา'],
+  ] as const;
 
   // A text pasted with a control character.
   const PASTED = 'ข้อความ\u0007ที่วาง';
@@ -90,13 +100,7 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     await loginAs(context, officerUserId);
     await page.goto(`${targetBaseUrl}/stock-materials/lists`);
 
-    for (const [kind, concept] of [
-      ['brand', 'ยี่ห้อ'],
-      ['material-category', 'หมวดวัสดุ'],
-      ['unit', 'หน่วยนับ'],
-      ['source-party', 'แหล่งที่มา'],
-      ['source-type', 'วิธีได้มา'],
-    ]) {
+    for (const [kind, concept] of SHARED_LISTS) {
       const name = page.locator(`#${kind}-name`);
       const saved = page.locator(`[data-testid="catalog-list-${kind}-saved"]`);
       await page.locator(`#${kind}-add`).click();
@@ -440,5 +444,71 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     await expect(page.locator('#stock-material-units-base-unit-frozen-reason')).toHaveText(reason);
     await expect(baseUnit).toBeDisabled();
     await expect(baseUnit.locator('option:checked')).toHaveText('รีม');
+  });
+
+  test('Journey #388.1: a Supply Officer whose "หยุดใช้" or "เปิดใช้อีกครั้ง" of an entry of each shared list another Supply Officer took first reads a stale save, and the latest read closes the form and offers what can be done now', async ({
+    page,
+    context,
+  }) => {
+    await loginAs(context, officerUserId);
+
+    for (const [kind, concept] of SHARED_LISTS) {
+      const name = `${concept}ที่เปลี่ยนสถานะพร้อมกัน`;
+      const { id } = await lists.add(officerUserId, kind, { name }, retry());
+      await page.goto(`${targetBaseUrl}/stock-materials/lists`);
+      const form = page.locator(`#${kind}-status-form`);
+      const submit = page.locator(`#${kind}-status-submit`);
+      const saved = page.locator(`[data-testid="catalog-list-${kind}-saved"]`);
+      const inactivate = page.locator(`#${kind}-inactivate-${id}`);
+      const reactivate = page.locator(`#${kind}-reactivate-${id}`);
+      // Reads the entry's row: its status, and the one change of status it offers.
+      const rowShows = async (status: 'ใช้งานอยู่' | 'หยุดใช้') => {
+        const isActive = status === 'ใช้งานอยู่';
+        await expect(page.locator(`[data-testid="${kind}-status-${id}"]`)).toHaveText(status);
+        await expect(inactivate).toHaveCount(isActive ? 1 : 0);
+        await expect(reactivate).toHaveCount(isActive ? 0 : 1);
+      };
+      // Saves the open form, reads that it is stale, and loads the latest, which closes it.
+      const staleThenClosed = async () => {
+        await submit.click();
+        await expect(page.locator(`[data-testid="${kind}-status-form-error"]`)).toContainText('มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่');
+        await page.locator(`#${kind}-status-reload`).click();
+        await expect(form).toHaveCount(0);
+      };
+
+      await inactivate.click();
+      await lists.inactivate(officerUserId, kind, id, { expected_version: 1 }, retry());
+      await staleThenClosed();
+      await rowShows('หยุดใช้');
+
+      await reactivate.click();
+      await lists.reactivate(officerUserId, kind, id, { expected_version: 2 }, retry());
+      await staleThenClosed();
+      await rowShows('ใช้งานอยู่');
+
+      // A change of status that no one else made first is saved.
+      await inactivate.click();
+      await submit.click();
+      await expect(saved).toHaveText(`หยุดใช้${concept} "${name}" แล้ว`);
+      await expect(form).toHaveCount(0);
+      await rowShows('หยุดใช้');
+      await reactivate.click();
+      await submit.click();
+      await expect(saved).toHaveText(`เปิดใช้อีกครั้ง${concept} "${name}" แล้ว`);
+      await expect(form).toHaveCount(0);
+      await rowShows('ใช้งานอยู่');
+
+      // The add form's offer, followed after another Supply Officer took it, opens no form.
+      await lists.inactivate(officerUserId, kind, id, { expected_version: 5 }, retry());
+      await page.locator(`#${kind}-add`).click();
+      await page.locator(`#${kind}-name`).fill(name);
+      await page.locator(`#${kind}-add-submit`).click();
+      await expect(page.locator(`#${kind}-add-offer-reactivate`)).toBeVisible();
+      await lists.reactivate(officerUserId, kind, id, { expected_version: 6 }, retry());
+      await page.locator(`#${kind}-add-offer-reactivate`).click();
+      await expect(page.locator(`#${kind}-add-form`)).toHaveCount(0);
+      await expect(form).toHaveCount(0);
+      await rowShows('ใช้งานอยู่');
+    }
   });
 });
