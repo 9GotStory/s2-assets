@@ -35,8 +35,9 @@
 # or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
 # line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
 # RED ELSEWHERE, RED EARLIER, RED BY 500 or RED BEYOND -g, 2 when one could not be applied or ran no test, and 3 when
-# those that ran were red and the time limit left some to run. Ctrl-C, or a TERM or HUP, passes on
-# to the running break and waits for it to restore its files and its test run to clean up, then ends the
+# those that ran were red and the time limit left some to run. A test run that failed and printed no test result is an
+# ERROR too, and its output is kept beside <breaks.json> as <breaks.json>.<name>.out (#384 retro).
+# Ctrl-C, or a TERM or HUP, passes on to the running break and waits for it to restore its files and its test run to clean up, then ends the
 # batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
 # after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
 #
@@ -685,6 +686,25 @@ if misplaced:
     refuse(f'no break ran: {"; ".join(misplaced)}')
 note(f"running {len(breaks)} of the {listed} breaks: {breaks[0]['name']} to {breaks[-1]['name']}")
 
+def without_result(b, status, out):
+    """Whether the break's test command failed and printed no test result: a container or a server that did not start. It
+    says nothing of the break (#384 retro, decision 8117406009). Asked of a test run alone, which a "red" or its script
+    shows: another command, such as a typecheck, prints none. pnpm's own failure line is no result."""
+    tests = b.get('red') or re.search(r'\bscripts/ci/(?:unit|integration|e2e)\.sh\b', ' '.join(b['test']))
+    return status == 0 and bool(tests) and not re.search(r'^\s*[×✘✓]\s+(?!pnpm recursive exec)\S', out, re.M)
+
+def keep_output(b, out):
+    """Writes the output of a run with no test result beside the breaks file, and returns that file's name."""
+    path = f"{batch}.{re.sub(r'[^A-Za-z0-9.-]+', '_', b['name'])}.out"
+    try:
+        with open(path, 'w', encoding='utf-8') as kept:
+            kept.write(out)
+    except OSError as error:
+        note(f"{b['name']}: could not keep its output in {path}: {error}")
+    else:
+        note(f"{b['name']}: its output is in {path}")
+    return os.path.basename(path)
+
 def runs_of(out):
     """How many of the test runs the test's summary counts failed, as "3 of 10 failed": Playwright ends with lines such as
     "  3 failed" and "  7 passed (2.0s)", Vitest with "Tests  3 failed | 7 passed (10)". Empty when it printed neither.
@@ -733,6 +753,9 @@ def run_breaks(applier):
         # AssertionError. pnpm's ERR_PNPM_ line says only that the run failed.
         errors = [m.group(1).strip() for m in re.finditer(r'^\s*[A-Za-z]*Error: (.+)$', out, re.M) if not m.group(1).startswith('ERR_PNPM')]
         result = {0: 'RED', 1: 'STAYED GREEN'}.get(status, 'ERROR')
+        unread = out if without_result(b, status, out) else None
+        if unread is not None:
+            result = 'ERROR'
         # Each test the break names must be among the failures, not only the first.
         passed = [name for name in b.get('red', []) if not any(name in test for test in failed)] if result == 'RED' else []
         # The tests it names failed, but at another round than the one "says" names (#287 retro).
@@ -765,13 +788,17 @@ def run_breaks(applier):
             note(f"{b['name']}: green under its -g, running its whole spec")
             wide_status, wide_out = run_break([applier, *triples, '--', *widened])
             wide_out = re.sub(r'\x1b\[[0-9;]*m', '', wide_out)
-            if wide_status == 0:
+            if without_result(b, wide_status, wide_out):
+                result, unread = 'ERROR', wide_out
+            elif wide_status == 0:
                 result = 'RED BEYOND -g'
                 beyond = next((m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', wide_out, re.M) if 'pnpm recursive exec' not in m.group(1)), 'its whole spec')
         worst = max(worst, {'RED': 0, 'STAYED GREEN': 1, 'RED ELSEWHERE': 1, 'RED EARLIER': 1, 'RED BY 500': 1, 'RED BEYOND -g': 1, 'ERROR': 2}[result])
         # Otherwise this script's own last note says why: the test passed, or the break could not be applied.
         notes = [line for line in out.splitlines() if line.startswith('expect-red.sh:')] or out.strip().splitlines()[-1:]
-        if beyond:
+        if unread is not None:
+            detail = f'the test command failed and printed no test result: see {keep_output(b, unread)}'
+        elif beyond:
             detail = f'green under its -g, red in {beyond}: widen the -g to it and name it in "red"'
         elif other_round:
             detail = f'not "{says}", but {errors[0] if errors else "no Error: line"}'

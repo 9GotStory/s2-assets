@@ -223,6 +223,15 @@ summary lists only the rows that keep their field. In F012-T1 (#305, P1), a quan
 Stock Material whose compatibility ended before the reload was still sent with no field to clear it, so
 every save was refused; only the Spec review found it.
 
+## A form closes when the latest read shows its action already taken
+
+A form that takes one action on a record, such as "หยุดใช้" or "เลิก", closes once the latest read shows
+the action already taken, and the page then shows the record's present state. A stale refusal covers the
+first save alone: "โหลดข้อมูลล่าสุด" gives the form the new version, and a second save reaches the
+refusal of a change that changes nothing, in English. A journey takes the action in another session
+while the form is open, reloads, and asserts that the form is gone. In #384, "เลิก" of a Compatible Stock
+Material and "หยุดใช้" of a Requestable Material stayed open; only the Spec review found it.
+
 ## Helpers decide, handlers reply
 
 A route helper returns a decision, such as a boolean or a result, and the route handler sends the

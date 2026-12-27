@@ -21,7 +21,8 @@
 #   - the time limit: the breaks it leaves, the command that runs them, and their fingerprints (#368 retro);
 #   - the lines of a block that moved unchanged, which --uncovered lists apart (#368 retro);
 #   - a break that cannot be applied, refused before any runs; the commit and the tree the table names; and one wait for
-#     a quiet host in a batch (#369 retro).
+#     a quiet host in a batch (#369 retro);
+#   - a test command that failed and printed no test result: ERROR, with its output kept (#384 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -41,15 +42,18 @@ cp "${EXPECT_RED_UNDER_TEST:-scripts/dev/expect-red.sh}" "$repo/scripts/dev/expe
 cp scripts/dev/memory-note.sh "$repo/scripts/dev/"
 
 # Stand-ins. integration.sh is a failing test run, so a break that runs it is RED; the name matters, since
-# --changed-since resolves its test files from apps/api.
+# --changed-since resolves its test files from apps/api. One that names silent fails before any test runs, as does an
+# e2e.sh run that names it with no -g (#384 retro).
 stand_in() {
   printf '#!/bin/sh\n%s\n' "$2" >"$1"
   chmod +x "$1"
 }
-stand_in "$repo/scripts/ci/integration.sh" 'exit 1'
+stand_in "$repo/scripts/ci/integration.sh" 'case " $* " in *" silent "*) printf "the database did not start\n × pnpm recursive exec failed\n"; exit 1;; esac
+printf " × tests/integration/s.test.ts > the stand-in 12ms\n"; exit 1'
 # A spec whose Journey W2 fails: a run that names -g or --grep=, or all-green, passes, and one that names always-red
 # fails at Journey W1 (#333 retro).
-stand_in "$repo/scripts/ci/e2e.sh" 'case " $* " in *" always-red "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n"; exit 1;; esac
+stand_in "$repo/scripts/ci/e2e.sh" 'case " $* " in *" -g "*) ;; *" silent "*) echo "the web server did not start"; exit 1;; *" only-passed "*) printf "  ✓  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n"; exit 1;; esac
+case " $* " in *" always-red "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n"; exit 1;; esac
 case " $* " in *" t21-red "*) printf "  ✓  1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3: another ticket (1.0s)\n  ✘  2 [chromium] › tests/e2e/f.spec.ts › Journey F001-T2.1: the ticket, first (1.0s)\n"; exit 1;; esac
 case " $* " in *" t13-red "*) printf "  ✘  1 [chromium] › tests/e2e/f.spec.ts › Journey F001-T1.3: another ticket (1.0s)\n"; exit 1;; esac
 case " $* " in *" w2-passed "*) printf "  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n  ✓  2 [chromium] › tests/e2e/w.spec.ts › Journey W2: the later step (1.0s)\n"; exit 1;; esac
@@ -357,6 +361,25 @@ check 'a web break green under its -g runs its whole spec' 1 \
   '| B-green-wide | STAYED GREEN |' '| B-green-plain | STAYED GREEN |' \
   'B-beyond: green under its -g, running its whole spec' '!B-green-plain: green under its -g'
 check_left_behind 'RED BEYOND -g'
+# A test command that failed and printed no test result says nothing of the break: ERROR, its output kept beside the
+# breaks file. In #384 such a run read STAYED GREEN, and its cause was lost with its output (#384 retro, decision
+# 8117406009). One that printed a passed test did run, and a command that is no test run, such as a typecheck, prints none.
+breaks silent "[$(web_of 'N web/1' silent), $(web_of N-wide tests/e2e/w.spec.ts -g 'Journey W1' silent),
+  $(break_of N-api README.md scripts/ci/integration.sh silent), $(web_of N-passed only-passed),
+  $(crash_of N-named false), $(break_of N-other README.md false)]"
+run --batch "$tmp/silent.json"
+check 'a test command that failed with no test result is an ERROR' 2 \
+  '| N web/1 | ERROR |  | the test command failed and printed no test result: see silent.json.N_web_1.out |' \
+  '| N-wide | ERROR |  | the test command failed and printed no test result: see silent.json.N-wide.out |' \
+  '| N-api | ERROR |  | the test command failed and printed no test result: see silent.json.N-api.out |' \
+  '| N-named | ERROR |' '| N-passed | STAYED GREEN |' '| N-other | RED |' "its output is in $tmp/silent.json.N-api.out"
+(cd "$tmp" && grep -H 'did not start' silent.json.*.out) >"$tmp/out" 2>/dev/null || true
+: >"$tmp/err"
+status=$(find "$tmp" -name 'silent.json.*.out' | wc -l)
+check 'the output of each run with no test result is kept, and no other' 4 \
+  'silent.json.N_web_1.out:the web server did not start' 'silent.json.N-wide.out:the web server did not start' \
+  'silent.json.N-api.out:the database did not start'
+check_left_behind 'ERROR with no test result'
 # A web break's "red" names a journey title and its -g selects it, checked before any break runs: in #334 -g
 # 'Journey F013-T1\.1:' named "Journey F013-T1.1 (J1):", and 47 breaks ran no test or the wrong journeys (#334 retro).
 journey_of() {
