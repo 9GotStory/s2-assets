@@ -1,17 +1,18 @@
 import type pg from 'pg';
+import { joinUnitEntry } from './catalog-list-entries.ts';
 import { offered } from './requestable-material-offered.ts';
 
 // F009-T4 (#206): the read the Material Request module asks the Requestable Material module through when a Material
 // Request is created (#202 Q9, Q20; CODING_STANDARDS, "A feature's code gets its own files"). A leaf of the
-// Requestable Material module: it imports only its own offered condition and pg's types.
+// Requestable Material module: it imports only its own offered condition, the Unit list's join and pg's types.
 
 // What creating a Material Request needs of one Requestable Material it asks for, as it is once locked.
 export interface RequestableMaterialAskedFor {
   // Active with a current Compatible Stock Material (Q9), from the one SQL source.
   is_offered: boolean;
   whole_number_only: boolean;
-  // The Request Unit the Requested Item records (P3).
-  request_unit_id: string;
+  // The Request Unit the Requested Item records (P3), under its name now, which a refusal gives (#384).
+  request_unit: { unit_id: string; name: string };
 }
 
 /**
@@ -26,7 +27,8 @@ export async function requestableMaterialsAskedFor(client: pg.PoolClient, ids: s
   // In id order, so that two Material Requests asking for the same ones never wait on each other in a cycle.
   await client.query('SELECT id FROM requestable_materials WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);
   const res = await client.query(
-    `SELECT r.id, ${offered('r')} AS is_offered, r.whole_number_only, r.request_unit_id FROM requestable_materials r WHERE r.id = ANY($1::uuid[])`,
+    `SELECT r.id, ${offered('r')} AS is_offered, r.whole_number_only, json_build_object('unit_id', r.request_unit_id, 'name', u.name) AS request_unit
+     FROM requestable_materials r ${joinUnitEntry('u', 'r.request_unit_id')} WHERE r.id = ANY($1::uuid[])`,
     [ids]
   );
   return new Map(res.rows.map(({ id, ...facts }: any) => [id, facts as RequestableMaterialAskedFor]));

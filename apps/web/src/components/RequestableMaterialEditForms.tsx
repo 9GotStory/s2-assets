@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router';
+import { REQUESTABLE_MATERIAL_REFUSAL_NAMES } from './catalogRefusalNames';
 import { LoanSaveForm } from './LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
+import { refusalProblems } from './RefusalProblems';
 import { EDIT_DETAILS_LABEL, INACTIVE_LABEL, RENAME_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
 import { useUnitList } from './materialQueries';
 import { REQUESTED_ITEM_LABEL } from './materialRequestFacts';
@@ -26,6 +28,8 @@ export interface RequestableMaterialEditFormProps {
 }
 
 const STALE_MESSAGE = 'มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่';
+// "เปลี่ยนชื่อ" labels its one field "ชื่อใหม่" (#384).
+const RENAME_REFUSAL_NAMES = { ...REQUESTABLE_MATERIAL_REFUSAL_NAMES, fields: { name: 'ชื่อใหม่' } };
 const fieldStyle: React.CSSProperties = { marginBottom: '0.75rem' };
 const noticeStyle: React.CSSProperties = { fontSize: '0.875rem', color: '#4b5563', margin: '0 0 0.75rem 0' };
 
@@ -58,7 +62,7 @@ export const RequestableMaterialRenameForm: React.FC<RequestableMaterialEditForm
       // The server compares the name as it stores it, trimmed (CODING_STANDARDS, an amend form).
       requestError={() => (name.trim() === '' ? 'กรุณากรอกชื่อใหม่' : name.trim() === requestable.name ? 'ชื่อใหม่ยังเหมือนชื่อเดิม' : null)}
       requestBody={() => ({ expected_version: requestable.version, name: name.trim() })}
-      refusedList={nameTaken}
+      refusedList={(body) => nameTaken(body) ?? refusalProblems(body, RENAME_REFUSAL_NAMES, RENAME_LABEL, 'requestable-material-rename-problems')}
       forbiddenMessage={`คุณไม่มีสิทธิ์${RENAME_LABEL}${REQUESTABLE_MATERIAL_LABEL}`}
       refusedMessage={`ไม่สามารถ${RENAME_LABEL}${REQUESTABLE_MATERIAL_LABEL}ได้`}
       staleMessage={STALE_MESSAGE}
@@ -134,7 +138,7 @@ export const RequestableMaterialDetailsForm: React.FC<RequestableMaterialEditFor
         whole_number_only: wholeNumberOnly,
         request_unit_id: requestUnitId,
       })}
-      refusedList={() => null}
+      refusedList={(body) => refusalProblems(body, REQUESTABLE_MATERIAL_REFUSAL_NAMES, EDIT_DETAILS_LABEL, 'requestable-material-details-problems')}
       forbiddenMessage={`คุณไม่มีสิทธิ์แก้ไขข้อมูล${REQUESTABLE_MATERIAL_LABEL}`}
       refusedMessage={`ไม่สามารถบันทึกข้อมูล${REQUESTABLE_MATERIAL_LABEL}ได้`}
       staleMessage={STALE_MESSAGE}

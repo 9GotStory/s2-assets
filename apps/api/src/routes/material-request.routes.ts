@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { isGranted, requireAnyCapability, requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields, requestableMaterialSearchField } from './list-query.ts';
-import { errorBody, parseWrite } from './write-request.ts';
+import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { viewerOf, type MaterialRequestReadService } from '../services/material-request-read.service.ts';
 import { RequestableMaterialNotOfferedError, StateRefusalError, type MaterialRequestService } from '../services/material-request.service.ts';
@@ -77,7 +77,10 @@ const refusalOf = (err: unknown) => {
   if (err instanceof StaleBeforeConflictError || err instanceof StateRefusalError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
-  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof ValidationError) {
+  if (err instanceof ValidationError) {
+    return validationErrorBody(err);
+  }
+  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
   return null;

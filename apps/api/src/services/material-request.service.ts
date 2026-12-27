@@ -1,11 +1,12 @@
 import pg from 'pg';
 import { normalizeText } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
-import { formatDecimal, isWhole, parseDecimal } from './exact-decimal.ts';
+import { formatDecimal, isWhole, scaledOfStored } from './exact-decimal.ts';
 import { CANCELLABLE_STATES, materialRequestState, remainderCancelled, requestedItemState, type MaterialRequestState, type RequestedItemState } from './material-request-state.ts';
 import { requestableMaterialsAskedFor } from './requestable-material-asked-for.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
+import { draftQuantityOf } from './stock-line-input.ts';
 import { ValidationError } from './validation-error.ts';
 
 // #202 Q10, P7: a Material Request holds 1 to 50 Requested Items; its note is at most 2000 characters and each
@@ -93,21 +94,7 @@ export class RequestableMaterialNotOfferedError extends Error {
 
 // A Requested Quantity once read: greater than 0, at most four decimal places, never rounded (#202 Q10), as a count of
 // ten-thousandths.
-const requestedQuantityOf = (value: string, field: string): bigint => {
-  const parsed = parseDecimal(value);
-  if (!parsed.ok) {
-    const reasons = {
-      NOT_A_DECIMAL: 'must be a decimal number',
-      TOO_MANY_DECIMAL_PLACES: 'must have at most four decimal places',
-      OUT_OF_RANGE: 'is too large',
-    };
-    throw new ValidationError(`${field} ${reasons[parsed.reason]}`);
-  }
-  if (parsed.scaled <= 0n) {
-    throw new ValidationError(`${field} must be greater than 0`);
-  }
-  return parsed.scaled;
-};
+const requestedQuantityOf = (value: string, field: string): bigint => scaledOfStored(draftQuantityOf(value, field));
 
 // A request's facts once validated, before any lock. The retry fingerprint covers these.
 const normalizeFacts = (input: CreateMaterialRequestInput) => {
@@ -262,10 +249,15 @@ export class MaterialRequestService {
           throw new RequestableMaterialNotOfferedError(position);
         }
         // The quantity was read once already, so reading it again cannot refuse it.
-        if (requestable.whole_number_only && !isWhole(requestedQuantityOf(requested.requested_quantity, `${field}.requested_quantity`))) {
-          throw new ValidationError(`${field}.requested_quantity must be a whole number, as its Requestable Material counts in whole numbers`);
+        const quantityField = `${field}.requested_quantity`;
+        if (requestable.whole_number_only && !isWhole(requestedQuantityOf(requested.requested_quantity, quantityField))) {
+          throw new ValidationError(`${quantityField} must be a whole number, as its Requestable Material counts in whole numbers`, {
+            field: quantityField,
+            code: 'FRACTION_OF_WHOLE_NUMBER_REQUESTABLE_MATERIAL',
+            request_unit: requestable.request_unit,
+          });
         }
-        return requestable.request_unit_id;
+        return requestable.request_unit.unit_id;
       });
 
       const res = await client.query('INSERT INTO material_requests (requested_by, note) VALUES ($1, $2) RETURNING id, request_number::text, version', [actorId, facts.note]);

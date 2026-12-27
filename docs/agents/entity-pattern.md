@@ -13,9 +13,9 @@ with `sed -n`; the files run 10–20 KB each, so reading them whole costs a comp
 | Migration | `packages/db/src/migrations/0029_requestable_materials.ts` | `HISTORY_KINDS`, `up` (compared-name unique index), `down` (refuses while rows or `<op>:%` receipts exist) |
 | Migration list | `apps/api/tests/integration/db.test.ts` | `MIGRATIONS` |
 | Route | `apps/api/src/routes/requestable-material.routes.ts` | `Create…Schema` (strict), `…ListQuerySchema` (search + `pageQueryFields`), `refusalOf`, `requireCapability`, `can_manage` |
-| Write helpers | `apps/api/src/routes/write-request.ts`, `list-query.ts` | `parseWrite`, `errorBody`, `pageQueryFields`, `invalidQueryBody` |
+| Write helpers | `apps/api/src/routes/write-request.ts`, `list-query.ts` | `parseWrite`, `errorBody`, `validationErrorBody`, `pageQueryFields`, `invalidQueryBody` |
 | Write service | `apps/api/src/services/requestable-material.service.ts` | `normalizeFacts`, `create` inside `commitOnce` (`retryable-write.ts`), `isNameTaken`, `nameTakenOr`, `…NameTakenError` |
-| A list entry read under a lock | `apps/api/src/services/catalog-list.service.ts` | `selectableCatalogListEntry` (FOR SHARE, active, name for history) |
+| A list entry read under a lock | `apps/api/src/services/catalog-list.service.ts` | `selectableCatalogListEntry` (FOR SHARE, active or refused naming its field, name for history) |
 | Read service | `apps/api/src/services/requestable-material-read.service.ts` | `list` (filtered / counted / paged CTE), `read` (row + history), `toRow`; joins from `catalog-list-entries.ts` (`joinUnitEntry`, `joinCatalogListEntry`) |
 | Names | `apps/api/src/services/compared-name.ts` | `comparedName` (lint `OWN_COMPARED_NAME` requires it) |
 | Wiring | `apps/api/src/app.ts` | `app.register(requestableMaterialRoutes` |

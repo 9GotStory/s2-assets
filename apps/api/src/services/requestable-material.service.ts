@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { normalizeLine, normalizeText } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
-import { type NamedListEntry } from './catalog-list-entries.ts';
+import { joinUnitEntry, type NamedListEntry } from './catalog-list-entries.ts';
 import { catalogListEntryOf, selectableCatalogListEntry } from './catalog-list.service.ts';
 import { comparedName } from './compared-name.ts';
 import { requestedItemsUse } from './material-request-uses.ts';
@@ -166,29 +166,32 @@ const pairOf = async (client: pg.PoolClient, requestableMaterialId: string, stoc
 // Units (ADR 0002). Answers both Units under their names now, for the history (#175 P6).
 const requestUnitChange = async (client: pg.PoolClient, id: string, fromUnitId: string, toUnitId: string): Promise<{ before: NamedListEntry; after: NamedListEntry }> => {
   // Locks the new Unit FOR SHARE, so making it Inactive or renaming it waits for this write or is seen by it.
-  const after = await selectableCatalogListEntry(client, 'unit', toUnitId);
-  if (after === null) {
-    throw new ValidationError('request_unit_id must name an active Unit of the list');
-  }
+  const after = await selectableCatalogListEntry(client, 'unit', toUnitId, 'request_unit_id');
   if (await requestedItemsUse(client, id)) {
-    throw new ValidationError('request_unit_id cannot change while Requested Items use this Requestable Material');
+    throw new ValidationError('request_unit_id cannot change while Requested Items use this Requestable Material', {
+      field: 'request_unit_id',
+      code: 'REQUEST_UNIT_USED_BY_REQUESTED_ITEMS',
+    });
   }
   // The Requestable Material's lock keeps its Compatible Stock Materials as they are. Each Stock Material is locked
   // FOR SHARE, in id order, so that a Units write waits for this write or is seen by it (#205 start decision 3).
   const current = await client.query('SELECT stock_material_id FROM compatible_stock_materials WHERE requestable_material_id = $1 AND is_current ORDER BY stock_material_id', [id]);
-  const lacking: string[] = [];
+  const lacking: { id: string; name: string }[] = [];
   for (const { stock_material_id: stockMaterialId } of current.rows) {
     const stockMaterial = (await stockMaterialForCompatibility(client, stockMaterialId, toUnitId))!;
     if (!stockMaterial.handles_request_unit) {
-      lacking.push(stockMaterial.name);
+      lacking.push({ id: stockMaterialId, name: stockMaterial.name });
     }
   }
   if (lacking.length > 0) {
-    const names = lacking
-      .sort((a, b) => a.localeCompare(b, 'th'))
-      .map((name) => JSON.stringify(name))
-      .join(', ');
-    throw new ValidationError(`request_unit_id names a Unit that is not an active Unit of the current Compatible Stock Materials ${names}; add it to their Units or end them first`);
+    lacking.sort((a, b) => a.name.localeCompare(b.name, 'th'));
+    const names = lacking.map(({ name }) => JSON.stringify(name)).join(', ');
+    throw new ValidationError(`request_unit_id names a Unit that is not an active Unit of the current Compatible Stock Materials ${names}; add it to their Units or end them first`, {
+      field: 'request_unit_id',
+      code: 'REQUEST_UNIT_NOT_OF_COMPATIBLE_STOCK_MATERIALS',
+      request_unit: { unit_id: after.id, name: after.name },
+      stock_materials: lacking,
+    });
   }
   return { before: await catalogListEntryOf(client, 'unit', fromUnitId), after };
 };
@@ -229,10 +232,7 @@ export class RequestableMaterialService {
       return await commitOnce(this.db, { actorId, operation: 'requestable-material:create', retryToken, payload: facts, explicitContinuation: false }, async (client) => {
         // Locks the Unit FOR SHARE, so making it Inactive or renaming it waits for this write or is seen by it, and
         // reads its name now for the history (#175 P6).
-        const requestUnit = await selectableCatalogListEntry(client, 'unit', facts.request_unit_id);
-        if (requestUnit === null) {
-          throw new ValidationError('request_unit_id must name an active Unit of the list');
-        }
+        const requestUnit = await selectableCatalogListEntry(client, 'unit', facts.request_unit_id, 'request_unit_id');
 
         const res = await client.query(
           `INSERT INTO requestable_materials (name, request_unit_id, whole_number_only, description, created_by)
@@ -278,10 +278,23 @@ export class RequestableMaterialService {
         throw new ValidationError('stock_material_id must name a Stock Material');
       }
       if (!stockMaterial.is_active) {
-        throw new ValidationError('stock_material_id names an Inactive Stock Material, which cannot become a Compatible Stock Material');
+        throw new ValidationError('stock_material_id names an Inactive Stock Material, which cannot become a Compatible Stock Material', {
+          field: 'stock_material_id',
+          code: 'INACTIVE_STOCK_MATERIAL',
+          stock_material: { id: stockMaterialId, name: stockMaterial.name },
+        });
       }
       if (!stockMaterial.handles_request_unit) {
-        throw new ValidationError('stock_material_id names a Stock Material whose active Units do not include the Request Unit');
+        // Read with no lock: the refusal records nothing, and the name decides nothing.
+        const named = await client.query(
+          `SELECT json_build_object('unit_id', u.id, 'name', u.name) AS request_unit FROM requestable_materials r ${joinUnitEntry('u', 'r.request_unit_id')} WHERE r.id = $1`,
+          [requestableMaterialId]
+        );
+        throw new ValidationError('stock_material_id names a Stock Material whose active Units do not include the Request Unit', {
+          field: 'stock_material_id',
+          code: 'REQUEST_UNIT_NOT_ACTIVE',
+          request_unit: named.rows[0].request_unit,
+        });
       }
       const pair = await pairOf(client, requestableMaterialId, stockMaterialId);
       if (pair?.is_current) {

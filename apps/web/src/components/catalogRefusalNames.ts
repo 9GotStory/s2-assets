@@ -1,8 +1,9 @@
 import { ALTERNATE_UNIT_LABEL, BASE_UNIT_LABEL, BRAND_LABEL, CONVERSION_FACTOR_LABEL, MATERIAL_CATEGORY_LABEL, MINIMUM_STOCK_LABEL, MODEL_LABEL, SPECIFICATION_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type UnitEntry } from './materialFacts';
 import type { RefusalNames } from './refusalText';
+import { REQUEST_UNIT_LABEL, REQUESTABLE_MATERIAL_LABEL } from './requestableMaterialFacts';
 import { unitNameOf, type UnitSetValue } from './UnitSetFields';
 
-// #382: what the forms of the Stock Material catalog call the fields a refusal names.
+// #382, #384: what the forms of the Stock Material catalog and of the Requestable Materials call the fields a refusal names.
 
 /** An entry of the list whose entries are called `concept`, such as ยี่ห้อ. */
 export const listEntryRefusalNames = (concept: string): RefusalNames => ({ fields: { name: `ชื่อ${concept}`, note: 'หมายเหตุ' }, line: () => '', record: concept });
@@ -25,6 +26,13 @@ export const STOCK_MATERIAL_REFUSAL_NAMES: RefusalNames = {
   },
   line: () => '',
   record: STOCK_MATERIAL_LABEL,
+};
+
+/** A Requestable Material, with its Compatible Stock Materials (#384). */
+export const REQUESTABLE_MATERIAL_REFUSAL_NAMES: RefusalNames = {
+  fields: { name: 'ชื่อ', request_unit_id: REQUEST_UNIT_LABEL, description: 'รายละเอียด' },
+  line: () => '',
+  record: REQUESTABLE_MATERIAL_LABEL,
 };
 
 /** A Stock Material, on a form that sent `unitSet`: each Alternate Unit is called by its name in `units`, the Unit list. */

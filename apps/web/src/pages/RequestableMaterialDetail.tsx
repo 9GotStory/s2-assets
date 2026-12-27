@@ -110,17 +110,17 @@ const actionStyle: React.CSSProperties = { padding: '0.375rem 0.75rem', borderRa
 const RequestableMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  // The action open: the add of a Compatible Stock Material, the end of one, F009-T7's "หยุดใช้" or
+  // The action chosen: the add of a Compatible Stock Material, the end of one, F009-T7's "หยุดใช้" or
   // "เปิดใช้อีกครั้ง", or F009-T8's "เปลี่ยนชื่อ" or "แก้ไขข้อมูลอื่น". The create form sends a Supply Officer here with "เปิดใช้อีกครั้ง" open when the name they
   // typed belongs to this Inactive Requestable Material (#209 start decision 2).
-  const [openAction, setOpenAction] = useState<
+  const [chosenAction, setOpenAction] = useState<
     { kind: 'add' } | { kind: 'end'; stockMaterialId: string } | { kind: 'inactivate' } | { kind: 'reactivate' } | { kind: 'rename' } | { kind: 'details' } | null
   >(() => ((location.state as { offer?: string } | null)?.offer === 'reactivate' ? { kind: 'reactivate' } : null));
   // The offer opens the confirmation once: the page drops it from its history entry, so a reload or a return here
   // after the reactivation does not open it again.
   useEffect(() => {
     navigate(location.pathname, { replace: true, state: null });
-    // Once, when the page opens: what it read from the offer is already in `openAction`.
+    // Once, when the page opens: what it read from the offer is already in `chosenAction`.
   }, []);
 
   const requestable = useQuery<RequestableDetail, Error & { status?: number }>({
@@ -151,7 +151,15 @@ const RequestableMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // token read before the grant went stays in hand, so `can_manage` decides too (P9).
   const csrfToken = session.data ?? null;
   const mayManage = detail?.can_manage === true && csrfToken !== null;
-  const ending = openAction?.kind === 'end' ? detail?.compatible_stock_materials.find((entry) => entry.stock_material_id === openAction.stockMaterialId) : undefined;
+  const ending =
+    chosenAction?.kind === 'end' ? detail?.compatible_stock_materials.find((entry) => entry.stock_material_id === chosenAction.stockMaterialId && entry.is_current) : undefined;
+  // The open form's action. A read that shows another Supply Officer already took it closes the form, as nothing is left
+  // for it to do (#384, review decision 8114719573).
+  const isTaken =
+    (chosenAction?.kind === 'end' && ending === undefined) ||
+    (chosenAction?.kind === 'inactivate' && detail?.is_active === false) ||
+    (chosenAction?.kind === 'reactivate' && detail?.is_active === true);
+  const openAction = isTaken ? null : chosenAction;
   // What a form passes back to the page: a save reads the page again and closes it, and a lost grant or session reads
   // it again, which hides the actions or signs out.
   const formHandlers = {
@@ -230,7 +238,7 @@ const RequestableMaterialDetailContent: React.FC<{ id: string }> = ({ id }) => {
                 </button>
               </div>
             )}
-            {/* The form keeps the action it was opened for: one another Supply Officer already took is refused as a no-op. */}
+            {/* The form keeps the action it was opened for, so a new read never turns "หยุดใช้" into "เปิดใช้อีกครั้ง". */}
             {mayManage && (openAction?.kind === 'inactivate' || openAction?.kind === 'reactivate') && (
               <div style={{ marginTop: '1rem' }}>
                 <RequestableMaterialStatusForm key={detail.version} requestable={detail} action={openAction.kind} csrfToken={csrfToken} {...formHandlers} />

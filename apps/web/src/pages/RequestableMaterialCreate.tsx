@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { REQUESTABLE_MATERIAL_REFUSAL_NAMES } from '../components/catalogRefusalNames';
 import { LoanSaveForm } from '../components/LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from '../components/ReferenceContextFields';
+import { refusalProblems } from '../components/RefusalProblems';
 import { useCsrfToken, useUnitList } from '../components/materialQueries';
 import { INACTIVE_LABEL, REACTIVATE_LABEL, WHOLE_NUMBER_UNIT_LABEL } from '../components/materialFacts';
 import { ADD_REQUESTABLE_MATERIAL_LABEL, REQUEST_UNIT_LABEL, REQUESTABLE_MATERIAL_LABEL, type RequestableMaterialNameTaken } from '../components/requestableMaterialFacts';
@@ -104,7 +106,7 @@ const RequestableMaterialCreateContent: React.FC = () => {
             csrfToken={csrfToken}
             requestError={requestError}
             requestBody={requestBody}
-            refusedList={nameTaken}
+            refusedList={(body) => nameTaken(body) ?? refusalProblems(body, REQUESTABLE_MATERIAL_REFUSAL_NAMES, ADD_REQUESTABLE_MATERIAL_LABEL, 'requestable-material-problems')}
             forbiddenMessage={`คุณไม่มีสิทธิ์เพิ่ม${REQUESTABLE_MATERIAL_LABEL}`}
             refusedMessage={`ไม่สามารถเพิ่ม${REQUESTABLE_MATERIAL_LABEL}ได้`}
             onSaved={async (body) => {

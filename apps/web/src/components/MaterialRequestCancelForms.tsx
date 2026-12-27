@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { LoanSaveForm } from './LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
+import { refusalProblems } from './RefusalProblems';
 import { ISSUED_QUANTITY_LABEL, PARTLY_ISSUED_LABEL, REMAINING_TO_ISSUE_LABEL } from './materialIssueFacts';
 import {
   CANCEL_MATERIAL_REQUEST_LABEL,
@@ -44,7 +45,7 @@ const CancelForm: React.FC<
       csrfToken={csrfToken}
       requestError={() => null}
       requestBody={() => ({ expected_version: materialRequest.version, note })}
-      refusedList={() => null}
+      refusedList={(body) => refusalProblems(body, { fields: { note: CANCEL_NOTE_LABEL }, line: () => '', record: MATERIAL_REQUEST_LABEL }, `ยกเลิก${noun}นี้`, `${idPrefix}-problems`)}
       forbiddenMessage={`คุณไม่มีสิทธิ์ยกเลิก${noun}นี้`}
       refusedMessage={`ไม่สามารถยกเลิก${noun}นี้ได้`}
       staleMessage={MATERIAL_REQUEST_STALE_MESSAGE}
