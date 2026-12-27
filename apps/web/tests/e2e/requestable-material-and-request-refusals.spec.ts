@@ -231,6 +231,9 @@ test.describe.serial('Requestable Material and Material Request refusals in Thai
     };
 
     await page.locator(`[data-testid="compatible-stock-material-end-${tape}"]`).click();
+    // One form at a time: the page offers no other action while it is open.
+    await expect(page.locator('#compatible-stock-material-end-form')).toBeVisible();
+    await expect(page.locator('#compatible-stock-material-add-action')).toHaveCount(0);
     await requestables.endCompatibleStockMaterial(officerUserId, id, tape, { expected_version: 2 }, retry());
     await staleThenReload('compatible-stock-material-end');
     await expect(page.locator('#compatible-stock-material-end-form')).toHaveCount(0);
