@@ -37,8 +37,7 @@ describe('Requestable Material and Material Request refusals (Seam A - #384)', (
 
   const unique = (name: string) => `${name} ${crypto.randomUUID().slice(0, 8)}`;
 
-  // `write` refused for `field`, called `name` in its message, when its text holds a control character, or is one
-  // character over `maxLength`.
+  // `write` refused for `field` when its text holds a control character, or is one character over `maxLength`.
   const expectTextRefused = async (write: (text: string) => Promise<Answer>, field: string, maxLength: number) => {
     expectRefused(await write('สี\u0007ขาว'), `${field} must not contain control characters`, { field, code: 'CONTROL_CHARACTERS' });
     expectRefused(await write('ก'.repeat(maxLength + 1)), `${field} must be at most ${maxLength} characters`, { field, code: 'TOO_LONG', max_length: maxLength });
@@ -104,10 +103,13 @@ describe('Requestable Material and Material Request refusals (Seam A - #384)', (
     });
 
     it('says that Requested Items use the Requestable Material whose Request Unit would change', async () => {
-      const id = await offered();
+      const box = await unitNamed();
+      const id = await requestableIn(ream);
+      // Its Compatible Stock Material has the new Unit, so only the Requested Item refuses it.
+      expect((await add(id, await stockMaterialWith([ream, box]))).statusCode).toBe(200);
       await created([item(id)]);
 
-      expectRefused(await changeDetails(id, { request_unit_id: await unitNamed() }), 'request_unit_id cannot change while Requested Items use this Requestable Material', {
+      expectRefused(await changeDetails(id, { request_unit_id: box }), 'request_unit_id cannot change while Requested Items use this Requestable Material', {
         field: 'request_unit_id',
         code: 'REQUEST_UNIT_USED_BY_REQUESTED_ITEMS',
       });
@@ -225,8 +227,6 @@ describe('Requestable Material and Material Request refusals (Seam A - #384)', (
       const notOffered = await requestableIn(ream);
 
       expectRefused(await createRequest({ requested_items: [] }), 'requested_items must hold at least one Requested Item');
-      const fiftyOne = Array.from({ length: 51 }, () => item(crypto.randomUUID()));
-      expectRefused(await createRequest({ requested_items: fiftyOne }), 'requested_items must hold at most 50 Requested Items');
       expectRefused(await createRequest({ requested_items: [item('ปากกา')] }), 'requested_items[0].requestable_material_id must be a valid UUID');
       expectRefused(await createRequest({ requested_items: [item(nowhere)] }), 'requested_items[0].requestable_material_id must name a Requestable Material');
       expectRefused(await createRequest({ requested_items: [item(requestable), item(requestable)] }), 'requested_items[1].requestable_material_id repeats the Requestable Material of requested_items[0]');

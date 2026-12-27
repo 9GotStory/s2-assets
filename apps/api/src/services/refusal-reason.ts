@@ -144,7 +144,7 @@ export type RefusalReason =
 
 // One reason a write is refused, named by its field: a header field, `lines`, or `lines[<i>].<field>`; a Decision's lines
 // are its `planned_allocations` (#369), and the lines an Issue Correction adds its `added_lines` (#370). A Stock Material
-// has its `base_unit` and its `alternate_units` (#382).
+// has its `base_unit` and its `alternate_units` (#382), and a Material Request its `requested_items` (#384).
 export type RefusalProblem = { field: string; message: string } & RefusalReason;
 
 // What a ValidationError refuses, beside its message; no field when it refuses the request as a whole.

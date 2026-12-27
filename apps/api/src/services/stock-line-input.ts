@@ -57,7 +57,8 @@ export const pairKey = (line: { stock_material_id: string; unit_id: string }): s
 
 /**
  * A quantity present on a Draft line, checked as it is typed: greater than 0, at most four decimal places, never
- * rounded (Q25). PostgreSQL stores it as a number, and the reads give it without trailing zeros.
+ * rounded (Q25). PostgreSQL stores it as a number, and the reads give it without trailing zeros. A Requested Quantity
+ * takes the same checks (#202 Q10, #384).
  */
 export const draftQuantityOf = (value: string, field: string): string => {
   const parsed = parseDecimal(value);

@@ -259,7 +259,10 @@ describe('Material Request (Seam A - F009-T4)', () => {
         requestables.push(requestable);
       }
 
-      await expectRefused({ requested_items: requestables.map((requestable) => item(requestable)) }, ['requested_items must hold at most 50 Requested Items']);
+      const fiftyOne = { requested_items: requestables.map((requestable) => item(requestable)) };
+      await expectRefused(fiftyOne, ['requested_items must hold at most 50 Requested Items']);
+      // The form stops at 50, so the refusal carries no reason for one (#384 R8).
+      expect((await createRequest(fiftyOne)).json()).not.toHaveProperty('problems');
       const fifty = await created(requestables.slice(0, 50).map((requestable) => item(requestable)));
       expect((await requestOf(fifty.material_request_id)).requested_items).toHaveLength(50);
     });

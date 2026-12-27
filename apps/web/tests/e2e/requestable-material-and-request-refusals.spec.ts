@@ -9,7 +9,8 @@ import { StockMaterialService } from '../../../api/src/services/stock-material.s
 
 // #366 T3 (#384, start decision 8112438002, SQ2): the reasons a write of a Requestable Material or of a Material Request is
 // refused, in Thai: "เพิ่มวัสดุสำหรับขอเบิก", "เปลี่ยนชื่อ" and "แก้ไขข้อมูลอื่น" (#384.1), "เพิ่มวัสดุที่ใช้จ่ายได้" (#384.2),
-// and "สร้างคำขอเบิก" with its two Cancels (#384.3). Each journey makes its own data.
+// and "สร้างคำขอเบิก" with its two Cancels (#384.3); and that a form whose action another Supply Officer took closes
+// (#384.4, review decision 8114719573). Each journey makes its own data.
 test.describe.serial('Requestable Material and Material Request refusals in Thai: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let stack: JourneyStack | undefined;
   let targetBaseUrl: string;
@@ -209,5 +210,47 @@ test.describe.serial('Requestable Material and Material Request refusals in Thai
     await page.locator('#material-request-cancel-note').fill('เลื่อนงานอบรม');
     await page.locator('#material-request-cancel-submit').click();
     await expect(page.locator('#material-request-state')).toHaveText('ยกเลิกแล้ว');
+  });
+
+  test('Journey #384.4: a Supply Officer whose "เลิก", "หยุดใช้" or "เปิดใช้อีกครั้ง" another Supply Officer took first reads a stale save, and the latest read closes the form and offers what can be done now', async ({
+    page,
+    context,
+  }) => {
+    const rollId = await addUnit('ม้วน');
+    const tape = await addStockMaterial('เทปใส 1 นิ้ว', rollId);
+    const id = await addRequestable('เทปใสขอเบิก', rollId, [tape]);
+
+    await loginAs(context, officerUserId);
+    await page.goto(`${targetBaseUrl}/requestable-materials/${id}`);
+    const statusAction = page.locator('#requestable-material-status-action');
+    // Saves the form `prefix`, reads that it is stale, and loads the latest.
+    const staleThenReload = async (prefix: string) => {
+      await page.locator(`#${prefix}-submit`).click();
+      await expect(page.locator(`[data-testid="${prefix}-form-error"]`)).toContainText('มีผู้แก้ไขรายการนี้ไปแล้ว กรุณาโหลดใหม่');
+      await page.locator(`#${prefix}-reload`).click();
+    };
+
+    await page.locator(`[data-testid="compatible-stock-material-end-${tape}"]`).click();
+    await requestables.endCompatibleStockMaterial(officerUserId, id, tape, { expected_version: 2 }, retry());
+    await staleThenReload('compatible-stock-material-end');
+    await expect(page.locator('#compatible-stock-material-end-form')).toHaveCount(0);
+    await expect(page.locator('#compatible-stock-material-add-action')).toBeVisible();
+
+    await statusAction.click();
+    await requestables.inactivate(officerUserId, id, { expected_version: 3 }, retry());
+    await staleThenReload('requestable-material-status');
+    await expect(page.locator('#requestable-material-status-form')).toHaveCount(0);
+    await expect(statusAction).toHaveText('เปิดใช้อีกครั้ง');
+
+    // The offer of "เพิ่มวัสดุสำหรับขอเบิก", followed after another Supply Officer took it, opens no form.
+    await page.goto(`${targetBaseUrl}/requestable-materials/new`);
+    await page.locator('#requestable-material-name').fill('เทปใสขอเบิก');
+    await page.locator('#requestable-material-request-unit').selectOption({ label: 'ม้วน' });
+    await page.locator('#requestable-material-submit').click();
+    await expect(page.locator('#requestable-material-offer-reactivate')).toBeVisible();
+    await requestables.reactivate(officerUserId, id, { expected_version: 4 }, retry());
+    await page.locator('#requestable-material-offer-reactivate').click();
+    await expect(statusAction).toHaveText('หยุดใช้');
+    await expect(page.locator('#requestable-material-status-form')).toHaveCount(0);
   });
 });

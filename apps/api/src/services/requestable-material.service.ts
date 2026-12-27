@@ -1,7 +1,7 @@
 import pg from 'pg';
 import { normalizeLine, normalizeText } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
-import { type NamedListEntry } from './catalog-list-entries.ts';
+import { joinUnitEntry, type NamedListEntry } from './catalog-list-entries.ts';
 import { catalogListEntryOf, selectableCatalogListEntry } from './catalog-list.service.ts';
 import { comparedName } from './compared-name.ts';
 import { requestedItemsUse } from './material-request-uses.ts';
@@ -285,11 +285,15 @@ export class RequestableMaterialService {
         });
       }
       if (!stockMaterial.handles_request_unit) {
-        const { id: unitId, name } = await catalogListEntryOf(client, 'unit', requestUnitId);
+        // Read with no lock: the refusal records nothing, and the name decides nothing.
+        const named = await client.query(
+          `SELECT json_build_object('unit_id', u.id, 'name', u.name) AS request_unit FROM requestable_materials r ${joinUnitEntry('u', 'r.request_unit_id')} WHERE r.id = $1`,
+          [requestableMaterialId]
+        );
         throw new ValidationError('stock_material_id names a Stock Material whose active Units do not include the Request Unit', {
           field: 'stock_material_id',
           code: 'REQUEST_UNIT_NOT_ACTIVE',
-          request_unit: { unit_id: unitId, name },
+          request_unit: named.rows[0].request_unit,
         });
       }
       const pair = await pairOf(client, requestableMaterialId, stockMaterialId);
