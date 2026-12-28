@@ -959,6 +959,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
 
     // A line with no quantity, then no วันที่รับคืน, are stopped too (#335 R14).
     await page.locator(`[data-testid="material-return-choose-${colored}"]`).click();
+    await expect(page.locator('[data-testid="return-line-0"]')).toBeVisible();
     await page.locator('#material-return-review').click();
     await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณากรอกจำนวนที่รับคืนทุกรายการ');
     await page.locator('#return-line-quantity-0').fill('0.5');

@@ -22,7 +22,8 @@
 #   - the lines of a block that moved unchanged, which --uncovered lists apart (#368 retro);
 #   - a break that cannot be applied, refused before any runs; the commit and the tree the table names; and one wait for
 #     a quiet host in a batch (#369 retro);
-#   - a test command that failed and printed no test result: ERROR, with its output kept (#384 retro).
+#   - a test command that failed and printed no test result: ERROR, with its output kept (#384 retro);
+#   - CI_BATCH, which spares the later runs of a batch their preparation, and not a break of what it reads (#393 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -289,6 +290,20 @@ check 'Runs counts the failed runs from the summary (#293 retro), and names the 
   '| runs-loaded | RED | 1 of 1 failed, host load 12.40 | ' \
   '| runs-vitest | RED | 1 of 40 failed | '
 check_left_behind 'Runs'
+# CI_BATCH is one name for a batch, another for the next, and unset for a break of a file that the preparation of a job
+# in scripts/ci reads (#393 retro, decision 8143738308).
+stand_in "$tmp/batch-name.sh" "echo \"\${CI_BATCH-none}\" >>'$tmp/names'; exit 1"
+echo 'the old line of package.json' >package.json
+git add package.json && git commit -q -m 'a package.json'
+breaks prepared "[$(break_of prepared-first README.md "$tmp/batch-name.sh"), $(break_of prepared-package package.json "$tmp/batch-name.sh"),
+  $(break_of prepared-last a.txt "$tmp/batch-name.sh")]"
+run --batch "$tmp/prepared.json"
+run --batch "$tmp/prepared.json" --only first
+mapfile -t names <"$tmp/names"
+problem=
+[[ ${#names[@]} == 4 && ${names[0]} != none && ${names[0]} == "${names[2]}" && ${names[1]} == none && ${names[3]} != "${names[0]}" ]] \
+  || problem="the runs saw ${names[*]}"
+report 'a batch names itself to its runs, but not to a break of what they prepare from' "$problem" ''
 # The second of two web breaks on a busy host is told to wait no minutes (#369 retro, decision 8083604027). Were the
 # first one's wait counted as its length, the second would end past the limit of 7.2 seconds and be left.
 breaks busy "[$(says_of busy-first 'the alert' "$tmp/busy.sh" 'Journey T1:'), $(says_of busy-second 'the alert' "$tmp/busy.sh" 'Journey T1:')]"

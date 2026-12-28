@@ -168,8 +168,9 @@ const matcher = (name) => `[expression.argument.callee.property.name='${name}']`
 const NEGATED = "[expression.argument.callee.object.property.name='not']";
 const NOT_NEGATED = "[expression.argument.callee.object.property.name!='not']";
 // #209 retro: a status filter's select and a list's back link change the URL, and the next step acts on the URL the
-// page last showed (CODING_STANDARDS, "A journey step waits for the URL it changes").
-const URL_STEP = `ExpressionStatement:matches([expression.argument.callee.property.name='selectOption'][expression.argument.callee.object.arguments.0.value=/-filter$/], [expression.argument.callee.property.name='click'][expression.argument.callee.object.arguments.0.value=/^#back-.*-link$/])`;
+// page last showed (CODING_STANDARDS, "A journey step waits for the URL it changes"). #393 retro: a list's pager, whose
+// buttons end in -next and -previous, changes it too; the Asset search's #next-page-btn keeps its page out of the URL.
+const URL_STEP = `ExpressionStatement:matches([expression.argument.callee.property.name='selectOption'][expression.argument.callee.object.arguments.0.value=/-filter$/], [expression.argument.callee.property.name='click'][expression.argument.callee.object.arguments.0.value=/^#(back-.*-link|.*-(next|previous))$/])`;
 const URL_WAIT = "CallExpression:matches([callee.property.name='toHaveURL'], [callee.property.name='waitForURL'])";
 const ABSENCE = `ExpressionStatement:matches(${matcher('toHaveCount')}[expression.argument.arguments.0.value=0]${NOT_NEGATED}, ${matcher('toBeHidden')}${NOT_NEGATED}, ${matcher('toBeVisible')}${NEGATED}, ${matcher('toBeAttached')}${NEGATED})`;
 
@@ -267,7 +268,13 @@ const E2E_GUARDS = [
   },
   {
     selector: `${URL_STEP} + :not(:has(${URL_WAIT})), ${URL_STEP}:last-child`,
-    message: 'Wait for the URL a filter select or a back link changes with toHaveURL in the next statement: the page acts on the URL it last showed (#209 retro).',
+    message: 'Wait for the URL a filter select, a back link or a pager changes with toHaveURL in the next statement: the page acts on the URL it last showed (#209, #393 retros).',
+  },
+  {
+    // #393 retro: Journey F013-T3.2 pressed the review 10 ms after it chose a Stock Material, whose line shows once its
+    // Units are read, and met a form with no line (CODING_STANDARDS, "... and for what a read brings").
+    selector: `ExpressionStatement[expression.argument.callee.property.name='click']:has(:matches(TemplateElement[value.raw=/-choose-/], Literal[value=/-choose-/])) + ExpressionStatement[expression.argument.callee.property.name='click']`,
+    message: 'Wait for the line a chosen Stock Material adds before the next click: it shows only after a read answers (#393 retro).',
   },
   {
     // #287 retro 3: T7.18 first waited 500 ms for the page to apply a held session check, and review replaced the wait
