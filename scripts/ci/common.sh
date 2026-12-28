@@ -89,6 +89,20 @@ ensure_postgres_image() {
 
 test_containers() { podman ps -aq --no-trunc --filter label=org.testcontainers=true | sort; }
 
+# A batch of breaks prepares a job's runner once: in #393 its 211 runs took 195 minutes, and a run spent 11 to 14 of its
+# 34 to 47 seconds building images and installing a lockfile that no break had changed (#393 retro, decision 8143738308).
+# expect-red.sh --batch names itself in CI_BATCH, and leaves it unset for a break of a file that the preparation reads.
+# A job that has prepared writes <stamp>; already_prepared says whether <stamp> is of this batch and of the images as
+# they are now, which another tree's job may have built anew. A run that prepares removes the stamp first.
+preparation() { echo "$CI_BATCH"; podman image inspect --format '{{.Id}}' "$@"; }
+# already_prepared <stamp> <image...>
+already_prepared() {
+  [[ -n ${CI_BATCH:-} && -f $1 && $(<"$1") == "$(preparation "${@:2}" 2>/dev/null)" ]] || return 1
+  note "prepared by an earlier run of this batch"
+}
+# record_prepared <stamp> <image...>
+record_prepared() { [[ -z ${CI_BATCH:-} ]] || preparation "${@:2}" >"$1"; }
+
 # Removes the test containers that are not in the listing $1, and counts in `failures` any that stay.
 remove_new_test_containers() {
   local before=$1 id leaked

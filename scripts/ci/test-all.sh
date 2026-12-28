@@ -32,8 +32,8 @@ echo ' Tests 9 passed (9)'; echo ' 9 passed (1.0m)'
 EOF
 done
 chmod +x "$repo"/scripts/*/*.sh
-# 200, 200, 90 and 10 KB of journeys, and auth.spec.ts, which only CI runs.
-for spec in a:200 auth:1 b:200 c:90 d:10; do
+# 250, 100, 90, 10 and 50 KB of journeys, and auth.spec.ts, which only CI runs.
+for spec in a:250 auth:1 b:100 c:90 d:10 e:50; do
   head -c "$((${spec#*:} * 1024))" /dev/zero >"$repo/apps/web/tests/e2e/${spec%:*}.spec.ts"
 done
 git -C "$repo" init -q
@@ -73,12 +73,12 @@ has() {
 }
 
 shards=$(printf 'integration.sh tests/integration --shard=%s/4\n' 1 2 3 4)
-journeys=$'e2e.sh tests/e2e/a.spec.ts\ne2e.sh tests/e2e/b.spec.ts tests/e2e/c.spec.ts tests/e2e/d.spec.ts'
+journeys=$'e2e.sh tests/e2e/a.spec.ts\ne2e.sh tests/e2e/b.spec.ts tests/e2e/c.spec.ts tests/e2e/d.spec.ts\ne2e.sh tests/e2e/e.spec.ts'
 every=$'security-scan.sh\nquality.sh\n'$shards$'\n'$journeys
 
 fresh
 ALL_SH_MINUTES=0 all
-check 'with no limit, one call runs every part in order, whole spec files of 300 KB at most to one, auth.spec.ts to none' "$calls" "$every"
+check 'with no limit, one call runs every part in order, whole spec files of 200 KB at most to one, a longer one alone, auth.spec.ts to none' "$calls" "$every"
 check 'every part passed: exit 0' "$code" 0
 has 'the table gives a part its command, result and result line' '| `scripts/ci/integration.sh tests/integration --shard=2/4` | passed | Tests 9 passed (9) |'
 ALL_SH_MINUTES=0 all
@@ -141,6 +141,23 @@ ALL_SH_MINUTES=0 all
 rm "$tmp/during"
 ALL_SH_MINUTES=0 all
 check 'after a call is killed, the next takes up at the part it was in' "$(head -1 <<<"$calls")" quality.sh
+
+fresh
+# The second call is made once: were the lock broken, each call would start another without end, which brought the host
+# down when the lock was broken on purpose (#393 retro).
+cat >"$tmp/during" <<EOF
+case \$call in quality.sh)
+  [[ ! -e "$tmp/second" ]] || return 0
+  second=0
+  scripts/ci/all.sh >"$tmp/second" 2>&1 || second=\$?
+  echo "exit \$second" >>"$tmp/second" ;;
+esac
+EOF
+ALL_SH_MINUTES=0 all
+rm "$tmp/during"
+check 'a second call beside a running one starts no part' "$calls" "$every"
+check 'and exits 4, saying so (#393 retro)' "$(grep -v MemAvailable "$tmp/second")" \
+  $'all.sh: another call runs these parts: wait for its end, then run scripts/ci/all.sh\nexit 4'
 
 fresh
 ALL_SH_MINUTES=soon all

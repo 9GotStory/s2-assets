@@ -65,6 +65,10 @@
 # call to the background, where its low-memory reaper stopped a batch of 220 breaks at break 173 (#237 retro); in #368
 # eight parts cut by hand ran over (#368 retro, decision 8051711416). EXPECT_RED_MINUTES sets another limit, 0 none.
 #
+# A batch prepares the runner of each script in scripts/ci once: CI_BATCH tells the runs after the first that its images
+# are built and its lockfile installed (common.sh, already_prepared). A break of a file which that preparation reads, or
+# of scripts/ci itself, runs without it, and the next break prepares anew (#393 retro, decision 8143738308).
+#
 # --worktree runs the batch in a detached worktree of HEAD under ~/.cache/s2-assets-expect-red, so the
 # working tree stays free for edits and readers while it runs: in #235 a batch of 82 breaks held the tree
 # for 40 minutes. It refuses to start (exit 2) while a tracked file has uncommitted changes, and names
@@ -558,6 +562,15 @@ def ignore_stops():
     for sig in STOPS:
         signal.signal(sig, signal.SIG_IGN)
 
+# What a job in scripts/ci reads to build its images and install its packages, and the jobs themselves.
+PREPARATION = re.compile(r'(?:^|/)(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|[^/]*Containerfile)$|^scripts/ci/')
+
+def share_preparation(b):
+    if any(PREPARATION.search(os.path.normpath(e['file'])) for e in edits_of(b)):
+        os.environ.pop('CI_BATCH', None)
+    else:
+        os.environ['CI_BATCH'] = f"{os.getpid()}-{os.environ['EXPECT_RED_STARTED']}"
+
 def run_break(command):
     """Runs one break in a session of its own and returns its exit status and output. On Ctrl-C, TERM or HUP, it passes
     SIGINT on to that session and waits until the break has restored its files and its test run has cleaned up; then the
@@ -744,6 +757,7 @@ def run_breaks(applier):
         files = ', '.join(dict.fromkeys(e['file'] for e in edits))
         note(f"{b['name']}: breaking {files}")
         triples = [arg for e in edits for arg in (e['file'], e['old'], e['new'])]
+        share_preparation(b)
         status, out = run_break([applier, *triples, '--', *b['test']])
         # Colour codes would hide the × or ✘ at the start of a line (F008-T2 retro, #177).
         out = re.sub(r'\x1b\[[0-9;]*m', '', out)
