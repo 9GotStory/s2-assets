@@ -297,6 +297,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page).toHaveURL(/\?count_result=not_counted$/);
     await expect(justCounted).toHaveText('บันทึกแล้ว: กระดาษถ่ายเอกสาร 12 ชิ้น · ตรง');
     await expect(page.locator('#stocktake-item-snapshot')).toHaveText('0 ชิ้น (ยังไม่มีรายการเคลื่อนไหว)');
+    await expect(page.locator('#stocktake-item-identity')).toHaveText('');
     await expect(quantity).toHaveValue('');
     await quantity.fill('0');
     await submit.click();
@@ -335,6 +336,8 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     // The one just kept is a link away: its count as saved, and no form.
     await justCounted.getByRole('link').click();
     await expect(itemName).toHaveText('กาวแท่ง');
+    await expect(page.locator('#stocktake-none-left')).toHaveCount(0);
+    await expect(page.locator('#stocktake-next-error')).toHaveCount(0);
     await expect(page.locator('#stocktake-physical-quantity')).toHaveText('2 ชิ้น');
     await expect(page.locator('#stocktake-expected-quantity')).toHaveText('3 ชิ้น');
     await expect(page.locator('#stocktake-count-result')).toHaveText('ขาด 1 ชิ้น');
@@ -367,16 +370,19 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(resultFilter).toHaveValue('short');
     await expectNoSidewaysScroll(page);
 
-    // The last one under a filter stays on its page and says that none is left there.
-    await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}?${new URLSearchParams({ search: 'ถุงดำ' })}`);
+    // The last one under a search and a Material Category stays on its page and says that none is left there.
+    const bags = new URLSearchParams({ search: 'ถุง', material_category_id: 'none' });
+    await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}?${bags}`);
     await itemNames(page).first().click();
     await expect(itemName).toHaveText('ถุงดำ');
+    await expect(page).toHaveURL(`${targetBaseUrl}/stocktake-rounds/${roundId}/items/${(await itemNamed(roundId, 'ถุงดำ')).id}?${bags}`);
     await quantity.fill('1');
     await submit.click();
     await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้ว');
     await expect(itemName).toHaveText('ถุงดำ');
     await expect(page.locator('#stocktake-count-result')).toHaveText('เกิน 1 ชิ้น');
     await expect(submit).toHaveCount(0);
+    await expect(page.getByText('กำลังหารายการถัดไป...')).toHaveCount(0);
 
     // The list of Rounds shows the same figures.
     await page.goto(`${targetBaseUrl}/stocktake-rounds`);
@@ -438,6 +444,13 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.locator('#stocktake-count-expected-retry').click();
     await expect(expected).toHaveText('0 ชิ้น');
     await expect(expectedError).toHaveCount(0);
+    const expectedAgain = await holdRead(page, expectedUrl);
+    await readAgain();
+    await expectedAgain.fail(500);
+    await expect(expectedError).toBeVisible();
+    await expect(expected).toHaveText('–');
+    await page.locator('#stocktake-count-expected-retry').click();
+    await expect(expected).toHaveText('0 ชิ้น');
 
     // What the form itself refuses.
     await submit.click();
@@ -447,6 +460,8 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(expected).toHaveText('–');
     await submit.click();
     await expect(formError).toHaveText('กรุณาระบุวันเวลาที่นับ');
+    await expect(page.locator('#stocktake-count-chosen-time')).toHaveCount(0);
+    await expect(timeProblems).toHaveCount(0);
 
     // A Counted At before the Item joined or after now is refused as it is entered, and again by the save, with its bound.
     const countedAt = page.locator('#stocktake-count-counted-at');
@@ -509,12 +524,14 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
 
     // Someone else counts it while the form is open: refused with that count, and the form goes once it is read.
     const second = await pencil(2);
+    await expect(page).toHaveURL(urlOf(second.id));
     await quantity.fill('5');
     await new StocktakeCountService({ db }).record(staffUserId, roundId, second.id, { quantity: '4', unit_id: units.piece }, retry());
     await submit.click();
     await expect(refused).toHaveText(/^บันทึกไม่ได้ เพราะรายการนี้มีผลการนับแล้ว: 4 ชิ้น บันทึกโดย staff_stocktake เมื่อ .+ โหลดข้อมูลล่าสุด$/);
     await page.locator('#stocktake-count-reload').click();
     await expect(page.locator('#stocktake-physical-quantity')).toHaveText('4 ชิ้น');
+    await expect(page.locator('#stocktake-note')).toHaveText('ไม่ระบุ');
     await expect(submit).toHaveCount(0);
 
     // The Unit chosen is หยุดใช้ meanwhile: refused, and once read again another is to be chosen.

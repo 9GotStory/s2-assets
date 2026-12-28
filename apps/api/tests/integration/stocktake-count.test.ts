@@ -213,6 +213,13 @@ describe('Counting a Stocktake Item (Seam A - F014-T2)', () => {
       const kept = await counted(round, item, { quantity: '88', unit_id: ream, counted_at: countedAt });
       expect(kept).toMatchObject({ counted_at: new Date(`${countedAt}:00+07:00`).toISOString(), expected_quantity: '90', count_difference: '-2' });
       expect(new Date(kept.recorded_at).getTime()).toBeGreaterThan(new Date(kept.counted_at).getTime());
+      // It saw the issue of 5 too, though it left it out (Q24). Until T5 (#397) no read gives the last recording number.
+      const seen = await api.pool.query(
+        `SELECT c.last_recording_number = (SELECT max(m.recording_number) FROM stock_movements m WHERE m.stock_material_id = $1) AS all_of_them
+         FROM stocktake_count_revisions c WHERE c.stocktake_item_id = $2`,
+        [material, item]
+      );
+      expect(seen.rows).toEqual([{ all_of_them: true }]);
 
       // A later record changes nothing of it (ADR 0008), and it changed no stock.
       await adjusted([[material, 'DECREASE', '1', ream]]);

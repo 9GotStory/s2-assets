@@ -161,7 +161,7 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
     expect(await next('item 4')).toBe('item 1 x');
     await countOne('item 1 x');
     await countOne('item 2');
-    expect(await next('item 2')).toBeNull();
+    expect(await nextOf(round, ids['item 2'], { search: 'item' })).toBeNull();
   });
 
   it('refuses a query it does not take, and answers 404 for an Item of another Round or none and 400 for an id that is not a UUID', async () => {
@@ -179,6 +179,9 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
       expect(res.statusCode, url).toBe(400);
       expect(res.json(), url).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(message) });
     }
+    // An id in either case, with a space around it, names the Item, its count with it.
+    await counted(round, item, { quantity: '1', unit_id: ream });
+    expect((await api.get(reader, `/stocktake-rounds/${round.toUpperCase()}/items/%20${item.toUpperCase()}`)).json()).toEqual(await itemOf(round, item, reader));
     for (const path of ['', '/expected-quantity', '/next-not-counted']) {
       for (const [roundId, itemId] of [[crypto.randomUUID(), item], [round, crypto.randomUUID()]]) {
         const missing = await api.get(reader, `/stocktake-rounds/${roundId}/items/${itemId}${path}`);
@@ -190,7 +193,6 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
         expect(notUuid.statusCode, path).toBe(400);
         expect(notUuid.json()).toMatchObject({ code: 'INVALID_ID', message: 'Stocktake Round ID and Stocktake Item ID must be valid UUID strings' });
       }
-      expect((await api.get(reader, `/stocktake-rounds/${round.toUpperCase()}/items/%20${item.toUpperCase()}${path}`)).statusCode, path).toBe(200);
     }
   });
 

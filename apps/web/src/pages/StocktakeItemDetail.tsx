@@ -116,17 +116,18 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
 
   // A failed read hides what an earlier one showed: a lost grant fails closed.
   const facts = item.isError ? undefined : item.data;
-  const nextItem = saved === null || next.isError ? undefined : next.data?.next_item;
-  const roundPath = `/stocktake-rounds/${roundId}${filters.size > 0 ? `?${filters}` : ''}`;
+  const nextItem = next.data?.next_item;
+  const roundPath = `/stocktake-rounds/${roundId}?${filters}`;
   const pathOf = (id: string, countedAt: string | null) => {
     const query = new URLSearchParams(filters);
     if (countedAt !== null) {
       query.set('counted_at', countedAt);
     }
-    return `/stocktake-rounds/${roundId}/items/${id}${query.size > 0 ? `?${query}` : ''}`;
+    return `/stocktake-rounds/${roundId}/items/${id}?${query}`;
   };
 
-  // Once, when the next Item is known: its page takes this one's place.
+  // Once, when the next Item is known: its page takes this one's place. The page of an Item counted earlier stays, though
+  // what was next to it is still in the cache.
   useEffect(() => {
     if (saved && nextItem) {
       navigate(pathOf(nextItem.id, saved.countedAt), { state: { justCounted: saved.justCounted } });
@@ -208,12 +209,12 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
               </p>
             )}
 
-            {saved && next.isFetching && (
+            {next.isFetching && (
               <div role="status" aria-busy="true" style={{ padding: '1rem 0', color: '#6b7280', fontSize: '0.875rem' }}>
                 กำลังหารายการถัดไป...
               </div>
             )}
-            {saved && next.isError && !next.isFetching && !isSignedOut && (
+            {next.isError && !isSignedOut && (
               <div role="alert" id="stocktake-next-error" style={alertStyle}>
                 บันทึกแล้ว แต่ไม่สามารถหารายการถัดไปได้{' '}
                 <button type="button" id="stocktake-next-retry" onClick={() => next.refetch()}>

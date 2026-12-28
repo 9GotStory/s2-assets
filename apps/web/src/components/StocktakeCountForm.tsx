@@ -47,7 +47,7 @@ const hintStyle: React.CSSProperties = { margin: '0 0 0.75rem 0', fontSize: '0.8
 const readExpected = async (url: string, signal: AbortSignal): Promise<ExpectedAnswer> => {
   const res = await fetch(url, { credentials: 'include', signal });
   const body = await res.json().catch(() => null);
-  if (res.ok || (res.status === 400 && Array.isArray(body?.problems))) {
+  if (res.ok || Array.isArray(body?.problems)) {
     return body;
   }
   throw new Error(`HTTP ${res.status}`);
@@ -122,7 +122,7 @@ export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, cs
       saveUrl={`${itemUrl}/counts`}
       csrfToken={csrfToken}
       requestError={requestError}
-      requestBody={() => ({ quantity: quantity.trim(), unit_id: unitId, counted_at: countedAt, note: note.trim() || null })}
+      requestBody={() => ({ quantity: quantity.trim(), unit_id: unitId, counted_at: countedAt, note })}
       refusedList={refusedList}
       forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${CURRENT_COUNT_LABEL}`}
       refusedMessage={`ไม่สามารถบันทึก${CURRENT_COUNT_LABEL}ได้`}
@@ -156,7 +156,7 @@ export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, cs
               <label htmlFor="stocktake-count-unit" style={fieldLabelStyle}>
                 {UNIT_LABEL}
               </label>
-              <select id="stocktake-count-unit" value={unit ? unitId : ''} onChange={(e) => setUnitId(e.target.value)} style={fieldInputStyle}>
+              <select id="stocktake-count-unit" value={unitId} onChange={(e) => setUnitId(e.target.value)} style={fieldInputStyle}>
                 {!unit && <option value="">เลือก{UNIT_LABEL}</option>}
                 {item.units.map(({ unit_id: id, name, is_base: isBase, conversion_factor: factor }) => (
                   <option key={id} value={id}>

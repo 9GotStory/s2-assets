@@ -40,9 +40,8 @@ export const productAbove = (product: bigint, text: string): boolean => product 
 // the API writes one, as such a string: "-2" when `product` is 2 below it. An Expected Quantity may itself be below
 // nothing, when a Stock Movement was recorded before the one that brought its stock.
 export const productLess = (product: bigint, text: string): string => {
-  const isBelowNothing = text.startsWith('-');
-  const quantity = scaled(isBelowNothing ? text.slice(1) : text)! * DECIMAL_SCALE;
-  const difference = isBelowNothing ? product + quantity : product - quantity;
+  const [whole, fraction = ''] = text.split('.');
+  const difference = product - BigInt(`${whole}${fraction.padEnd(4, '0')}`) * DECIMAL_SCALE;
   return difference < 0n ? `-${formatScaledProduct(-difference)}` : formatScaledProduct(difference);
 };
 

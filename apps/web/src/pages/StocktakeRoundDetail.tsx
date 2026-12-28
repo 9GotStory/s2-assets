@@ -124,10 +124,7 @@ const RoundItems: React.FC<{ roundId: string; categories: RoundMaterialCategory[
   };
 
   // An Item's page keeps the filters, for the Item that is next there and the way back.
-  const itemPath = (itemId: string): string => {
-    const query = filtersWith().toString();
-    return `/stocktake-rounds/${roundId}/items/${itemId}${query && `?${query}`}`;
-  };
+  const itemPath = (itemId: string): string => `/stocktake-rounds/${roundId}/items/${itemId}?${filtersWith()}`;
 
   // A failed read hides what an earlier one showed: a lost grant fails closed.
   const page = items.isError ? undefined : items.data;
