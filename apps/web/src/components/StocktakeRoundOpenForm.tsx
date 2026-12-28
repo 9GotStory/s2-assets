@@ -41,7 +41,7 @@ const refusedOpening = (body: any): React.ReactNode => {
   }
   return body?.code === 'EMPTY_STOCKTAKE_SCOPE' ? (
     <>
-      {OPEN_STOCKTAKE_ROUND_LABEL}ไม่ได้ เพราะไม่มีวัสดุให้ตรวจนับใน{MATERIAL_CATEGORY_LABEL}ที่เลือก
+      {OPEN_STOCKTAKE_ROUND_LABEL}ไม่ได้ เพราะไม่มีวัสดุให้ตรวจนับในขอบเขตที่เลือก
     </>
   ) : null;
 };

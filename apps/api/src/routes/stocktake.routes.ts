@@ -5,7 +5,7 @@ import { invalidQueryBody, pageQueryFields, stocktakeItemSearchField } from './l
 import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { RetryTokenConflictError } from '../services/service-errors.ts';
-import type { StocktakeReadService } from '../services/stocktake-read.service.ts';
+import { NO_MATERIAL_CATEGORY, type StocktakeReadService } from '../services/stocktake-read.service.ts';
 import { AnotherStocktakeRoundOpenError, EmptyStocktakeScopeError, type StocktakeRoundService } from '../services/stocktake-round.service.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
@@ -38,7 +38,7 @@ const ItemListQuerySchema = z
     search: stocktakeItemSearchField,
     material_category_id: z
       .string()
-      .refine((id) => id === 'none' || isValidUuid(id), "must be a valid UUID or 'none'")
+      .refine((id) => id === NO_MATERIAL_CATEGORY || isValidUuid(id), `must be a valid UUID or '${NO_MATERIAL_CATEGORY}'`)
       // PostgreSQL reads a UUID in either case but refuses spaces around it.
       .transform((id) => id.trim())
       .optional(),

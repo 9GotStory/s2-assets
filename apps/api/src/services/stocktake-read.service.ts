@@ -4,6 +4,9 @@ import type { NamedListEntry } from './catalog-list-entries.ts';
 import { bangkokDate } from './assignment.service.ts';
 import { fiscalYearOf } from './current-stock.ts';
 
+// ไม่มีหมวด, where a Round is opened or its Items are filtered by Material Category id (#392 Q3, Q18).
+export const NO_MATERIAL_CATEGORY = 'none';
+
 export type StocktakeRoundState = 'OPEN' | 'CLOSED' | 'VOIDED';
 
 // The open Round as a refusal names it (#392 Q2).
@@ -176,7 +179,7 @@ export class StocktakeReadService {
       params.push(containsPattern(search));
       conditions.push(`(${['name', 'brand_name', 'model'].map((column) => `i.${column} ILIKE $${params.length} ESCAPE '\\'`).join(' OR ')})`);
     }
-    if (categoryId === 'none') {
+    if (categoryId === NO_MATERIAL_CATEGORY) {
       conditions.push('i.material_category_id IS NULL');
     } else if (categoryId !== undefined) {
       params.push(categoryId);

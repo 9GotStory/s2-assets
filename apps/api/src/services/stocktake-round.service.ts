@@ -6,14 +6,11 @@ import { lockedCatalogListEntry } from './catalog-list.service.ts';
 import { asTheOnlyOpenRound } from './one-open-round.ts';
 import { commitOnce } from './retryable-write.ts';
 import { ACTIVE_OR_IN_STOCK, STOCK_MATERIALS_WITH_STOCK } from './stock-material-joins.ts';
-import { openStocktakeRoundOf, type OpenStocktakeRound } from './stocktake-read.service.ts';
+import { NO_MATERIAL_CATEGORY, openStocktakeRoundOf, type OpenStocktakeRound } from './stocktake-read.service.ts';
 import { ValidationError } from './validation-error.ts';
 
 export const STOCKTAKE_ROUND_NAME_MAX_LENGTH = 200;
 export const STOCKTAKE_ROUND_NOTES_MAX_LENGTH = REMARK_MAX_LENGTH;
-
-// ไม่มีหมวด as one of the Material Categories a Round is opened with (#392 Q3).
-const NO_MATERIAL_CATEGORY = 'none';
 
 export interface OpenStocktakeRoundInput {
   name: string;

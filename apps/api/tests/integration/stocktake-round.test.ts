@@ -40,8 +40,8 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
     const res = await inactivate(id, { expected_version: (await materialOf(id)).version });
     expect(res.statusCode, res.body).toBe(200);
   };
-  const renameCategory = async (id: string, name: string) => {
-    const res = await api.post(officer, `/material-categories/${id}/rename`, { expected_version: 1, name }, { 'x-retry-token': crypto.randomUUID() });
+  const rename = async (list: 'material-categories' | 'brands' | 'units', id: string, name: string) => {
+    const res = await api.post(officer, `/${list}/${id}/rename`, { expected_version: 1, name }, { 'x-retry-token': crypto.randomUUID() });
     expect(res.statusCode, res.body).toBe(200);
   };
   const materialsIn = (page: any): string[] => page.items.map((item: any) => item.stock_material_id);
@@ -150,9 +150,11 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
     it('keeps the name, Brand, Model, Specification, Material Category, Base Unit, whether Inactive and the Snapshot Quantity from the opening, whatever changes after it', async () => {
       const categoryName = unique('กระดาษ');
       const brandName = unique('ดับเบิ้ลเอ');
-      const category = await materialCategoryNamed(categoryName);
+      const unitName = unique('รีม');
+      const [category, brand, unit] = [await materialCategoryNamed(categoryName), await brandNamed(brandName), await unitNamed(unitName)];
       const name = unique('กระดาษถ่ายเอกสาร');
-      const id = await material(category, { name, brand_id: await brandNamed(brandName), model: 'A4-80', specification: '80 แกรม', quantity: '12.5' });
+      const id = await material(category, { name, brand_id: brand, model: 'A4-80', specification: '80 แกรม', base_unit: { unit_id: unit, whole_number_only: false } });
+      await balances.confirmed([balances.line(id, unit, '12.5')]);
 
       const round = await opened([category]);
       const before = await itemsOf(round);
@@ -165,18 +167,20 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
           model: 'A4-80',
           specification: '80 แกรม',
           material_category: { id: category, name: categoryName },
-          base_unit: { unit_id: ream, name: 'รีม' },
+          base_unit: { unit_id: unit, name: unitName },
           is_active: true,
           snapshot_quantity: '12.5',
           has_stock_movement: true,
         },
       ]);
 
+      await rename('brands', brand, unique('ยี่ห้อชื่อใหม่'));
+      await rename('units', unit, unique('หน่วยชื่อใหม่'));
       const { version } = await materialOf(id);
       expect((await correct(id, { expected_version: version, name: unique('ชื่อใหม่'), brand_id: null, model: 'ใหม่', specification: null, reason: 'พิมพ์ผิด', explicit_continuation: true })).statusCode).toBe(200);
       expect((await changeDetails(id, { expected_version: version + 1, material_category_id: null, note: null, minimum_stock: null })).statusCode).toBe(200);
-      await renameCategory(category, unique('หมวดชื่อใหม่'));
-      await adjusted([[id, 'DECREASE', '2', ream]]);
+      await rename('material-categories', category, unique('หมวดชื่อใหม่'));
+      await adjusted([[id, 'DECREASE', '2', unit]]);
       await makeInactive(id);
 
       expect(await itemsOf(round)).toEqual(before);
@@ -188,7 +192,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
       await material(firstId);
       await material(null);
       const round = await opened([secondId, 'none', firstId]);
-      await renameCategory(firstId, unique('ฮ เปลี่ยนชื่อ'));
+      await rename('material-categories', firstId, unique('ฮ เปลี่ยนชื่อ'));
 
       const page = await roundOf(round);
       expect(page.chosen_material_categories).toEqual([{ id: firstId, name: first }, { id: secondId, name: second }, null]);
@@ -208,6 +212,8 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
   describe('The Round (Q2)', () => {
     it('keeps its name, notes and label, starts today in Asia/Bangkok, and records who opened it and when in its history', async () => {
       const category = await materialCategoryNamed(unique('หมวดของรอบ'));
+      // Two, so that the number of Items is not the version's 1.
+      await material(category);
       await material(category);
 
       const res = await openRound(opening([category], { name: '  ตรวจนับประจำปี  ', notes: ' กรรมการ:\nสมชาย ' }));
@@ -221,7 +227,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
         fiscal_year: 2569,
         start_date: '2026-10-05',
         state: 'OPEN',
-        item_count: 1,
+        item_count: 2,
         notes: 'กรรมการ:\nสมชาย',
         version: 1,
         chosen_material_categories: [{ id: category, name: expect.stringContaining('หมวดของรอบ') }],
@@ -320,10 +326,10 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
       const unknown = crypto.randomUUID();
 
       for (const [payload, message] of [
-        [opening([category], { fiscal_year: 999 }), 'fiscal_year'],
-        [opening([category], { fiscal_year: 10000 }), 'fiscal_year'],
-        [opening([category], { fiscal_year: 2569.5 }), 'fiscal_year'],
-        [opening([category], { fiscal_year: '2569' }), 'fiscal_year'],
+        [opening([category], { fiscal_year: 999 }), 'fiscal_year: Too small: expected number to be >=1000'],
+        [opening([category], { fiscal_year: 10000 }), 'fiscal_year: Too big: expected number to be <=9999'],
+        [opening([category], { fiscal_year: 2569.5 }), 'fiscal_year: Invalid input: expected int, received number'],
+        [opening([category], { fiscal_year: '2569' }), 'fiscal_year: Invalid input: expected number, received string'],
         [opening(['all']), "material_category_ids must hold valid UUIDs or 'none'"],
         [opening([unknown]), `material_category_ids names no Material Category of the list: ${unknown}`],
         [opening(Array.from({ length: 1000 }, () => crypto.randomUUID())), 'material_category_ids names no Material Category of the list'],
@@ -493,6 +499,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
         const res = await api.app.inject({ method: 'POST', url: '/stocktake-rounds', headers: { ...headers, ...cookie }, payload: opening([category]) });
         // Neither carries a CSRF token, and a write meets that check first.
         expect(res.statusCode).toBe(403);
+        expect(res.json().error).toMatchObject({ code: 'CSRF_TOKEN_INVALID', message: 'Permission denied' });
       }
       const denied = await withCapabilityAnswer(api.app, 'stocktake:manage', async () => false, () => openRound(opening([category])));
       expect(denied.statusCode).toBe(403);

@@ -71,6 +71,10 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
 
       const past = await roundsOf('offset=9');
       expect(past).toMatchObject({ items: [], limit: 25, total_count: 4, has_more: false });
+
+      // A planted Round has none of its own, so what its page and its Items showed would be the open Round's.
+      expect(await itemsOf(oldest)).toMatchObject({ items: [], total_count: 0 });
+      expect(await roundOf(oldest)).toMatchObject({ item_count: 0, chosen_material_categories: [], item_material_categories: [], history: [] });
     });
 
     it('says whether the reader may open one by stocktake:manage alone, and fails closed when the lookup fails', async () => {
@@ -131,20 +135,6 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       expect(await found({ search: 'ไม่มีคำนี้' })).toEqual([]);
     });
 
-    it("answers another Round's Items to neither", async () => {
-      const [first, second] = [await materialCategoryNamed(), await materialCategoryNamed()];
-      const inFirst = await material(first, 'กระดาษ');
-      await material(second, 'ซอง');
-      const firstRound = await opened([first], { name: 'รอบก่อน' });
-      // Until T7 (#399): the first Round is closed with SQL, so that a second may open (#393 SQ2).
-      await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [firstRound]);
-      const secondRound = await opened([second], { name: 'รอบหลัง' });
-
-      expect((await itemsOf(firstRound)).items).toMatchObject([{ stock_material_id: inFirst }]);
-      expect((await itemsOf(secondRound)).total_count).toBe(1);
-      expect(await roundOf(firstRound)).toMatchObject({ item_count: 1, chosen_material_categories: [{ id: first }], item_material_categories: [{ id: first }] });
-      expect((await roundOf(firstRound)).history).toHaveLength(1);
-    });
   });
 
   it('refuses a query it does not take, and answers 404 for an id with no Round and 400 for one that is not a UUID', async () => {
@@ -153,8 +143,8 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
     const round = await opened([category]);
     for (const [url, message] of [
       ['/stocktake-rounds?state=OPEN', 'state'],
-      ['/stocktake-rounds?limit=101', 'limit'],
-      [`/stocktake-rounds/${round}/items?limit=0`, 'limit'],
+      ['/stocktake-rounds?limit=101', 'limit: must be between 1 and 100'],
+      [`/stocktake-rounds/${round}/items?limit=0`, 'limit: must be a canonical positive integer'],
       [`/stocktake-rounds/${round}/items?material_category_id=all`, 'material_category_id'],
       [`/stocktake-rounds/${round}/items?search=%20`, 'search: must not be blank'],
       [`/stocktake-rounds/${round}/items?search=a%0Ab`, 'search: must not contain control characters'],
@@ -201,7 +191,9 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       const failed = await withCapabilityAnswer(api.app, 'material:view', lookupFails, () => api.get(officer, url));
       expect(failed.statusCode, url).toBe(500);
       expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });
-      expect((await api.app.inject({ method: 'GET', url })).statusCode, url).toBe(401);
+      const signedOut = await api.app.inject({ method: 'GET', url });
+      expect(signedOut.statusCode, url).toBe(401);
+      expect(signedOut.json().error, url).toMatchObject({ code: 'UNAUTHORIZED', message: 'Authentication required' });
     }
   });
 });

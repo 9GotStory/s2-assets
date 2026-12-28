@@ -81,6 +81,8 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
   // The page fits the viewport's width: nothing scrolls sideways.
   const expectNoSidewaysScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
+  const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
   const itemRows = (page: Page) => page.locator('[data-testid^="stocktake-item-"]');
   const itemNames = (page: Page) => itemRows(page).getByRole('link');
 
@@ -116,7 +118,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await name.fill('ตรวจนับปลายปี');
     await page.locator(`#stocktake-open-category-${categories.lamps}`).check();
     await submit.click();
-    await expect(page.locator('[data-testid="stocktake-open-refused"]')).toHaveText('เปิดรอบตรวจนับไม่ได้ เพราะไม่มีวัสดุให้ตรวจนับในหมวดวัสดุที่เลือก');
+    await expect(page.locator('[data-testid="stocktake-open-refused"]')).toHaveText('เปิดรอบตรวจนับไม่ได้ เพราะไม่มีวัสดุให้ตรวจนับในขอบเขตที่เลือก');
 
     await page.locator(`#stocktake-open-category-${categories.lamps}`).uncheck();
     await page.locator(`#stocktake-open-category-${categories.paper}`).check();
@@ -177,9 +179,11 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expectNoSidewaysScroll(page);
 
     await page.locator('#stocktake-item-next').click();
+    await expect(page).toHaveURL(/\?offset=25$/);
     await expect(itemNames(page)).toHaveText(['ดินสอ 23', 'ดินสอ 24', 'ถุงดำ']);
     await expect(page.locator('#stocktake-item-next')).toBeDisabled();
     await page.locator('#stocktake-item-previous').click();
+    await expect(page).toHaveURL(roundUrl);
     await expect(itemRows(page)).toHaveCount(25);
 
     // The Material Category filter and the search work together and stay after a reload.
@@ -188,6 +192,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(itemNames(page)).toHaveText(['ถุงดำ']);
     await page.locator('#stocktake-item-search').fill('ดับเบิ้ลเอ');
     await page.locator('#stocktake-item-search-submit').click();
+    await expect(page).toHaveURL(/\?search=[^&]+&material_category_id=none$/);
     await expect(page.locator('#stocktake-item-empty')).toHaveText('ไม่พบรายการตรวจนับที่ค้นหา');
     await expect(page.locator('#stocktake-item-count')).toHaveCount(0);
     await page.locator('#stocktake-item-category-filter').selectOption({ label: 'กระดาษ' });
@@ -218,6 +223,11 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.goto(`${targetBaseUrl}/dashboard`);
     await page.locator('#nav-stocktake-round-list').click();
     await expect(row).toBeVisible();
+    // The action also waits for the session's CSRF token, so its absence is read once every request the list led to is
+    // answered and the page has drawn the answers.
+    await twoFrames(page);
+    await Promise.all((await page.requests()).map((request) => request.response()));
+    await twoFrames(page);
     await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
     await row.getByRole('link').click();
     await expect(itemRows(page)).toHaveCount(25);
@@ -332,6 +342,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-item-empty')).toHaveCount(0);
     const nextItems = await holdRead(page, itemsUrl);
     await page.locator('#stocktake-item-next').click();
+    await expect(page).toHaveURL(/\?offset=25$/);
     await expect(itemLoading).toBeVisible();
     await expect(itemRows(page)).toHaveCount(25);
     await nextItems.fail(500);
