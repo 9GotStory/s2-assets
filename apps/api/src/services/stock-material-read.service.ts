@@ -6,6 +6,7 @@ import { firstNegativeRunningBalanceDateOf, firstNewNegativeRunningBalanceDateOf
 import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
 import type { NewNegativeRunningBalance, PlannedStockChange } from './negative-running-balance.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
+import { ACTIVE_OR_IN_STOCK, STOCK_MATERIALS_WITH_STOCK } from './stock-material-joins.ts';
 
 // One row of the Stock Material list (#175 Q15).
 export interface StockMaterialRow {
@@ -361,12 +362,7 @@ async function pageOf<Item>(
        SELECT m.id, m.name, m.model, m.specification, trim_scale(m.minimum_stock)::text AS minimum_stock, m.is_active, u.id AS base_unit_id, u.name AS base_unit_name,
               br.id AS brand_id, br.name AS brand_name, mc.id AS material_category_id, mc.name AS material_category_name,
               trim_scale(f.current_stock)::text AS current_stock, f.has_stock_movement, ${lowStock('f', 'm.minimum_stock')} AS low_stock
-       FROM stock_materials m
-       JOIN stock_material_units b ON b.stock_material_id = m.id AND b.is_base
-       ${joinUnitEntry('u', 'b.unit_id')}
-       ${joinCatalogListEntry('brand', 'br', 'm.brand_id')}
-       ${joinCatalogListEntry('material-category', 'mc', 'm.material_category_id')}
-       CROSS JOIN LATERAL ${stockFiguresOf('m.id')} f
+       FROM ${STOCK_MATERIALS_WITH_STOCK}
        ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
      ),
      counted AS (SELECT count(*)::int AS total_count FROM filtered),
@@ -464,7 +460,7 @@ export class StockMaterialReadService {
       conditions.push(`m.minimum_stock IS ${filters.minimum_stock === 'set' ? 'NOT NULL' : 'NULL'}`);
     }
     if (filters.status === 'active_or_in_stock') {
-      conditions.push('(m.is_active OR f.current_stock > 0)');
+      conditions.push(ACTIVE_OR_IN_STOCK);
     } else if (filters.status !== 'all') {
       conditions.push(filters.status === 'active' ? 'm.is_active' : 'NOT m.is_active');
     }

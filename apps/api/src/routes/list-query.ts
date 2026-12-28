@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { errorBody } from './write-request.ts';
 import { hasDisallowedControlChars, hasStrictControlChars } from '../services/control-characters.ts';
 import { REQUESTABLE_MATERIAL_NAME_MAX_LENGTH } from '../services/requestable-material.service.ts';
+import { STOCK_MATERIAL_NAME_MAX_LENGTH } from '../services/stock-material.service.ts';
 
 // A page of a list, read as on the Asset list: at most 100 rows from a canonical offset.
 export const pageQueryFields = {
@@ -31,15 +32,21 @@ export const fiscalYearQueryField = z
 export const invalidQueryBody = (error: z.ZodError) =>
   errorBody(400, 'VALIDATION_FAILED', `Invalid query: ${error.issues.map((issue) => `${issue.path.join('.') || 'query'}: ${issue.message}`).join(', ')}`);
 
-// A search of the Requestable Material list. It searches the name, which is one line, so it refuses every control
-// character as the name does (CODING_STANDARDS.md). F009-T4 (#206): the Requester's search of the offered ones too.
-export const requestableMaterialSearchField = z
-  .string()
-  .refine((text) => !hasStrictControlChars(text), 'must not contain control characters')
-  .transform((text) => text.trim())
-  .refine((text) => text.length > 0, 'must not be blank')
-  .refine((text) => text.length <= REQUESTABLE_MATERIAL_NAME_MAX_LENGTH, `must be at most ${REQUESTABLE_MATERIAL_NAME_MAX_LENGTH} characters`)
-  .optional();
+// A search of fields that are one line each, so it refuses every control character as they do (CODING_STANDARDS.md).
+const oneLineSearchField = (maxLength: number) =>
+  z
+    .string()
+    .refine((text) => !hasStrictControlChars(text), 'must not contain control characters')
+    .transform((text) => text.trim())
+    .refine((text) => text.length > 0, 'must not be blank')
+    .refine((text) => text.length <= maxLength, `must be at most ${maxLength} characters`)
+    .optional();
+
+// A search of the Requestable Material list, by name. F009-T4 (#206): the Requester's search of the offered ones too.
+export const requestableMaterialSearchField = oneLineSearchField(REQUESTABLE_MATERIAL_NAME_MAX_LENGTH);
+
+// F014-T1 (#393): a search of a Stocktake Round's Items, by name, Brand and Model (#392 Q18), none longer than a name.
+export const stocktakeItemSearchField = oneLineSearchField(STOCK_MATERIAL_NAME_MAX_LENGTH);
 
 // A search of the Stock Material list. It searches the Specification, which is free text, so it keeps tab and line
 // breaks inside it as that field does and refuses the rest (CODING_STANDARDS.md). F009-T2 (#204): the Stock

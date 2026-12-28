@@ -466,10 +466,10 @@ describe('Inactive and reactivate a Stock Material (Seam A - F008-T7)', () => {
       const id = await created({ name: `ผู้ดู ${tag}` });
       expect((await inactivate(id, { expected_version: 1 })).statusCode).toBe(200);
 
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         expect(await idsListed(`search=${encodeURIComponent(`ผู้ดู ${tag}`)}&status=inactive`, viewer)).toEqual([id]);
       }
-      for (const other of [custodian, staff, maintainer]) {
+      for (const other of [custodian, maintainer]) {
         expect((await api.get(other, '/stock-materials?status=inactive')).statusCode).toBe(403);
       }
     });

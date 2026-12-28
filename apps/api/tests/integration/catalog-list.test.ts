@@ -166,12 +166,12 @@ describe.each([
   });
 
   describe('permissions', () => {
-    it('lets the Supply Officer, the Administrator and the Read-only User read the list, and no one else', async () => {
+    it('lets the Supply Officer, the Administrator, the Read-only User and Verification Staff read the list, and no one else', async () => {
       await entryId('ตราแมว');
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         expect((await api.get(viewer, path)).statusCode).toBe(200);
       }
-      for (const other of [custodian, staff, maintainer]) {
+      for (const other of [custodian, maintainer]) {
         const res = await api.get(other, path);
         expect(res.statusCode).toBe(403);
         expect(res.body).not.toContain('ตราแมว');

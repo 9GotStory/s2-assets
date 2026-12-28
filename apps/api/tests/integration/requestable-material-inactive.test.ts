@@ -318,11 +318,11 @@ describe('Inactive and reactivate a Requestable Material (Seam A - F009-T7)', ()
 
     it('lets the holders of material:view filter the list by status and read the Pending count, and no one else', async () => {
       const id = await madeInactive();
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         expect((await api.get(viewer, '/requestable-materials?status=inactive')).statusCode).toBe(200);
         expect(await requestableOf(id, viewer)).toMatchObject({ is_active: false, pending_requested_item_count: 0 });
       }
-      for (const other of [custodian, staff, maintainer, requester]) {
+      for (const other of [custodian, maintainer, requester]) {
         for (const res of [await api.get(other, '/requestable-materials?status=inactive'), await api.get(other, `/requestable-materials/${id}`)]) {
           expect(res.statusCode).toBe(403);
           expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });

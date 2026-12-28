@@ -476,14 +476,14 @@ describe('Stock Material Brand and Material Category (Seam A - F008-T4)', () => 
   });
 
   describe('permissions', () => {
-    it('lets the Supply Officer, the Administrator and the Read-only User read the Brand and Material Category of a Stock Material, and no one else', async () => {
+    it('lets the Supply Officer, the Administrator, the Read-only User and Verification Staff read the Brand and Material Category of a Stock Material, and no one else', async () => {
       const brand = await brandNamed(`ยี่ห้ออ่าน ${crypto.randomUUID().slice(0, 8)}`);
       const id = await created(paper({ brand_id: brand }));
 
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         expect((await materialOf(id, viewer)).brand.id).toBe(brand);
       }
-      for (const other of [custodian, staff, maintainer]) {
+      for (const other of [custodian, maintainer]) {
         const res = await api.get(other, `/stock-materials/${id}`);
         expect(res.statusCode).toBe(403);
         expect(res.body).not.toContain(brand);

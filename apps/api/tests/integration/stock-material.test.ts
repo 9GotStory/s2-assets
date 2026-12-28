@@ -305,14 +305,14 @@ describe('Stock Material (Seam A - F008-T1)', () => {
   });
 
   describe('permissions', () => {
-    it('lets the Supply Officer, the Administrator and the Read-only User read the list and the page, and no one else', async () => {
+    it('lets the Supply Officer, the Administrator, the Read-only User and Verification Staff read the list and the page, and no one else', async () => {
       const id = await created({ name: 'ผงซักฟอกที่ทุกคนไม่ควรเห็น' });
 
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         expect((await api.get(viewer, '/stock-materials')).statusCode).toBe(200);
         expect((await api.get(viewer, `/stock-materials/${id}`)).statusCode).toBe(200);
       }
-      for (const other of [custodian, staff, maintainer]) {
+      for (const other of [custodian, maintainer]) {
         for (const url of ['/stock-materials', `/stock-materials/${id}`]) {
           const res = await api.get(other, url);
           expect(res.statusCode).toBe(403);

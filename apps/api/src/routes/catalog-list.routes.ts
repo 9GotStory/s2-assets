@@ -78,7 +78,7 @@ export const catalogListRoutes: FastifyPluginAsync<CatalogListRoutesOptions> = a
     /**
      * GET /units, GET /brands, GET /material-categories
      * Every entry, Inactive ones included, by name, with `can_manage` telling the page whether to offer adding one.
-     * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+     * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
      */
     fastify.get(path, { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
       reply.header('Cache-Control', 'no-store');

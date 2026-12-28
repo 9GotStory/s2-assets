@@ -155,7 +155,7 @@ export const openingBalanceRoutes: FastifyPluginAsync<OpeningBalanceRoutesOption
    * GET /opening-balances
    * The Opening Balances, newest first, a page at a time, by state and found by text in the number, the source or a
    * line's Stock Material name, Drafts included (P8), with `can_manage` for "เพิ่มยอดตั้งต้น".
-   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/opening-balances', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');

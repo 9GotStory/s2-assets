@@ -23,6 +23,7 @@ import { MaterialReturnService } from '../../../api/src/services/material-return
 import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
 import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
+import { StocktakeRoundService } from '../../../api/src/services/stocktake-round.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
@@ -56,6 +57,7 @@ interface Fixtures {
   replacementNumber: string;
   stockAdjustmentId: string;
   adjustmentNumber: string;
+  stocktakeRoundId: string;
   openingBalanceId: string;
   confirmedBalanceId: string;
   materialReceiptId: string;
@@ -127,6 +129,9 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/stock-adjustments': { url: () => '/stock-adjustments', heading: () => 'ปรับยอดวัสดุ' },
   '/stock-adjustments/new': { url: () => '/stock-adjustments/new', heading: () => 'เพิ่มรายการปรับยอดวัสดุ' },
   '/stock-adjustments/:id': { url: (f) => `/stock-adjustments/${f.stockAdjustmentId}`, heading: (f) => `ปรับยอดวัสดุ เลขที่ปรับยอด ${f.adjustmentNumber}` },
+  // F014-T1 (#393): the Stocktake Rounds and a Round's page, for material:view.
+  '/stocktake-rounds': { url: () => '/stocktake-rounds', heading: () => 'รอบตรวจนับวัสดุ' },
+  '/stocktake-rounds/:id': { url: (f) => `/stocktake-rounds/${f.stocktakeRoundId}`, heading: () => 'ตรวจนับวัสดุ E2E route smoke' },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
   '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
@@ -334,6 +339,11 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       { adjustment_date: today, reason: 'นับของจริงได้มากกว่าบัญชี', lines: [{ stock_material_id: stockMaterialId, direction: 'INCREASE', quantity: '1', unit_id: issuedUnitId }] },
       { retryToken: crypto.randomUUID() }
     );
+    const { stocktake_round_id: stocktakeRoundId } = await new StocktakeRoundService({ db: pool }).open(
+      officerUserId,
+      { name: 'ตรวจนับวัสดุ E2E route smoke', fiscal_year: 2569 },
+      { retryToken: crypto.randomUUID() }
+    );
     fixtures = {
       assetId: asset.id,
       assetName,
@@ -355,6 +365,7 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       replacementNumber,
       stockAdjustmentId,
       adjustmentNumber,
+      stocktakeRoundId,
       openingBalanceId,
       confirmedBalanceId,
       materialReceiptId,

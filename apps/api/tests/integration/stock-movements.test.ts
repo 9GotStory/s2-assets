@@ -312,12 +312,12 @@ describe('Stock Movements of a Stock Material (Seam A - F010-T4)', () => {
       const paper = await stocked();
       const { number } = await receipts.received([receipts.line(paper.id, paper.ream, '7')], { received_date: '2025-11-01' });
       const url = `/stock-materials/${paper.id}/stock-movements`;
-      for (const reader of [officer, admin, readonly]) {
+      for (const reader of [officer, admin, readonly, staff]) {
         const page = await movementsOf(paper.id, '', reader);
         expect(timeline(page)).toEqual([['MATERIAL_RECEIPT', number, '7', '7']]);
         expect(JSON.stringify(page)).toContain(paper.reamName);
       }
-      for (const actor of [requester, custodian, staff, maintainer]) {
+      for (const actor of [requester, custodian, maintainer]) {
         const res = await api.get(actor, url);
         expect(res.statusCode).toBe(403);
         expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });

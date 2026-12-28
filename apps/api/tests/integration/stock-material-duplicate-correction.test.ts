@@ -156,16 +156,16 @@ describe('Duplicate Candidates and Material Correction (Seam A - F008-T5)', () =
       expect((await duplicateCandidatesOf(`name=${text(200)}`)).statusCode).toBe(200);
     });
 
-    it('lets the Supply Officer, the Administrator and the Read-only User look up candidates, and no one else', async () => {
+    it('lets the Supply Officer, the Administrator, the Read-only User and Verification Staff look up candidates, and no one else', async () => {
       const name = freshName('กาวแท่ง');
       const id = await createdNamed(name);
 
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         const res = await duplicateCandidatesOf(`name=${encodeURIComponent(name)}`, viewer);
         expect(res.statusCode).toBe(200);
         expect(res.json().candidates.map((candidate: any) => candidate.id)).toEqual([id]);
       }
-      for (const other of [custodian, staff, maintainer]) {
+      for (const other of [custodian, maintainer]) {
         const res = await duplicateCandidatesOf(`name=${encodeURIComponent(name)}`, other);
         expect(res.statusCode).toBe(403);
         expect(res.body).not.toContain(id);
