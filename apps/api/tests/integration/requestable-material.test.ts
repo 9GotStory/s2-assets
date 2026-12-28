@@ -398,18 +398,18 @@ describe('Requestable Material (Seam A - F009-T1)', () => {
   });
 
   describe('permissions (Q18, P9)', () => {
-    it('lets the Supply Officer, the Administrator and the Read-only User read the list and the page, and no one else', async () => {
+    it('lets the Supply Officer, the Administrator, the Read-only User and Verification Staff read the list and the page, and no one else', async () => {
       const id = await created({ name: 'ผงซักฟอกขอเบิกที่ทุกคนไม่ควรเห็น' });
       const urls = [`/requestable-materials?search=${encodeURIComponent('ผงซักฟอกขอเบิก')}`, `/requestable-materials/${id}`];
 
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         for (const url of urls) {
           const res = await api.get(viewer, url);
           expect(res.statusCode).toBe(200);
           expect(res.body).toContain('ผงซักฟอกขอเบิก');
         }
       }
-      for (const other of [custodian, staff, maintainer]) {
+      for (const other of [custodian, maintainer]) {
         for (const url of urls) {
           const res = await api.get(other, url);
           expect(res.statusCode).toBe(403);

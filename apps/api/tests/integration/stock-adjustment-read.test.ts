@@ -227,13 +227,14 @@ describe('Stock Adjustment reads (Seam A - F013-T8)', () => {
       expect((await withCapabilityAnswer(api.app, 'material:manage', lookupFails, () => api.get(officer, `/stock-adjustments/${id}`))).statusCode).toBe(200);
     });
 
-    it('answers the list and the page to the holders of material:view, the Supply Officer, the Administrator and the Read-only User, refusing the four other roles, anyone without a session and a Supply Officer whose material:view is denied, and fails closed when the lookup fails', async () => {
+    it('answers the list and the page to the holders of material:view, the Supply Officer, the Administrator, the Read-only User and Verification Staff, refusing the three other roles, anyone without a session and a Supply Officer whose material:view is denied, and fails closed when the lookup fails', async () => {
       const { stock_adjustment_id: id } = await adjusted([[(await stocked()).id, 'DECREASE', '1', ream]]);
       const reads = [(actor: Actor) => api.get(actor, '/stock-adjustments'), (actor: Actor) => api.get(actor, `/stock-adjustments/${id}`)];
-      const others = await Promise.all((['ASSET_CUSTODIAN', 'VERIFICATION_STAFF', 'SYSTEM_MAINTAINER', 'REQUESTER'] as const).map((role) => api.actor(`adjustment_read_${role.toLowerCase()}`, role)));
+      const staff = await api.actor('adjustment_read_verification_staff', 'VERIFICATION_STAFF');
+      const others = await Promise.all((['ASSET_CUSTODIAN', 'SYSTEM_MAINTAINER', 'REQUESTER'] as const).map((role) => api.actor(`adjustment_read_${role.toLowerCase()}`, role)));
 
       for (const read of reads) {
-        for (const holder of [officer, admin, readonly]) {
+        for (const holder of [officer, admin, readonly, staff]) {
           expect((await read(holder)).statusCode).toBe(200);
         }
         for (const other of others) {

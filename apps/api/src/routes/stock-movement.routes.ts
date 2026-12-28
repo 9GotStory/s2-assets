@@ -24,7 +24,7 @@ export const stockMovementRoutes: FastifyPluginAsync<StockMovementRoutesOptions>
    * each with its source and the balance after it, by Fiscal Year, with the Fiscal Years it has (#231 P6; #235 start
    * decisions 2–4). A จ่ายวัสดุ row names its Material Issue's id, and a รับคืนวัสดุ row its Material Return's, only for
    * a holder of material-request:view (F012-T2, #306 R5; F013-T2, #334 R4); a failed lookup fails closed.
-   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stock-materials/:id/stock-movements', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');

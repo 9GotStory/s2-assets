@@ -52,6 +52,7 @@ describe('CapabilityService Unit Tests (T024 - US2)', () => {
         'retirement:correct',
         'material:view',
         'material-request:view',
+        'stocktake:correct',
       ]);
       // T4 (#25, D3): reference:maintain is granted to ADMINISTRATOR only.
       for (const role of ['SYSTEM_MAINTAINER', 'READ_ONLY', 'ASSET_CUSTODIAN']) {
@@ -131,10 +132,11 @@ describe('CapabilityService Unit Tests (T024 - US2)', () => {
     });
 
     // F006-T1 (#125 Q1): Verification Staff check Assets; the Asset Custodian also manages Verification Rounds.
-    it('maps VERIFICATION_STAFF to asset:view, asset:search and verification:record, and gives verification:manage to the Asset Custodian alone', () => {
+    // F014-T1 (#392 Q15): they also count Stock Materials and read them.
+    it('maps VERIFICATION_STAFF to asset:view, asset:search, verification:record, material:view and stocktake:record, and gives verification:manage to the Asset Custodian alone', () => {
       expect(KNOWN_ROLES).toContain('VERIFICATION_STAFF');
       expect(Object.isFrozen(ROLE_CAPABILITY_MAP.VERIFICATION_STAFF)).toBe(true);
-      expect(ROLE_CAPABILITY_MAP.VERIFICATION_STAFF).toEqual(['asset:view', 'asset:search', 'verification:record']);
+      expect(ROLE_CAPABILITY_MAP.VERIFICATION_STAFF).toEqual(['asset:view', 'asset:search', 'verification:record', 'material:view', 'stocktake:record']);
       expect(ROLE_CAPABILITY_MAP.ASSET_CUSTODIAN).toContain('verification:record');
       expect(ROLE_CAPABILITY_MAP.ASSET_CUSTODIAN).toContain('verification:manage');
       for (const role of ['SYSTEM_MAINTAINER', 'ADMINISTRATOR', 'READ_ONLY']) {
@@ -178,21 +180,42 @@ describe('CapabilityService Unit Tests (T024 - US2)', () => {
       expect(isKnownCapability('retirement:correct')).toBe(true);
     });
 
-    // F008-T1 (#175 Q1): the Supply Officer keeps the Stock Material catalog; the Administrator and the Read-only User view it.
-    it('gives material:view to the Supply Officer, the Administrator and the Read-only User, and material:manage to the Supply Officer alone', () => {
+    // F008-T1 (#175 Q1): the Supply Officer keeps the Stock Material catalog; the Administrator, the Read-only User and,
+    // from F014-T1 (#392 Q15), Verification Staff view it.
+    it('gives material:view to the Supply Officer, the Administrator, the Read-only User and Verification Staff, and material:manage to the Supply Officer alone', () => {
       expect(KNOWN_ROLES).toContain('SUPPLY_OFFICER');
       expect(Object.isFrozen(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER)).toBe(true);
-      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toEqual(['material:view', 'material:manage', 'material-request:view', 'material-request:decide', 'material-issue:record']);
-      for (const role of ['ADMINISTRATOR', 'READ_ONLY']) {
+      expect(ROLE_CAPABILITY_MAP.SUPPLY_OFFICER).toEqual([
+        'material:view',
+        'material:manage',
+        'material-request:view',
+        'material-request:decide',
+        'material-issue:record',
+        'stocktake:record',
+        'stocktake:manage',
+        'stocktake:correct',
+      ]);
+      for (const role of ['ADMINISTRATOR', 'READ_ONLY', 'VERIFICATION_STAFF']) {
         expect(ROLE_CAPABILITY_MAP[role]).toContain('material:view');
         expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material:manage');
       }
-      for (const role of ['ASSET_CUSTODIAN', 'VERIFICATION_STAFF', 'SYSTEM_MAINTAINER']) {
+      for (const role of ['ASSET_CUSTODIAN', 'SYSTEM_MAINTAINER']) {
         expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material:view');
         expect(ROLE_CAPABILITY_MAP[role]).not.toContain('material:manage');
       }
       expect(isKnownCapability('material:view')).toBe(true);
       expect(isKnownCapability('material:manage')).toBe(true);
+    });
+
+    // F014-T1 (#392 Q15): who counts, who runs a Stocktake Round, and who voids a count, Reopens or voids a Round.
+    it('gives stocktake:record to Verification Staff and the Supply Officer, stocktake:manage to the Supply Officer, and stocktake:correct to the Supply Officer and the Administrator', () => {
+      const holdersOf = (capability: string) => KNOWN_ROLES.filter((role) => ROLE_CAPABILITY_MAP[role].includes(capability));
+      expect(holdersOf('stocktake:record')).toEqual(['VERIFICATION_STAFF', 'SUPPLY_OFFICER']);
+      expect(holdersOf('stocktake:manage')).toEqual(['SUPPLY_OFFICER']);
+      expect(holdersOf('stocktake:correct')).toEqual(['ADMINISTRATOR', 'SUPPLY_OFFICER']);
+      for (const capability of ['stocktake:record', 'stocktake:manage', 'stocktake:correct']) {
+        expect(isKnownCapability(capability)).toBe(true);
+      }
     });
 
     // F009-T4 (#202 Q1): the Requester asks for materials; no other role gains it, and the Requester gains nothing else.

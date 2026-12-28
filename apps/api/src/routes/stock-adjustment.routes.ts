@@ -113,7 +113,7 @@ export const stockAdjustmentRoutes: FastifyPluginAsync<StockAdjustmentRoutesOpti
    * GET /stock-adjustments
    * R11: "ปรับยอดวัสดุ", every Stock Adjustment, newest first, a page at a time, with no filter, and `can_record`, whether
    * the reader may record one (material:manage); a failed lookup fails closed.
-   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stock-adjustments', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -132,7 +132,7 @@ export const stockAdjustmentRoutes: FastifyPluginAsync<StockAdjustmentRoutesOpti
    * R11: a Stock Adjustment's page: its Adjustment Number, date, reason, evidence note, who recorded it and when, each
    * Adjustment Line and its history, and `can_void`, whether the page offers "ยกเลิกรายการ": while it is not voided, to a
    * holder of material:manage; a failed lookup fails closed.
-   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stock-adjustments/:id', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
