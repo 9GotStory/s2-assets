@@ -24,7 +24,7 @@ export async function asTheOnlyOpenRound<Round, T>(client: pg.PoolClient, { inde
       await client.query('RELEASE SAVEPOINT open_round');
       return result;
     } catch (err: any) {
-      if (err?.code !== '23505' || err?.constraint !== index) {
+      if (err?.constraint !== index) {
         throw err;
       }
       await client.query('ROLLBACK TO SAVEPOINT open_round');
