@@ -65,8 +65,8 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       expect(first).toMatchObject({ limit: 2, offset: 0, total_count: 4, has_more: true });
       expect(second).toMatchObject({ limit: 2, offset: 2, total_count: 4, has_more: false });
       const { start_date: startDate } = await roundOf(open);
-      expect(first.items[0]).toEqual({ id: open, name: 'รอบที่เปิด', fiscal_year: 2570, start_date: startDate, state: 'OPEN', item_count: 2 });
-      expect(second.items[1]).toEqual({ id: oldest, name: 'รอบแรก', fiscal_year: 2568, start_date: '2026-09-30', state: 'CLOSED', item_count: 0 });
+      expect(first.items[0]).toEqual({ id: open, name: 'รอบที่เปิด', fiscal_year: 2570, start_date: startDate, state: 'OPEN', item_count: 2, counted_count: 0, not_counted_count: 2, difference_count: 0 });
+      expect(second.items[1]).toEqual({ id: oldest, name: 'รอบแรก', fiscal_year: 2568, start_date: '2026-09-30', state: 'CLOSED', item_count: 0, counted_count: 0, not_counted_count: 0, difference_count: 0 });
       expect([first.items[1], second.items[0]].map((round: any) => round.state).sort()).toEqual(['CLOSED', 'VOIDED']);
 
       const past = await roundsOf('offset=9');

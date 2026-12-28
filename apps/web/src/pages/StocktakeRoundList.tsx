@@ -3,7 +3,16 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { thaiDate } from '../components/assignmentFacts';
 import { readJson, useCsrfToken } from '../components/materialQueries';
-import { OPEN_STOCKTAKE_ROUND_LABEL, STOCKTAKE_ITEM_LABEL, STOCKTAKE_ROUND_LABEL, STOCKTAKE_START_DATE_LABEL, type StocktakeRoundList as RoundList } from '../components/stocktakeFacts';
+import {
+  COUNTED_LABEL,
+  NOT_COUNTED_LABEL,
+  OPEN_STOCKTAKE_ROUND_LABEL,
+  STOCKTAKE_ITEM_LABEL,
+  STOCKTAKE_ROUND_LABEL,
+  STOCKTAKE_START_DATE_LABEL,
+  WITH_DIFFERENCE_LABEL,
+  type StocktakeRoundList as RoundList,
+} from '../components/stocktakeFacts';
 import { StocktakeRoundOpenForm } from '../components/StocktakeRoundOpenForm';
 import { FISCAL_YEAR_LABEL, ROUND_STATE_LABELS } from '../components/verificationFacts';
 
@@ -114,7 +123,7 @@ const StocktakeRoundListContent: React.FC = () => {
                       </span>
                     </div>
                     {FISCAL_YEAR_LABEL} {round.fiscal_year} · {STOCKTAKE_START_DATE_LABEL} <time dateTime={round.start_date}>{thaiDate(round.start_date)}</time> · {STOCKTAKE_ITEM_LABEL}{' '}
-                    {round.item_count}
+                    {round.item_count} · {COUNTED_LABEL} {round.counted_count} · {NOT_COUNTED_LABEL} {round.not_counted_count} · {WITH_DIFFERENCE_LABEL} {round.difference_count}
                   </li>
                 ))}
               </ul>
@@ -140,8 +149,9 @@ const StocktakeRoundListContent: React.FC = () => {
 };
 
 /**
- * F014-T1 (#393, #392 Q18, Q19): "รอบตรวจนับวัสดุ", every Stocktake Round newest first with its state, a page at a time,
- * for a holder of material:view; a holder of stocktake:manage is offered "เปิดรอบตรวจนับ" and lands on the Round it opens.
+ * F014-T1 (#393, #392 Q18, Q19): "รอบตรวจนับวัสดุ", every Stocktake Round newest first with its state and how far its
+ * count has come (F014-T2, #394), a page at a time, for a holder of material:view; a holder of
+ * stocktake:manage is offered "เปิดรอบตรวจนับ" and lands on the Round it opens.
  */
 export const StocktakeRoundList: React.FC = () => {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true } } }));

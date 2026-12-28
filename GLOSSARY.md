@@ -756,7 +756,8 @@ changes it. For a Stock Material with no Stock Movement yet it is nothing (0), s
 
 **Count Revision**:
 One recorded count of a Stocktake Item: its Physical Quantity, its Counted At and its Expected
-Quantity. The latest one not voided is the Item's current count.
+Quantity. The latest one not voided is the Item's current count, shown as ผลการนับ. An Item that has
+one is counted (นับแล้ว).
 
 **Physical Quantity** (จำนวนที่นับได้):
 How much of a Stock Material was counted by hand, entered as one quantity in one of its Units and
@@ -776,8 +777,8 @@ record entered later leaves it as it was.
 
 **Count Difference** (ผลต่าง):
 A current count's Physical Quantity less its Expected Quantity: ขาด when less was counted, เกิน when
-more, ตรง when the same. It is worked out, never entered, and changes no stock; a Stock Adjustment
-may follow from it. It is not an Asset Verification's Discrepancy.
+more, ตรง when the same. A count that is ขาด or เกิน has one (มีผลต่าง). It is worked out, never
+entered, and changes no stock; a Stock Adjustment may follow from it. It is not an Asset Verification's Discrepancy.
 
 **Not Counted** (ยังไม่ได้นับ):
 A Stocktake Item with no count. It stays so when its Round closes; it is not a Physical Quantity of

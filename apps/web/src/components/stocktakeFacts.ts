@@ -1,7 +1,7 @@
-// What the API answers about Stocktake Rounds and their Stocktake Items (F014-T1, #393), and their labels from
-// GLOSSARY.md (#392).
+// What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393) and their counts (F014-T2, #394), and
+// their labels from GLOSSARY.md (#392).
 
-import { NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, type NamedListEntry } from './materialFacts';
+import { BRAND_LABEL, MODEL_LABEL, NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, SPECIFICATION_LABEL, UNIT_LABEL, type NamedListEntry, type StockMaterialUnit } from './materialFacts';
 import type { RefusalNames } from './refusalText';
 import { FISCAL_YEAR_LABEL } from './verificationFacts';
 
@@ -19,6 +19,10 @@ export interface OpenStocktakeRound {
 export interface StocktakeRoundSummary extends OpenStocktakeRound {
   state: StocktakeRoundState;
   item_count: number;
+  counted_count: number;
+  not_counted_count: number;
+  // The counted ones whose current count is ขาด or เกิน.
+  difference_count: number;
 }
 
 export interface StocktakeRoundList {
@@ -52,6 +56,22 @@ export interface StocktakeRound extends StocktakeRoundSummary {
   history: StocktakeRoundEvent[];
 }
 
+// A count as it is kept, its Units under their names now.
+export interface StocktakeCount {
+  id: string;
+  quantity: string;
+  unit: { unit_id: string; name: string };
+  base_quantity: string;
+  base_unit: { unit_id: string; name: string };
+  expected_quantity: string;
+  // Below nothing for ขาด.
+  count_difference: string;
+  counted_at: string;
+  note: string | null;
+  recorded_by_username: string;
+  recorded_at: string;
+}
+
 export interface StocktakeItem {
   id: string;
   stock_material_id: string;
@@ -64,6 +84,17 @@ export interface StocktakeItem {
   is_active: boolean;
   snapshot_quantity: string;
   has_stock_movement: boolean;
+  // Null while ยังไม่ได้นับ.
+  current_count: StocktakeCount | null;
+}
+
+// An Item's own page.
+export interface StocktakeItemDetail extends StocktakeItem {
+  round: { id: string; name: string; state: StocktakeRoundState };
+  joined_at: string;
+  // The active Units of its Stock Material now, the Base Unit first.
+  units: StockMaterialUnit[];
+  can_record: boolean;
 }
 
 export interface StocktakeItemPage {
@@ -81,6 +112,38 @@ export const STOCKTAKE_START_DATE_LABEL = 'วันที่เริ่มต�
 export const WHOLE_CATALOG_LABEL = 'วัสดุทุกหมวด';
 export const SNAPSHOT_QUANTITY_LABEL = 'ยอดตามระบบเมื่อเปิดรอบ';
 export const NOT_COUNTED_LABEL = 'ยังไม่ได้นับ';
+export const COUNTED_LABEL = 'นับแล้ว';
+export const WITH_DIFFERENCE_LABEL = 'มีผลต่าง';
+export const CURRENT_COUNT_LABEL = 'ผลการนับ';
+export const PHYSICAL_QUANTITY_LABEL = 'จำนวนที่นับได้';
+export const COUNTED_AT_LABEL = 'วันเวลาที่นับ';
+export const EXPECTED_QUANTITY_LABEL = 'ยอดตามระบบ ณ เวลานับ';
+export const COUNT_DIFFERENCE_LABEL = 'ผลต่าง';
+
+// What the Items of a Round are filtered by, as the API takes it.
+export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
+
+/** A Count Difference in the Base Unit named `unitName`: "ตรง", "ขาด 2 รีม" or "เกิน 1 รีม". */
+export const countDifferenceLine = (difference: string, unitName: string): string => {
+  if (difference === '0') {
+    return COUNT_RESULT_LABELS.match;
+  }
+  return difference.startsWith('-') ? `${COUNT_RESULT_LABELS.short} ${difference.slice(1)} ${unitName}` : `${COUNT_RESULT_LABELS.over} ${difference} ${unitName}`;
+};
+
+/** A Physical Quantity in the Unit it was counted in, and in the Base Unit when that is another. */
+export const physicalQuantityLine = ({ quantity, unit, base_quantity: baseQuantity, base_unit: baseUnit }: StocktakeCount): string =>
+  `${quantity} ${unit.name}${unit.unit_id === baseUnit.unit_id ? '' : ` (${baseQuantity} ${baseUnit.name})`}`;
+
+/** A Counted At as entered, 'YYYY-MM-DDTHH:mm' in Asia/Bangkok, as a moment, or null when it is no time, as one half typed. */
+export const enteredMoment = (countedAt: string): string | null => {
+  const moment = `${countedAt}:00+07:00`;
+  return Number.isNaN(Date.parse(moment)) ? null : moment;
+};
+
+/** The Brand, Model and Specification an Item joined with, or '' with none. */
+export const itemIdentityLine = ({ brand_name: brand, model, specification }: StocktakeItem): string =>
+  [brand && `${BRAND_LABEL} ${brand}`, model && `${MODEL_LABEL} ${model}`, specification && `${SPECIFICATION_LABEL} ${specification}`].filter(Boolean).join(' · ');
 
 // The value that stands for ไม่มีหมวด where the API takes the id of a Material Category.
 export const NO_MATERIAL_CATEGORY = 'none';
@@ -97,4 +160,11 @@ export const STOCKTAKE_ROUND_REFUSAL_NAMES: RefusalNames = {
   fields: { name: 'ชื่อรอบ', fiscal_year: FISCAL_YEAR_LABEL, notes: 'หมายเหตุ' },
   line: () => '',
   record: STOCKTAKE_ROUND_LABEL,
+};
+
+// The fields of a count, as a refusal names them (#394).
+export const STOCKTAKE_COUNT_REFUSAL_NAMES: RefusalNames = {
+  fields: { quantity: PHYSICAL_QUANTITY_LABEL, unit_id: UNIT_LABEL, counted_at: COUNTED_AT_LABEL, note: 'หมายเหตุ' },
+  line: () => '',
+  record: CURRENT_COUNT_LABEL,
 };
