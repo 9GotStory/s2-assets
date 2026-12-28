@@ -296,6 +296,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(itemName).toHaveText('แก้วน้ำ');
     await expect(page).toHaveURL(/\?count_result=not_counted$/);
     await expect(justCounted).toHaveText('บันทึกแล้ว: กระดาษถ่ายเอกสาร 12 ชิ้น · ตรง');
+    expect((await justCounted.boundingBox())!.y).toBeLessThan((await itemName.boundingBox())!.y);
     await expect(page.locator('#stocktake-item-snapshot')).toHaveText('0 ชิ้น (ยังไม่มีรายการเคลื่อนไหว)');
     await expect(page.locator('#stocktake-item-identity')).toHaveText('');
     await expect(quantity).toHaveValue('');

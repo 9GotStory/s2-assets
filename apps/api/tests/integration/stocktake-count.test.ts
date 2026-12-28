@@ -124,14 +124,23 @@ describe('Counting a Stocktake Item (Seam A - F014-T2)', () => {
       expect(kept).toMatchObject({ conversion_factor: '12', base_quantity: '24' });
     });
 
-    it('counts in the Base Unit the Stock Material has now, whatever it joined with (R8)', async () => {
-      const { material, round, item } = await inRound();
+    it('counts in the Base Unit the Stock Material has now, whatever it joined with, each Unit under its name now (R8)', async () => {
+      const [ream, box] = [await unitNamed('ห่อ เดิม'), await unitNamed('ลัง เดิม')];
+      const { material, round, item } = await inRound({
+        base_unit: { unit_id: ream, whole_number_only: false },
+        alternate_units: [{ unit_id: box, conversion_factor: '12', whole_number_only: true }],
+      });
       const write = unitsAsRead(await materialOf(material));
       const res = await replaceUnits(material, { expected_version: write.expected_version, base_unit: { unit_id: box, whole_number_only: false }, alternate_units: [{ unit_id: ream, conversion_factor: '0.5', whole_number_only: false, is_active: true }] });
       expect(res.statusCode, res.body).toBe(200);
 
       expect(await itemOf(round, item)).toMatchObject({ base_unit: { unit_id: ream }, units: [{ unit_id: box, is_base: true }, { unit_id: ream, is_base: false, conversion_factor: '0.5' }] });
       expect(await counted(round, item, { quantity: '6', unit_id: ream })).toMatchObject({ base_quantity: '3', base_unit: { unit_id: box }, count_difference: '3' });
+      for (const [unit, name] of [[ream, 'ห่อ ใหม่'], [box, 'ลัง ใหม่']]) {
+        const renamed = await api.post(officer, `/units/${unit}/rename`, { name, expected_version: 1 }, { 'x-retry-token': crypto.randomUUID() });
+        expect(renamed.statusCode, renamed.body).toBe(200);
+      }
+      expect((await itemOf(round, item)).current_count).toMatchObject({ unit: { unit_id: ream, name: 'ห่อ ใหม่' }, base_unit: { unit_id: box, name: 'ลัง ใหม่' } });
     });
   });
 
