@@ -206,6 +206,11 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.reload();
     await expect(itemNames(page)).toHaveText(['กระดาษถ่ายเอกสาร']);
     await expect(page.locator('#stocktake-item-search')).toHaveValue('ดับเบิ้ลเอ');
+    // A search of spaces alone is none.
+    await page.locator('#stocktake-item-search').fill('  ');
+    await page.locator('#stocktake-item-search-submit').click();
+    await expect(page).not.toHaveURL(/search=/);
+    await expect(page.locator('#stocktake-item-error')).toHaveCount(0);
 
     // The list shows the Round, and a second opening is refused, linking the open one.
     await page.locator('#back-stocktake-round-list-link').click();
