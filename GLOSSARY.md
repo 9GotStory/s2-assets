@@ -734,18 +734,19 @@ The running number that names a Stock Adjustment.
 **Stocktake Round** (รอบตรวจนับวัสดุ):
 One count of a fixed set of Stock Materials, named and labelled with a Thai fiscal year
 (ปีงบประมาณ). The label is entered, not worked out as a Stock Movement's Fiscal Year is, since a
-year-end count is often opened after the year has ended. Opening one fixes its Stocktake Items; it
-is then open (เปิดอยู่) from its start date until it is closed, and one is open at a time. While it
-is open, its name, fiscal year and notes may be changed; its start date never is. One opened by
-mistake and holding no count may be voided (ยกเลิกรอบ) and stays shown as ยกเลิกแล้ว. It may be closed
-with Stocktake Items still Not Counted. It moves no stock. It is not a Verification Round.
+year-end count is often opened after the year has ended. Opening one (เปิดรอบตรวจนับ) fixes its
+Stocktake Items; it is then open (เปิดอยู่) from its start date (วันที่เริ่มตรวจนับ) until it is closed,
+and one is open at a time. While it is open, its name, fiscal year and notes may be changed; its
+start date never is. One opened by mistake and holding no count may be voided (ยกเลิกรอบ) and stays
+shown as ยกเลิกแล้ว. It may be closed with Stocktake Items still Not Counted. It moves no stock. It is
+not a Verification Round.
 
 **Stocktake Item** (รายการตรวจนับ):
 One Stock Material in a Stocktake Round, with the identity the catalog showed and its Snapshot
-Quantity when it joined. A Round opens over the whole catalog or over chosen Material Categories,
-ไม่มีหมวด among them, and takes every Stock Material there that is not Inactive, with or without a
-Stock Movement, and every Inactive one that still holds stock. None is ever taken out of its Round,
-and nothing recorded later changes what it joined with.
+Quantity when it joined. A Round opens over the whole catalog (วัสดุทุกหมวด) or over chosen Material
+Categories, ไม่มีหมวด among them, and takes every Stock Material there that is not Inactive, with or
+without a Stock Movement, and every Inactive one that still holds stock. None is ever taken out of
+its Round, and nothing recorded later changes what it joined with.
 
 **Snapshot Quantity** (ยอดตามระบบเมื่อเปิดรอบ):
 The Current Stock the system showed for a Stocktake Item at the moment it joined its Stocktake
