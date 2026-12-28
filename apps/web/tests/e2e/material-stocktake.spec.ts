@@ -307,6 +307,13 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(itemName).toHaveText('กาวแท่ง');
     await expect(justCounted).toHaveText('บันทึกแล้ว: แก้วน้ำ 0 ชิ้น · ตรง');
     await expect(page.locator('#stocktake-item-inactive')).toContainText('หยุดใช้');
+    // Back to the cups by the link, whose page stays though it went on once, and here again.
+    await justCounted.getByRole('link').click();
+    await expect(page.locator('#stocktake-physical-quantity')).toHaveText('0 ชิ้น');
+    await twoFrames(page);
+    await expect(itemName).toHaveText('แก้วน้ำ');
+    await page.goBack();
+    await expect(itemName).toHaveText('กาวแท่ง');
     const { joined_at: joinedAt } = await itemNamed(roundId, 'กาวแท่ง');
     const countedAt = minuteOf(joinedAt);
     await page.locator('#stocktake-count-change-time').click();

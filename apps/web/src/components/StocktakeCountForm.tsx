@@ -38,7 +38,7 @@ export interface StocktakeCountFormProps {
 }
 
 // What the system knew at a Counted At, or why a count then would be refused.
-type ExpectedAnswer = { expected_quantity: string } | { problems: RefusalProblem[] };
+type ExpectedAnswer = { expected_quantity?: string; problems?: RefusalProblem[] };
 
 const fieldStyle: React.CSSProperties = { marginBottom: '0.75rem' };
 const linkButtonStyle: React.CSSProperties = { padding: '0.375rem 0.875rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem' };
@@ -79,7 +79,7 @@ export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, cs
   const product = unit ? scaledProduct(quantity, unit.conversion_factor!) : null;
   // A failed read hides what an earlier one showed.
   const answer = expected.isError ? undefined : expected.data;
-  const expectedQuantity = answer && 'expected_quantity' in answer ? answer.expected_quantity : null;
+  const expectedQuantity = answer?.expected_quantity;
 
   const requestError = (): string | null => {
     if (quantity.trim() === '') {
@@ -200,20 +200,20 @@ export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, cs
                 )}
               </>
             )}
-            {answer && 'problems' in answer && <LineRefusals problems={answer.problems} names={STOCKTAKE_COUNT_REFUSAL_NAMES} testId="stocktake-count-time-problems" />}
+            <LineRefusals problems={answer?.problems} names={STOCKTAKE_COUNT_REFUSAL_NAMES} testId="stocktake-count-time-problems" />
           </div>
 
           <div role="status" style={{ marginBottom: '0.75rem', padding: '0.75rem', backgroundColor: '#f9fafb', borderRadius: '6px', fontSize: '0.9375rem', color: '#111827', overflowWrap: 'anywhere' }}>
             <div>
               {EXPECTED_QUANTITY_LABEL}:{' '}
               <span id="stocktake-count-expected" style={{ fontWeight: 600 }}>
-                {expectedQuantity === null ? (expected.isFetching ? 'กำลังโหลด...' : '–') : `${expectedQuantity} ${baseUnit.name}`}
+                {expectedQuantity === undefined ? (expected.isFetching ? 'กำลังโหลด...' : '–') : `${expectedQuantity} ${baseUnit.name}`}
               </span>
             </div>
             <div>
               {COUNT_DIFFERENCE_LABEL}:{' '}
               <span id="stocktake-count-difference" style={{ fontWeight: 600 }}>
-                {expectedQuantity === null || product === null ? '–' : countDifferenceLine(productLess(product, expectedQuantity), baseUnit.name)}
+                {expectedQuantity === undefined || product === null ? '–' : countDifferenceLine(productLess(product, expectedQuantity), baseUnit.name)}
               </span>
             </div>
           </div>
