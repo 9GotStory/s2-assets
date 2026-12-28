@@ -91,6 +91,10 @@ const READS_REPLACEMENT_TABLES = readsFrom(REPLACEMENT_TABLES, 'services/replace
 const STOCK_ADJUSTMENT_TABLES = 'stock_adjustment\\w*';
 const WRITES_TO_STOCK_ADJUSTMENT_TABLES = writesTo(STOCK_ADJUSTMENT_TABLES, 'stock-adjustment.service.ts');
 const READS_STOCK_ADJUSTMENT_TABLES = readsFrom(STOCK_ADJUSTMENT_TABLES, 'services/stock-adjustment*.ts');
+// F014-T1 (#393): 0039's Stocktake Rounds, with their Items, history and counts, belong to the Stocktake module.
+const STOCKTAKE_TABLES = 'stocktake_\\w*';
+const WRITES_TO_STOCKTAKE_TABLES = writesTo(STOCKTAKE_TABLES, 'stocktake-round.service.ts');
+const READS_STOCKTAKE_TABLES = readsFrom(STOCKTAKE_TABLES, 'services/stocktake*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
@@ -149,6 +153,8 @@ const API_GUARDS = [
   READS_REPLACEMENT_TABLES,
   WRITES_TO_STOCK_ADJUSTMENT_TABLES,
   READS_STOCK_ADJUSTMENT_TABLES,
+  WRITES_TO_STOCKTAKE_TABLES,
+  READS_STOCKTAKE_TABLES,
   LOCK_READS_ITS_ROW,
   OWN_CURRENT_COMPATIBLE,
   NO_CAST_DECIMAL,
@@ -613,6 +619,15 @@ export default tseslint.config(
   {
     files: ['apps/api/src/services/stock-adjustment.service.ts'],
     rules: apiRuleOwning(WRITES_TO_STOCK_ADJUSTMENT_TABLES, READS_STOCK_ADJUSTMENT_TABLES),
+  },
+  {
+    // F014-T1 (#393): the Stocktake module, which owns 0039's Stocktake tables.
+    files: ['apps/api/src/services/stocktake*.ts'],
+    rules: apiRuleOwning(READS_STOCKTAKE_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/stocktake-round.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_STOCKTAKE_TABLES, READS_STOCKTAKE_TABLES),
   },
   {
     // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the
