@@ -86,13 +86,8 @@ const StocktakeRoundListContent: React.FC = () => {
             csrfToken={csrfToken}
             onOpened={(roundId) => navigate(`/stocktake-rounds/${roundId}`)}
             onCancel={() => setIsOpening(false)}
-            onPermissionRevoked={(status) => {
-              if (status === 401) {
-                navigate('/login', { replace: true });
-                return;
-              }
-              void rounds.refetch();
-            }}
+            // The list read again tells a lost grant from an ended session, which it answers with the sign-in page.
+            onPermissionRevoked={() => void rounds.refetch()}
           />
         )}
 

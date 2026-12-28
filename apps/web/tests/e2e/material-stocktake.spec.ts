@@ -90,6 +90,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.locator('#nav-stocktake-round-list').click();
     await expect(page.getByRole('heading', { level: 1, name: 'รอบตรวจนับวัสดุ' })).toBeVisible();
     await expect(page.locator('#stocktake-round-list-empty')).toHaveText('ยังไม่มีรอบตรวจนับวัสดุ');
+    await expect(page.locator('#stocktake-round-list-count')).toHaveCount(0);
 
     await page.locator('#stocktake-open-action').click();
     const name = page.locator('#stocktake-open-name');
@@ -188,6 +189,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.locator('#stocktake-item-search').fill('ดับเบิ้ลเอ');
     await page.locator('#stocktake-item-search-submit').click();
     await expect(page.locator('#stocktake-item-empty')).toHaveText('ไม่พบรายการตรวจนับที่ค้นหา');
+    await expect(page.locator('#stocktake-item-count')).toHaveCount(0);
     await page.locator('#stocktake-item-category-filter').selectOption({ label: 'กระดาษ' });
     await expect(page).toHaveURL(new RegExp(`material_category_id=${categories.paper}$`));
     await expect(itemNames(page)).toHaveText(['กระดาษถ่ายเอกสาร']);
