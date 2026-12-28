@@ -171,6 +171,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
           is_active: true,
           snapshot_quantity: '12.5',
           has_stock_movement: true,
+          current_count: null,
         },
       ]);
 
@@ -228,6 +229,9 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
         start_date: '2026-10-05',
         state: 'OPEN',
         item_count: 2,
+        counted_count: 0,
+        not_counted_count: 2,
+        difference_count: 0,
         notes: 'กรรมการ:\nสมชาย',
         version: 1,
         chosen_material_categories: [{ id: category, name: expect.stringContaining('หมวดของรอบ') }],

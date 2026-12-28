@@ -3,6 +3,8 @@ import { containsPattern } from './asset-lookups.ts';
 import type { NamedListEntry } from './catalog-list-entries.ts';
 import { bangkokDate } from './assignment.service.ts';
 import { fiscalYearOf } from './current-stock.ts';
+import { stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
+import { currentCount, currentCountsOf, enteredCountedAt, stockAtCount, type StocktakeCount } from './stocktake-count-read.ts';
 
 // ไม่มีหมวด, where a Round is opened or its Items are filtered by Material Category id (#392 Q3, Q18).
 export const NO_MATERIAL_CATEGORY = 'none';
@@ -17,11 +19,30 @@ export interface OpenStocktakeRound {
   start_date: string;
 }
 
-// One row of the "รอบตรวจนับวัสดุ" list.
-export interface StocktakeRoundRow extends OpenStocktakeRound {
-  state: StocktakeRoundState;
+// How far a Round's count has come (F014-T2, #394): its Items, those with a current count, those Not Counted, and those
+// whose current count has a Count Difference.
+export interface StocktakeRoundFigures {
   item_count: number;
+  counted_count: number;
+  not_counted_count: number;
+  difference_count: number;
 }
+
+// One row of the "รอบตรวจนับวัสดุ" list.
+export interface StocktakeRoundRow extends OpenStocktakeRound, StocktakeRoundFigures {
+  state: StocktakeRoundState;
+}
+
+// What the Items may be filtered by of their current count (#392 story 64): ยังไม่ได้นับ, ตรง, ขาด and เกิน, each as SQL over
+// the current count joined as `cc`.
+const COUNT_RESULTS = {
+  not_counted: 'cc.id IS NULL',
+  match: 'cc.count_difference = 0',
+  short: 'cc.count_difference < 0',
+  over: 'cc.count_difference > 0',
+} as const;
+export type CountResult = keyof typeof COUNT_RESULTS;
+export const COUNT_RESULT_NAMES = Object.keys(COUNT_RESULTS) as [CountResult, ...CountResult[]];
 
 export interface StocktakeRoundList {
   items: StocktakeRoundRow[];
@@ -68,6 +89,17 @@ export interface StocktakeItemRow {
   // In the Base Unit, a decimal string without trailing zeros; '0' for one with no Stock Movement (ยังไม่มีรายการเคลื่อนไหว).
   snapshot_quantity: string;
   has_stock_movement: boolean;
+  // F014-T2 (#394): its current count, or null while Not Counted (ยังไม่ได้นับ).
+  current_count: StocktakeCount | null;
+}
+
+// F014-T2 (#394): an Item's own page.
+export interface StocktakeItemDetail extends StocktakeItemRow {
+  round: { id: string; name: string; state: StocktakeRoundState };
+  // No count of it is earlier (#392 Q5).
+  joined_at: string;
+  // The active Units of its Stock Material as they are now, the Base Unit first (#392 Q7).
+  units: StockMaterialUnit[];
 }
 
 export interface StocktakeItemPage {
@@ -83,13 +115,41 @@ export interface StocktakeItemFilters {
   search?: string;
   // The id of a Material Category, or 'none' for ไม่มีหมวด.
   material_category_id?: string;
-  limit: number;
-  offset: number;
+  count_result?: CountResult;
 }
 
 // The facts of the Round `r` that the list and its page share.
-const ROUND_COLUMNS = `r.id, r.name, r.fiscal_year, to_char(r.start_date, 'YYYY-MM-DD') AS start_date, r.state,
-  (SELECT count(*)::int FROM stocktake_items i WHERE i.stocktake_round_id = r.id) AS item_count`;
+const ROUND_COLUMNS = `r.id, r.name, r.fiscal_year, to_char(r.start_date, 'YYYY-MM-DD') AS start_date, r.state`;
+
+// A LATERAL subquery for `CROSS JOIN LATERAL`: the figures of the Round whose id is the SQL expression `roundId`.
+const roundFigures = (roundId: string): string =>
+  `(SELECT count(*)::int AS item_count, count(cc.id)::int AS counted_count, (count(*) - count(cc.id))::int AS not_counted_count,
+           (count(*) FILTER (WHERE cc.count_difference <> 0))::int AS difference_count
+    FROM stocktake_items i
+    LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
+    WHERE i.stocktake_round_id = ${roundId})`;
+
+// The order of a Round's Items joined as `item`: by Material Category then name, ไม่มีหมวด last (#392 Q18).
+const itemOrder = (item: string): string => `lower(${item}.material_category_name) NULLS LAST, lower(${item}.name), ${item}.id`;
+
+// SQL holding for an Item joined as `i`, its current count as `cc`, that passes `filters`; it adds their values to `params`.
+const passes = ({ search, material_category_id: categoryId, count_result: countResult }: StocktakeItemFilters, params: unknown[]): string => {
+  const conditions = ['true'];
+  if (search !== undefined) {
+    params.push(containsPattern(search));
+    conditions.push(`(${['name', 'brand_name', 'model'].map((column) => `i.${column} ILIKE $${params.length} ESCAPE '\\'`).join(' OR ')})`);
+  }
+  if (categoryId === NO_MATERIAL_CATEGORY) {
+    conditions.push('i.material_category_id IS NULL');
+  } else if (categoryId !== undefined) {
+    params.push(categoryId);
+    conditions.push(`i.material_category_id = $${params.length}`);
+  }
+  if (countResult !== undefined) {
+    conditions.push(COUNT_RESULTS[countResult]);
+  }
+  return conditions.join(' AND ');
+};
 
 // The Material Categories the rows of `table` name in a Round, by name, ไม่มีหมวด last as null.
 const categoriesIn = (table: 'stocktake_round_categories' | 'stocktake_items') =>
@@ -98,6 +158,22 @@ const categoriesIn = (table: 'stocktake_round_categories' | 'stocktake_items') =
    ORDER BY name_order NULLS LAST, id`;
 
 const categoryOf = ({ id, name }: { id: string | null; name: string | null }): NamedListEntry | null => (id === null ? null : { id, name: name! });
+
+// An Item as its row of stocktake_items, with `snapshot`, its Snapshot Quantity as text, and its current count give it.
+const itemOf = (row: any, count: StocktakeCount | undefined): StocktakeItemRow => ({
+  id: row.id,
+  stock_material_id: row.stock_material_id,
+  name: row.name,
+  brand_name: row.brand_name,
+  model: row.model,
+  specification: row.specification,
+  material_category: categoryOf({ id: row.material_category_id, name: row.material_category_name }),
+  base_unit: { unit_id: row.base_unit_id, name: row.base_unit_name },
+  is_active: row.is_active,
+  snapshot_quantity: row.snapshot,
+  has_stock_movement: row.has_stock_movement,
+  current_count: count ?? null,
+});
 
 /** The open Stocktake Round, or null when none is. */
 export async function openStocktakeRoundOf(client: pg.PoolClient): Promise<OpenStocktakeRound | null> {
@@ -126,9 +202,10 @@ export class StocktakeReadService {
               ORDER BY r.recorded_at DESC, r.id DESC
               LIMIT $1 OFFSET $2
             )
-       SELECT p.*, c.total_count, c.current_fiscal_year
+       SELECT p.*, fg.*, c.total_count, c.current_fiscal_year
        FROM counted c
        LEFT JOIN paged p ON true
+       CROSS JOIN LATERAL ${roundFigures('p.id')} fg
        ORDER BY p.recorded_at DESC, p.id DESC`,
       [limit, offset, bangkokDate(this.clock())]
     );
@@ -136,13 +213,13 @@ export class StocktakeReadService {
     const { total_count: totalCount, current_fiscal_year: currentFiscalYear } = res.rows[0];
     const items: StocktakeRoundRow[] = res.rows
       .filter((row: any) => row.id !== null)
-      .map(({ id, name, fiscal_year, start_date, state, item_count }: any) => ({ id, name, fiscal_year, start_date, state, item_count }));
+      .map(({ recorded_at: _recordedAt, total_count: _totalCount, current_fiscal_year: _currentFiscalYear, ...round }: any) => round);
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount, current_fiscal_year: currentFiscalYear };
   }
 
   /** A Round with the Material Categories it was opened with, those its Items hold and its history, or null when there is none. */
   async read(id: string): Promise<StocktakeRoundPage | null> {
-    const res = await this.db.query(`SELECT ${ROUND_COLUMNS}, r.notes, r.version FROM stocktake_rounds r WHERE r.id = $1`, [id]);
+    const res = await this.db.query(`SELECT ${ROUND_COLUMNS}, r.notes, r.version, fg.* FROM stocktake_rounds r CROSS JOIN LATERAL ${roundFigures('r.id')} fg WHERE r.id = $1`, [id]);
     const row = res.rows[0];
     if (!row) {
       return null;
@@ -165,55 +242,103 @@ export class StocktakeReadService {
   }
 
   /**
-   * A page of the Items of the Round `roundId` by Material Category then name, ไม่มีหมวด last (#392 Q18), all as they
-   * joined, or null when there is no such Round.
+   * A page of the Items of the Round `roundId` that pass `filters`, in the order of `itemOrder`, each as it joined and with
+   * its current count, or null when there is no such Round.
    */
-  async items(roundId: string, { search, material_category_id: categoryId, limit, offset }: StocktakeItemFilters): Promise<StocktakeItemPage | null> {
+  async items(roundId: string, { limit, offset, ...filters }: StocktakeItemFilters & { limit: number; offset: number }): Promise<StocktakeItemPage | null> {
     const exists = await this.db.query('SELECT 1 FROM stocktake_rounds WHERE id = $1', [roundId]);
     if (exists.rowCount === 0) {
       return null;
     }
     const params: unknown[] = [roundId];
-    const conditions = ['i.stocktake_round_id = $1'];
-    if (search !== undefined) {
-      params.push(containsPattern(search));
-      conditions.push(`(${['name', 'brand_name', 'model'].map((column) => `i.${column} ILIKE $${params.length} ESCAPE '\\'`).join(' OR ')})`);
-    }
-    if (categoryId === NO_MATERIAL_CATEGORY) {
-      conditions.push('i.material_category_id IS NULL');
-    } else if (categoryId !== undefined) {
-      params.push(categoryId);
-      conditions.push(`i.material_category_id = $${params.length}`);
-    }
+    const condition = passes(filters, params);
     params.push(limit, offset);
-    const order = (alias: string) => `lower(${alias}.material_category_name) NULLS LAST, lower(${alias}.name), ${alias}.id`;
     // The count joins the page, so a page past the end still says how many Items pass.
     const res = await this.db.query(
-      `WITH filtered AS (SELECT i.* FROM stocktake_items i WHERE ${conditions.join(' AND ')}),
+      `WITH filtered AS (
+              SELECT i.* FROM stocktake_items i LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
+              WHERE i.stocktake_round_id = $1 AND ${condition}
+            ),
             counted AS (SELECT count(*)::int AS total_count FROM filtered),
-            paged AS (SELECT * FROM filtered f ORDER BY ${order('f')} LIMIT $${params.length - 1} OFFSET $${params.length})
+            paged AS (SELECT * FROM filtered f ORDER BY ${itemOrder('f')} LIMIT $${params.length - 1} OFFSET $${params.length})
        SELECT p.*, trim_scale(p.snapshot_quantity)::text AS snapshot, c.total_count
        FROM counted c
        LEFT JOIN paged p ON true
-       ORDER BY ${order('p')}`,
+       ORDER BY ${itemOrder('p')}`,
       params
     );
     const totalCount: number = res.rows[0].total_count;
-    const items: StocktakeItemRow[] = res.rows
-      .filter((row: any) => row.id !== null)
-      .map((row: any) => ({
-        id: row.id,
-        stock_material_id: row.stock_material_id,
-        name: row.name,
-        brand_name: row.brand_name,
-        model: row.model,
-        specification: row.specification,
-        material_category: categoryOf({ id: row.material_category_id, name: row.material_category_name }),
-        base_unit: { unit_id: row.base_unit_id, name: row.base_unit_name },
-        is_active: row.is_active,
-        snapshot_quantity: row.snapshot,
-        has_stock_movement: row.has_stock_movement,
-      }));
+    const rows = res.rows.filter((row: any) => row.id !== null);
+    const counts = await currentCountsOf(this.db, rows.map((row: any) => row.id));
+    const items: StocktakeItemRow[] = rows.map((row: any) => itemOf(row, counts.get(row.id)));
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
+  }
+
+  /** F014-T2 (#394): the Item `itemId` of the Round `roundId`, with its current count and the Units it may be counted in, or null when there is none. */
+  async item(roundId: string, itemId: string): Promise<StocktakeItemDetail | null> {
+    const res = await this.db.query(
+      `SELECT i.*, trim_scale(i.snapshot_quantity)::text AS snapshot, r.name AS round_name, r.state AS round_state
+       FROM stocktake_items i JOIN stocktake_rounds r ON r.id = i.stocktake_round_id
+       WHERE i.id = $1 AND i.stocktake_round_id = $2`,
+      [itemId, roundId]
+    );
+    const row = res.rows[0];
+    if (!row) {
+      return null;
+    }
+    const units = await stockMaterialUnitsOf(this.db, row.stock_material_id);
+    const counts = await currentCountsOf(this.db, [itemId]);
+    return {
+      ...itemOf(row, counts.get(itemId)),
+      round: { id: roundId, name: row.round_name, state: row.round_state },
+      joined_at: row.joined_at.toISOString(),
+      units: units.filter((unit) => unit.is_active),
+    };
+  }
+
+  /** F014-T2 (#394): whether the Round `roundId` has the Item `itemId`. */
+  private async hasItem(roundId: string, itemId: string): Promise<boolean> {
+    return (await this.db.query('SELECT 1 FROM stocktake_items WHERE id = $1 AND stocktake_round_id = $2', [itemId, roundId])).rowCount > 0;
+  }
+
+  /**
+   * F014-T2 (#394, #392 story 25): the Expected Quantity the Item `itemId` of the Round `roundId` would have at the Counted
+   * At `countedAt`, now when left out, as a count made then would keep it, or null when there is no such Item. A Counted
+   * At a count would be refused for is refused alike.
+   */
+  async expectedQuantity(roundId: string, itemId: string, countedAt: string | undefined): Promise<{ counted_at: string; expected_quantity: string } | null> {
+    if (!(await this.hasItem(roundId, itemId))) {
+      return null;
+    }
+    const { counted_at_moment: moment, expected_quantity: expected } = await stockAtCount(this.db, itemId, enteredCountedAt(countedAt));
+    return { counted_at: moment, expected_quantity: expected };
+  }
+
+  /**
+   * F014-T2 (#394 SQ1): the next Item Not Counted after the Item `itemId` in the order of the list, of those that pass
+   * `filters`, starting again from the first past the last one; `next_item` is null when none of them is Not Counted. Null
+   * when there is no such Item.
+   */
+  async nextNotCounted(roundId: string, itemId: string, filters: Omit<StocktakeItemFilters, 'count_result'>): Promise<{ next_item: { id: string; name: string } | null } | null> {
+    if (!(await this.hasItem(roundId, itemId))) {
+      return null;
+    }
+    const params: unknown[] = [roundId, itemId];
+    const condition = passes({ ...filters, count_result: 'not_counted' }, params);
+    // Every Item has its place, so that one the filters leave out, as the Item just counted is, still has a next.
+    const res = await this.db.query(
+      `WITH placed AS (
+              SELECT i.id, i.name, (${condition}) AS passes, row_number() OVER (ORDER BY ${itemOrder('i')}) AS position
+              FROM stocktake_items i LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
+              WHERE i.stocktake_round_id = $1
+            )
+       SELECT p.id, p.name
+       FROM placed p JOIN placed here ON here.id = $2
+       WHERE p.passes
+       ORDER BY p.position <= here.position, p.position
+       LIMIT 1`,
+      params
+    );
+    return { next_item: res.rows[0] ?? null };
   }
 }

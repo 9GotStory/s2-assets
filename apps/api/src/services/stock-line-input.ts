@@ -18,6 +18,7 @@ export const QUANTITY_REFUSALS: Record<QuantityRefusal, string> = {
   TOO_MANY_DECIMAL_PLACES: 'must have at most four decimal places',
   OUT_OF_RANGE: 'is too large',
   NOT_GREATER_THAN_ZERO: 'must be greater than 0',
+  LESS_THAN_ZERO: 'must be at least 0',
   FRACTION_IN_WHOLE_NUMBER_UNIT: 'must be a whole number in its Unit',
   BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES: 'gives a Base Quantity with more than four decimal places',
   BASE_QUANTITY_OUT_OF_RANGE: 'gives a Base Quantity that is too large',
@@ -27,12 +28,14 @@ export const QUANTITY_REFUSALS: Record<QuantityRefusal, string> = {
 /**
  * F013-T1 (#333 SQ3): a line's quantity in the Unit it names, an active Unit of its Stock Material (`materialUnits`), by
  * every rule of the converter (MC-06, MC-08), or null once `refuse` has the first rule it breaks. Both kinds of Material
- * Return (#335 R2) and a Stock Adjustment (F013-T8, #340 R2) take their lines through it.
+ * Return (#335 R2) and a Stock Adjustment (F013-T8, #340 R2) take their lines through it, and a count its quantity, with
+ * `zeroAllowed` (F014-T2, #394 R4).
  */
 export const quantityIn = (
   materialUnits: StockMaterialUnit[],
   line: { unit_id: string; quantity: string },
-  refuse: (field: string, message: string, reason: RefusalReason) => void
+  refuse: (field: string, message: string, reason: RefusalReason) => void,
+  options: { zeroAllowed?: boolean } = {}
 ) => {
   const unit = materialUnits.find(({ unit_id }) => unit_id === line.unit_id);
   if (unit === undefined) {
@@ -43,7 +46,7 @@ export const quantityIn = (
     refuse('unit_id', 'names a Unit that is not active on its Stock Material', { code: 'INACTIVE_UNIT' });
     return null;
   }
-  const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity);
+  const normalized = normalizeQuantity(materialUnits, line.unit_id, line.quantity, options);
   if (!normalized.ok) {
     refuse('quantity', QUANTITY_REFUSALS[normalized.reason], { code: normalized.reason });
     return null;

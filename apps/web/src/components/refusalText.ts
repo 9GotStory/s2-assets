@@ -1,4 +1,4 @@
-import { thaiDate } from './assignmentFacts';
+import { thaiDate, thaiDateTime } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
 import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, MINIMUM_STOCK_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
 import { ISSUE_DATE_LABEL, ISSUED_QUANTITY_LABEL, issueNumberLine, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
@@ -32,6 +32,8 @@ interface ReasonFigures {
   REQUIRED: unknown;
   NOT_A_DATE: unknown;
   AFTER_TODAY: { today: string };
+  BEFORE_ITEM_JOINED: { joined_at: string };
+  AFTER_NOW: { now: string };
   TOO_LONG: { max_length: number };
   CONTROL_CHARACTERS: unknown;
   NO_LINE: unknown;
@@ -150,6 +152,9 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   REQUIRED: (_, field) => `ยังไม่ได้ระบุ${field}`,
   NOT_A_DATE: (_, field) => `${field}ยังไม่ได้ระบุหรือไม่ใช่วันที่ที่ถูกต้อง`,
   AFTER_TODAY: ({ today }, field) => `${field}ต้องไม่หลังวันนี้ (${thaiDate(today)})`,
+  // #394: the count form's Counted At.
+  BEFORE_ITEM_JOINED: ({ joined_at }, field) => `${field}ต้องไม่ก่อนเวลาที่รายการนี้เข้ารอบ (${thaiDateTime(joined_at)})`,
+  AFTER_NOW: ({ now }, field) => `${field}ต้องไม่หลังเวลานี้ (${thaiDateTime(now)})`,
   TOO_LONG: ({ max_length }, field) => `${field}ยาวได้ไม่เกิน ${max_length} ตัวอักษร`,
   CONTROL_CHARACTERS: (_, field) => `${field}มีอักขระที่ใช้ไม่ได้`,
   NO_LINE: () => 'ต้องมีอย่างน้อย 1 รายการ',

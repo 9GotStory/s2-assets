@@ -26,8 +26,6 @@ export type RefusalReason =
         | 'REQUIRED'
         | 'NOT_A_DATE'
         | 'NO_LINE'
-        // A Unit Price, which may be 0.
-        | 'LESS_THAN_ZERO'
         // A correction that voids every line of its record.
         | 'EVERY_LINE_VOIDED'
         | 'CHANGES_NOTHING'
@@ -137,6 +135,10 @@ export type RefusalReason =
   | { code: 'REPEATED_ISSUE_LINE'; repeated_line: number; stock_material: { id: string; name: string }; issue_number: string; is_usable: boolean }
   | { code: 'REPEATED_RETURNED_STOCK_MATERIAL'; repeated_line: number; stock_material: { id: string; name: string }; is_usable: boolean }
   | { code: 'REPEATED_ADJUSTED_STOCK_MATERIAL'; repeated_line: number; stock_material: { id: string; name: string } }
+  // F014-T2 (#394, #392 Q5): a Counted At before its Stocktake Item joined its Round, or after now by the database clock,
+  // each with the moment it may not pass.
+  | { code: 'BEFORE_ITEM_JOINED'; joined_at: string }
+  | { code: 'AFTER_NOW'; now: string }
   // Another record in effect holds the Stock Material.
   | ({ code: 'STOCK_MATERIAL_HELD' } & HeldStockMaterial)
   // The As-of Date is on or after `record_date`, the date of a record in effect of the Stock Material.

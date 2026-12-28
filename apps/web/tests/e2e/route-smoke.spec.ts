@@ -58,6 +58,7 @@ interface Fixtures {
   stockAdjustmentId: string;
   adjustmentNumber: string;
   stocktakeRoundId: string;
+  stocktakeItemId: string;
   openingBalanceId: string;
   confirmedBalanceId: string;
   materialReceiptId: string;
@@ -132,6 +133,8 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   // F014-T1 (#393): the Stocktake Rounds and a Round's page, for material:view.
   '/stocktake-rounds': { url: () => '/stocktake-rounds', heading: () => 'รอบตรวจนับวัสดุ' },
   '/stocktake-rounds/:id': { url: (f) => `/stocktake-rounds/${f.stocktakeRoundId}`, heading: () => 'ตรวจนับวัสดุ E2E route smoke' },
+  // F014-T2 (#394): one of its Stocktake Items, under the name of its Stock Material.
+  '/stocktake-rounds/:id/items/:itemId': { url: (f) => `/stocktake-rounds/${f.stocktakeRoundId}/items/${f.stocktakeItemId}`, heading: (f) => f.stockMaterialName },
   // F010-T2 (#233): every catalog viewer reads the Opening Balances; the Supply Officer role reaches the Draft form.
   '/opening-balances': { url: () => '/opening-balances', heading: () => 'ยอดตั้งต้น' },
   '/opening-balances/new': { url: () => '/opening-balances/new', heading: () => 'เพิ่มยอดตั้งต้น' },
@@ -344,6 +347,7 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       { name: 'ตรวจนับวัสดุ E2E route smoke', fiscal_year: 2569 },
       { retryToken: crypto.randomUUID() }
     );
+    const { id: stocktakeItemId } = (await pool.query('SELECT id FROM stocktake_items WHERE stocktake_round_id = $1 AND stock_material_id = $2', [stocktakeRoundId, stockMaterialId])).rows[0];
     fixtures = {
       assetId: asset.id,
       assetName,
@@ -366,6 +370,7 @@ test.describe.serial('Route smoke: Real SPA -> Composed API -> PostgreSQL (Seam 
       stockAdjustmentId,
       adjustmentNumber,
       stocktakeRoundId,
+      stocktakeItemId,
       openingBalanceId,
       confirmedBalanceId,
       materialReceiptId,

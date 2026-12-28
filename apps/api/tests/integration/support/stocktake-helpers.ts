@@ -28,16 +28,31 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
   const roundOf = (id: string, actor: Actor = context().reader) => read(`/stocktake-rounds/${id}`, actor);
   const roundsOf = (query = '', actor: Actor = context().reader) => read(`/stocktake-rounds?${query}`, actor);
   const itemsOf = (id: string, query: Record<string, string> = {}, actor: Actor = context().reader) => read(`/stocktake-rounds/${id}/items?${new URLSearchParams(query)}`, actor);
+  const itemOf = (id: string, itemId: string, actor: Actor = context().reader) => read(`/stocktake-rounds/${id}/items/${itemId}`, actor);
+
+  // F014-T2 (#394): a count of the Item `itemId` as the person counting sends it.
+  const count = (id: string, itemId: string, payload: unknown, { token = crypto.randomUUID(), actor = context().officer }: { token?: string; actor?: Actor } = {}) =>
+    context().api.post(actor, `/stocktake-rounds/${id}/items/${itemId}/counts`, payload, { 'x-retry-token': token });
+
+  // A count recorded as `count` records it: what it keeps.
+  const counted = async (id: string, itemId: string, payload: unknown, options: { token?: string; actor?: Actor } = {}) => {
+    const res = await count(id, itemId, payload, options);
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json();
+  };
+
+  // A Counted At as it is entered: the minute of `moment` in Asia/Bangkok, 'YYYY-MM-DDTHH:mm' (#394 R2).
+  const minuteOf = (moment: string | Date): string => new Date(new Date(moment).getTime() + 7 * 3_600_000).toISOString().slice(0, 16);
 
   /**
    * Takes every Round away with SQL, so that a test may open its own: no API voids one until T4 (#396) or closes one until
    * T7 (#399). Each table by itself, never TRUNCATE … CASCADE, which would reach the stock tables.
    */
   const removeRounds = async () => {
-    for (const table of ['stocktake_round_events', 'stocktake_items', 'stocktake_round_categories', 'stocktake_rounds']) {
+    for (const table of ['stocktake_count_revisions', 'stocktake_round_events', 'stocktake_items', 'stocktake_round_categories', 'stocktake_rounds']) {
       await context().api.pool.query(`DELETE FROM ${table}`);
     }
   };
 
-  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, removeRounds };
+  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, itemOf, count, counted, minuteOf, removeRounds };
 }

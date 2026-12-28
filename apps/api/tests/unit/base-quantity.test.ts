@@ -91,6 +91,11 @@ describe('normalizeQuantity (F008-T2, #177)', () => {
     expect(normalizeQuantity(paperUnits, REAM, '-2')).toEqual({ ok: false, reason: 'NOT_GREATER_THAN_ZERO' });
   });
 
+  it('takes a quantity of zero where a count allows it, and refuses one below it (F014-T2, #394)', () => {
+    expect(normalizeQuantity(paperUnits, REAM, '0', { zeroAllowed: true })).toMatchObject({ ok: true, original_quantity: '0', base_quantity: '0' });
+    expect(normalizeQuantity(paperUnits, REAM, '-2', { zeroAllowed: true })).toEqual({ ok: false, reason: 'LESS_THAN_ZERO' });
+  });
+
   it('refuses a quantity written with more than four decimal places instead of rounding it', () => {
     expect(normalizeQuantity(fluidUnits, LITRE, '1.00005')).toEqual({ ok: false, reason: 'TOO_MANY_DECIMAL_PLACES' });
     // The fifth place is a zero, but it is still written: the limit is on what is entered (#177).

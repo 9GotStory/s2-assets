@@ -102,6 +102,11 @@ const THAI_DATE = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeZone
 // A calendar date (YYYY-MM-DD) in Thai.
 export const thaiDate = (date: string): string => THAI_DATE.format(new Date(`${date}T00:00:00Z`));
 
+const THAI_DATE_TIME = new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+
+// A moment as the API writes it, in Thai, to the minute in Asia/Bangkok.
+export const thaiDateTime = (moment: string): string => THAI_DATE_TIME.format(new Date(moment));
+
 // A period from its start to its end, or still open: a Loan Conflict's or a Repair Conflict's other side.
 export const periodText = (start: string, end: string | null): string => `${thaiDate(start)} – ${end ? thaiDate(end) : 'ยังไม่สิ้นสุด'}`;
 

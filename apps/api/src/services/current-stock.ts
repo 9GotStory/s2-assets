@@ -27,6 +27,19 @@ export const stockFiguresOf = (stockMaterialId: string): string =>
     WHERE sf.stock_material_id = ${stockMaterialId})`;
 
 /**
+ * F014-T2 (#394): a LATERAL subquery for `CROSS JOIN LATERAL`, one row however many there are, giving what the system
+ * knew of the Stock Material whose id is the SQL expression `stockMaterialId` at the timestamptz expression `moment`
+ * (#392 Q5, ADR 0008):
+ * - `expected_quantity`: the sum of its Stock Movements whose Recorded At is not after `moment`, 0 with none;
+ * - `last_recording_number`: the highest recording number of all of them, whatever their Recorded At, 0 with none (Q24).
+ */
+export const stockKnownAt = (stockMaterialId: string, moment: string): string =>
+  `(SELECT coalesce(sum(sk.base_quantity) FILTER (WHERE sk.recorded_at <= ${moment}), 0) AS expected_quantity,
+           coalesce(max(sk.recording_number), 0) AS last_recording_number
+    FROM stock_movements sk
+    WHERE sk.stock_material_id = ${stockMaterialId})`;
+
+/**
  * SQL holding when a Stock Material is Low Stock, over the figures joined as `figures` (from `stockFiguresOf`) and its
  * Minimum Stock, the SQL expression `minimumStock`: it has a Stock Movement, a Minimum Stock is set, and its Current
  * Stock is below it (Q22, MC-20).

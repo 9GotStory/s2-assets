@@ -36,6 +36,15 @@ export const formatScaledProduct = (value: bigint): string => formatAt(value, 8)
 // the API writes one, never below zero: a Current Stock never goes below nothing (GLOSSARY.md, Material Receipt).
 export const productAbove = (product: bigint, text: string): boolean => product > scaled(text)! * DECIMAL_SCALE;
 
+// F014-T2 (#394): `product`, a count of 10^-8 from `scaledProduct`, less `text`, a decimal string of at most four places as
+// the API writes one, as such a string: "-2" when `product` is 2 below it. An Expected Quantity may itself be below
+// nothing, when a Stock Movement was recorded before the one that brought its stock.
+export const productLess = (product: bigint, text: string): string => {
+  const [whole, fraction = ''] = text.split('.');
+  const difference = product - BigInt(`${whole}${fraction.padEnd(4, '0')}`) * DECIMAL_SCALE;
+  return difference < 0n ? `-${formatScaledProduct(-difference)}` : formatScaledProduct(difference);
+};
+
 // F012-T3 (#307 R13): `text`, a quantity in a Unit of `factor`, counted in another Unit of `toFactor` of the same Stock
 // Material, as a count of ten-thousandths; 'inexact' when it does not come out within four places, which the API refuses
 // and never rounds (ADR 0005); null when `text` is not a decimal string of at most four places. Both factors are
