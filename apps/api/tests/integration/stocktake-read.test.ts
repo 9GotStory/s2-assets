@@ -123,7 +123,9 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       };
 
       expect((await found({ search: ' abc100% ' })).sort()).toEqual([byName, byBrand, byModel, none].sort());
-      expect((await found({ material_category_id: paper })).sort()).toEqual([byName, byBrand].sort());
+      for (const id of [paper, ` ${paper} `, paper.toUpperCase()]) {
+        expect((await found({ material_category_id: id })).sort(), id).toEqual([byName, byBrand].sort());
+      }
       expect(await found({ material_category_id: 'none', search: 'abc100%' })).toEqual([none]);
       expect(await found({ material_category_id: ink, search: 'abc100%' })).toEqual([byModel]);
       expect(await found({ search: 'ไม่มีคำนี้' })).toEqual([]);
@@ -170,7 +172,9 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       const notUuid = await api.get(reader, `/stocktake-rounds/abc${path}`);
       expect(notUuid.statusCode).toBe(400);
       expect(notUuid.json()).toMatchObject({ code: 'INVALID_ID', message: 'Stocktake Round ID must be a valid UUID string' });
-      expect((await api.get(reader, `/stocktake-rounds/${round.toUpperCase()}${path}`)).statusCode).toBe(200);
+      for (const id of [round.toUpperCase(), `%20${round}%20`]) {
+        expect((await api.get(reader, `/stocktake-rounds/${id}${path}`)).statusCode, `${id}${path}`).toBe(200);
+      }
     }
   });
 

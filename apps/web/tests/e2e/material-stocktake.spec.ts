@@ -1,8 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
+import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { materialRecords } from './support/material-records.ts';
 import { bangkokToday, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
+import { signOutAfterRead } from './support/sign-out.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 
@@ -15,8 +17,9 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
 
   let officerUserId: string;
   let staffUserId: string;
+  let custodianUserId: string;
 
-  // หมวดวัสดุ: paper and stationery hold Stock Materials, kitchen holds one that the first Round leaves out, and lamps none.
+  // หมวดวัสดุ: paper and stationery hold Stock Materials, kitchen holds one that the first Round leaves out, and lamps, หยุดใช้, none.
   let categories: { paper: string; stationery: string; kitchen: string; lamps: string };
   // The Stock Materials the journeys name, by id.
   let materials: { paper: string; glue: string; staples: string; bags: string; cups: string };
@@ -32,6 +35,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     ({ sessionService, baseUrl: targetBaseUrl } = stack);
     officerUserId = await stack.createUser('officer_stocktake', 'SUPPLY_OFFICER');
     staffUserId = await stack.createUser('staff_stocktake', 'VERIFICATION_STAFF');
+    custodianUserId = await stack.createUser('custodian_stocktake', 'ASSET_CUSTODIAN');
 
     const lists = new CatalogListService({ db });
     const catalog = new StockMaterialService({ db });
@@ -43,6 +47,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
       kitchen: await add('material-category', 'ของใช้ในครัว'),
       lamps: await add('material-category', 'หลอดไฟ'),
     };
+    await lists.inactivate(officerUserId, 'material-category', categories.lamps, { expected_version: 1 }, retry());
     const { holding } = materialRecords({ pool: db, officerUserId, requesterUserId: officerUserId, reamId: pieceId, packId: pieceId });
     const create = async (name: string, categoryId: string | null, extra: { brand_id?: string; model?: string; specification?: string } = {}) =>
       (await catalog.create(officerUserId, { name, material_category_id: categoryId, base_unit: { unit_id: pieceId }, ...extra }, retry())).stock_material_id;
@@ -214,5 +219,162 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
     await row.getByRole('link').click();
     await expect(itemRows(page)).toHaveCount(25);
+  });
+
+  test('Journey F014-T1.2: the list, the opening form and the Round\'s page say when they are loading and when a read fails, offer it again, and close when the grant or the session is gone', async ({ page, context }) => {
+    test.setTimeout(90_000);
+    const db = stack!.pool;
+    // The Round Journey J1.1 left open.
+    const roundId = (await db.query(`SELECT id FROM stocktake_rounds WHERE state = 'OPEN'`)).rows[0].id;
+    // Until T7 (#399): no page closes a Round, so the 25 that fill the list's first page with it are planted with SQL
+    // (#393 SQ2), and taken away once the list has been read.
+    await db.query(
+      // eslint-disable-next-line no-restricted-syntax -- closed Rounds for the list alone, until T7 closes them (#393 SQ2)
+      `INSERT INTO stocktake_rounds (name, fiscal_year, start_date, state, opened_by, recorded_at)
+       SELECT 'รอบเก่า ' || n, 2560, '2017-01-01', 'CLOSED', $1, '2017-01-01T00:00:00Z'::timestamptz + n * interval '1 day' FROM generate_series(1, 25) n`,
+      [officerUserId]
+    );
+    const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await loginAs(context, officerUserId);
+
+    // The list, a page at a time.
+    const listUrl = /\/stocktake-rounds\?limit=/;
+    const listed = page.locator('[data-testid^="stocktake-round-row-"]');
+    const listCount = page.locator('#stocktake-round-list-count');
+    const listError = page.locator('#stocktake-round-list-error');
+    const listLoading = page.getByText('กำลังโหลดรอบตรวจนับวัสดุ...');
+    const firstRead = await holdRead(page, listUrl);
+    await page.goto(`${targetBaseUrl}/stocktake-rounds`);
+    await expect(listLoading).toBeVisible();
+    await firstRead.release();
+    await expect(listCount).toHaveText('รายการที่ 1–25 จาก 26');
+    await expect(listLoading).toHaveCount(0);
+    await expect(listError).toHaveCount(0);
+    await expect(page.locator('#stocktake-round-list-previous')).toBeDisabled();
+    const nextRead = await holdRead(page, listUrl);
+    await page.locator('#stocktake-round-list-next').click();
+    await expect(page).toHaveURL(/\/stocktake-rounds\?offset=25$/);
+    await expect(listLoading).toBeVisible();
+    await expect(listed).toHaveCount(25);
+    await nextRead.release();
+    await expect(listCount).toHaveText('รายการที่ 26–26 จาก 26');
+    await expect(listed).toContainText(['รอบเก่า 1']);
+    await expect(page.locator('#stocktake-round-list-next')).toBeDisabled();
+    await page.locator('#stocktake-round-list-previous').click();
+    await expect(page).toHaveURL(/\/stocktake-rounds$/);
+    // An offset typed into the URL that is no page starts at the first.
+    for (const offset of ['abc', '-25']) {
+      await page.goto(`${targetBaseUrl}/stocktake-rounds?offset=${offset}`);
+      await expect(listCount).toHaveText('รายการที่ 1–25 จาก 26');
+    }
+
+    // A read again that fails hides what the list showed, says so and offers it again.
+    const againList = await holdRead(page, listUrl);
+    await readAgain();
+    await againList.fail(500);
+    await expect(listError).toHaveText('เกิดข้อผิดพลาดในการโหลดรอบตรวจนับวัสดุ ลองใหม่');
+    await expect(page.locator('#stocktake-round-list-region')).toHaveCount(0);
+    await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
+    await db.query(`DELETE FROM stocktake_rounds WHERE state = 'CLOSED'`);
+    await page.locator('#stocktake-round-list-retry').click();
+    await expect(listCount).toHaveText('รายการที่ 1–1 จาก 1');
+
+    // The form with no Material Category to choose from offers that read again, and names one that is หยุดใช้.
+    const categoryRead = await holdRead(page, /\/material-categories$/);
+    await page.locator('#stocktake-open-action').click();
+    const categoriesRetry = page.locator('#stocktake-open-categories-retry');
+    await categoryRead.fail(500);
+    await expect(page.getByRole('alert')).toHaveText('ไม่สามารถโหลดหมวดวัสดุได้ ลองใหม่');
+    await categoriesRetry.click();
+    const boxOf = (id: string) => page.locator('label', { has: page.locator(`#stocktake-open-category-${id}`) });
+    await expect(boxOf(categories.lamps)).toHaveText('หลอดไฟ (หยุดใช้)');
+    await expect(boxOf(categories.paper)).toHaveText('กระดาษ');
+    await expect(categoriesRetry).toHaveCount(0);
+
+    // The Supply Officer loses the role while the form is open: nothing is opened, and the list offers no opening.
+    await page.locator('#stocktake-open-name').fill('รอบที่ไม่มีสิทธิ์เปิด');
+    await db.query(`UPDATE user_roles SET role_id = 'READ_ONLY' WHERE user_id = $1`, [officerUserId]);
+    await page.locator('#stocktake-open-submit').click();
+    await expect(page.locator('#stocktake-open-name')).toHaveCount(0);
+    await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
+    await expect(listed).toHaveCount(1);
+    await db.query(`UPDATE user_roles SET role_id = 'SUPPLY_OFFICER' WHERE user_id = $1`, [officerUserId]);
+
+    // The Round's page says it is loading, and a read again that fails hides it.
+    const roundUrl = new RegExp(`/stocktake-rounds/${roundId}$`);
+    const roundName = page.locator('#stocktake-round-name');
+    const roundError = page.locator('#stocktake-round-error');
+    const roundLoading = page.getByText('กำลังโหลดรอบตรวจนับวัสดุ...');
+    const pageRead = await holdRead(page, roundUrl);
+    await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}`);
+    await expect(roundLoading).toBeVisible();
+    await pageRead.release();
+    await expect(roundName).toHaveText('ตรวจนับวัสดุประจำปี');
+    await expect(roundLoading).toHaveCount(0);
+    await expect(roundError).toHaveCount(0);
+    const againRound = await holdRead(page, roundUrl);
+    await readAgain();
+    await againRound.fail(500);
+    await expect(roundError).toHaveText('เกิดข้อผิดพลาดในการโหลดรอบตรวจนับวัสดุ ลองใหม่');
+    await expect(roundName).toHaveCount(0);
+    await page.locator('#stocktake-round-retry').click();
+    await expect(roundName).toBeVisible();
+
+    // So do its Items: the last page stays until the next arrives, and goes when that read fails.
+    const itemsUrl = new RegExp(`/stocktake-rounds/${roundId}/items\\?`);
+    const itemError = page.locator('#stocktake-item-error');
+    const itemLoading = page.getByText('กำลังโหลดรายการตรวจนับ...');
+    await expect(itemRows(page)).toHaveCount(25);
+    await expect(itemLoading).toHaveCount(0);
+    await expect(itemError).toHaveCount(0);
+    await expect(page.locator('#stocktake-item-empty')).toHaveCount(0);
+    const nextItems = await holdRead(page, itemsUrl);
+    await page.locator('#stocktake-item-next').click();
+    await expect(itemLoading).toBeVisible();
+    await expect(itemRows(page)).toHaveCount(25);
+    await nextItems.fail(500);
+    await expect(itemError).toHaveText('เกิดข้อผิดพลาดในการโหลดรายการตรวจนับ ลองใหม่');
+    await expect(page.locator('#stocktake-item-list, #stocktake-item-count')).toHaveCount(0);
+    await page.locator('#stocktake-item-retry').click();
+    await expect(itemRows(page)).toHaveCount(3);
+    const againItems = await holdRead(page, itemsUrl);
+    await readAgain();
+    await againItems.fail(500);
+    await expect(itemError).toBeVisible();
+    await expect(page.locator('#stocktake-item-list, #stocktake-item-count')).toHaveCount(0);
+    await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}?offset=-25`);
+    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 28');
+
+    // No such Round, and an id that is none, are not offered again.
+    for (const id of [crypto.randomUUID(), 'not-an-id']) {
+      await page.goto(`${targetBaseUrl}/stocktake-rounds/${id}`);
+      await expect(roundError).toHaveText('ไม่พบรอบตรวจนับวัสดุ');
+    }
+
+    // The Asset Custodian holds no material:view: both pages refuse, with nothing to try again.
+    await switchActor(page, context, custodianUserId);
+    await page.goto(`${targetBaseUrl}/stocktake-rounds`);
+    await expect(listError).toHaveText('คุณไม่มีสิทธิ์เข้าถึงรอบตรวจนับวัสดุ (403 Forbidden)');
+    await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}`);
+    await expect(roundError).toHaveText('คุณไม่มีสิทธิ์เข้าถึงรอบตรวจนับวัสดุ (403 Forbidden)');
+
+    // The session goes: a save, a read of the Items alone, and each page's own read ask for a sign-in.
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/stocktake-rounds`);
+    await page.locator('#stocktake-open-action').click();
+    await page.locator('#stocktake-open-name').fill('รอบที่หมดเซสชัน');
+    await signOutAfterRead(boxOf(categories.paper));
+    await page.locator('#stocktake-open-submit').click();
+    await expect(page).toHaveURL(/\/login$/);
+    await switchActor(page, context, officerUserId);
+    await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}`);
+    await signOutAfterRead(page.locator('#stocktake-item-count'));
+    await page.locator('#stocktake-item-next').click();
+    await expect(page).toHaveURL(/\/login$/);
+    for (const path of ['/stocktake-rounds', `/stocktake-rounds/${roundId}`]) {
+      await page.goto(`${targetBaseUrl}${path}`);
+      await expect(page).toHaveURL(/\/login$/);
+    }
+    expect((await db.query('SELECT name FROM stocktake_rounds')).rows).toEqual([{ name: 'ตรวจนับวัสดุประจำปี' }]);
   });
 });

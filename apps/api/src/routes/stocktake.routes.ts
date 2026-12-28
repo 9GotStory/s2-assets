@@ -39,6 +39,8 @@ const ItemListQuerySchema = z
     material_category_id: z
       .string()
       .refine((id) => id === 'none' || isValidUuid(id), "must be a valid UUID or 'none'")
+      // PostgreSQL reads a UUID in either case but refuses spaces around it.
+      .transform((id) => id.trim())
       .optional(),
   })
   .strict();

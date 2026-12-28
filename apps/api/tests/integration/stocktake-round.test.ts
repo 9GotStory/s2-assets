@@ -83,6 +83,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
       const category = await materialCategoryNamed();
       const { counted, inStock, neverMoved, inactiveInStock } = await everyKind(category);
       const elsewhere = await material(await materialCategoryNamed(), { quantity: '5' });
+      await material(null, { quantity: '5' });
 
       const id = await opened([category]);
       const page = await itemsOf(id);
@@ -347,7 +348,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
       const token = crypto.randomUUID();
 
       const first = await openRound(opening([a, b, 'none'], { notes: ' ' }), token);
-      const again = await openRound(opening(['none', b.toUpperCase(), a, b], { name: ' ตรวจนับวัสดุ ปี 2569 ' }), token);
+      const again = await openRound(opening(['none', b.toUpperCase(), ` ${a} `, b], { name: ' ตรวจนับวัสดุ ปี 2569 ' }), token);
       expect(first.statusCode, first.body).toBe(201);
       expect(again.statusCode, again.body).toBe(201);
       expect(again.json()).toEqual(first.json());
@@ -374,6 +375,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
         ['the label', { ...payload, fiscal_year: 2570 }],
         ['the notes', { ...payload, notes: null }],
         ['the Material Categories', { ...payload, material_category_ids: [b] }],
+        ['ไม่มีหมวด', { ...payload, material_category_ids: [a, 'none'] }],
         ['the whole catalog', { ...payload, material_category_ids: [] }],
       ] as const) {
         const res = await openRound(changed, token);
