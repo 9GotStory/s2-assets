@@ -123,6 +123,22 @@ export const COUNT_DIFFERENCE_LABEL = 'ผลต่าง';
 // What the Items of a Round are filtered by, as the API takes it.
 export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
 
+// The filters of a Round's Items, by the names its page's URL, an Item's page and the API give them (#394 R11).
+const ITEM_FILTERS = ['search', 'material_category_id', 'count_result'] as const;
+export type ItemFilter = (typeof ITEM_FILTERS)[number];
+
+/** The query of the filters to which `valueOf` gives a value. */
+export const itemFilterQuery = (valueOf: (name: ItemFilter) => string | null): URLSearchParams => {
+  const query = new URLSearchParams();
+  for (const name of ITEM_FILTERS) {
+    const value = valueOf(name)?.trim();
+    if (value) {
+      query.set(name, value);
+    }
+  }
+  return query;
+};
+
 /** A Count Difference in the Base Unit named `unitName`: "ตรง", "ขาด 2 รีม" or "เกิน 1 รีม". */
 export const countDifferenceLine = (difference: string, unitName: string): string => {
   if (difference === '0') {

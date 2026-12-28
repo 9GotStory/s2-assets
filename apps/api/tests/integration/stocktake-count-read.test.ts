@@ -170,10 +170,10 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
     const round = await opened([category]);
     const item = (await itemsOf(round)).items[0].id;
     for (const [url, message] of [
-      [`/stocktake-rounds/${round}/items?count_result=counted`, 'count_result'],
-      [`/stocktake-rounds/${round}/items/${item}/next-not-counted?count_result=short`, 'count_result'],
-      [`/stocktake-rounds/${round}/items/${item}/next-not-counted?material_category_id=all`, 'material_category_id'],
-      [`/stocktake-rounds/${round}/items/${item}/expected-quantity?at=x`, 'at'],
+      [`/stocktake-rounds/${round}/items?count_result=counted`, 'count_result: Invalid option'],
+      [`/stocktake-rounds/${round}/items/${item}/next-not-counted?count_result=short`, 'query: Unrecognized key: "count_result"'],
+      [`/stocktake-rounds/${round}/items/${item}/next-not-counted?material_category_id=all`, "material_category_id: must be a valid UUID or 'none'"],
+      [`/stocktake-rounds/${round}/items/${item}/expected-quantity?at=x`, 'query: Unrecognized key: "at"'],
     ]) {
       const res = await api.get(reader, url);
       expect(res.statusCode, url).toBe(400);

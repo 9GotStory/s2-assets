@@ -284,9 +284,12 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-count-now')).toHaveText('วันเวลาที่นับ: เวลาที่กดบันทึก');
     await expect(expected).toHaveText('12 ชิ้น');
     await expect(difference).toHaveText('–');
+    const baseQuantity = page.locator('#stocktake-count-base-quantity');
+    await expect(baseQuantity).toHaveText('–');
     for (const [typed, shown] of [['10', 'ขาด 2 ชิ้น'], ['13', 'เกิน 1 ชิ้น'], ['12', 'ตรง']]) {
       await quantity.fill(typed);
       await expect(difference).toHaveText(shown);
+      await expect(baseQuantity).toHaveText(`${typed} ชิ้น`);
     }
     await expect(justCounted).toHaveCount(0);
     await expectNoSidewaysScroll(page);
@@ -386,7 +389,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page).toHaveURL(`${targetBaseUrl}/stocktake-rounds/${roundId}/items/${(await itemNamed(roundId, 'ถุงดำ')).id}?${bags}`);
     await quantity.fill('1');
     await submit.click();
-    await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้ว');
+    await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้วในตัวกรองนี้');
     await expect(itemName).toHaveText('ถุงดำ');
     await expect(page.locator('#stocktake-count-result')).toHaveText('เกิน 1 ชิ้น');
     await expect(submit).toHaveCount(0);
@@ -422,7 +425,8 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     const first = await pencil(1);
     await loginAs(context, officerUserId);
 
-    // The page says it is loading; a read again that fails hides it and offers it again.
+    // The page says it is loading; a read again that fails offers it again and keeps the form with what is typed in it (D2).
+    // One refused hides the page.
     const pageUrl = new RegExp(`/items/${first.id}$`);
     const pageRead = await holdRead(page, pageUrl);
     await page.goto(urlOf(first.id));
@@ -432,13 +436,22 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(itemName).toHaveText('ดินสอ 01');
     await expect(loading).toHaveCount(0);
     await expect(pageError).toHaveCount(0);
+    await quantity.fill('7');
+    await note.fill('ชั้นบน');
     const againPage = await holdRead(page, pageUrl);
     await readAgain();
     await againPage.fail(500);
     await expect(pageError).toHaveText('เกิดข้อผิดพลาดในการโหลดรายการตรวจนับ ลองใหม่');
-    await expect(itemName).toHaveCount(0);
-    await page.locator('#stocktake-item-page-retry').click();
     await expect(itemName).toBeVisible();
+    await page.locator('#stocktake-item-page-retry').click();
+    await expect(pageError).toHaveCount(0);
+    await expect(quantity).toHaveValue('7');
+    await expect(note).toHaveValue('ชั้นบน');
+    const refusedPage = await holdRead(page, pageUrl);
+    await readAgain();
+    await refusedPage.fail(403);
+    await expect(pageError).toHaveText('คุณไม่มีสิทธิ์เข้าถึงรายการตรวจนับ (403 Forbidden)');
+    await expect(itemName).toHaveCount(0);
 
     // So does the Expected Quantity, without which the form still saves.
     const expectedUrl = /\/expected-quantity(\?|$)/;
@@ -485,6 +498,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(timeProblems).toHaveText(/^วันเวลาที่นับต้องไม่หลังเวลานี้ \(.+\)$/);
     await expectThaiAlone(timeProblems);
     await page.locator('#stocktake-count-use-now').click();
+    await expect(expected).toHaveText('0 ชิ้น');
     await expect(timeProblems).toHaveCount(0);
 
     // What the server refuses of the quantity, the Unit and the note.
@@ -520,6 +534,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await quantity.fill('1');
     await unit.selectOption({ label: 'โหล (12 ชิ้น)' });
     await expect(page.locator('#stocktake-count-difference')).toHaveText('เกิน 12 ชิ้น');
+    await expect(page.locator('#stocktake-count-base-quantity')).toHaveText('12 ชิ้น');
     await submit.click();
     await expect(page.getByText('กำลังหารายการถัดไป...')).toBeVisible();
     await expect(page.locator('#stocktake-physical-quantity')).toHaveText('1 โหล (12 ชิ้น)');
@@ -564,6 +579,19 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await submit.click();
     await expect(formError).toHaveText('กรุณาเลือกหน่วยนับ');
     await unit.selectOption({ label: 'ชิ้น' });
+
+    // With no search and no Material Category, the last one says that none is left at all (D3). The lookup's answer is
+    // given here, as the Round keeps Items Not Counted for the journeys after this one.
+    const fourth = await pencil(4);
+    await page.goto(`${urlOf(fourth.id)}?count_result=not_counted`);
+    await quantity.fill('0');
+    await page.route(nextUrl, (route) => route.fulfill({ json: { next_item: null } }));
+    await submit.click();
+    await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้ว');
+    await page.unroute(nextUrl);
+    await page.goto(urlOf(third.id));
+    await quantity.fill('2');
+    await expect(unit).toHaveValue(units.piece);
 
     // The Round is closed while the form is open. Until T7 (#399) closes one, SQL does.
     const setState = (state: string) => db.query('UPDATE stocktake_rounds SET state = $2 WHERE id = $1', [roundId, state]);

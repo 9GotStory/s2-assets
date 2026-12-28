@@ -12,6 +12,7 @@ import {
   CURRENT_COUNT_LABEL,
   enteredMoment,
   EXPECTED_QUANTITY_LABEL,
+  itemFilterQuery,
   itemIdentityLine,
   NOT_COUNTED_LABEL,
   PHYSICAL_QUANTITY_LABEL,
@@ -81,16 +82,11 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const justCounted = (useLocation().state as { justCounted?: JustCounted } | null)?.justCounted;
-  // The Round page's filters and a changed Counted At live in the URL, so a reload keeps them (#394 R11).
+  // The Round page's filters and the Counted At carried on from the last count live in the URL, so a reload keeps them
+  // (#394 R11, D1).
   const [params] = useSearchParams();
   const carriedCountedAt = params.get('counted_at');
-  const filters = new URLSearchParams();
-  for (const name of ['search', 'material_category_id', 'count_result']) {
-    const value = params.get(name);
-    if (value) {
-      filters.set(name, value);
-    }
-  }
+  const filters = itemFilterQuery((name) => params.get(name));
   // The result filter does not narrow what is next: an Item Not Counted has no result (#394 R10).
   const nextFilters = new URLSearchParams(filters);
   nextFilters.delete('count_result');
@@ -114,8 +110,11 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
     }
   }, [isSignedOut, navigate]);
 
-  // A failed read hides what an earlier one showed: a lost grant fails closed.
-  const facts = item.isError ? undefined : item.data;
+  // A read refused hides what an earlier one showed: a lost grant fails closed, and a session that ended goes to the
+  // sign-in above. One that fails for another reason, as on a weak signal, leaves the page with what is typed in its form
+  // (#394 D2, 8156195558).
+  const loadError = LOAD_ERRORS[Number(item.error?.status)];
+  const facts = loadError ? undefined : item.data;
   const nextItem = next.data?.next_item;
   const roundPath = `/stocktake-rounds/${roundId}?${filters}`;
   const pathOf = (id: string, countedAt: string | null) => {
@@ -136,7 +135,6 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
 
   const mayCount = facts?.can_record === true && facts.round.state === 'OPEN' && facts.current_count === null;
   const csrfToken = useCsrfToken(mayCount).data ?? null;
-  const loadError = LOAD_ERRORS[Number(item.error?.status)];
 
   return (
     <main style={{ minHeight: '100vh', backgroundColor: '#f3f4f6', padding: '1rem', fontFamily: 'system-ui, -apple-system, sans-serif', boxSizing: 'border-box' }}>
@@ -224,7 +222,7 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
             )}
             {nextItem === null && (
               <div role="status" id="stocktake-none-left" style={noticeStyle}>
-                บันทึกแล้ว ไม่มีรายการที่{NOT_COUNTED_LABEL}เหลือแล้ว
+                บันทึกแล้ว ไม่มีรายการที่{NOT_COUNTED_LABEL}เหลือแล้ว{nextFilters.size > 0 && 'ในตัวกรองนี้'}
               </div>
             )}
 

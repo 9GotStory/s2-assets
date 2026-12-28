@@ -3,7 +3,7 @@ import type { StockMaterialUnit } from './stock-material-read.service.ts';
 
 // The normalize function of #175 (Q8): a quantity in any Unit of a Stock Material becomes its Base Quantity
 // with the Conversion Snapshot it used (MC-06, MC-07, MC-08, MC-09), or is refused. Features 010 to 014 call
-// it for every stock-affecting transaction; nothing calls it over HTTP in Feature 008.
+// it for every stock-affecting transaction, and Feature 014 for a count (F014-T2, #394), which moves no stock.
 
 // One Unit of a Stock Material, as its read gives it.
 export type QuantityUnit = Pick<StockMaterialUnit, 'unit_id' | 'is_base' | 'conversion_factor' | 'whole_number_only' | 'is_active'>;

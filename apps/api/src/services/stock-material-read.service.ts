@@ -209,9 +209,10 @@ export async function lockedStockMaterialsForStock(client: pg.PoolClient, ids: s
 }
 
 /**
- * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them does (#270 P4). A
- * Units write locks a Stock Material FOR UPDATE, so it waits for the decide or the decide's Units read, in a later
- * statement, sees what it wrote. An id with no Stock Material locks nothing.
+ * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them (#270 P4) and a
+ * count of a Stocktake Item (#392 P4) do. A Units write and a write that adds Stock Movements lock a Stock Material FOR
+ * UPDATE, so each waits for the holder, or the holder's reads, in a later statement, see what it wrote. An id with no
+ * Stock Material locks nothing.
  */
 export async function lockStockMaterialsShared(client: pg.PoolClient, ids: string[]): Promise<void> {
   await client.query('SELECT 1 FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);

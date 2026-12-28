@@ -160,7 +160,7 @@ const categoriesIn = (table: 'stocktake_round_categories' | 'stocktake_items') =
 const categoryOf = ({ id, name }: { id: string | null; name: string | null }): NamedListEntry | null => (id === null ? null : { id, name: name! });
 
 // An Item as its row of stocktake_items, with `snapshot`, its Snapshot Quantity as text, and its current count give it.
-const itemOf = (row: any, currentCount: StocktakeCount | undefined): StocktakeItemRow => ({
+const itemOf = (row: any, count: StocktakeCount | undefined): StocktakeItemRow => ({
   id: row.id,
   stock_material_id: row.stock_material_id,
   name: row.name,
@@ -172,7 +172,7 @@ const itemOf = (row: any, currentCount: StocktakeCount | undefined): StocktakeIt
   is_active: row.is_active,
   snapshot_quantity: row.snapshot,
   has_stock_movement: row.has_stock_movement,
-  current_count: currentCount ?? null,
+  current_count: count ?? null,
 });
 
 /** The open Stocktake Round, or null when none is. */

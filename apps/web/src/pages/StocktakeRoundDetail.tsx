@@ -10,6 +10,7 @@ import {
   COUNTED_LABEL,
   countDifferenceLine,
   CURRENT_COUNT_LABEL,
+  itemFilterQuery,
   itemIdentityLine,
   NO_MATERIAL_CATEGORY,
   NOT_COUNTED_LABEL,
@@ -21,6 +22,7 @@ import {
   STOCKTAKE_START_DATE_LABEL,
   WHOLE_CATALOG_LABEL,
   WITH_DIFFERENCE_LABEL,
+  type ItemFilter,
   type RoundMaterialCategory,
   type StocktakeItem,
   type StocktakeItemPage,
@@ -81,19 +83,7 @@ const RoundItems: React.FC<{ roundId: string; categories: RoundMaterialCategory[
   const [draft, setDraft] = useState(search);
 
   // The search and the filters as the URL and the API take them, with `next` over the ones shown.
-  const filtersWith = (next: { search?: string; categoryId?: string; countResult?: string } = {}): URLSearchParams => {
-    const query = new URLSearchParams();
-    for (const [name, value] of [
-      ['search', (next.search ?? search).trim()],
-      ['material_category_id', next.categoryId ?? categoryId],
-      ['count_result', next.countResult ?? countResult],
-    ]) {
-      if (value !== '') {
-        query.set(name, value);
-      }
-    }
-    return query;
-  };
+  const filtersWith = (next: Partial<Record<ItemFilter, string>> = {}): URLSearchParams => itemFilterQuery((name) => next[name] ?? params.get(name));
 
   const items = useQuery<StocktakeItemPage, Error & { status?: number }>({
     queryKey: ['stocktake-items', roundId, search, categoryId, countResult, offset],
@@ -115,10 +105,10 @@ const RoundItems: React.FC<{ roundId: string; categories: RoundMaterialCategory[
     }
   }, [isSignedOut, navigate]);
 
-  const show = (next: { search?: string; categoryId?: string; countResult?: string; offset?: number }) => {
+  const show = (next: Partial<Record<ItemFilter, string>>, nextOffset = 0) => {
     const query = filtersWith(next);
-    if (next.offset) {
-      query.set('offset', String(next.offset));
+    if (nextOffset > 0) {
+      query.set('offset', String(nextOffset));
     }
     setParams(query);
   };
@@ -163,7 +153,7 @@ const RoundItems: React.FC<{ roundId: string; categories: RoundMaterialCategory[
         <select
           id="stocktake-item-category-filter"
           value={categoryId}
-          onChange={(e) => show({ categoryId: e.target.value })}
+          onChange={(e) => show({ material_category_id: e.target.value })}
           style={{ ...fieldInputStyle, width: 'auto', flex: '0 1 16rem', minWidth: 0 }}
         >
           <option value="">ทั้งหมด</option>
@@ -179,7 +169,7 @@ const RoundItems: React.FC<{ roundId: string; categories: RoundMaterialCategory[
         <select
           id="stocktake-item-result-filter"
           value={countResult}
-          onChange={(e) => show({ countResult: e.target.value })}
+          onChange={(e) => show({ count_result: e.target.value })}
           style={{ ...fieldInputStyle, width: 'auto', flex: '0 1 10rem', minWidth: 0 }}
         >
           <option value="">ทั้งหมด</option>
@@ -222,10 +212,10 @@ const RoundItems: React.FC<{ roundId: string; categories: RoundMaterialCategory[
           <span id="stocktake-item-count">
             รายการที่ {page.offset + 1}–{page.offset + page.items.length} จาก {page.total_count}
           </span>
-          <button type="button" id="stocktake-item-previous" disabled={offset === 0} onClick={() => show({ offset: Math.max(0, offset - PAGE_SIZE) })} style={pageButtonStyle}>
+          <button type="button" id="stocktake-item-previous" disabled={offset === 0} onClick={() => show({}, offset - PAGE_SIZE)} style={pageButtonStyle}>
             ก่อนหน้า
           </button>
-          <button type="button" id="stocktake-item-next" disabled={!page.has_more} onClick={() => show({ offset: offset + PAGE_SIZE })} style={pageButtonStyle}>
+          <button type="button" id="stocktake-item-next" disabled={!page.has_more} onClick={() => show({}, offset + PAGE_SIZE)} style={pageButtonStyle}>
             ถัดไป
           </button>
         </div>

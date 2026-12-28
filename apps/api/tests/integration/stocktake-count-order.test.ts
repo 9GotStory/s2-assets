@@ -180,15 +180,16 @@ describe('Order of a count (Seam A - F014-T2)', () => {
 
   // Each rule read from the Units, against a Units write that changes it (L6).
   describe('behind a Units write that holds the Stock Material (L6)', () => {
-    // Queues a Units write that changes กล่อง by `alternate` and the Base Unit by `base`, then a count of `quantity` กล่อง.
-    const countBehind = async (change: { alternate?: Record<string, unknown>; base?: Record<string, unknown> }, quantity: string) => {
+    // Queues a Units write that changes กล่อง by `alternate` and the Base Unit by `base`, and adds the Alternate Unit
+    // `added`, then a count of `quantity` in `unitId`.
+    const countBehind = async (change: { alternate?: Record<string, unknown>; base?: Record<string, unknown>; added?: Record<string, unknown> }, quantity: string, unitId = box) => {
       const { material, round, stocktakeItem } = await inRound();
       const units = materials.unitsAsRead(await materials.materialOf(material));
-      const write = { ...units, base_unit: { ...units.base_unit, ...change.base }, alternate_units: [{ ...units.alternate_units[0], ...change.alternate }] };
+      const write = { ...units, base_unit: { ...units.base_unit, ...change.base }, alternate_units: [{ ...units.alternate_units[0], ...change.alternate }, ...(change.added ? [change.added] : [])] };
       const [changed, res] = await whileHolding(
         'stock_materials',
         material,
-        () => [materials.replaceUnits(material, write), untilWaiting('stock_materials').then(() => count(round, stocktakeItem, { quantity, unit_id: box }))],
+        () => [materials.replaceUnits(material, write), untilWaiting('stock_materials').then(() => count(round, stocktakeItem, { quantity, unit_id: unitId }))],
         () => untilWaiting('stock_materials', 1, 'FOR SHARE')
       );
       expect(changed.statusCode, changed.body).toBe(200);
@@ -199,6 +200,13 @@ describe('Order of a count (Seam A - F014-T2)', () => {
       const res = await countBehind({ alternate: { conversion_factor: '10' } }, '2');
       expect(res.statusCode, res.body).toBe(201);
       expect(res.json()).toMatchObject({ conversion_factor: '10', base_quantity: '20', count_difference: '0' });
+    });
+
+    it('counts in a Unit it added', async () => {
+      const pack = await materials.unitNamed('แพ็ก ลำดับ');
+      const res = await countBehind({ added: { unit_id: pack, conversion_factor: '5', whole_number_only: false, is_active: true } }, '4', pack);
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json()).toMatchObject({ unit: { unit_id: pack }, conversion_factor: '5', base_quantity: '20' });
     });
 
     it.each([

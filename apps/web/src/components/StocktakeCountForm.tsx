@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { thaiDateTime } from './assignmentFacts';
-import { productLess, scaledProduct } from './exactDecimal';
+import { formatScaledProduct, productLess, scaledProduct } from './exactDecimal';
 import { LoanSaveForm } from './LoanSaveForm';
-import { UNIT_LABEL } from './materialFacts';
+import { BASE_UNIT_LABEL, UNIT_LABEL } from './materialFacts';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 import { LineRefusals, refusalProblems } from './RefusalProblems';
 import type { RefusalProblem } from './refusalText';
@@ -55,12 +55,13 @@ const readExpected = async (url: string, signal: AbortSignal): Promise<ExpectedA
 
 /**
  * "บันทึกและไปรายการถัดไป": counts a Stocktake Item Not Counted (F014-T2, #394; #392 Q5 to Q7): one quantity in one active
- * Unit, now or at a Counted At entered, with the Expected Quantity then and the Count Difference as they are typed. The
- * server works both out again and decides everything this form checks.
+ * Unit, now or at a Counted At entered, with the quantity in the Base Unit, the Expected Quantity then and the Count
+ * Difference as they are typed. The server works them out again and decides everything this form checks.
  */
 export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, csrfToken, carriedCountedAt, onSaved, onReload, onCancel, onPermissionRevoked }) => {
+  const baseUnit = item.units.find(({ is_base }) => is_base)!;
   const [quantity, setQuantity] = useState('');
-  const [unitId, setUnitId] = useState(() => item.units.find(({ is_base }) => is_base)!.unit_id);
+  const [unitId, setUnitId] = useState(baseUnit.unit_id);
   // Null for now; '' while a time to enter is asked for and none is.
   const [countedAt, setCountedAt] = useState(carriedCountedAt);
   const [note, setNote] = useState('');
@@ -73,7 +74,6 @@ export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, cs
   });
 
   const chosenMoment = countedAt === null ? null : enteredMoment(countedAt);
-  const baseUnit = item.units.find(({ is_base }) => is_base)!;
   // None when the latest read no longer has the Unit chosen: another is to be chosen, never put in its place.
   const unit = item.units.find(({ unit_id }) => unit_id === unitId);
   const product = unit ? scaledProduct(quantity, unit.conversion_factor!) : null;
@@ -204,6 +204,12 @@ export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, cs
           </div>
 
           <div role="status" style={{ marginBottom: '0.75rem', padding: '0.75rem', backgroundColor: '#f9fafb', borderRadius: '6px', fontSize: '0.9375rem', color: '#111827', overflowWrap: 'anywhere' }}>
+            <div>
+              {PHYSICAL_QUANTITY_LABEL} ({BASE_UNIT_LABEL}):{' '}
+              <span id="stocktake-count-base-quantity" style={{ fontWeight: 600 }}>
+                {product === null ? '–' : `${formatScaledProduct(product)} ${baseUnit.name}`}
+              </span>
+            </div>
             <div>
               {EXPECTED_QUANTITY_LABEL}:{' '}
               <span id="stocktake-count-expected" style={{ fontWeight: 600 }}>
