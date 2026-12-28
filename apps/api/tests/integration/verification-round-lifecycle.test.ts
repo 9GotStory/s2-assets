@@ -83,7 +83,7 @@ describe('Close, Reopen, edit and void a Verification Round (Seam A - F006-T6)',
         const client: any = await api.pool.connect();
         const { query, release } = client;
         client.query = async (text: unknown, ...rest: unknown[]) => {
-          if (pending && typeof text === 'string' && text.startsWith('ROLLBACK TO SAVEPOINT open_verification_round')) {
+          if (pending && typeof text === 'string' && text.startsWith('ROLLBACK TO SAVEPOINT open_round')) {
             pending = false;
             await between();
           }
