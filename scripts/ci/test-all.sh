@@ -32,8 +32,8 @@ echo ' Tests 9 passed (9)'; echo ' 9 passed (1.0m)'
 EOF
 done
 chmod +x "$repo"/scripts/*/*.sh
-# 250, 100, 90 and 10 KB of journeys, and auth.spec.ts, which only CI runs.
-for spec in a:250 auth:1 b:100 c:90 d:10; do
+# 250, 100, 90, 10 and 50 KB of journeys, and auth.spec.ts, which only CI runs.
+for spec in a:250 auth:1 b:100 c:90 d:10 e:50; do
   head -c "$((${spec#*:} * 1024))" /dev/zero >"$repo/apps/web/tests/e2e/${spec%:*}.spec.ts"
 done
 git -C "$repo" init -q
@@ -73,7 +73,7 @@ has() {
 }
 
 shards=$(printf 'integration.sh tests/integration --shard=%s/4\n' 1 2 3 4)
-journeys=$'e2e.sh tests/e2e/a.spec.ts\ne2e.sh tests/e2e/b.spec.ts tests/e2e/c.spec.ts tests/e2e/d.spec.ts'
+journeys=$'e2e.sh tests/e2e/a.spec.ts\ne2e.sh tests/e2e/b.spec.ts tests/e2e/c.spec.ts tests/e2e/d.spec.ts\ne2e.sh tests/e2e/e.spec.ts'
 every=$'security-scan.sh\nquality.sh\n'$shards$'\n'$journeys
 
 fresh
@@ -143,8 +143,11 @@ ALL_SH_MINUTES=0 all
 check 'after a call is killed, the next takes up at the part it was in' "$(head -1 <<<"$calls")" quality.sh
 
 fresh
+# The second call is made once: were the lock broken, each call would start another without end, which brought the host
+# down when the lock was broken on purpose (#393 retro).
 cat >"$tmp/during" <<EOF
 case \$call in quality.sh)
+  [[ ! -e "$tmp/second" ]] || return 0
   second=0
   scripts/ci/all.sh >"$tmp/second" 2>&1 || second=\$?
   echo "exit \$second" >>"$tmp/second" ;;
