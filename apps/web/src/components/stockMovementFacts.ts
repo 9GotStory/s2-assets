@@ -19,7 +19,8 @@ export interface StockMovementSource {
   number: string;
 }
 
-export interface StockLedgerRow {
+// A Stock Movement with the record behind it, as the table and a count's Movements to Review (F014-T5, #397) show it.
+export interface SourcedStockMovement {
   id: string;
   kind: StockMovementKind;
   effective_date: string;
@@ -31,12 +32,15 @@ export interface StockLedgerRow {
   conversion_factor: string;
   // Signed, in the Base Unit.
   base_quantity: string;
+  recorded_by_username: string | null;
+  recorded_at: string;
+}
+
+export interface StockLedgerRow extends SourcedStockMovement {
   // The stock right after it, in the Base Unit.
   balance: string;
   // F013-T9 (#342 SQ1): the last row of a date whose Running Balance ends below nothing (คงเหลือติดลบย้อนหลัง).
   negative_running_balance: boolean;
-  recorded_by_username: string | null;
-  recorded_at: string;
 }
 
 export interface StockLedger {

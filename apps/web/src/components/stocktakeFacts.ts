@@ -1,9 +1,10 @@
 // What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393), their counts (F014-T2, #394), the
-// Count Corrections of those (F014-T3, #395), and their Late Additions and Count Sheet (F014-T4, #396), and their labels
-// from GLOSSARY.md (#392).
+// Count Corrections of those (F014-T3, #395), their Late Additions and Count Sheet (F014-T4, #396) and the Movements to
+// Review of a count (F014-T5, #397), and their labels from GLOSSARY.md (#392).
 
 import { BRAND_LABEL, MODEL_LABEL, NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, SPECIFICATION_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type NamedListEntry, type StockMaterialUnit } from './materialFacts';
 import type { RefusalNames } from './refusalText';
+import type { SourcedStockMovement } from './stockMovementFacts';
 import { FISCAL_YEAR_LABEL } from './verificationFacts';
 
 export type StocktakeRoundState = 'OPEN' | 'CLOSED' | 'VOIDED';
@@ -24,6 +25,8 @@ export interface StocktakeRoundSummary extends OpenStocktakeRound {
   not_counted_count: number;
   // The counted ones whose current count is ขาด or เกิน.
   difference_count: number;
+  // The Items whose current count has a Movement to Review.
+  movement_to_review_count: number;
 }
 
 export interface StocktakeRoundList {
@@ -92,7 +95,14 @@ export interface ListedStocktakeCount extends StocktakeCount {
   correction: { reason: string; recorded_by_username: string; recorded_at: string } | null;
 }
 
-export interface StocktakeItem {
+// The Movements to Review of a current count, in the order of the business timeline, and their signed sum in the Base Unit.
+export interface MovementsToReview {
+  items: (SourcedStockMovement & { timing: 'SAME_DAY' | 'BACKDATED' })[];
+  base_quantity: string;
+}
+
+// What the Items list and an Item's own page both give.
+interface StocktakeItemFacts {
   id: string;
   stock_material_id: string;
   name: string;
@@ -110,17 +120,23 @@ export interface StocktakeItem {
   late_addition: LateAddition | null;
 }
 
+// An Item in the list.
+export interface StocktakeItem extends StocktakeItemFacts {
+  has_movement_to_review: boolean;
+}
+
 // An Item as the Count Sheet prints it: no quantity the system knows (#392 Q19).
 export type CountSheetItem = Pick<StocktakeItem, 'id' | 'name' | 'brand_name' | 'model' | 'specification' | 'base_unit'>;
 
 // An Item's own page.
-export interface StocktakeItemDetail extends StocktakeItem {
+export interface StocktakeItemDetail extends StocktakeItemFacts {
   round: { id: string; name: string; state: StocktakeRoundState };
   joined_at: string;
   // The active Units of its Stock Material now, the Base Unit first.
   units: StockMaterialUnit[];
   // Newest first, the current one and the voided ones among them.
   count_revisions: ListedStocktakeCount[];
+  movements_to_review: MovementsToReview;
   can_record: boolean;
   can_correct: boolean;
 }
@@ -151,13 +167,17 @@ export const RECOUNT_LABEL = 'นับซ้ำ';
 export const COUNT_CORRECTION_LABEL = 'แก้ไขรายการที่บันทึกผิด';
 export const COUNT_REVISIONS_LABEL = 'ประวัติการนับ';
 export const COUNT_SHEET_LABEL = 'ใบตรวจนับ';
+export const MOVEMENT_TO_REVIEW_LABEL = 'รายการเคลื่อนไหวที่ต้องตรวจสอบ';
+export const WITH_MOVEMENT_TO_REVIEW_LABEL = 'มีรายการเคลื่อนไหวที่ต้องตรวจสอบ';
+export const MOVEMENT_TIMING_LABELS = { SAME_DAY: 'วันเดียวกับที่นับ', BACKDATED: 'ย้อนหลัง' } as const;
 
 // What the Items of a Round are filtered by, as the API takes it.
 export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
 
 // The filters of a Round's Items, by the names its page's URL, an Item's page and the API give them (#394 R11).
-// `late_addition` is 'true' for the Late Additions alone (#396 SQ3).
-const ITEM_FILTERS = ['search', 'material_category_id', 'count_result', 'late_addition'] as const;
+// `late_addition` is 'true' for the Late Additions alone (#396 SQ3), and `movement_to_review` for the Items with a Movement to
+// Review alone (F014-T5, #397 R7).
+const ITEM_FILTERS = ['search', 'material_category_id', 'count_result', 'late_addition', 'movement_to_review'] as const;
 export type ItemFilter = (typeof ITEM_FILTERS)[number];
 
 /** The query of the filters to which `valueOf` gives a value. */
@@ -201,7 +221,7 @@ export const NO_MATERIAL_CATEGORY = 'none';
 export const roundCategoryName = (category: RoundMaterialCategory): string => category?.name ?? NO_MATERIAL_CATEGORY_LABEL;
 
 /** ยอดตามระบบเมื่อเปิดรอบ in the Base Unit, saying so when the 0 is that of a Stock Material with no Stock Movement. */
-export const snapshotQuantityLine = ({ snapshot_quantity: quantity, base_unit: unit, has_stock_movement: hasStockMovement }: StocktakeItem): string =>
+export const snapshotQuantityLine = ({ snapshot_quantity: quantity, base_unit: unit, has_stock_movement: hasStockMovement }: StocktakeItemFacts): string =>
   `${quantity} ${unit.name}${hasStockMovement ? '' : ` (${NO_STOCK_MOVEMENT_LABEL})`}`;
 
 // The fields of an opening and of an edit, as a refusal and the Round's history name them (#393, #396).
