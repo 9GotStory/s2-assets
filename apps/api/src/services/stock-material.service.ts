@@ -464,7 +464,7 @@ export class StockMaterialService {
    * an Alternate Unit added, made Inactive or reactivated, or another Base Unit. No Unit is removed, and the Base
    * Unit stays changeable in Feature 008 (MC-21, Q9). F008-T6 (#182): another Base Unit takes the Minimum Stock again.
    * F010-T5 (#236): once the Stock Material has a Stock Movement, its Base Unit no longer changes (#231 Q15, MC-21).
-   * F014-T3 (#395): nor while it has a count in effect in any Stocktake Round (#392 Q25).
+   * F014-T3 (#395): nor while it has a current count in any Stocktake Round (#392 Q25).
    */
   async replaceUnits(actorId: string, stockMaterialId: string, input: ReplaceUnitsInput, { retryToken }: { retryToken: string }): Promise<StockMaterialVersion> {
     const expectedVersion = input.expected_version;

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
+import { materialRecords } from './support/material-records.ts';
 import { expectThaiAlone, retry } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
@@ -43,6 +44,9 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     for (const name of ['กระดาษ ก', 'กระดาษ ข', 'กระดาษ ค', 'กระดาษ ง']) {
       await catalog.create(officerUserId, { name, base_unit: { unit_id: units.ream }, alternate_units: [{ unit_id: units.box, conversion_factor: '12' }] }, retry());
     }
+    // 17 รีม of the first, so that its Expected Quantity is no other figure of a count.
+    const { rows } = await db.query(`SELECT id FROM stock_materials WHERE name = 'กระดาษ ก'`);
+    await materialRecords({ pool: db, officerUserId, requesterUserId: officerUserId, reamId: units.ream, packId: units.box }).holding(rows[0].id, '17');
     roundId = (await new StocktakeRoundService({ db }).open(officerUserId, { name: 'รอบนับซ้ำ', fiscal_year: 2570 }, retry())).stocktake_round_id;
   });
 
@@ -88,7 +92,10 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     test.setTimeout(120_000);
     const { recount, correct, quantity, submit, refused, reason, voidSubmit, voidRefused, physical, notCounted, revisions } = partsOf(page);
     const { id: item } = await itemNamed('กระดาษ ก');
-    const first = await counts.record(staffUserId, roundId, item, { quantity: '1', unit_id: units.box, note: 'ชั้นบน' }, retry());
+    // Counted at the moment it joined the Round, and recorded later.
+    const { joined_at: joinedAt } = (await stack!.pool.query('SELECT joined_at FROM stocktake_items WHERE id = $1', [item])).rows[0];
+    const joiningMinute = new Date(joinedAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 16);
+    const first = await counts.record(staffUserId, roundId, item, { quantity: '1', unit_id: units.box, counted_at: joiningMinute, note: 'ชั้นบน' }, retry());
     await loginAs(context, officerUserId);
 
     // The actions wait for the session's CSRF token. A Counted At carried on in the URL is for a first count alone: the
@@ -126,7 +133,16 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(page.locator('#stocktake-item-name')).toHaveText('กระดาษ ก');
     await expect(page).toHaveURL(/counted_at=/);
     await expect(page.getByRole('heading', { level: 2, name: 'ประวัติการนับ' })).toBeVisible();
-    await expect(revisions).toHaveText([/^ครั้งที่ 210 รีม · เกิน 10 รีม.*บันทึกโดย officer_recount เมื่อ /, /^ครั้งที่ 11 กล่อง \(12 รีม\) · เกิน 12 รีม.*หมายเหตุ: ชั้นบน.*บันทึกโดย staff_recount เมื่อ /]);
+    const shown = (moment: string) => new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' }).format(new Date(moment));
+    await expect(revisions).toHaveText([
+      /^ครั้งที่ 210 รีม · ขาด 7 รีมยอดตามระบบ ณ เวลานับ: 17 รีมวันเวลาที่นับ: .+บันทึกโดย officer_recount เมื่อ /,
+      `ครั้งที่ 11 กล่อง (12 รีม) · ขาด 5 รีมยอดตามระบบ ณ เวลานับ: 17 รีมวันเวลาที่นับ: ${shown(first.counted_at)}หมายเหตุ: ชั้นบนบันทึกโดย staff_recount เมื่อ ${shown(first.recorded_at)}`,
+    ]);
+    // To the millisecond, as the two may fall in one minute.
+    const moments = page.locator('[data-testid="stocktake-count-revision-1-facts"] time');
+    expect(first.counted_at).not.toBe(first.recorded_at);
+    await expect(moments.nth(0)).toHaveAttribute('datetime', first.counted_at);
+    await expect(moments.nth(1)).toHaveAttribute('datetime', first.recorded_at);
     await expect(page.locator('[data-testid="stocktake-count-revision-1-facts"]')).not.toHaveCSS('text-decoration-line', 'line-through');
     await expect(revisions.first()).not.toContainText('หมายเหตุ');
 
@@ -208,6 +224,22 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(physical).toHaveText('5 รีม');
     await expect(recount).toHaveCount(0);
     await expect(correct).toHaveCount(0);
+
+    // Changed to a role that holds the other action, the page offers that one in the form's place.
+    for (const [role, action, form, other] of [
+      ['VERIFICATION_STAFF', correct, voidSubmit, recount],
+      ['ADMINISTRATOR', recount, submit, correct],
+    ] as const) {
+      await setRole('SUPPLY_OFFICER');
+      await page.reload();
+      await action.click();
+      await expect(form).toBeVisible();
+      await setRole(role);
+      await readAgain(page);
+      await expect(form).toHaveCount(0);
+      await expect(other).toBeVisible();
+      await expect(action).toHaveCount(0);
+    }
     await setRole('SUPPLY_OFFICER');
 
     // Verification Staff count again and void nothing, the Administrator the other way round, a Read-only User neither.
@@ -278,19 +310,64 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await recount.click();
     await quantity.fill('6');
     const { rows } = await stack!.pool.query('SELECT id FROM stocktake_count_revisions WHERE stocktake_item_id = $1 AND NOT is_voided', [item]);
-    await countBeside(item, '2', rows[0].id);
+    const beside = await countBeside(item, '2', rows[0].id);
     await readAgain(page);
     await expect(physical).toHaveText('2 รีม');
     await expect(submit).toHaveCount(0);
     await expect(recount).toBeVisible();
+    // It stays closed when the count it was for is the current one again.
+    await voidBeside(item, beside.id);
+    await readAgain(page);
+    await expect(physical).toHaveText('4 รีม');
+    await expect(recount).toBeVisible();
+    await expect(submit).toHaveCount(0);
 
-    // So does one open while the Round is closed. Until T7 (#399) closes one, SQL does.
+    // So does one open while the Round is closed, and once it is open again. Until T7 (#399) closes one, SQL does.
     await recount.click();
     await expect(submit).toBeVisible();
     await setState('CLOSED');
     await readAgain(page);
     await expect(submit).toHaveCount(0);
     await setState('OPEN');
+    await readAgain(page);
+    await expect(recount).toBeVisible();
+    await expect(submit).toHaveCount(0);
+  });
+
+  test('Journey F014-T3.4: what the page says of a count just saved, and the way to the next Item, go once someone else voids the count or the Supply Officer opens a form on it', async ({ page, context }) => {
+    const { recount, quantity, submit, physical, notCounted } = partsOf(page);
+    const { id: item } = await itemNamed('กระดาษ ค');
+    const nextUrl = /\/next-not-counted\?/;
+    const noneLeft = page.locator('#stocktake-none-left');
+    const currentId = async () => (await stack!.pool.query('SELECT id FROM stocktake_count_revisions WHERE stocktake_item_id = $1 AND NOT is_voided', [item])).rows[0].id as string;
+    await loginAs(context, officerUserId);
+    await page.goto(urlOf(item));
+    await page.route(nextUrl, (route) => route.fulfill({ json: { next_item: null } }));
+    await quantity.fill('3');
+    await submit.click();
+    await expect(noneLeft).toBeVisible();
+    await voidBeside(item, await currentId());
+    await readAgain(page);
+    await expect(notCounted).toBeVisible();
+    await expect(noneLeft).toHaveCount(0);
+    await page.unroute(nextUrl);
+
+    // The next Item is found only after "นับซ้ำ" is opened: the page stays with what is typed.
+    const nextRead = await holdRead(page, nextUrl);
+    await quantity.fill('4');
+    await submit.click();
+    await expect(physical).toHaveText('4 รีม');
+    const looking = page.getByText('กำลังหารายการถัดไป...');
+    await expect(looking).toBeVisible();
+    await recount.click();
+    await quantity.fill('5');
+    await expect(looking).toHaveCount(0);
+    await nextRead.release();
+    await twoFrames(page);
+    await submit.click();
+    await expect(physical).toHaveText('5 รีม');
+    await expect(page.locator('#stocktake-item-name')).toHaveText('กระดาษ ค');
+    await expect(noneLeft).toHaveCount(0);
   });
 
   test('Journey F014-T3.3: a Supply Officer reads in Thai that a counted Stock Material keeps its Base Unit, by the name of the Round, on opening the Units form and on a save refused, and changes it once the count is voided', async ({ page, context }) => {

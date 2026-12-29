@@ -4,7 +4,7 @@ import { materialHelpers } from './support/material-helpers.ts';
 import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
 import { stocktakeHelpers } from './support/stocktake-helpers.ts';
 
-// F014-T3 (#395): a Stock Material with a count in effect keeps its Base Unit, beside Feature 008's rule for one with a
+// F014-T3 (#395): a Stock Material with a current count keeps its Base Unit, beside Feature 008's rule for one with a
 // Stock Movement (stock-material-base-unit-freeze.test.ts), through the composed application with real PostgreSQL (Seam
 // A; #392 Q25; start decision 8171586638, SQ2, R7, R8).
 describe('The Base Unit of a counted Stock Material (Seam A - F014-T3)', () => {
@@ -71,7 +71,7 @@ describe('The Base Unit of a counted Stock Material (Seam A - F014-T3)', () => {
     await api?.close();
   });
 
-  it('is kept while a count is in effect, naming its Round, through a Recount and one of two voids, and changes once none is left', async () => {
+  it('is kept while there is a current count, naming its Round, through a Recount and one of two voids, and changes once none is left', async () => {
     const { category, material } = await stocked();
     const { round, item } = await roundOver(category, 'รอบ ฐานนับ');
     const named = [{ id: round, name: 'รอบ ฐานนับ' }];

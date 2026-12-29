@@ -12,7 +12,7 @@ import { CURRENT_COUNT_LABEL, STOCKTAKE_ROUND_LABEL } from './stocktakeFacts';
 // F010-T5 (#236): why a Stock Material with a Stock Movement keeps its Base Unit (#231 Q15; start decision 2, comment
 // 7157351764); shown too when the API refuses the change (#383).
 const BASE_UNIT_FROZEN_REASON = `เปลี่ยน${BASE_UNIT_LABEL}ไม่ได้ เพราะ${STOCK_MATERIAL_LABEL}นี้มี${STOCK_MOVEMENT_LABEL}แล้ว`;
-// F014-T3 (#395 SQ2): or why one with a count in effect in the Stocktake Rounds `rounds` does (#392 Q25).
+// F014-T3 (#395 SQ2): or why one with a current count in the Stocktake Rounds `rounds` does (#392 Q25).
 const baseUnitCountedReason = (rounds: { name: string }[]) =>
   `เปลี่ยน${BASE_UNIT_LABEL}ไม่ได้ เพราะ${STOCK_MATERIAL_LABEL}นี้มี${CURRENT_COUNT_LABEL}แล้วใน${STOCKTAKE_ROUND_LABEL}: ${rounds.map(({ name }) => name).join(', ')}`;
 
@@ -33,7 +33,7 @@ export interface StockMaterialUnitsEditorProps {
  * อัตราแปลง and keeps the old Base Unit as an Alternate Unit, to get a factor or be made Inactive. F008-T6 (#182
  * decision 2): it also asks for the จำนวนขั้นต่ำ again in the new Base Unit, blank for none, when there is one.
  * F010-T5 (#236): once the Stock Material has a Stock Movement, its หน่วยนับหลัก is shown locked, with the reason; the
- * Alternate Units still change (MC-09, MC-21). F014-T3 (#395): so is that of one with a count in effect in a Stocktake
+ * Alternate Units still change (MC-09, MC-21). F014-T3 (#395): so is that of one with a current count in a Stocktake
  * Round.
  */
 export const StockMaterialUnitsEditor: React.FC<StockMaterialUnitsEditorProps> = ({ material, csrfToken, onRefresh, onSaved, onCancel, onPermissionRevoked }) => {

@@ -142,7 +142,7 @@ export interface StockMaterialDetail extends StockFigures {
   // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย or จ่ายบางส่วน (#310 R9), of every Requestable Material, plan it, for the
   // confirmation of making it Inactive (#270 Q18, P10). The list gains no such field (user story 32).
   allowed_requested_item_count: number;
-  // F014-T3 (#395 R7): the Stocktake Rounds in which it has a count in effect, which keeps its Base Unit (#392 Q25).
+  // F014-T3 (#395 R7): the Stocktake Rounds in which it has a current count, which keeps its Base Unit (#392 Q25).
   stocktake_rounds_with_count: StocktakeRoundWithCount[];
 }
 
@@ -212,10 +212,10 @@ export async function lockedStockMaterialsForStock(client: pg.PoolClient, ids: s
 }
 
 /**
- * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them (#270 P4) and a
- * count of a Stocktake Item (#392 P4) do. A Units write and a write that adds Stock Movements lock a Stock Material FOR
- * UPDATE, so each waits for the holder, or the holder's reads, in a later statement, see what it wrote. An id with no
- * Stock Material locks nothing.
+ * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them (#270 P4), a count
+ * of a Stocktake Item and a Count Correction (#392 P4) do. A Units write and a write that adds Stock Movements lock a
+ * Stock Material FOR UPDATE, so each waits for the holder, or the holder's reads, in a later statement, see what it
+ * wrote. An id with no Stock Material locks nothing.
  */
 export async function lockStockMaterialsShared(client: pg.PoolClient, ids: string[]): Promise<void> {
   await client.query('SELECT 1 FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);

@@ -96,9 +96,9 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
   // The result filter does not narrow what is next: an Item Not Counted has no result (#394 R10).
   const nextFilters = new URLSearchParams(filters);
   nextFilters.delete('count_result');
-  // The first count this page saved, with the Counted At it was given, once it has and until it is voided.
+  // The first count this page saved, with the Counted At it was given, while it is the current one and no form is opened on it.
   const [saved, setSaved] = useState<{ justCounted: JustCounted; countedAt: string | null } | null>(null);
-  // The form open on the count it is for: it closes once the latest read shows another current count, or none (#395 R11).
+  // The form open, and the count it is for.
   const [openForm, setOpenForm] = useState<{ kind: 'RECOUNT' | 'VOID'; countId: string } | null>(null);
 
   const itemUrl = `/stocktake-rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}`;
@@ -146,7 +146,25 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
   const mayRecord = isOpen && facts.can_record;
   const mayCorrect = isOpen && facts.can_correct;
   const csrfToken = useCsrfToken(mayRecord || mayCorrect).data ?? null;
-  const shownForm = openForm?.countId === current?.id ? openForm?.kind : undefined;
+  const currentId = current?.id;
+  const mayTake = { RECOUNT: mayRecord, VOID: mayCorrect };
+  const shownForm = openForm !== null && openForm.countId === currentId && mayTake[openForm.kind] ? openForm.kind : null;
+
+  // A form closes for good once a read shows another current count, or none, a Round that is not open or a grant gone
+  // (#395 R11): the count it was for may be the current one again later.
+  useEffect(() => {
+    if (shownForm === null) {
+      setOpenForm(null);
+    }
+  }, [shownForm]);
+  // So does what the page says of the count it saved, and the way to the next Item.
+  useEffect(() => {
+    setSaved((kept) => (kept?.justCounted.count.id === currentId ? kept : null));
+  }, [currentId]);
+  const open = (kind: 'RECOUNT' | 'VOID', countId: string) => {
+    setSaved(null);
+    setOpenForm({ kind, countId });
+  };
 
   // The page shows what a save made the current count from here on, and reads its history again.
   const showCurrent = (count: StocktakeCount | null) => {
@@ -267,10 +285,10 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
             )}
             {current && csrfToken !== null && (
               <div style={{ margin: '1rem 0' }}>
-                {!shownForm && (
+                {shownForm === null && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
                     {mayRecord && (
-                      <button type="button" id="stocktake-recount-action" onClick={() => setOpenForm({ kind: 'RECOUNT', countId: current.id })} style={actionStyle}>
+                      <button type="button" id="stocktake-recount-action" onClick={() => open('RECOUNT', current.id)} style={actionStyle}>
                         {RECOUNT_LABEL}
                       </button>
                     )}
@@ -278,7 +296,7 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
                       <button
                         type="button"
                         id="stocktake-void-action"
-                        onClick={() => setOpenForm({ kind: 'VOID', countId: current.id })}
+                        onClick={() => open('VOID', current.id)}
                         style={{ ...actionStyle, color: '#991b1b', borderColor: '#991b1b' }}
                       >
                         {COUNT_CORRECTION_LABEL}
@@ -286,21 +304,10 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
                     )}
                   </div>
                 )}
-                {shownForm === 'RECOUNT' && mayRecord && (
+                {shownForm === 'RECOUNT' && (
                   <StocktakeCountForm {...formEvents} item={facts} recountedId={current.id} csrfToken={csrfToken} carriedCountedAt={null} onSaved={showCurrent} />
                 )}
-                {shownForm === 'VOID' && mayCorrect && (
-                  <StocktakeCountVoidForm
-                    {...formEvents}
-                    item={facts}
-                    count={current}
-                    csrfToken={csrfToken}
-                    onVoided={(count) => {
-                      showCurrent(count);
-                      setSaved(null);
-                    }}
-                  />
-                )}
+                {shownForm === 'VOID' && <StocktakeCountVoidForm {...formEvents} item={facts} count={current} csrfToken={csrfToken} onVoided={showCurrent} />}
               </div>
             )}
 

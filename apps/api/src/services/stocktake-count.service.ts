@@ -67,7 +67,7 @@ const currentCountOf = async (client: pg.PoolClient, itemId: string): Promise<St
  * that is not open refuses the write, and so does a current count other than `expectedCountId`, null for none (#395 R1,
  * R4).
  */
-const lockItemToCount = async (client: pg.PoolClient, roundId: string, itemId: string, expectedCountId: string | null): Promise<string> => {
+const lockItemAtCount = async (client: pg.PoolClient, roundId: string, itemId: string, expectedCountId: string | null): Promise<string> => {
   const round = (await client.query('SELECT state FROM stocktake_rounds WHERE id = $1 FOR SHARE', [roundId])).rows[0];
   const item = (await client.query('SELECT stock_material_id FROM stocktake_items WHERE id = $1 AND stocktake_round_id = $2 FOR UPDATE', [itemId, roundId])).rows[0];
   if (item === undefined) {
@@ -97,7 +97,7 @@ export class StocktakeCountService {
 
   /**
    * Records a count of the Item `itemId` of the Round `roundId` by `actorId` and answers it as kept. It reads every rule,
-   * now among them, in statements after the locks of `lockItemToCount`: a write that adds a Stock Movement holds the Stock
+   * now among them, in statements after the locks of `lockItemAtCount`: a write that adds a Stock Movement holds the Stock
    * Material FOR UPDATE, so it is finished before the count reads or starts after it. A Recount names the current count it
    * saw, and becomes the current one whatever its Counted At (F014-T3, #395 R1, R2).
    */
@@ -111,7 +111,7 @@ export class StocktakeCountService {
     };
     const payload = { stocktake_round_id: roundId, stocktake_item_id: itemId, ...facts, quantity: fingerprintQuantity(facts.quantity) };
     return commitOnce(this.db, { actorId, operation: 'stocktake:count', retryToken, payload, explicitContinuation: false }, async (client) => {
-      const stockMaterialId = await lockItemToCount(client, roundId, itemId, facts.expected_count_id);
+      const stockMaterialId = await lockItemAtCount(client, roundId, itemId, facts.expected_count_id);
       const units = await stockMaterialUnitsOf(client, stockMaterialId);
       const refuse = (field: string, message: string, reason: RefusalReason) => {
         throw new ValidationError(`${field} ${message}`, { field, ...reason });
@@ -157,7 +157,7 @@ export class StocktakeCountService {
     }
     const payload = { stocktake_round_id: roundId, stocktake_item_id: itemId, count_revision_id: countId, reason };
     return commitOnce(this.db, { actorId, operation: 'stocktake:correct-count', retryToken, payload, explicitContinuation: false }, async (client) => {
-      await lockItemToCount(client, roundId, itemId, countId);
+      await lockItemAtCount(client, roundId, itemId, countId);
       await client.query('INSERT INTO stocktake_count_corrections (count_revision_id, reason, recorded_by) VALUES ($1, $2, $3)', [countId, reason, actorId]);
       await client.query('UPDATE stocktake_count_revisions SET is_voided = true WHERE id = $1', [countId]);
       return { current_count: await currentCountOf(client, itemId) };
