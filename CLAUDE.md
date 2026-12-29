@@ -74,15 +74,15 @@ with `/code-review` → `/pr` → `/retro`.
 
 `.github/workflows/ci.yml` defines the checks, and its `ci-gate` job names the jobs that must
 pass. On a pull request, CI also runs `git diff --check`, `scripts/check-glossary.sh` and
-`scripts/check-migration-text.sh` against the base. Before pushing, run them all locally with
-`scripts/ci/all.sh --base <base>`, which runs each job's script in `scripts/ci/`,
-`security-scan.sh` included, and those three checks, so that a
-finding reaches the Product Owner with the ticket's other decisions.
+`scripts/check-migration-text.sh` against the base. Before pushing, run `scripts/ci/security-scan.sh`,
+`scripts/ci/quality.sh --base <base>`, which runs those three checks too, and the pre-run below.
+CI on the pull request is the full run of the integration and browser suites: it takes about 20
+minutes, and the same suites took 72 on the host (#394 retro).
 To run one test file or a typecheck, use the same scripts:
 `scripts/ci/unit.sh tests/unit/<file>`, `scripts/ci/integration.sh tests/integration/<file>`,
 `scripts/ci/e2e.sh tests/e2e/<spec>`, `scripts/ci/quality.sh --quick`; `.githooks/pre-commit` runs
 that last one before each commit (enable it once per clone with
-`git config core.hooksPath .githooks`). Before the full run, run
+`git config core.hooksPath .githooks`). The pre-run, before `/code-review`, is
 every integration file that calls a route or names a response field the change touches, directly or
 through a support helper (`scripts/dev/pre-run-files.sh <pattern>...`), and `tests/e2e/route-smoke.spec.ts` when a file under
 `apps/web/src/pages` changes: earlier tests pin those shapes, their data and each page's heading. A migration
@@ -91,12 +91,12 @@ that adds a table referencing `users`, or a trigger, adds `auth.test.ts`, `capab
 pre-run counts as evidence for the HEAD its last line names, with the tree clean: run it again after any later
 change to what it runs, before its result goes to a reviewer. After a change to `*.test.ts` or `*.spec.ts` files
 alone, that run is those files, and `route-smoke.spec.ts` when the ticket changes a page. After review fixes that go to no further
-review round, run only the test files the fix commit changes, then the full run. Start the full
-run once, after the code-review fixes are committed, together with the Product Owner's answer to any
-review decision whose recommended option changes code: a full run started before them has to be run
+review round, run only the test files the fix commit changes, then the two scripts. Push once the
+code-review fixes are committed, together with the Product Owner's answer to any
+review decision whose recommended option changes code: a CI run started before them has to be run
 again.
-A pull request into a base other than `main` or `feature/*` gets no CI (`ci.yml`): run each job
-locally and record each job's exact result in the pull request: that record is its check. Into
+A pull request into a base other than `main` or `feature/*` gets no CI (`ci.yml`): run every job
+locally with `scripts/ci/all.sh --base <base>` and record each job's exact result in the pull request: that record is its check. Into
 `main` or `feature/*`, the merge waits for CI Gate (`scripts/ci/require-ci-gate.sh`):
 `scripts/dev/await-ci.sh <n>` waits for the run and prints the head to merge with. When GitHub has
 created no run for the head 5 minutes after the pull request opened, it says so: close and reopen. A change
