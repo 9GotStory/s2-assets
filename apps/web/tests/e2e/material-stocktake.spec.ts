@@ -686,8 +686,13 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('[data-testid="stocktake-count-revision-1-voided"]')).toHaveText('ยกเลิกแล้ว');
     await expect(page.locator('[data-testid="stocktake-count-revision-1-facts"]')).toContainText('6 ชิ้น · เกิน 6 ชิ้น');
     await expect(page.locator('[data-testid="stocktake-count-revision-1-facts"]')).toHaveCSS('text-decoration-line', 'line-through');
-    await expect(page.locator('[data-testid="stocktake-count-revision-1-correction"]')).toHaveText(/^ยกเลิกโดย officer_stocktake เมื่อ .+ เหตุผล: กรอกผิดรายการ$/);
+    const correction = page.locator('[data-testid="stocktake-count-revision-1-correction"]');
+    await expect(correction).toHaveText(/^ยกเลิกโดย officer_stocktake เมื่อ .+ เหตุผล: กรอกผิดรายการ$/);
+    // Beside what is struck through, not in it.
+    await expect(page.locator('[data-testid="stocktake-count-revision-1-facts"]').locator(correction)).toHaveCount(0);
+    await expect(correction).not.toHaveCSS('text-decoration-line', 'line-through');
     // The form for a first count is offered again, and the Round counts the Item as ยังไม่ได้นับ.
+    await expect(page.getByRole('heading', { level: 3, name: 'บันทึกผลการนับ' })).toBeVisible();
     await expect(page.locator('#stocktake-count-submit')).toHaveText('บันทึกและไปรายการถัดไป');
     await page.goto(roundUrl);
     await expect(counted).toHaveText(String(before));

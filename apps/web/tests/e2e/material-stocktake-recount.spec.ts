@@ -91,11 +91,17 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     const first = await counts.record(staffUserId, roundId, item, { quantity: '1', unit_id: units.box, note: 'ชั้นบน' }, retry());
     await loginAs(context, officerUserId);
 
-    // A Counted At carried on in the URL is for a first count alone: the form for a Recount starts empty, in the Base Unit, now.
+    // The actions wait for the session's CSRF token. A Counted At carried on in the URL is for a first count alone: the
+    // form for a Recount starts empty, in the Base Unit, now.
+    const session = await holdRead(page, /\/auth\/session-check$/);
     await page.goto(`${urlOf(item)}?counted_at=2026-01-01T09:00`);
     await expect(physical).toHaveText('1 กล่อง (12 รีม)');
-    await expect(submit).toHaveCount(0);
+    await twoFrames(page);
+    await expect(recount).toHaveCount(0);
+    await expect(correct).toHaveCount(0);
+    await session.release();
     await recount.click();
+    await expect(voidSubmit).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 3, name: 'นับซ้ำ' })).toBeVisible();
     await expect(recount).toHaveCount(0);
     await expect(correct).toHaveCount(0);
@@ -109,6 +115,7 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await page.locator('#stocktake-count-cancel').click();
     await expect(submit).toHaveCount(0);
     await expect(physical).toHaveText('1 กล่อง (12 รีม)');
+    await expect(correct).toBeVisible();
 
     await recount.click();
     await quantity.fill('10');
@@ -121,6 +128,7 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(page.getByRole('heading', { level: 2, name: 'ประวัติการนับ' })).toBeVisible();
     await expect(revisions).toHaveText([/^ครั้งที่ 210 รีม · เกิน 10 รีม.*บันทึกโดย officer_recount เมื่อ /, /^ครั้งที่ 11 กล่อง \(12 รีม\) · เกิน 12 รีม.*หมายเหตุ: ชั้นบน.*บันทึกโดย staff_recount เมื่อ /]);
     await expect(page.locator('[data-testid="stocktake-count-revision-1-facts"]')).not.toHaveCSS('text-decoration-line', 'line-through');
+    await expect(revisions.first()).not.toContainText('หมายเหตุ');
 
     // Someone else counts it again while the form is open: refused with that count, and the form goes once it is read.
     const currentId = async () => (await stack!.pool.query('SELECT id FROM stocktake_count_revisions WHERE stocktake_item_id = $1 AND NOT is_voided ORDER BY revision_number DESC LIMIT 1', [item])).rows[0].id as string;
@@ -137,6 +145,7 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     // What the form of a void refuses itself, and what the server does.
     await correct.click();
     await expect(recount).toHaveCount(0);
+    await expect(submit).toHaveCount(0);
     await expect(page.locator('#stocktake-void-guidance')).toContainText('ผลการนับ 8 รีม นี้จะยังแสดงแบบขีดฆ่าเป็น “ยกเลิกแล้ว”');
     await reason.fill('  ');
     await voidSubmit.click();
@@ -233,6 +242,8 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     const { id: item } = await itemNamed('กระดาษ ข');
     await loginAs(context, officerUserId);
     await page.goto(urlOf(item));
+    await expect(notCounted).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'ประวัติการนับ' })).toHaveCount(0);
     const nextUrl = /\/next-not-counted\?/;
     await page.route(nextUrl, (route) => route.fulfill({ json: { next_item: null } }));
     await quantity.fill('3');
@@ -272,6 +283,14 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(physical).toHaveText('2 รีม');
     await expect(submit).toHaveCount(0);
     await expect(recount).toBeVisible();
+
+    // So does one open while the Round is closed. Until T7 (#399) closes one, SQL does.
+    await recount.click();
+    await expect(submit).toBeVisible();
+    await setState('CLOSED');
+    await readAgain(page);
+    await expect(submit).toHaveCount(0);
+    await setState('OPEN');
   });
 
   test('Journey F014-T3.3: a Supply Officer reads in Thai that a counted Stock Material keeps its Base Unit, by the name of the Round, on opening the Units form and on a save refused, and changes it once the count is voided', async ({ page, context }) => {
