@@ -275,7 +275,7 @@ describe('Movements to Review of a count (Seam A - F014-T5)', () => {
 
     const refused = await api.get(reader, `/stocktake-rounds/${round}/items?movement_to_review=false`);
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringMatching(/^movement_to_review: /) });
+    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: movement_to_review: ') });
     // An Item Not Counted has none, so what is next takes no such filter (R8).
     const next = await api.get(reader, `/stocktake-rounds/${round}/items/${ids['ก ตรงมี']}/next-not-counted?movement_to_review=true`);
     expect(next.statusCode).toBe(400);
