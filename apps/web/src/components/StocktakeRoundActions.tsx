@@ -62,8 +62,12 @@ const useSeenRound = (round: StocktakeRound, onRefresh: () => Promise<StocktakeR
   return { seen, refresh };
 };
 
+// What is typed in a field, or none once it is back to what the form showed: such a field follows what a reload brings, and
+// does not put back what another person changed.
+const draftOf = (value: string, shown: string): string | undefined => (value === shown ? undefined : value);
+
 // "แก้ไขข้อมูลรอบ": the name, the fiscal-year label and the notes (#392 Q2). Only a field that would be stored otherwise is
-// sent, and one not typed in follows what a reload brings.
+// sent.
 const EditRoundForm: React.FC<FormProps> = ({ round, csrfToken, onChanged, onRefresh, onPermissionRevoked, onClose }) => {
   const { seen, refresh } = useSeenRound(round, onRefresh);
   const [drafts, setDrafts] = useState<{ name?: string; fiscalYear?: string; notes?: string }>({});
@@ -103,7 +107,7 @@ const EditRoundForm: React.FC<FormProps> = ({ round, csrfToken, onChanged, onRef
             <label htmlFor="stocktake-edit-name" style={fieldLabelStyle}>
               {STOCKTAKE_ROUND_REFUSAL_NAMES.fields.name}
             </label>
-            <input id="stocktake-edit-name" type="text" value={name} maxLength={200} onChange={(e) => setDrafts({ ...drafts, name: e.target.value })} style={fieldInputStyle} />
+            <input id="stocktake-edit-name" type="text" value={name} maxLength={200} onChange={(e) => setDrafts({ ...drafts, name: draftOf(e.target.value, seen.name) })} style={fieldInputStyle} />
           </div>
           <div style={{ marginBottom: '0.75rem' }}>
             <label htmlFor="stocktake-edit-fiscal_year" style={fieldLabelStyle}>
@@ -115,7 +119,7 @@ const EditRoundForm: React.FC<FormProps> = ({ round, csrfToken, onChanged, onRef
               inputMode="numeric"
               value={fiscalYear}
               maxLength={4}
-              onChange={(e) => setDrafts({ ...drafts, fiscalYear: e.target.value })}
+              onChange={(e) => setDrafts({ ...drafts, fiscalYear: draftOf(e.target.value, String(seen.fiscal_year)) })}
               style={{ ...fieldInputStyle, maxWidth: '10rem' }}
             />
           </div>
@@ -123,7 +127,7 @@ const EditRoundForm: React.FC<FormProps> = ({ round, csrfToken, onChanged, onRef
             <label htmlFor="stocktake-edit-notes" style={fieldLabelStyle}>
               หมายเหตุ (ไม่บังคับ)
             </label>
-            <textarea id="stocktake-edit-notes" value={notes} maxLength={2000} rows={3} onChange={(e) => setDrafts({ ...drafts, notes: e.target.value })} style={fieldInputStyle} />
+            <textarea id="stocktake-edit-notes" value={notes} maxLength={2000} rows={3} onChange={(e) => setDrafts({ ...drafts, notes: draftOf(e.target.value, seen.notes ?? '') })} style={fieldInputStyle} />
           </div>
           <p style={{ margin: 0, fontSize: '0.875rem', color: '#4b5563' }}>
             {STOCKTAKE_START_DATE_LABEL}และขอบเขตของรอบแก้ไขไม่ได้

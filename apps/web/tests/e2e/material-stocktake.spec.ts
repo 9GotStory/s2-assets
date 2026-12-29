@@ -3,6 +3,7 @@ import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { materialRecords } from './support/material-records.ts';
+import { countPrints } from './support/print.ts';
 import { bangkokToday, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
@@ -706,15 +707,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     context,
   }) => {
     test.setTimeout(60_000);
-    // The print window itself is the browser's: what the paper holds is read in the print medium.
-    await page.addInitScript(() => {
-      const printed = window as unknown as { printCount: number };
-      printed.printCount = 0;
-      window.print = () => {
-        printed.printCount += 1;
-      };
-    });
-    const printCount = () => page.evaluate(() => (window as unknown as { printCount: number }).printCount);
+    const printCount = await countPrints(page);
     const roundId = await openRoundId();
     const roundUrl = `${targetBaseUrl}/stocktake-rounds/${roundId}`;
     const refused = page.locator('[data-testid="stocktake-late-refused"]');

@@ -119,7 +119,14 @@ describe('Count Sheet of a Stocktake Round (Seam A - F014-T4)', () => {
       expect(res.statusCode, role).toBe(403);
       expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
     }
-    expect((await api.app.inject({ method: 'GET', url })).statusCode).toBe(401);
+    // The Supply Officer holds every other capability of a Stocktake Round.
+    const officer = await api.actor('count_sheet_denied', 'SUPPLY_OFFICER');
+    const denied = await withCapabilityAnswer(api.app, 'material:view', async () => false, () => api.get(officer, url));
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
+    const signedOut = await api.app.inject({ method: 'GET', url });
+    expect(signedOut.statusCode).toBe(401);
+    expect(signedOut.json().error).toMatchObject({ code: 'UNAUTHORIZED', message: 'Authentication required' });
     const failed = await withCapabilityAnswer(api.app, 'material:view', async () => { throw new Error('lookup failed'); }, () => api.get(reader, url));
     expect(failed.statusCode).toBe(500);
     expect(failed.json().error).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected internal server error occurred.' });

@@ -284,15 +284,24 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const loadError = LOAD_ERRORS[Number(round.error?.status)];
   const facts = loadError ? undefined : round.data;
   const isOpen = facts?.state === 'OPEN';
-  const csrfToken = useCsrfToken(isOpen).data ?? null;
+  // The token once read stays: a later check of the session that fails takes no form away with what is typed in it (#396
+  // D2), and the server refuses a save whose session has ended.
+  const readToken = useCsrfToken(isOpen).data ?? null;
+  const [csrfToken, setCsrfToken] = useState<string | null>(null);
+  useEffect(() => {
+    if (readToken !== null) {
+      setCsrfToken(readToken);
+    }
+  }, [readToken]);
 
   const readAgain = () => void round.refetch();
+  // Reads the Round and its Items again, and answers the Round, or null when it could not be read.
   const refresh = async (): Promise<StocktakeRound | null> => {
-    const latest = await round.refetch();
+    const [latest] = await Promise.all([round.refetch(), queryClient.invalidateQueries({ queryKey: ['stocktake-items', id] })]);
     return latest.isSuccess ? latest.data : null;
   };
   const onChanged = async () => {
-    await Promise.all([round.refetch(), queryClient.invalidateQueries({ queryKey: ['stocktake-items', id] })]);
+    await refresh();
   };
 
   return (

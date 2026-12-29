@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
+import { countPrints } from './support/print.ts';
 import { expectThaiAlone, retry } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
@@ -74,6 +75,7 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     const addAction = page.locator('#stocktake-round-add-action');
     const history = page.locator('[data-testid="stocktake-round-history"] li');
     const state = page.locator('#stocktake-round-state');
+    const itemRow = page.locator('[data-testid^="stocktake-item-"]');
     await loginAs(context, officerUserId);
     await page.goto(round.url);
 
@@ -133,6 +135,15 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await save.click();
     await expect(editError).toHaveText('ไม่มีข้อมูลที่เปลี่ยนแปลง');
     await notes.fill('สามคน');
+    // Typed and put back, the name is not changed here, and follows the reload below.
+    await name.fill('ชื่อที่เปลี่ยนใจ');
+    await name.fill('ตรวจนับปลายปี');
+    // A check of the session that fails takes no form away.
+    const session = await holdRead(page, /\/auth\/session-check$/);
+    await readAgain(page);
+    await session.fail(500);
+    await expect(page.locator('#stocktake-round-actions button').first()).toBeVisible();
+    await expect(notes).toHaveValue('สามคน');
     await rounds.edit(otherOfficerUserId, round.id, { expected_version: 2, name: 'ชื่อจากอีกคน' }, retry());
     await readAgain(page);
     await expect(page.locator('#stocktake-round-name')).toHaveText('ชื่อจากอีกคน');
@@ -173,6 +184,7 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await page.locator('#stocktake-round-void-reload').click();
     await expect(voidForm).toHaveCount(0);
     await expect(page.locator('#stocktake-round-counted-count')).toHaveText('1');
+    await expect(itemRow).toContainText('เกิน 1 ชิ้น');
     await expect(editAction).toBeVisible();
     await expect(voidAction).toHaveCount(0);
 
@@ -261,14 +273,7 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
 
   test('Journey F014-T4.2: a Supply Officer reads in Thai why a Stock Material is not added to a Round and why no Count Sheet is printed, and the page says when it is searching and when a read fails', async ({ page, context }) => {
     test.setTimeout(90_000);
-    await page.addInitScript(() => {
-      const printed = window as unknown as { printCount: number };
-      printed.printCount = 0;
-      window.print = () => {
-        printed.printCount += 1;
-      };
-    });
-    const printCount = () => page.evaluate(() => (window as unknown as { printCount: number }).printCount);
+    const printCount = await countPrints(page);
     const round = await openRound('รอบเพิ่มวัสดุ');
     const addAction = page.locator('#stocktake-round-add-action');
     const search = page.getByLabel('วัสดุที่จะเพิ่ม');
@@ -350,6 +355,10 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await print.click();
     await expect(sheetError).toHaveText('ไม่มีรายการในตัวกรองนี้ให้พิมพ์');
     expect(await printCount()).toBe(0);
+    // It is said of that filter alone.
+    await page.locator('#stocktake-item-result-filter').selectOption('');
+    await expect(page).toHaveURL(round.url);
+    await expect(sheetError).toHaveCount(0);
     // Each filter in use is said on the paper.
     await page.goto(`${round.url}?search=${encodeURIComponent('ดินสอ')}&material_category_id=${categoryId}&count_result=not_counted`);
     await print.click();

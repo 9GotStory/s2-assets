@@ -7,8 +7,8 @@ import { openingBalanceHelpers } from './support/opening-balance-helpers.ts';
 import { stocktakeHelpers } from './support/stocktake-helpers.ts';
 
 // F014-T4 (#396): the order of an edit and a void of a Stocktake Round and of a Late Addition against each write that
-// changes a fact they read under their locks (#392 P4; lock plan L1 to L17 of start decision 8178847719). A row lock is
-// granted to its waiters in turn.
+// changes a fact they read under their locks (#392 P4; lock plan L1 to L17 of start decision 8178847719), and of
+// an opening against the void that lets it open (L18). A row lock is granted to its waiters in turn.
 describe('Order of an edit, a void and a Late Addition (Seam A - F014-T4)', () => {
   let api: ApiHarness;
   let officer: Actor;
@@ -18,7 +18,7 @@ describe('Order of an edit, a void and a Late Addition (Seam A - F014-T4)', () =
 
   const { created, unitNamed, brandNamed, materialCategoryNamed, materialOf, replaceUnits, changeDetails, correct, inactivate } = materialHelpers(() => ({ api, officer, reader }));
   const balances = openingBalanceHelpers(() => ({ api, officer, reader }));
-  const { opened, roundOf, itemsOf, itemOf, count, counted, correctCount, editRound, voidRound, addLate, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { openRound, opened, roundOf, itemsOf, itemOf, count, counted, correctCount, editRound, voidRound, addLate, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
   const { whileHolding, whileWriting, untilWaiting } = lockHelpers(() => ({ api }));
 
   beforeAll(async () => {
@@ -171,6 +171,22 @@ describe('Order of an edit, a void and a Late Addition (Seam A - F014-T4)', () =
     expect(edited.statusCode, edited.body).toBe(200);
     expectStale(res);
     expect((await roundOf(round)).state).toBe('OPEN');
+  });
+
+  it('opens a Round behind the void of the open one, once it commits (L18)', async () => {
+    const { round } = await inRound();
+    const category = await materialCategoryNamed();
+    await material({ material_category_id: category });
+
+    // The void on another connection: the opening waits for it at the one open Round there may be.
+    const [res] = await whileWriting(
+      { sql: `UPDATE stocktake_rounds SET state = 'VOIDED', version = version + 1 WHERE id = $1`, params: [round] },
+      () => [openRound({ name: 'รอบถัดไป', fiscal_year: 2569, material_category_ids: [category] })],
+      () => untilWaitingInItsInsert('stocktake_rounds')
+    );
+
+    expect(res.statusCode, res.body).toBe(201);
+    expect((await roundOf(res.json().stocktake_round_id)).state).toBe('OPEN');
   });
 
   it('adds a Stock Material once when two add it together, and refuses the other with the Item of the first (L9)', async () => {

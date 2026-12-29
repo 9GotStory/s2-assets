@@ -57,6 +57,10 @@ export const StocktakeCountSheet: React.FC<StocktakeCountSheetProps> = ({ round,
     };
   }, []);
 
+  // What was said of one filter is not said of the next.
+  const filtersText = filters.toString();
+  useEffect(() => setError(null), [filtersText]);
+
   const print = async () => {
     const read = new AbortController();
     readRef.current = read;
@@ -64,7 +68,7 @@ export const StocktakeCountSheet: React.FC<StocktakeCountSheetProps> = ({ round,
     setError(null);
     let items: CountSheetItem[];
     try {
-      ({ items } = await readJson(`/stocktake-rounds/${round.id}/count-sheet?${filters}`, read.signal));
+      ({ items } = await readJson(`/stocktake-rounds/${round.id}/count-sheet?${filtersText}`, read.signal));
     } catch (err) {
       setIsLoading(false);
       setError(`ไม่สามารถโหลด${COUNT_SHEET_LABEL}ได้ กรุณาลองใหม่`);

@@ -48,7 +48,8 @@ export interface StocktakeRoundEvent {
   recorded_at: string;
 }
 
-// A Material Category under the name it had when it joined the Round, or null for ไม่มีหมวด (#393 SQ1).
+// A Material Category, or null for ไม่มีหมวด, under a name the Round keeps: that of the opening in its scope (#393 SQ1),
+// that of the Item that joined last in the filter (#396 SQ2).
 export type RoundMaterialCategory = NamedListEntry | null;
 
 export interface StocktakeRound extends StocktakeRoundSummary {
