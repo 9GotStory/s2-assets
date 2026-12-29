@@ -10,6 +10,7 @@ import { useMaterialCategoryList } from './materialQueries';
 import {
   NO_MATERIAL_CATEGORY,
   OPEN_STOCKTAKE_ROUND_LABEL,
+  roundFactsError,
   STOCKTAKE_ROUND_LABEL,
   STOCKTAKE_ROUND_REFUSAL_NAMES,
   WHOLE_CATALOG_LABEL,
@@ -59,20 +60,13 @@ export const StocktakeRoundOpenForm: React.FC<StocktakeRoundOpenFormProps> = ({ 
   // An Inactive Material Category still groups the Stock Materials that have it (#175 Q21).
   const categories = useMaterialCategoryList();
 
-  const requestError = (): string | null => {
-    if (name.trim() === '') {
-      return 'กรุณากรอกชื่อรอบ';
-    }
-    return /^[1-9]\d{3}$/.test(fiscalYear.trim()) ? null : `กรุณากรอก${FISCAL_YEAR_LABEL}เป็นปี พ.ศ. 4 หลัก`;
-  };
-
   return (
     <LoanSaveForm
       idPrefix="stocktake-open"
       heading={OPEN_STOCKTAKE_ROUND_LABEL}
       saveUrl="/stocktake-rounds"
       csrfToken={csrfToken}
-      requestError={requestError}
+      requestError={() => roundFactsError({ name, fiscalYear })}
       requestBody={() => ({ name: name.trim(), fiscal_year: Number(fiscalYear.trim()), notes: notes.trim() || null, material_category_ids: categoryIds })}
       refusedList={(body) => refusedOpening(body) ?? refusalProblems(body, STOCKTAKE_ROUND_REFUSAL_NAMES, OPEN_STOCKTAKE_ROUND_LABEL, 'stocktake-open-problems')}
       forbiddenMessage={`คุณไม่มีสิทธิ์${OPEN_STOCKTAKE_ROUND_LABEL}`}

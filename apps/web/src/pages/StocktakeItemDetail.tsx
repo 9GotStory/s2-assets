@@ -7,6 +7,7 @@ import { readJson, useCsrfToken } from '../components/materialQueries';
 import { StocktakeCountForm } from '../components/StocktakeCountForm';
 import { StocktakeCountRevisionList } from '../components/StocktakeCountRevisionList';
 import { StocktakeCountVoidForm } from '../components/StocktakeCountVoidForm';
+import { StocktakeLateAdditionMark } from '../components/StocktakeLateAdditionMark';
 import {
   COUNT_CORRECTION_LABEL,
   COUNT_DIFFERENCE_LABEL,
@@ -222,6 +223,11 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
             <p id="stocktake-item-identity" style={{ margin: '0 0 1rem 0', fontSize: '0.9375rem', color: '#4b5563', whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>
               {itemIdentityLine(facts)}
             </p>
+            {facts.late_addition && (
+              <div style={{ marginBottom: '1rem' }}>
+                <StocktakeLateAdditionMark lateAddition={facts.late_addition} testId="stocktake-late-addition" />
+              </div>
+            )}
             <dl style={factsStyle}>
               <dt style={termStyle}>{MATERIAL_CATEGORY_LABEL}:</dt>
               <dd id="stocktake-item-category" style={valueStyle}>
@@ -328,7 +334,7 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
  * F014-T2 (#394, #392 Q18, Q19): a Stocktake Item's page: what it joined its Round with and its current count, for a holder
  * of material:view; a holder of stocktake:record counts one Not Counted in an open Round here, and goes on to the next.
  * F014-T3 (#395): and counts one again, a holder of stocktake:correct voids its current count, and the page stays; every
- * count of it is listed.
+ * count of it is listed. F014-T4 (#396): a Late Addition says who added it, when and why.
  */
 export const StocktakeItemDetail: React.FC = () => {
   const { id = '', itemId = '' } = useParams();

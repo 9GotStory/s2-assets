@@ -1,7 +1,8 @@
-// What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393), their counts (F014-T2, #394) and the
-// Count Corrections of those (F014-T3, #395), and their labels from GLOSSARY.md (#392).
+// What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393), their counts (F014-T2, #394), the
+// Count Corrections of those (F014-T3, #395), and their Late Additions and Count Sheet (F014-T4, #396), and their labels
+// from GLOSSARY.md (#392).
 
-import { BRAND_LABEL, MODEL_LABEL, NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, SPECIFICATION_LABEL, UNIT_LABEL, type NamedListEntry, type StockMaterialUnit } from './materialFacts';
+import { BRAND_LABEL, MODEL_LABEL, NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, SPECIFICATION_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type NamedListEntry, type StockMaterialUnit } from './materialFacts';
 import type { RefusalNames } from './refusalText';
 import { FISCAL_YEAR_LABEL } from './verificationFacts';
 
@@ -39,6 +40,9 @@ export interface StocktakeRoundList {
 export interface StocktakeRoundEvent {
   id: string;
   kind: StocktakeRoundEventKind;
+  // Why the Round was voided, and each field an edit changed.
+  reason: string | null;
+  changes: { field: 'name' | 'fiscal_year' | 'notes'; before: string | number | null; after: string | number | null }[];
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -54,6 +58,15 @@ export interface StocktakeRound extends StocktakeRoundSummary {
   chosen_material_categories: RoundMaterialCategory[];
   item_material_categories: RoundMaterialCategory[];
   history: StocktakeRoundEvent[];
+  can_manage: boolean;
+  can_correct: boolean;
+}
+
+// Who added an Item to the open Round, when and why.
+export interface LateAddition {
+  recorded_by_username: string;
+  recorded_at: string;
+  reason: string;
 }
 
 // A count as it is kept, its Units under their names now.
@@ -92,7 +105,12 @@ export interface StocktakeItem {
   has_stock_movement: boolean;
   // Null while ยังไม่ได้นับ.
   current_count: StocktakeCount | null;
+  // Null for one of the opening.
+  late_addition: LateAddition | null;
 }
+
+// An Item as the Count Sheet prints it: no quantity the system knows (#392 Q19).
+export type CountSheetItem = Pick<StocktakeItem, 'id' | 'name' | 'brand_name' | 'model' | 'specification' | 'base_unit'>;
 
 // An Item's own page.
 export interface StocktakeItemDetail extends StocktakeItem {
@@ -131,12 +149,14 @@ export const COUNT_DIFFERENCE_LABEL = 'ผลต่าง';
 export const RECOUNT_LABEL = 'นับซ้ำ';
 export const COUNT_CORRECTION_LABEL = 'แก้ไขรายการที่บันทึกผิด';
 export const COUNT_REVISIONS_LABEL = 'ประวัติการนับ';
+export const COUNT_SHEET_LABEL = 'ใบตรวจนับ';
 
 // What the Items of a Round are filtered by, as the API takes it.
 export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
 
 // The filters of a Round's Items, by the names its page's URL, an Item's page and the API give them (#394 R11).
-const ITEM_FILTERS = ['search', 'material_category_id', 'count_result'] as const;
+// `late_addition` is 'true' for the Late Additions alone (#396 SQ3).
+const ITEM_FILTERS = ['search', 'material_category_id', 'count_result', 'late_addition'] as const;
 export type ItemFilter = (typeof ITEM_FILTERS)[number];
 
 /** The query of the filters to which `valueOf` gives a value. */
@@ -170,7 +190,7 @@ export const enteredMoment = (countedAt: string): string | null => {
 };
 
 /** The Brand, Model and Specification an Item joined with, or '' with none. */
-export const itemIdentityLine = ({ brand_name: brand, model, specification }: StocktakeItem): string =>
+export const itemIdentityLine = ({ brand_name: brand, model, specification }: Pick<StocktakeItem, 'brand_name' | 'model' | 'specification'>): string =>
   [brand && `${BRAND_LABEL} ${brand}`, model && `${MODEL_LABEL} ${model}`, specification && `${SPECIFICATION_LABEL} ${specification}`].filter(Boolean).join(' · ');
 
 // The value that stands for ไม่มีหมวด where the API takes the id of a Material Category.
@@ -183,11 +203,35 @@ export const roundCategoryName = (category: RoundMaterialCategory): string => ca
 export const snapshotQuantityLine = ({ snapshot_quantity: quantity, base_unit: unit, has_stock_movement: hasStockMovement }: StocktakeItem): string =>
   `${quantity} ${unit.name}${hasStockMovement ? '' : ` (${NO_STOCK_MOVEMENT_LABEL})`}`;
 
-// The fields of an opening, as a refusal names them (#393).
+// The fields of an opening and of an edit, as a refusal and the Round's history name them (#393, #396).
 export const STOCKTAKE_ROUND_REFUSAL_NAMES: RefusalNames = {
   fields: { name: 'ชื่อรอบ', fiscal_year: FISCAL_YEAR_LABEL, notes: 'หมายเหตุ' },
   line: () => '',
   record: STOCKTAKE_ROUND_LABEL,
+};
+
+/** What an opening or an edit of a Round lacks, before it is sent, or null; the server decides again. */
+export const roundFactsError = ({ name, fiscalYear }: { name: string; fiscalYear: string }): string | null => {
+  if (name.trim() === '') {
+    return 'กรุณากรอกชื่อรอบ';
+  }
+  return /^[1-9]\d{3}$/.test(fiscalYear.trim()) ? null : `กรุณากรอก${FISCAL_YEAR_LABEL}เป็นปี พ.ศ. 4 หลัก`;
+};
+
+// The field of a void of a Round and that of a Late Addition, as their forms and a refusal name them (#396).
+// glossary: no entry — a form field
+export const ROUND_VOID_REASON_LABEL = 'เหตุผลที่ยกเลิกรอบ';
+export const ROUND_VOID_REFUSAL_NAMES: RefusalNames = {
+  fields: { reason: ROUND_VOID_REASON_LABEL },
+  line: () => '',
+  record: STOCKTAKE_ROUND_LABEL,
+};
+// glossary: no entry — a form field
+export const LATE_ADDITION_REASON_LABEL = 'เหตุผลที่เพิ่มเข้ารอบ';
+export const LATE_ADDITION_REFUSAL_NAMES: RefusalNames = {
+  fields: { reason: LATE_ADDITION_REASON_LABEL, stock_material_id: STOCK_MATERIAL_LABEL },
+  line: () => '',
+  record: STOCKTAKE_ITEM_LABEL,
 };
 
 // The fields of a count, as a refusal names them (#394).
