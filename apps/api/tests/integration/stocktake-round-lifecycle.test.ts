@@ -168,17 +168,33 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
       ]);
     });
 
-    it('refuses while the Round holds a count in effect, saying how many, and voids it once its counts are voided', async () => {
-      const id = await open();
-      const [item] = (await itemsOf(id)).items;
-      const count = await counted(id, item.id, { quantity: '3', unit_id: ream });
+    it('refuses while the Round holds a count in effect, saying how many Items are counted, and voids it once its counts are voided', async () => {
+      const three = await materialCategoryNamed();
+      for (let made = 0; made < 3; made += 1) {
+        await created({ material_category_id: three, base_unit: { unit_id: ream, whole_number_only: false } });
+      }
+      const id = await opened([three]);
+      const [first, second] = (await itemsOf(id)).items;
+      const refusedWith = async (countedCount: number) => {
+        const refused = await voidRound(id, { expected_version: 1, reason: 'เปิดผิด' });
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json()).toMatchObject({
+          code: 'STOCKTAKE_ROUND_HAS_COUNTS',
+          message: `The Stocktake Round holds Items with a count in effect: ${countedCount}`,
+          counted_count: countedCount,
+        });
+        expect(await roundOf(id)).toMatchObject({ state: 'OPEN', version: 1, history: [{ kind: 'OPENED' }] });
+      };
+      const count = await counted(id, first.id, { quantity: '3', unit_id: ream });
+      const other = await counted(id, second.id, { quantity: '1', unit_id: ream });
+      const again = await counted(id, second.id, { quantity: '2', unit_id: ream, expected_count_id: other.id });
+      await refusedWith(2);
 
-      const refused = await voidRound(id, { expected_version: 1, reason: 'เปิดผิด' });
-      expect(refused.statusCode).toBe(409);
-      expect(refused.json()).toMatchObject({ code: 'STOCKTAKE_ROUND_HAS_COUNTS', message: 'The Stocktake Round holds 1 count in effect', counted_count: 1 });
-      expect(await roundOf(id)).toMatchObject({ state: 'OPEN', version: 1, history: [{ kind: 'OPENED' }] });
+      await voided(id, second.id, again.id);
+      await voided(id, second.id, other.id);
+      await refusedWith(1);
 
-      await voided(id, item.id, count.id);
+      await voided(id, first.id, count.id);
       expect((await voidRound(id, { expected_version: 1, reason: 'เปิดผิด' })).statusCode).toBe(201);
       expect((await roundOf(id)).state).toBe('VOIDED');
     });

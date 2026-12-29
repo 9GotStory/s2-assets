@@ -771,6 +771,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     // The checkbox leaves the Late Additions alone, each marked with who, when and why.
     const lateFilter = page.getByRole('checkbox', { name: 'เพิ่มเข้ารอบภายหลัง' });
     // Clicked, not checked: the box follows the URL.
+    await expect(lateFilter).not.toBeChecked();
     await lateFilter.click();
     await expect(page).toHaveURL(/\?late_addition=true$/);
     await expect(lateFilter).toBeChecked();
@@ -813,6 +814,10 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.locator('#back-stocktake-round-link').click();
     await expect(page).toHaveURL(/\?late_addition=true$/);
     await expect(lateFilter).toBeChecked();
+    await lateFilter.click();
+    await expect(page).toHaveURL(roundUrl);
+    await expect(lateFilter).not.toBeChecked();
+    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 29');
 
     // A reader prints it too, every Item of the Round and not the page shown alone, and is offered no other action.
     await switchActor(page, context, readerUserId);

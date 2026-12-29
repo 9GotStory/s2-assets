@@ -76,6 +76,7 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await page.goto(round.url);
 
     // The edit: what the form refuses, what the server does, and one saved, with the history of each field.
+    await expect(page.locator('#stocktake-round-actions button')).toHaveText(['แก้ไขข้อมูลรอบ', 'เพิ่มเข้ารอบภายหลัง', 'ยกเลิกรอบ']);
     await editAction.click();
     const name = page.getByLabel('ชื่อรอบ');
     const year = page.locator('#stocktake-edit-fiscal_year');
@@ -116,6 +117,8 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
       /^เปิดรอบ โดย officer_round เมื่อ /,
       /^แก้ไขข้อมูลรอบ โดย officer_round เมื่อ .+ชื่อรอบ: ตรวจนับกลางปี → ตรวจนับปลายปีปีงบประมาณ: 2569 → 2570หมายเหตุ: สองคน → ไม่ระบุ$/,
     ]);
+    // A void alone has a reason.
+    await expect(history.first()).not.toContainText('เหตุผล');
 
     // Another Supply Officer edits it while the form is open: the save is refused as stale, whatever the page has read
     // since, and the reload keeps what is typed and brings the rest, which is then not put back.
@@ -279,6 +282,8 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await submit.click();
     await expect(formError).toHaveText('กรุณาเลือกวัสดุที่จะเพิ่ม');
     await search.fill('ไม่มีวัสดุชื่อนี้');
+    await search.press('2');
+    await expect(search).toHaveValue('ไม่มีวัสดุชื่อนี้2');
     await searchSubmit.click();
     await expect(choices).toHaveText(['ไม่พบวัสดุ']);
     const searching = await holdRead(page, choicesUrl);

@@ -66,9 +66,6 @@ export const StocktakeCountSheet: React.FC<StocktakeCountSheetProps> = ({ round,
     try {
       ({ items } = await readJson(`/stocktake-rounds/${round.id}/count-sheet?${filters}`, read.signal));
     } catch (err) {
-      if (read.signal.aborted) {
-        return;
-      }
       setIsLoading(false);
       setError(`ไม่สามารถโหลด${COUNT_SHEET_LABEL}ได้ กรุณาลองใหม่`);
       const { status } = err as { status?: number };

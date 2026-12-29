@@ -92,7 +92,7 @@ describe('Order of an edit, a void and a Late Addition (Seam A - F014-T4)', () =
 
     expect(kept.statusCode, kept.body).toBe(201);
     expect(res.statusCode, res.body).toBe(409);
-    expect(res.json()).toMatchObject({ code: 'STOCKTAKE_ROUND_HAS_COUNTS', message: 'The Stocktake Round holds 1 count in effect', counted_count: 1 });
+    expect(res.json()).toMatchObject({ code: 'STOCKTAKE_ROUND_HAS_COUNTS', message: 'The Stocktake Round holds Items with a count in effect: 1', counted_count: 1 });
     expect((await roundOf(round)).state).toBe('OPEN');
   });
 

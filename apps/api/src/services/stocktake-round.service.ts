@@ -81,7 +81,7 @@ export class StocktakeRoundHasCountsError extends Error {
   counted_count: number;
 
   constructor(countedCount: number) {
-    super(`The Stocktake Round holds ${countedCount} count${countedCount === 1 ? '' : 's'} in effect`);
+    super(`The Stocktake Round holds Items with a count in effect: ${countedCount}`);
     this.name = 'StocktakeRoundHasCountsError';
     this.counted_count = countedCount;
   }
