@@ -198,6 +198,7 @@ export const STOCKTAKE_COUNT_REFUSAL_NAMES: RefusalNames = {
 };
 
 // The field of a Count Correction, as its form and a refusal name it (#395).
+// glossary: no entry — a form field
 export const COUNT_CORRECTION_REASON_LABEL = 'เหตุผลที่ยกเลิก';
 export const COUNT_CORRECTION_REFUSAL_NAMES: RefusalNames = {
   fields: { reason: COUNT_CORRECTION_REASON_LABEL },
