@@ -288,7 +288,7 @@ describe('Late Addition to a Stocktake Round (Seam A - F014-T4)', () => {
 
       const refused = await api.get(reader, `/stocktake-rounds/${id}/items?late_addition=false`);
       expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('late_addition') });
+      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: late_addition: ') });
     });
 
     it('lists a Material Category once in the filter after a rename, under the name of the Item that joined last, while each Item and the scope keep theirs', async () => {

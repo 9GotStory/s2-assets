@@ -3,7 +3,7 @@ import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { materialRecords } from './support/material-records.ts';
-import { expectNoSidewaysScroll, twoFrames } from './support/page-state.ts';
+import { expectNoSidewaysScroll, readAgain, twoFrames } from './support/page-state.ts';
 import { countPrints } from './support/print.ts';
 import { bangkokToday, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
@@ -415,7 +415,6 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     const roundId = await openRoundId();
     const pencil = (number: number) => itemNamed(roundId, `ดินสอ ${String(number).padStart(2, '0')}`);
     const urlOf = (itemId: string) => `${targetBaseUrl}/stocktake-rounds/${roundId}/items/${itemId}`;
-    const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
     const itemName = page.locator('#stocktake-item-name');
     const quantity = page.locator('#stocktake-count-quantity');
     const unit = page.locator('#stocktake-count-unit');
@@ -444,7 +443,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await quantity.fill('7');
     await note.fill('ชั้นบน');
     const againPage = await holdRead(page, pageUrl);
-    await readAgain();
+    await readAgain(page);
     await againPage.fail(500);
     await expect(pageError).toHaveText('เกิดข้อผิดพลาดในการโหลดรายการตรวจนับ ลองใหม่');
     await expect(itemName).toBeVisible();
@@ -453,7 +452,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(quantity).toHaveValue('7');
     await expect(note).toHaveValue('ชั้นบน');
     const refusedPage = await holdRead(page, pageUrl);
-    await readAgain();
+    await readAgain(page);
     await refusedPage.fail(403);
     await expect(pageError).toHaveText('คุณไม่มีสิทธิ์เข้าถึงรายการตรวจนับ (403 Forbidden)');
     await expect(itemName).toHaveCount(0);
@@ -471,7 +470,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(expected).toHaveText('0 ชิ้น');
     await expect(expectedError).toHaveCount(0);
     const expectedAgain = await holdRead(page, expectedUrl);
-    await readAgain();
+    await readAgain(page);
     await expectedAgain.fail(500);
     await expect(expectedError).toBeVisible();
     await expect(expected).toHaveText('–');
@@ -530,7 +529,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(submit).toHaveCount(0);
     await expect(page.locator('#stocktake-not-counted')).toBeVisible();
     await db.query(`UPDATE user_roles SET role_id = 'SUPPLY_OFFICER' WHERE user_id = $1`, [officerUserId]);
-    await readAgain();
+    await readAgain(page);
     await expect(submit).toBeVisible();
 
     // Saved, but the next Item is not found out: the page shows the count, says so and offers it again.
@@ -577,7 +576,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await submit.click();
     await expect(problems).toHaveText(['หน่วยนับที่เลือกหยุดใช้กับวัสดุนี้แล้ว']);
     await expectThaiAlone(refused);
-    await readAgain();
+    await readAgain(page);
     await expect(unit.locator('option')).toHaveText(['เลือกหน่วยนับ', 'ชิ้น']);
     await expect(unit).toHaveValue('');
     await expect(page.locator('#stocktake-count-difference')).toHaveText('–');
@@ -836,7 +835,6 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
        SELECT 'รอบเก่า ' || n, 2560, '2017-01-01', 'CLOSED', $1, '2017-01-01T00:00:00Z'::timestamptz + n * interval '1 day' FROM generate_series(1, 24) n`,
       [officerUserId]
     );
-    const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
     await loginAs(context, officerUserId);
 
     // The list, a page at a time.
@@ -872,7 +870,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
 
     // A read again that fails hides what the list showed, says so and offers it again.
     const againList = await holdRead(page, listUrl);
-    await readAgain();
+    await readAgain(page);
     await againList.fail(500);
     await expect(listError).toHaveText('เกิดข้อผิดพลาดในการโหลดรอบตรวจนับวัสดุ ลองใหม่');
     await expect(page.locator('#stocktake-round-list-region')).toHaveCount(0);
@@ -916,7 +914,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(roundLoading).toHaveCount(0);
     await expect(roundError).toHaveCount(0);
     const againRound = await holdRead(page, roundUrl);
-    await readAgain();
+    await readAgain(page);
     await againRound.fail(500);
     await expect(roundError).toHaveText('เกิดข้อผิดพลาดในการโหลดรอบตรวจนับวัสดุ ลองใหม่');
     await expect(roundName).toBeVisible();
@@ -944,7 +942,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     // 28 of the opening and the one Journey J3.2 added.
     await expect(itemRows(page)).toHaveCount(4);
     const againItems = await holdRead(page, itemsUrl);
-    await readAgain();
+    await readAgain(page);
     await againItems.fail(500);
     await expect(itemError).toBeVisible();
     await expect(page.locator('#stocktake-item-list, #stocktake-item-count')).toHaveCount(0);

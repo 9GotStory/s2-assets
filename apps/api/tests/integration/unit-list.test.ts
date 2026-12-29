@@ -106,7 +106,7 @@ describe('Unit list (Seam A - F008-T1)', () => {
       const before = await unitCount();
       const res = await addUnit('   ');
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('name') });
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('name must not be blank') });
       expect(await unitCount()).toBe(before);
     });
 

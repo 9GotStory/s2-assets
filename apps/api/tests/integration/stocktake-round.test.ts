@@ -320,7 +320,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
       }
       const missing = await openRound(noName);
       expect(missing.statusCode).toBe(400);
-      expect(missing.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('name') });
+      expect(missing.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid request payload: name: ') });
       expect(await totalRounds()).toBe(0);
 
       // Each at its bound, and blank notes are none.

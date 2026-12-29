@@ -231,7 +231,7 @@ describe('Stock Material Brand and Material Category (Seam A - F008-T4)', () => 
       for (const value of ['not-an-id', 'NONE', '']) {
         const res = await api.get(readonly, `/stock-materials?material_category_id=${value}`);
         expect(res.statusCode, value).toBe(400);
-        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('material_category_id') });
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: material_category_id: ') });
       }
     });
   });

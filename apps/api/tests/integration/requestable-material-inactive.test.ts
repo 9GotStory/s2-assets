@@ -281,7 +281,7 @@ describe('Inactive and reactivate a Requestable Material (Seam A - F009-T7)', ()
       for (const status of ['', 'Inactive', 'deleted']) {
         const res = await api.get(readonly, `/requestable-materials?status=${status}`);
         expect(res.statusCode).toBe(400);
-        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('status') });
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: status: ') });
       }
     });
   });

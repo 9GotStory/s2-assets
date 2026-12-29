@@ -259,7 +259,7 @@ describe('Reassignment from a result (Seam A - F006-T8)', () => {
         { 'x-retry-token': crypto.randomUUID() }
       );
       expect(bulk.statusCode).toBe(400);
-      expect(bulk.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('verification_revision_id') });
+      expect(bulk.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Unrecognized key: "verification_revision_id"') });
       expect(await assignmentOf(assetId)).toEqual(before);
       expect((await assignmentOf(unassigned)).timeline).toEqual([]);
     });

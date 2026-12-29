@@ -145,7 +145,7 @@ describe('Stock Material Minimum Stock (Seam A - F008-T6)', () => {
       for (const value of ['SET', 'none', 'true', '']) {
         const res = await api.get(readonly, `/stock-materials?minimum_stock=${value}`);
         expect(res.statusCode, value).toBe(400);
-        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('minimum_stock') });
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: minimum_stock: ') });
       }
     });
   });

@@ -544,7 +544,7 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       expect((await listOf(`search=${encodeURIComponent(tag)}`, officer)).can_manage).toBe(true);
       const refused = await api.get(readonly, '/opening-balances?state=cancelled');
       expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('state') });
+      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: state: ') });
     });
 
     it('splits two Opening Balances recorded at the same moment across a page break by id', async () => {
