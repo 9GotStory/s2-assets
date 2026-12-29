@@ -159,6 +159,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
 
     await expect(page).toHaveURL(formUrl());
     await expect(entry).toBeVisible();
+    await expect(page.getByText('กำลังโหลดผลการนับ')).toHaveCount(0);
     await expect(page.locator('#stock-adjustment-from-round')).toHaveText(`จากผลการนับ ${ROUND}`);
     await expect(leftOut).toHaveCount(0);
     await expect(date).toHaveValue(daysAgo(2));
@@ -468,6 +469,9 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await expect(page.locator('#stock-adjustment-forbidden')).toBeVisible();
     await twoFrames(page);
     expect(countReads).toEqual([]);
+    await page.goto(formUrl());
+    await expect(page.locator('#stock-adjustment-forbidden')).toBeVisible();
+    await expect(entry).toHaveCount(0);
 
     // Without a count, the form and the page of a Stock Adjustment say nothing of one.
     await switchActor(page, context, officerUserId);
