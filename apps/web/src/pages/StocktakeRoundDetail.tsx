@@ -15,6 +15,7 @@ import {
   CURRENT_COUNT_LABEL,
   itemFilterQuery,
   itemIdentityLine,
+  MOVEMENT_TO_REVIEW_LABEL,
   NO_MATERIAL_CATEGORY,
   NOT_COUNTED_LABEL,
   roundCategoryName,
@@ -26,6 +27,7 @@ import {
   STOCKTAKE_START_DATE_LABEL,
   WHOLE_CATALOG_LABEL,
   WITH_DIFFERENCE_LABEL,
+  WITH_MOVEMENT_TO_REVIEW_LABEL,
   type ItemFilter,
   type StocktakeItem,
   type StocktakeItemPage,
@@ -62,6 +64,7 @@ const ItemRow: React.FC<{ item: StocktakeItem; to: string }> = ({ item, to }) =>
         </Link>
         {!item.is_active && <span style={badgeStyle}>{INACTIVE_LABEL}</span>}
         <span style={badgeStyle}>{count ? countDifferenceLine(count.count_difference, count.base_unit.name) : NOT_COUNTED_LABEL}</span>
+        {item.has_movement_to_review && <span style={{ ...badgeStyle, backgroundColor: '#fef3c7', color: '#92400e' }}>{MOVEMENT_TO_REVIEW_LABEL}</span>}
       </div>
       {identity !== '' && <div style={{ whiteSpace: 'pre-line' }}>{identity}</div>}
       <div>
@@ -91,6 +94,14 @@ const RoundEventItem: React.FC<{ event: StocktakeRoundEvent }> = ({ event }) => 
   </li>
 );
 
+// A filter that only narrows, 'true' in the URL or left out of it.
+const OnlyThoseFilter: React.FC<{ id: string; label: string; value: string; onChange: (value: string) => void }> = ({ id, label, value, onChange }) => (
+  <label htmlFor={id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem', color: '#374151' }}>
+    <input id={id} type="checkbox" checked={value !== ''} onChange={(e) => onChange(e.target.checked ? 'true' : '')} />
+    {label}
+  </label>
+);
+
 // The Round's Items by Material Category then name, with the filters, the search, the pages and, in an open Round, the
 // Count Sheet of the filters in use.
 const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => void }> = ({ round, onPermissionRevoked }) => {
@@ -102,6 +113,7 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
   const categoryId = params.get('material_category_id') ?? '';
   const countResult = params.get('count_result') ?? '';
   const lateAddition = params.get('late_addition') ?? '';
+  const movementToReview = params.get('movement_to_review') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const [draft, setDraft] = useState(search);
 
@@ -109,7 +121,7 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
   const filtersWith = (next: Partial<Record<ItemFilter, string>> = {}): URLSearchParams => itemFilterQuery((name) => next[name] ?? params.get(name));
 
   const items = useQuery<StocktakeItemPage, Error & { status?: number }>({
-    queryKey: ['stocktake-items', roundId, search, categoryId, countResult, lateAddition, offset],
+    queryKey: ['stocktake-items', roundId, search, categoryId, countResult, lateAddition, movementToReview, offset],
     queryFn: ({ signal }) => {
       const query = filtersWith();
       query.set('limit', String(PAGE_SIZE));
@@ -149,6 +161,7 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
     chosenCategory !== undefined && `${MATERIAL_CATEGORY_LABEL}: ${roundCategoryName(chosenCategory)}`,
     countResult && `${CURRENT_COUNT_LABEL}: ${COUNT_RESULT_LABELS[countResult as keyof typeof COUNT_RESULT_LABELS]}`,
     lateAddition && LATE_ADDITION_LABEL,
+    movementToReview && MOVEMENT_TO_REVIEW_LABEL,
   ].filter((line): line is string => Boolean(line));
 
   return (
@@ -211,10 +224,8 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
             </option>
           ))}
         </select>
-        <label htmlFor="stocktake-item-late-filter" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem', color: '#374151' }}>
-          <input id="stocktake-item-late-filter" type="checkbox" checked={lateAddition !== ''} onChange={(e) => show({ late_addition: e.target.checked ? 'true' : '' })} />
-          {LATE_ADDITION_LABEL}
-        </label>
+        <OnlyThoseFilter id="stocktake-item-late-filter" label={LATE_ADDITION_LABEL} value={lateAddition} onChange={(value) => show({ late_addition: value })} />
+        <OnlyThoseFilter id="stocktake-item-review-filter" label={MOVEMENT_TO_REVIEW_LABEL} value={movementToReview} onChange={(value) => show({ movement_to_review: value })} />
       </div>
       {round.state === 'OPEN' && <StocktakeCountSheet round={round} filters={filtersWith()} filterLines={filterLines} onPermissionRevoked={onPermissionRevoked} />}
 
@@ -284,15 +295,7 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
   const loadError = LOAD_ERRORS[Number(round.error?.status)];
   const facts = loadError ? undefined : round.data;
   const isOpen = facts?.state === 'OPEN';
-  // The token once read stays: a later check of the session that fails takes no form away with what is typed in it (#396
-  // D2), and the server refuses a save whose session has ended.
-  const readToken = useCsrfToken(isOpen).data ?? null;
-  const [csrfToken, setCsrfToken] = useState<string | null>(null);
-  useEffect(() => {
-    if (readToken !== null) {
-      setCsrfToken(readToken);
-    }
-  }, [readToken]);
+  const csrfToken = useCsrfToken(isOpen).data ?? null;
 
   const readAgain = () => void round.refetch();
   // Reads the Round and its Items again, and answers the Round, or null when it could not be read.
@@ -370,6 +373,10 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
               <dd id="stocktake-round-difference-count" style={valueStyle}>
                 {facts.difference_count}
               </dd>
+              <dt style={termStyle}>{WITH_MOVEMENT_TO_REVIEW_LABEL}:</dt>
+              <dd id="stocktake-round-movement-to-review-count" style={valueStyle}>
+                {facts.movement_to_review_count}
+              </dd>
             </dl>
 
             {isOpen && csrfToken !== null && (
@@ -404,6 +411,7 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * Category then name, filtered by Material Category and searched by name, Brand and Model, for a holder of material:view.
  * F014-T2 (#394): and how far its count has come, with the Items filtered by the result of theirs. F014-T4 (#396): and its
  * edit, its void and its Late Additions, which are marked and may be filtered by, and the Count Sheet of the filters in use.
+ * F014-T5 (#397): so are the Items whose count has a Movement to Review, and the Round says how many there are.
  */
 export const StocktakeRoundDetail: React.FC = () => {
   const { id = '' } = useParams();

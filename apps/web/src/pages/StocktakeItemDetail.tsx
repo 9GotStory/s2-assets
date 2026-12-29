@@ -8,6 +8,7 @@ import { StocktakeCountForm } from '../components/StocktakeCountForm';
 import { StocktakeCountRevisionList } from '../components/StocktakeCountRevisionList';
 import { StocktakeCountVoidForm } from '../components/StocktakeCountVoidForm';
 import { StocktakeLateAdditionMark } from '../components/StocktakeLateAdditionMark';
+import { StocktakeMovementsToReview } from '../components/StocktakeMovementsToReview';
 import {
   COUNT_CORRECTION_LABEL,
   COUNT_DIFFERENCE_LABEL,
@@ -94,9 +95,11 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
   const [params] = useSearchParams();
   const carriedCountedAt = params.get('counted_at');
   const filters = itemFilterQuery((name) => params.get(name));
-  // The result filter does not narrow what is next: an Item Not Counted has no result (#394 R10).
+  // Neither the result filter nor that of the Movements to Review narrows what is next: an Item Not Counted has no result
+  // (#394 R10) and none of those (F014-T5, #397 R8).
   const nextFilters = new URLSearchParams(filters);
   nextFilters.delete('count_result');
+  nextFilters.delete('movement_to_review');
   // The first count this page saved, with the Counted At it was given, while it is the current one and no form is opened on it.
   const [saved, setSaved] = useState<{ justCounted: JustCounted; countedAt: string | null } | null>(null);
   // The form open, and the count it is for.
@@ -167,9 +170,10 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
     setOpenForm({ kind, countId });
   };
 
-  // The page shows what a save made the current count from here on, and reads its history again.
+  // The page shows what a save made the current count from here on, and reads its history and its Movements to Review again:
+  // those shown were the count's before it (F014-T5, #397 R10).
   const showCurrent = (count: StocktakeCount | null) => {
-    queryClient.setQueryData<ItemDetail>(itemKey, (page) => page && { ...page, current_count: count });
+    queryClient.setQueryData<ItemDetail>(itemKey, (page) => page && { ...page, current_count: count, movements_to_review: { items: [], base_quantity: '0' } });
     void item.refetch();
   };
   const formEvents = {
@@ -254,6 +258,7 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
                 {NOT_COUNTED_LABEL}
               </p>
             )}
+            <StocktakeMovementsToReview movements={facts.movements_to_review} />
 
             {next.isFetching && (
               <div role="status" aria-busy="true" style={{ padding: '1rem 0', color: '#6b7280', fontSize: '0.875rem' }}>
@@ -334,7 +339,8 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
  * F014-T2 (#394, #392 Q18, Q19): a Stocktake Item's page: what it joined its Round with and its current count, for a holder
  * of material:view; a holder of stocktake:record counts one Not Counted in an open Round here, and goes on to the next.
  * F014-T3 (#395): and counts one again, a holder of stocktake:correct voids its current count, and the page stays; every
- * count of it is listed. F014-T4 (#396): a Late Addition says who added it, when and why.
+ * count of it is listed. F014-T4 (#396): a Late Addition says who added it, when and why. F014-T5 (#397): and the
+ * Movements to Review of the current count are listed under it.
  */
 export const StocktakeItemDetail: React.FC = () => {
   const { id = '', itemId = '' } = useParams();

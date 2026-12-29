@@ -34,13 +34,14 @@ export const useSourcePartyList = () =>
 export const useSourceTypeList = () =>
   useQuery<CatalogList, Error & { status?: number }>({ queryKey: ['source-types'], queryFn: ({ signal }) => readJson('/source-types', signal) });
 
-/** The session's CSRF token for a catalog write, read once `enabled`, or null when there is none. */
+/**
+ * The session's CSRF token for a write, read once `enabled`, or null when the session has none. A check of the session that
+ * fails is a failed read, so the token read before it stays, and with it the form it is for and what is typed there; the
+ * server refuses a save whose session has ended (F014-T5, #397 R11).
+ */
 export const useCsrfToken = (enabled: boolean) =>
   useQuery<string | null>({
     queryKey: ['stock-material-session'],
-    queryFn: async ({ signal }) => {
-      const res = await fetch('/auth/session-check', { credentials: 'include', signal });
-      return res.ok ? ((await res.json()).csrfToken ?? null) : null;
-    },
+    queryFn: async ({ signal }) => (await readJson('/auth/session-check', signal)).csrfToken ?? null,
     enabled,
   });

@@ -49,6 +49,12 @@ const LateAdditionSchema = z.object({ stock_material_id: z.string(), reason: z.s
 
 const RoundListQuerySchema = z.object(pageQueryFields).strict();
 
+// A filter that only narrows: 'true', or left out.
+const onlyThose = z
+  .literal('true')
+  .transform(() => true as const)
+  .optional();
+
 const itemFilterFields = {
   search: stocktakeItemSearchField,
   material_category_id: z
@@ -58,12 +64,10 @@ const itemFilterFields = {
     .transform((id) => id.trim())
     .optional(),
   // F014-T4 (#396 SQ3): the Late Additions alone.
-  late_addition: z
-    .literal('true')
-    .transform(() => true as const)
-    .optional(),
+  late_addition: onlyThose,
 };
-const CountSheetQuerySchema = z.object({ ...itemFilterFields, count_result: z.enum(COUNT_RESULT_NAMES).optional() }).strict();
+// F014-T5 (#397 R7): and by what only a current count has, its result and a Movement to Review.
+const CountSheetQuerySchema = z.object({ ...itemFilterFields, count_result: z.enum(COUNT_RESULT_NAMES).optional(), movement_to_review: onlyThose }).strict();
 const ItemListQuerySchema = CountSheetQuerySchema.extend(pageQueryFields).strict();
 const NextItemQuerySchema = z.object(itemFilterFields).strict();
 const ExpectedQuantityQuerySchema = z.object({ counted_at: z.string().optional() }).strict();
@@ -239,8 +243,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
 
   /**
    * GET /stocktake-rounds/:id
-   * A Stocktake Round's page: its facts, the Material Categories it was opened with, how many Items it holds and its
-   * history. F014-T4 (#396 R7): and `can_manage`, whether the reader may edit it or add to it (stocktake:manage), and
+   * A Stocktake Round's page: its facts, the Material Categories it was opened with, its figures and its history.
+   * F014-T4 (#396 R7): and `can_manage`, whether the reader may edit it or add to it (stocktake:manage), and
    * `can_correct`, whether they may void it (stocktake:correct). A failed lookup fails closed.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
@@ -262,8 +266,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
   /**
    * GET /stocktake-rounds/:id/items
    * The Stocktake Items of a Round by Material Category then name, a page at a time, by Material Category, by text in the
-   * name, Brand or Model, by the result of their count, and by whether they are Late Additions (F014-T4, #396), each as it
-   * joined with its current count.
+   * name, Brand or Model, by the result of their count, by whether they are Late Additions (F014-T4, #396) and by whether
+   * their count has a Movement to Review (F014-T5, #397), each as it joined with its current count.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stocktake-rounds/:id/items', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
@@ -305,7 +309,9 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
    * GET /stocktake-rounds/:id/items/:itemId
    * F014-T2 (#394): a Stocktake Item's page: how it joined, its current count, the Units it may be counted in, and
    * `can_record`, whether the reader may count (stocktake:record); F014-T3 (#395): every count of it, and `can_correct`,
-   * whether the reader may void one (stocktake:correct). A failed lookup fails closed.
+   * whether the reader may void one (stocktake:correct); F014-T5 (#397): the Movements to Review of its current count, the
+   * id of a Material Issue, a Material Return and a Replacement only for a holder of material-request:view. A failed lookup
+   * fails closed.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stocktake-rounds/:id/items/:itemId', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
@@ -314,7 +320,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
     if (named === null) {
       return reply.status(400).send(INVALID_ITEM_ID);
     }
-    const item = await stocktakeReadService.item(named.roundId, named.itemId);
+    const mayViewMaterialRequests = await capabilityService.hasCapability(request.user!.id, 'material-request:view');
+    const item = await stocktakeReadService.item(named.roundId, named.itemId, { mayViewMaterialRequests });
     if (!item) {
       return reply.status(404).send(ITEM_NOT_FOUND);
     }

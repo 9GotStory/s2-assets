@@ -40,6 +40,29 @@ export const stockKnownAt = (stockMaterialId: string, moment: string): string =>
     WHERE sk.stock_material_id = ${stockMaterialId})`;
 
 /**
+ * F014-T5 (#397): a LATERAL subquery for `CROSS JOIN LATERAL` or `EXISTS`, giving the Movements to Review
+ * (รายการเคลื่อนไหวที่ต้องตรวจสอบ) of the Count Revision joined as `count` of the Stock Material whose id is the SQL expression
+ * `stockMaterialId` (#392 Q10): its Stock Movements dated on or before the Bangkok day of Counted At that the Expected
+ * Quantity of `stockKnownAt` left out, being recorded after Counted At, or begun before the count and finished after it,
+ * which their later recording number tells (Q24). Each has every column of stock_movements and `timing`, 'SAME_DAY'
+ * (วันเดียวกับที่นับ) or 'BACKDATED' (ย้อนหลัง).
+ */
+export const movementsToReviewOf = (stockMaterialId: string, count: string): string =>
+  `(SELECT tr.*, CASE WHEN tr.effective_date = counting.day THEN 'SAME_DAY' ELSE 'BACKDATED' END AS timing
+    FROM stock_movements tr
+    CROSS JOIN (SELECT (${count}.counted_at AT TIME ZONE 'Asia/Bangkok')::date AS day) counting
+    WHERE tr.stock_material_id = ${stockMaterialId}
+      AND tr.effective_date <= counting.day
+      AND (tr.recorded_at > ${count}.counted_at OR tr.recording_number > ${count}.last_recording_number))`;
+
+/**
+ * The order of the Stock Movements joined as `movement` in the business timeline: Effective Date, then Recorded At, then
+ * id (MSL-07, MSL-12). F010-T6 (#237 build decision 5): at one Effective Date and Recorded At, as a Receipt Correction
+ * records them, a Reversal comes before any other kind.
+ */
+export const timelineOrder = (movement: string): string => `${movement}.effective_date, ${movement}.recorded_at, ${movement}.kind <> 'REVERSAL', ${movement}.id`;
+
+/**
  * SQL holding when a Stock Material is Low Stock, over the figures joined as `figures` (from `stockFiguresOf`) and its
  * Minimum Stock, the SQL expression `minimumStock`: it has a Stock Movement, a Minimum Stock is set, and its Current
  * Stock is below it (Q22, MC-20).
@@ -52,12 +75,10 @@ export const lowStock = (figures: string, minimumStock: string): string =>
  * `stockMaterialId`, each with every column of stock_movements and:
  * - `balance`: the sum of the Base Quantities up to and including it, the stock right after it (#231 P3);
  * - `position`: its place in the business timeline, from 1.
- * Both follow the timeline: Effective Date, then Recorded At, then id (MSL-07, MSL-12), so a backdated fact takes its
- * place by its Effective Date. F010-T6 (#237 build decision 5): at one Effective Date and Recorded At, as a Receipt
- * Correction records them, a Reversal comes before any other kind, so the balance between it and its new Stock
- * Movement is always the stock taken back. The window spans every Stock Movement of the Stock Material, so a filter
- * over the rows keeps each balance the whole ledger's: the ledger never restarts at a new year (MSL-09; #235 start
- * decision 4).
+ * Both follow the timeline of `timelineOrder`, so a backdated fact takes its place by its Effective Date, and the balance
+ * between a Reversal and the new Stock Movement of its correction is always the stock taken back. The window spans every
+ * Stock Movement of the Stock Material, so a filter over the rows keeps each balance the whole ledger's: the ledger never
+ * restarts at a new year (MSL-09; #235 start decision 4).
  * F013-T9 (#342 SQ1): and `negative_running_balance`, holding on the last Stock Movement of an Effective Date when the
  * balance after it is below nothing: the Negative Running Balance (คงเหลือติดลบย้อนหลัง, #332 P4, ADR 0006) is counted by
  * date, so the Reversal a correction records before its new Stock Movement, and a Stock Movement reversed on its own
@@ -72,7 +93,7 @@ function stockLedgerOver(movements: string, stockMaterialId: string): string {
            (sum(sl.base_quantity) OVER timeline < 0 AND lead(sl.effective_date) OVER timeline IS DISTINCT FROM sl.effective_date) AS negative_running_balance
     FROM ${movements} sl
     WHERE sl.stock_material_id = ${stockMaterialId}
-    WINDOW timeline AS (ORDER BY sl.effective_date, sl.recorded_at, sl.kind <> 'REVERSAL', sl.id))`;
+    WINDOW timeline AS (ORDER BY ${timelineOrder('sl')}))`;
 }
 
 /**

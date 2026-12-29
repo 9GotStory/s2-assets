@@ -2,9 +2,11 @@ import pg from 'pg';
 import { containsPattern } from './asset-lookups.ts';
 import type { NamedListEntry } from './catalog-list-entries.ts';
 import { bangkokDate } from './assignment.service.ts';
-import { fiscalYearOf } from './current-stock.ts';
+import { fiscalYearOf, movementsToReviewOf } from './current-stock.ts';
 import { stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { countRevisionsOf, currentCount, currentCountsOf, enteredCountedAt, stockAtCount, type ListedStocktakeCount, type StocktakeCount } from './stocktake-count-read.ts';
+import type { SourceGrants } from './stock-movements.ts';
+import { movementsToReviewOfCount, type MovementsToReview } from './stocktake-movements-to-review.ts';
 
 // ไม่มีหมวด, where a Round is opened or its Items are filtered by Material Category id (#392 Q3, Q18).
 export const NO_MATERIAL_CATEGORY = 'none';
@@ -26,6 +28,8 @@ export interface StocktakeRoundFigures {
   counted_count: number;
   not_counted_count: number;
   difference_count: number;
+  // F014-T5 (#397 SQ1): those whose current count has a Movement to Review, however many.
+  movement_to_review_count: number;
 }
 
 // One row of the "รอบตรวจนับวัสดุ" list.
@@ -98,6 +102,12 @@ export interface StocktakeItemRow {
   late_addition: { recorded_by: string; recorded_by_username: string; recorded_at: string; reason: string } | null;
 }
 
+// An Item as the Round's page lists it.
+export interface ListedStocktakeItem extends StocktakeItemRow {
+  // F014-T5 (#397 R6): whether its current count has a Movement to Review (รายการเคลื่อนไหวที่ต้องตรวจสอบ).
+  has_movement_to_review: boolean;
+}
+
 // F014-T2 (#394): an Item's own page.
 export interface StocktakeItemDetail extends StocktakeItemRow {
   round: { id: string; name: string; state: StocktakeRoundState };
@@ -107,10 +117,12 @@ export interface StocktakeItemDetail extends StocktakeItemRow {
   units: StockMaterialUnit[];
   // F014-T3 (#395 R6): every count of it, newest first, voided ones included.
   count_revisions: ListedStocktakeCount[];
+  // F014-T5 (#397): the Movements to Review of its current count.
+  movements_to_review: MovementsToReview;
 }
 
 export interface StocktakeItemPage {
-  items: StocktakeItemRow[];
+  items: ListedStocktakeItem[];
   limit: number;
   offset: number;
   total_count: number;
@@ -129,7 +141,13 @@ export interface StocktakeItemFilters {
   count_result?: CountResult;
   // F014-T4 (#396 SQ3): the Late Additions alone.
   late_addition?: true;
+  // F014-T5 (#397 R7): those with a Movement to Review alone.
+  movement_to_review?: true;
 }
+
+// SQL holding for an Item joined as `item` whose current count, joined as `cc`, has a Movement to Review (F014-T5, #397);
+// not for one Not Counted, whose `cc` is null.
+const hasMovementToReview = (item: string): string => `EXISTS ${movementsToReviewOf(`${item}.stock_material_id`, 'cc')}`;
 
 // The facts of the Round `r` that the list and its page share.
 const ROUND_COLUMNS = `r.id, r.name, r.fiscal_year, to_char(r.start_date, 'YYYY-MM-DD') AS start_date, r.state`;
@@ -137,7 +155,8 @@ const ROUND_COLUMNS = `r.id, r.name, r.fiscal_year, to_char(r.start_date, 'YYYY-
 // A LATERAL subquery for `CROSS JOIN LATERAL`: the figures of the Round whose id is the SQL expression `roundId`.
 const roundFigures = (roundId: string): string =>
   `(SELECT count(*)::int AS item_count, count(cc.id)::int AS counted_count, (count(*) - count(cc.id))::int AS not_counted_count,
-           (count(*) FILTER (WHERE cc.count_difference <> 0))::int AS difference_count
+           (count(*) FILTER (WHERE cc.count_difference <> 0))::int AS difference_count,
+           (count(*) FILTER (WHERE ${hasMovementToReview('i')}))::int AS movement_to_review_count
     FROM stocktake_items i
     LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
     WHERE i.stocktake_round_id = ${roundId})`;
@@ -151,7 +170,10 @@ export async function stocktakeRoundFiguresOf(client: pg.PoolClient, roundId: st
 const itemOrder = (item: string): string => `lower(${item}.material_category_name) NULLS LAST, lower(${item}.name), ${item}.id`;
 
 // SQL holding for an Item joined as `i`, its current count as `cc`, that passes `filters`; it adds their values to `params`.
-const passes = ({ search, material_category_id: categoryId, count_result: countResult, late_addition: lateAddition }: StocktakeItemFilters, params: unknown[]): string => {
+const passes = (
+  { search, material_category_id: categoryId, count_result: countResult, late_addition: lateAddition, movement_to_review: movementToReview }: StocktakeItemFilters,
+  params: unknown[]
+): string => {
   const conditions = ['true'];
   if (search !== undefined) {
     params.push(containsPattern(search));
@@ -168,6 +190,9 @@ const passes = ({ search, material_category_id: categoryId, count_result: countR
   }
   if (lateAddition) {
     conditions.push(`i.joined_as = 'LATE_ADDITION'`);
+  }
+  if (movementToReview) {
+    conditions.push(hasMovementToReview('i'));
   }
   return conditions.join(' AND ');
 };
@@ -293,9 +318,10 @@ export class StocktakeReadService {
             ),
             counted AS (SELECT count(*)::int AS total_count FROM filtered),
             paged AS (SELECT * FROM filtered f ORDER BY ${itemOrder('f')} LIMIT $${params.length - 1} OFFSET $${params.length})
-       SELECT p.*, trim_scale(p.snapshot_quantity)::text AS snapshot, u.username AS added_by_username, c.total_count
+       SELECT p.*, trim_scale(p.snapshot_quantity)::text AS snapshot, u.username AS added_by_username, ${hasMovementToReview('p')} AS has_movement_to_review, c.total_count
        FROM counted c
        LEFT JOIN paged p ON true
+       LEFT JOIN LATERAL ${currentCount('p.id')} cc ON true
        LEFT JOIN users u ON u.id = p.recorded_by
        ORDER BY ${itemOrder('p')}`,
       params
@@ -303,7 +329,7 @@ export class StocktakeReadService {
     const totalCount: number = res.rows[0].total_count;
     const rows = res.rows.filter((row: any) => row.id !== null);
     const counts = await currentCountsOf(this.db, rows.map((row: any) => row.id));
-    const items: StocktakeItemRow[] = rows.map((row: any) => itemOf(row, counts.get(row.id)));
+    const items: ListedStocktakeItem[] = rows.map((row: any) => ({ ...itemOf(row, counts.get(row.id)), has_movement_to_review: row.has_movement_to_review }));
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
   }
 
@@ -331,8 +357,11 @@ export class StocktakeReadService {
     return (await this.db.query('SELECT 1 FROM stocktake_rounds WHERE id = $1', [roundId])).rowCount > 0;
   }
 
-  /** F014-T2 (#394): the Item `itemId` of the Round `roundId`, with its current count and the Units it may be counted in, or null when there is none. */
-  async item(roundId: string, itemId: string): Promise<StocktakeItemDetail | null> {
+  /**
+   * F014-T2 (#394): the Item `itemId` of the Round `roundId`, with its current count and the Units it may be counted in, or
+   * null when there is none. F014-T5 (#397): `mayViewMaterialRequests` as in `movementsToReviewOfCount`.
+   */
+  async item(roundId: string, itemId: string, grants: SourceGrants): Promise<StocktakeItemDetail | null> {
     const res = await this.db.query(
       `SELECT i.*, trim_scale(i.snapshot_quantity)::text AS snapshot, u.username AS added_by_username, r.name AS round_name, r.state AS round_state
        FROM stocktake_items i JOIN stocktake_rounds r ON r.id = i.stocktake_round_id JOIN users u ON u.id = i.recorded_by
@@ -344,13 +373,14 @@ export class StocktakeReadService {
       return null;
     }
     const units = await stockMaterialUnitsOf(this.db, row.stock_material_id);
-    const counts = await currentCountsOf(this.db, [itemId]);
+    const count = (await currentCountsOf(this.db, [itemId])).get(itemId);
     return {
-      ...itemOf(row, counts.get(itemId)),
+      ...itemOf(row, count),
       round: { id: roundId, name: row.round_name, state: row.round_state },
       joined_at: row.joined_at.toISOString(),
       units: units.filter((unit) => unit.is_active),
       count_revisions: await countRevisionsOf(this.db, itemId),
+      movements_to_review: await movementsToReviewOfCount(this.db, count?.id, grants),
     };
   }
 
@@ -377,7 +407,7 @@ export class StocktakeReadService {
    * `filters`, starting again from the first past the last one; `next_item` is null when none of them is Not Counted. Null
    * when there is no such Item.
    */
-  async nextNotCounted(roundId: string, itemId: string, filters: Omit<StocktakeItemFilters, 'count_result'>): Promise<{ next_item: { id: string; name: string } | null } | null> {
+  async nextNotCounted(roundId: string, itemId: string, filters: Omit<StocktakeItemFilters, 'count_result' | 'movement_to_review'>): Promise<{ next_item: { id: string; name: string } | null } | null> {
     if (!(await this.hasItem(roundId, itemId))) {
       return null;
     }
