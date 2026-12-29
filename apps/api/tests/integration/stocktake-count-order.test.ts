@@ -73,8 +73,7 @@ describe('Order of a count (Seam A - F014-T2)', () => {
       .toBe(1);
 
   // The moment the last Stock Movement of `material` was recorded, against the current count of `stocktakeItem`: whether
-  // it is not after Counted At, and whether its recording number is one the count saw (Q24). T5 (#397) shows both; until
-  // then no read gives the last recording number.
+  // it is not after Counted At, and whether its recording number is one the count saw (Q24), which no read gives.
   const lastMovementAgainst = async (material: string, stocktakeItem: string) =>
     (
       await api.pool.query(
@@ -140,6 +139,7 @@ describe('Order of a count (Seam A - F014-T2)', () => {
     expect(res.json()).toMatchObject({ expected_quantity: '15', count_difference: '0' });
     expect(new Date(res.json().counted_at).getTime()).toBeGreaterThanOrEqual(waitedUntil);
     expect(await lastMovementAgainst(material, stocktakeItem)).toEqual({ recorded_by_counted_at: true, seen: true });
+    expect((await itemOf(round, stocktakeItem)).movements_to_review.items).toEqual([]);
   });
 
   it('holds back a Material Issue that comes while it is being saved, which is left out with a later recording number (L4)', async () => {
@@ -175,7 +175,11 @@ describe('Order of a count (Seam A - F014-T2)', () => {
     expect(res!.statusCode, res!.body).toBe(201);
     expect(res!.json()).toMatchObject({ expected_quantity: '20', count_difference: '0' });
     expect(await lastMovementAgainst(material, stocktakeItem)).toEqual({ recorded_by_counted_at: true, seen: false });
-    expect((await itemOf(round, stocktakeItem)).current_count).toEqual(res!.json());
+    // So it is a Movement to Review by its recording number alone (F014-T5, #397).
+    const page = await itemOf(round, stocktakeItem);
+    expect(page.current_count).toEqual(res!.json());
+    expect(page.movements_to_review).toMatchObject({ items: [{ kind: 'MATERIAL_ISSUE', base_quantity: '-5', timing: 'SAME_DAY' }], base_quantity: '-5' });
+    expect(new Date(page.movements_to_review.items[0].recorded_at).getTime()).toBeLessThanOrEqual(new Date(page.current_count.counted_at).getTime());
   });
 
   // Each rule read from the Units, against a Units write that changes it (L6).

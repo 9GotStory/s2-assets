@@ -800,11 +800,13 @@ replaced by a Recount stays as it is.
 
 **Movement to Review** (รายการเคลื่อนไหวที่ต้องตรวจสอบ):
 A Stock Movement that a current count's Expected Quantity leaves out, being recorded after its
-Counted At, yet dated on or before the day of the count: on that day (วันเดียวกับที่นับ), or earlier
-and entered late (ย้อนหลัง), a Reversal included. The Stock Movement of a Stock Adjustment that cites
-that count is never one. It is shown with the count for someone to check; the system changes no
-count for it, never says which record is wrong and never reopens a Round. A Recount ends it, since
-the new count's Expected Quantity takes those Stock Movements in.
+Counted At, or begun before the count was saved and finished after it, yet dated on or before the day
+of the count: on that day (วันเดียวกับที่นับ), or earlier and entered late (ย้อนหลัง), a Reversal
+included. The Stock Movement of a Stock Adjustment that cites that count is never one. It is shown
+with the count for someone to check; the system changes no count for it, never says which record is
+wrong and never reopens a Round. A Stocktake Round says how many of its Items have one
+(มีรายการเคลื่อนไหวที่ต้องตรวจสอบ), however many each has. A Recount ends it, since the new count's
+Expected Quantity takes those Stock Movements in.
 
 **Adjusted** (ปรับยอดแล้ว):
 A current count whose Count Difference an Adjustment Line in effect cites. It is read from that

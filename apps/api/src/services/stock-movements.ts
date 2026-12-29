@@ -205,9 +205,13 @@ export interface StockMovementSource {
   number: string;
 }
 
-// A row of a Stock Material's รายการเคลื่อนไหว table (#231 Q23, P6).
-export interface StockLedgerRow extends StockMovementRow {
+// A Stock Movement with the record that made it.
+export interface SourcedStockMovementRow extends StockMovementRow {
   source: StockMovementSource;
+}
+
+// A row of a Stock Material's รายการเคลื่อนไหว table (#231 Q23, P6).
+export interface StockLedgerRow extends SourcedStockMovementRow {
   // The stock right after it, in the Base Unit (P3).
   balance: string;
   // F013-T9 (#342 SQ1): คงเหลือติดลบย้อนหลัง, on the last row of a date that ends below nothing.
@@ -252,6 +256,29 @@ const sourceOf = (row: any, mayViewMaterialRequests: boolean): StockMovementSour
   return { kind: 'MATERIAL_ISSUE', id: mayViewMaterialRequests ? row.material_issue_id : null, number: row.issue_number };
 };
 
+// F014-T5 (#397): a Stock Movement with its source, for the ledger and the Movements to Review of a count alike.
+/** The columns of the Stock Movement `alias` that `sourcedStockMovementOf` reads, from the joins of `joinStockMovementSource`. */
+export const sourcedStockMovementColumns = (alias: string): string =>
+  `${stockMovementColumns(alias)},
+   ob.id AS opening_balance_id, ob.opening_balance_number::text AS opening_balance_number,
+   mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number, mi.id AS material_issue_id, mi.issue_number::text AS issue_number,
+   mrt.id AS material_return_id, mrt.return_number::text AS return_number, rpl.id AS replacement_id, rpl.replacement_number::text AS replacement_number,
+   adj.id AS stock_adjustment_id, adj.adjustment_number::text AS adjustment_number`;
+
+export const joinStockMovementSource = (alias: string): string =>
+  `${joinStockMovementNames(alias)}
+   ${joinOpeningBalanceOfLine('ob', `${alias}.opening_balance_line_id`)}
+   ${joinMaterialReceiptOfLine('mr', `${alias}.material_receipt_line_id`)}
+   ${joinMaterialIssueOfLine('mi', `${alias}.material_issue_line_id`)}
+   ${joinMaterialReturnOfLine('mrt', `${alias}.material_return_line_id`)}
+   ${joinReplacementOfLine('rpl', `${alias}.replacement_line_id`)}
+   ${joinStockAdjustmentOfLine('adj', `${alias}.stock_adjustment_line_id`)}`;
+
+export const sourcedStockMovementOf = (row: any, { mayViewMaterialRequests }: { mayViewMaterialRequests: boolean }): SourcedStockMovementRow => ({
+  ...stockMovementOf(row),
+  source: sourceOf(row, mayViewMaterialRequests),
+});
+
 /** F010-T4 (#235): a Stock Material's Stock Movements (รายการเคลื่อนไหว), Inactive or not. */
 export class StockMovementReadService {
   private readonly db: pg.Pool | any;
@@ -285,22 +312,12 @@ export class StockMovementReadService {
             counted AS (SELECT count(*)::int AS total_count FROM filtered),
             years AS (SELECT ${fiscalYearsOf('effective_date')} AS fiscal_years FROM ledger),
             paged AS (SELECT * FROM filtered ORDER BY position LIMIT $${values.length - 1} OFFSET $${values.length})
-       SELECT c.total_count, y.fiscal_years, ${stockMovementColumns('p')}, trim_scale(p.balance)::text AS balance, p.negative_running_balance,
-              ob.id AS opening_balance_id, ob.opening_balance_number::text AS opening_balance_number,
-              mr.id AS material_receipt_id, mr.receipt_number::text AS receipt_number, mi.id AS material_issue_id, mi.issue_number::text AS issue_number,
-              mrt.id AS material_return_id, mrt.return_number::text AS return_number, rpl.id AS replacement_id, rpl.replacement_number::text AS replacement_number,
-              adj.id AS stock_adjustment_id, adj.adjustment_number::text AS adjustment_number
+       SELECT c.total_count, y.fiscal_years, ${sourcedStockMovementColumns('p')}, trim_scale(p.balance)::text AS balance, p.negative_running_balance
        FROM asked
        CROSS JOIN counted c
        CROSS JOIN years y
        LEFT JOIN paged p ON true
-       ${joinStockMovementNames('p')}
-       ${joinOpeningBalanceOfLine('ob', 'p.opening_balance_line_id')}
-       ${joinMaterialReceiptOfLine('mr', 'p.material_receipt_line_id')}
-       ${joinMaterialIssueOfLine('mi', 'p.material_issue_line_id')}
-       ${joinMaterialReturnOfLine('mrt', 'p.material_return_line_id')}
-       ${joinReplacementOfLine('rpl', 'p.replacement_line_id')}
-       ${joinStockAdjustmentOfLine('adj', 'p.stock_adjustment_line_id')}
+       ${joinStockMovementSource('p')}
        ORDER BY p.position`,
       values
     );
@@ -311,8 +328,7 @@ export class StockMovementReadService {
     const items: StockLedgerRow[] = res.rows
       .filter((row: any) => row.id !== null)
       .map((row: any) => ({
-        ...stockMovementOf(row),
-        source: sourceOf(row, mayViewMaterialRequests),
+        ...sourcedStockMovementOf(row, { mayViewMaterialRequests }),
         balance: row.balance,
         negative_running_balance: row.negative_running_balance,
       }));
