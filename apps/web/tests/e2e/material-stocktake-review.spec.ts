@@ -110,6 +110,8 @@ test.describe.serial('Movements to Review: Real SPA -> Composed API -> PostgreSQ
     await expect(review.getByRole('heading', { level: 2, name: MARK })).toBeVisible();
     await expect(movements).toHaveText([new RegExp(`^จ่ายวัสดุวันเดียวกับที่นับเลขที่จ่าย ${issueNumber}วันที่มีผล: ${thai(bangkokToday())}วันที่บันทึก: .+ \\d\\d:\\d\\dจำนวน: -5 รีม$`)]);
     await expect(sum).toHaveText('รวม: -5 รีม');
+    // Under the current count, the sum last.
+    await expect(page.locator('#stocktake-current-count + #stocktake-movements-to-review > ul + #stocktake-movements-to-review-sum')).toBeVisible();
     const { rows } = await stack!.pool.query('SELECT recorded_at FROM material_issues WHERE id = $1', [issueId]);
     await expect(movements.locator('time').last()).toHaveAttribute('datetime', rows[0].recorded_at.toISOString());
     // The count itself is as it was.
