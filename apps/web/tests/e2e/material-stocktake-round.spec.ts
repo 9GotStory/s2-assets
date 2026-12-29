@@ -120,6 +120,8 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     // Another Supply Officer edits it while the form is open: the save is refused as stale, whatever the page has read
     // since, and the reload keeps what is typed and brings the rest, which is then not put back.
     await editAction.click();
+    await save.click();
+    await expect(editError).toHaveText('ไม่มีข้อมูลที่เปลี่ยนแปลง');
     await notes.fill('สามคน');
     await rounds.edit(otherOfficerUserId, round.id, { expected_version: 2, name: 'ชื่อจากอีกคน' }, retry());
     await readAgain(page);
@@ -127,6 +129,13 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await expect(name).toHaveValue('ตรวจนับปลายปี');
     await save.click();
     await expect(editError).toContainText('มีการแก้ไขรอบตรวจนับวัสดุนี้หลังจากเปิดฟอร์ม กรุณาโหลดข้อมูลล่าสุดแล้วตรวจสอบอีกครั้ง');
+    // A reload that fails says so, and is offered again.
+    const reloadRead = await holdRead(page, new RegExp(`/stocktake-rounds/${round.id}$`));
+    await page.locator('#stocktake-edit-reload').click();
+    await reloadRead.fail(500);
+    await expect(page.locator('#stocktake-round-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดรอบตรวจนับวัสดุ ลองใหม่');
+    await expect(editError).toContainText('ไม่สามารถดึงข้อมูลล่าสุดได้ กรุณาลองใหม่อีกครั้ง');
+    await expect(name).toHaveValue('ตรวจนับปลายปี');
     await page.locator('#stocktake-edit-reload').click();
     await expect(name).toHaveValue('ชื่อจากอีกคน');
     await expect(notes).toHaveValue('สามคน');
@@ -174,6 +183,10 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await expect(state).toHaveText('ยกเลิกแล้ว');
     await expect(history.last()).toHaveText(/^ยกเลิกรอบ โดย officer_round เมื่อ .+เหตุผล: เปิดผิด$/);
     await expect(page.locator('#stocktake-round-actions, #stocktake-count-sheet-print')).toHaveCount(0);
+    // It is counted no more, so its page prints as it is shown (#396 D3).
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#stocktake-round-name')).toBeVisible();
+    await page.emulateMedia({ media: null });
     await page.locator('#back-stocktake-round-list-link').click();
     await expect(page).toHaveURL(/\/stocktake-rounds$/);
     await expect(page.locator(`[data-testid="stocktake-round-state-${round.id}"]`)).toHaveText('ยกเลิกแล้ว');
@@ -205,6 +218,12 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await expect(voidAction).toBeVisible();
     await expect(editAction).toHaveCount(0);
     await expect(addAction).toHaveCount(0);
+    // And nothing while an Item is counted.
+    const lastCount = await counts.record(officerUserId, last.id, last.itemId, { quantity: '1', unit_id: pieceId }, retry());
+    await readAgain(page);
+    await expect(page.locator('#stocktake-round-counted-count')).toHaveText('1');
+    await expect(page.locator('#stocktake-round-actions')).toHaveCount(0);
+    await counts.correct(officerUserId, last.id, last.itemId, { count_revision_id: lastCount.id, reason: 'นับผิดรอบ' }, retry());
 
     // The Supply Officer loses the role with a form open: the save changes nothing and the form goes, and does not come back
     // with the role.
@@ -271,6 +290,7 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await page.locator('#stocktake-late-search-retry').click();
     await expect(choices).toHaveText([/^หลอดไฟหน่วยนับหลัก ชิ้น/]);
     await expect(searchError).toHaveCount(0);
+    await expect(page.getByText('กำลังค้นหาวัสดุ...')).toHaveCount(0);
     // A search of nothing lists them all.
     await search.fill('  ');
     await searchSubmit.click();
@@ -321,6 +341,24 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await expect.poll(printCount).toBe(1);
     await expect(sheetError).toHaveCount(0);
     await expect(page.locator('#stocktake-count-sheet-filters')).toHaveText('ตัวกรอง ค้นหา “ดินสอ” · หมวดวัสดุ: เครื่องเขียน · ผลการนับ: ยังไม่ได้นับ · จำนวน 1 รายการ');
+    await page.goto(`${round.url}?material_category_id=none`);
+    await print.click();
+    await expect.poll(printCount).toBe(1);
+    await expect(page.locator('#stocktake-count-sheet-filters')).toHaveText('ตัวกรอง หมวดวัสดุ: ไม่มีหมวด · จำนวน 1 รายการ');
+
+    // Left before it is read, the page prints nothing over the next one.
+    await page.goto(round.url);
+    const leftRead = await holdRead(page, /\/count-sheet\?/);
+    await print.click();
+    await expect(print).toBeDisabled();
+    await page.locator('#back-stocktake-round-list-link').click();
+    await expect(page).toHaveURL(/\/stocktake-rounds$/);
+    await leftRead.release();
+    await page.locator(`[data-testid="stocktake-round-row-${round.id}"]`).getByRole('link').click();
+    await expect(page).toHaveURL(round.url);
+    await expect(addAction).toBeVisible();
+    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–2 จาก 2');
+    expect(await printCount()).toBe(0);
 
     // Voided by another person while the form is open, the Round takes no more, and is not printed for a count.
     await page.goto(round.url);
@@ -337,8 +375,22 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await expect(page.locator('#stocktake-round-state')).toHaveText('ยกเลิกแล้ว');
     await expect(page.locator('#stocktake-late-form, #stocktake-count-sheet-print')).toHaveCount(0);
 
-    // The session goes: a search and the Count Sheet ask for a sign-in.
+    // The grant to read goes: a search and the Count Sheet hide the page.
     const last = await openRound('รอบหมดเซสชัน');
+    const pageError = page.locator('#stocktake-round-error');
+    for (const press of [() => searchSubmit.click(), () => print.click()]) {
+      await setRole('SUPPLY_OFFICER');
+      await page.goto(last.url);
+      await addAction.click();
+      await expect(search).toBeVisible();
+      await setRole('REQUESTER');
+      await press();
+      await expect(pageError).toHaveText('คุณไม่มีสิทธิ์เข้าถึงรอบตรวจนับวัสดุ (403 Forbidden)');
+      await expect(page.locator('#stocktake-round-name')).toHaveCount(0);
+    }
+    await setRole('SUPPLY_OFFICER');
+
+    // The session goes: both ask for a sign-in.
     await page.goto(last.url);
     await addAction.click();
     await signOutAfterRead(search);

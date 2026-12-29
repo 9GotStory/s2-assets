@@ -727,10 +727,17 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     // It holds counts, so it is not voided (#392 Q2); the actions wait while a form is open.
     await expect(page.locator('#stocktake-round-edit-action')).toHaveCount(0);
 
-    // One the Round holds already is refused, with the way to its Item.
+    // One the Round holds already is refused, with the way to its Item. The whole catalog is more than the choices show.
+    await page.locator('#stocktake-late-search-submit').click();
+    await expect(choices).toHaveCount(25);
+    const more = page.locator('#stocktake-late-more');
+    await expect(more).toHaveText('ยังมีวัสดุอื่นอีก ค้นหาให้แคบลงเพื่อเลือก');
     await search.fill('กระดาษถ่าย');
     await search.press('Enter');
     await expect(choices).toHaveText([/^กระดาษถ่ายเอกสาร/]);
+    await expect(more).toHaveCount(0);
+    // Enter searched, and saved nothing.
+    await expect(page.locator('[data-testid="stocktake-late-form-error"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'เลือก กระดาษถ่ายเอกสาร' }).click();
     await expect(page.locator('#stocktake-late-chosen')).toContainText('ยี่ห้อ ดับเบิ้ลเอ · รุ่น เอสี่ · คุณลักษณะ แปดสิบแกรม · หน่วยนับหลัก ชิ้น');
     await page.getByLabel('เหตุผลที่เพิ่มเข้ารอบ').fill('พบบนชั้นหลังห้อง\nไม่มีในรอบ');
@@ -754,8 +761,12 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-round-item-count')).toHaveText('29');
     await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 29');
     await expect(page.locator('[data-testid="stocktake-round-history"] li')).toHaveCount(1);
-    await expect(page.locator('#stocktake-round-edit-action')).toBeVisible();
     await expect(page.locator('#stocktake-round-void-action')).toHaveCount(0);
+    // The next action takes the notice away.
+    await page.locator('#stocktake-round-edit-action').click();
+    await expect(added).toHaveCount(0);
+    await page.locator('#stocktake-edit-cancel').click();
+    await expect(page.locator('#stocktake-round-edit-action')).toBeVisible();
 
     // The checkbox leaves the Late Additions alone, each marked with who, when and why.
     const lateFilter = page.getByRole('checkbox', { name: 'เพิ่มเข้ารอบภายหลัง' });

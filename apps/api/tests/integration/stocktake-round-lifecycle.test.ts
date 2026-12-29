@@ -132,6 +132,7 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
         [{ expected_version: 1, name: 'ใหม่', start_date: '2026-10-01' }, 'Unrecognized key: "start_date"'],
         [{ expected_version: 1, name: 'ใหม่', material_category_ids: [] }, 'Unrecognized key: "material_category_ids"'],
         [{ name: 'ใหม่' }, 'expected_version: Invalid input: expected number, received undefined'],
+        [{ name: 'ใหม่', expected_version: 0 }, 'expected_version: Too small: expected number to be >=1'],
       ] as const) {
         const res = await editRound(id, payload);
         expect(res.statusCode, message).toBe(400);
@@ -194,9 +195,14 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
         expect(res.statusCode, problem.message).toBe(400);
         expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: problem.message, problems: [problem] });
       }
-      const missing = await voidRound(id, { expected_version: 1 });
-      expect(missing.statusCode).toBe(400);
-      expect(missing.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('reason: Invalid input: expected string, received undefined') });
+      for (const [payload, message] of [
+        [{ expected_version: 1 }, 'reason: Invalid input: expected string, received undefined'],
+        [{ expected_version: 0, reason: 'เปิดผิด' }, 'expected_version: Too small: expected number to be >=1'],
+      ] as const) {
+        const res = await voidRound(id, payload);
+        expect(res.statusCode, message).toBe(400);
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(message) });
+      }
       expect((await roundOf(id)).state).toBe('OPEN');
 
       const longest = `บรรทัดหนึ่ง\n${'ก'.repeat(1988)}`;

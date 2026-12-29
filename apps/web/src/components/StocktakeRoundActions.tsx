@@ -72,9 +72,9 @@ const EditRoundForm: React.FC<FormProps> = ({ round, csrfToken, onChanged, onRef
   const notes = drafts.notes ?? seen.notes ?? '';
 
   const changes = (): Record<string, unknown> => ({
-    ...(name.trim() === seen.name ? {} : { name: name.trim() }),
-    ...(Number(fiscalYear.trim()) === seen.fiscal_year ? {} : { fiscal_year: Number(fiscalYear.trim()) }),
-    ...((notes.trim() || null) === seen.notes ? {} : { notes: notes.trim() || null }),
+    ...(name.trim() === seen.name ? {} : { name }),
+    ...(Number(fiscalYear) === seen.fiscal_year ? {} : { fiscal_year: Number(fiscalYear) }),
+    ...((notes.trim() || null) === seen.notes ? {} : { notes }),
   });
 
   return (
@@ -180,26 +180,26 @@ const VoidRoundForm: React.FC<FormProps> = ({ round, csrfToken, onChanged, onRef
 };
 
 /**
- * The Round page's actions (F014-T4, #396 R10, R11), one form at a time: "แก้ไขข้อมูลรอบ" and "เพิ่มเข้ารอบภายหลัง" in an open
- * Round for stocktake:manage, and "ยกเลิกรอบ" in one with no Item counted for stocktake:correct. The server decides every
- * rule again; the page only leaves out what it would refuse.
+ * The actions on the page of an open Round (F014-T4, #396 R10, R11), one form at a time: "แก้ไขข้อมูลรอบ" and
+ * "เพิ่มเข้ารอบภายหลัง" for stocktake:manage, and "ยกเลิกรอบ" while no Item is counted for stocktake:correct. The server
+ * decides every rule again; the page only leaves out what it would refuse.
  */
 export const StocktakeRoundActions: React.FC<StocktakeRoundActionsProps> = ({ onAdded, ...props }) => {
   const { round } = props;
   const [action, setAction] = useState<RoundAction | null>(null);
-  const isOpen = round.state === 'OPEN';
   const offered: { action: RoundAction; label: string }[] = [
-    ...(isOpen && round.can_manage
+    ...(round.can_manage
       ? [
           { action: 'EDIT' as const, label: ROUND_EVENT_LABELS.EDITED },
           { action: 'ADD' as const, label: LATE_ADDITION_LABEL },
         ]
       : []),
-    ...(isOpen && round.can_correct && round.counted_count === 0 ? [{ action: 'VOID' as const, label: ROUND_EVENT_LABELS.VOIDED }] : []),
+    ...(round.can_correct && round.counted_count === 0 ? [{ action: 'VOID' as const, label: ROUND_EVENT_LABELS.VOIDED }] : []),
   ];
   const shown = offered.some((offer) => offer.action === action) ? action : null;
 
-  // A form closes for good once a read shows a Round that no longer takes its action, or the grant gone.
+  // A form closes for good once a read shows a Round that no longer takes its action, or the grant gone; the page drops all
+  // of this once the Round is not open.
   useEffect(() => {
     if (shown === null) {
       setAction(null);

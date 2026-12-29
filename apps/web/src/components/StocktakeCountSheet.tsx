@@ -77,9 +77,6 @@ export const StocktakeCountSheet: React.FC<StocktakeCountSheetProps> = ({ round,
       }
       return;
     }
-    if (read.signal.aborted) {
-      return;
-    }
     setIsLoading(false);
     if (items.length === 0) {
       setError('ไม่มีรายการในตัวกรองนี้ให้พิมพ์');

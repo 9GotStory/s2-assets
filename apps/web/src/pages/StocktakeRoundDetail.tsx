@@ -149,7 +149,7 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
     chosenCategory !== undefined && `${MATERIAL_CATEGORY_LABEL}: ${roundCategoryName(chosenCategory)}`,
     countResult && `${CURRENT_COUNT_LABEL}: ${COUNT_RESULT_LABELS[countResult as keyof typeof COUNT_RESULT_LABELS]}`,
     lateAddition && LATE_ADDITION_LABEL,
-  ].filter((line) => typeof line === 'string' && line !== '') as string[];
+  ].filter((line): line is string => Boolean(line));
 
   return (
     <section aria-label={STOCKTAKE_ITEM_LABEL} id="stocktake-item-region">
@@ -283,8 +283,8 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // as on a Stocktake Item's page (#394 D2, 8156195558).
   const loadError = LOAD_ERRORS[Number(round.error?.status)];
   const facts = loadError ? undefined : round.data;
-  const mayAct = facts?.state === 'OPEN' && (facts.can_manage || facts.can_correct);
-  const csrfToken = useCsrfToken(mayAct).data ?? null;
+  const isOpen = facts?.state === 'OPEN';
+  const csrfToken = useCsrfToken(isOpen).data ?? null;
 
   const readAgain = () => void round.refetch();
   const refresh = async (): Promise<StocktakeRound | null> => {
@@ -363,7 +363,7 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </dd>
             </dl>
 
-            {mayAct && csrfToken !== null && (
+            {isOpen && csrfToken !== null && (
               <StocktakeRoundActions round={facts} csrfToken={csrfToken} onChanged={onChanged} onAdded={setAdded} onRefresh={refresh} onPermissionRevoked={readAgain} />
             )}
             {added && (
