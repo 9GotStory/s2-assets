@@ -232,6 +232,14 @@ refusal of a change that changes nothing, in English. A journey takes the action
 while the form is open, reloads, and asserts that the form is gone. In #384, "เลิก" of a Compatible Stock
 Material and "หยุดใช้" of a Requestable Material stayed open; only the Spec review found it.
 
+A form opened on one version of a record, such as "นับซ้ำ" on a current count, closes for good once the
+latest read shows another version, a state that takes no such action, or the user's grant gone: clear the
+state that holds it open, as the same version may be the latest again. The page then offers each action
+the user may still take, and stops saying what it said of the version now gone. A status form is the
+exception (#388, decision 8123370744): it holds no quantity, a note at most, so it is hidden and shows
+again when its action can be taken again. In #395 a closed "นับซ้ำ" form opened again after a void, and a role changed
+with a form open left the page with no action; only the review found them (#395 retro, decision 8177530695).
+
 ## Helpers decide, handlers reply
 
 A route helper returns a decision, such as a boolean or a result, and the route handler sends the

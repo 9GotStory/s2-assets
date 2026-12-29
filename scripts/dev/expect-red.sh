@@ -122,8 +122,9 @@
 # the rounds that failed while those journeys passed. In #293 each break's count was read from logs teed by hand (#293
 # retro, decisions 7397505937 and 7398043501).
 #
-# e2e.sh waits up to 10 minutes for a quiet host, all that a foreground call has. On a busy host run web breaks with
-# E2E_QUIET_MINUTES=2 (e2e.sh): a run that then starts at a load of 6 or more says so in its Runs column, as "1 of 1
+# e2e.sh alone waits up to 10 minutes for a quiet host, all that a foreground call has. A batch has it wait 2 unless
+# E2E_QUIET_MINUTES (e2e.sh) is set: in #395 the first web batch waited the 10 out and ran one break (#395 retro,
+# decision 8177530695). A run that then starts at a load of 6 or more says so in its Runs column, as "1 of 1
 # failed, host load 12.40". The load alone can fail a journey, so that RED counts beside a pass of the same journey
 # with nothing broken, run the same way (#341 retro, decision 8012877045). Once one break of a batch has waited its
 # minutes out, those after it start at once: in #369 six web breaks each waited 2 minutes and then started on the busy
@@ -178,6 +179,11 @@
 # or viewer.may…) also needs a break, one that swaps the capability for another: it goes red only in a test where the
 # two differ, an isolating test. In #333 { mayViewReturns: viewer.mayViewPlan } had none, the Supply Officer holding
 # both capabilities, and only the Standards review found it (#333 retro, decision 7552541275).
+# A JSX line added under apps/web/src that shows a fact (`{count.expected_quantity}`, `{thaiDateTime(count.counted_at)}`
+# or `{LABELS[round.state]}` as text) also needs a break, one that shows another fact or none: no branch line marks it.
+# One break covers its line, so a line with two facts takes a break for each. In #395 the history of a Stocktake Item
+# showed its Expected Quantity and its Counted At with no break, a journey skipped both with `.*`, and only the
+# Standards review found it (#395 retro, decision 8177530695).
 # A line of a block that moved unchanged, its indentation aside (git diff --color-moved=blocks), is listed apart and needs
 # no break: give it one when it decides something else where it is now, such as a guard moved ahead of another. In #368
 # seven breaks, 19 minutes, went to lines that a new function had only taken in (#368 retro, decision 8051711416).
@@ -382,6 +388,8 @@ CAPABILITY = re.compile(r'\b(?:requireCapability|requireAnyCapability|hasCapabil
 ORDER = re.compile(r'\bORDER BY\b|\.orderBy\(')
 # A cap of a route's shape: zod's .max( or .min( (#340 retro).
 CAP = re.compile(r'\.(?:max|min)\(')
+# A fact a JSX line shows as text: a member, a call or a lookup in braces that are no attribute's and no template's (#395 retro).
+FACT = re.compile(r'(?<![=$])\{(?:[a-z]\w*(?:\??\.\w+)+|[A-Za-z]\w*\([^{}]*\)|[A-Za-z]\w*\[[^{}\]]+\])\}')
 path, line, uncovered, moved, added_lines = None, 0, [], [], 0
 # A throw right under an if whose break is in the file goes with that if.
 after_covered_if = False
@@ -415,6 +423,9 @@ for painted_line in painted.splitlines():
             listed.append(f'{path}:{line}: an order no break reverses: {stripped[:120]}')
         if path.startswith('apps/api/src/routes/') and CAP.search(stripped) and not COMMENT.match(stripped) and not covered:
             listed.append(f'{path}:{line}: a cap no break moves: {stripped[:120]}')
+        if path.startswith('apps/web/src/') and path.endswith('.tsx') and FACT.search(stripped) and not COMMENT.match(stripped) \
+                and not covered and not branch:
+            listed.append(f'{path}:{line}: a shown fact no break changes: {stripped[:120]}')
         after_covered_if = covered and stripped.startswith('if (')
         line += 1
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
@@ -610,6 +621,8 @@ if in_worktree:
     if dirty:
         refuse(f'--worktree tests HEAD, and these tracked files have uncommitted changes: {", ".join(line[3:] for line in dirty)}')
 STARTED = int(os.environ['EXPECT_RED_STARTED'])
+# e2e.sh's own 10 minutes are longer than a batch has (#395 retro).
+os.environ.setdefault('E2E_QUIET_MINUTES', '2')
 try:
     MINUTES = float(os.environ.get('EXPECT_RED_MINUTES') or 9)
 except ValueError:

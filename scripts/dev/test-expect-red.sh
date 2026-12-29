@@ -307,13 +307,18 @@ report 'a batch names itself to its runs, but not to a break of what they prepar
 # The second of two web breaks on a busy host is told to wait no minutes (#369 retro, decision 8083604027). Were the
 # first one's wait counted as its length, the second would end past the limit of 7.2 seconds and be left.
 breaks busy "[$(says_of busy-first 'the alert' "$tmp/busy.sh" 'Journey T1:'), $(says_of busy-second 'the alert' "$tmp/busy.sh" 'Journey T1:')]"
-export E2E_QUIET_MINUTES=2 EXPECT_RED_MINUTES=0.12
+export EXPECT_RED_MINUTES=0.12
 run --batch "$tmp/busy.json"
-unset E2E_QUIET_MINUTES EXPECT_RED_MINUTES
+unset EXPECT_RED_MINUTES
 check 'a batch waits for a quiet host once, and does not count that wait as the length of a break' 0 \
   '| busy-first | RED | 1 of 1 failed, host load 12.40 | ' '| busy-second | RED | 1 of 1 failed, host load 12.40 | '
 [[ $(<"$tmp/waits") == $'2\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
-report 'the break after a busy one starts at once' "$problem" ''
+report 'a batch waits 2 minutes when none are set, and the break after a busy one starts at once' "$problem" ''
+# Minutes that are set stay (#395 retro, decision 8177530695).
+: >"$tmp/waits"
+E2E_QUIET_MINUTES=0 run --batch "$tmp/busy.json"
+[[ $(<"$tmp/waits") == $'0\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
+report 'a batch keeps the minutes that are set' "$problem" ''
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \
@@ -823,6 +828,38 @@ breaks moved "[$sorted_breaks,
   {\"name\": \"V-price\", \"file\": \"apps/web/src/draft.ts\", \"old\": \"unit_price: unitPrice === ''\", \"new\": \"unit_price: false\", \"test\": [\"true\"]}]"
 run --uncovered "$unmoved" "$tmp/moved.json"
 check '--uncovered asks no break of a moved line' 0 '2 line(s) moved unchanged' 'every added branch line has a break or moved unchanged'
+
+# --uncovered lists a JSX line under apps/web/src that shows a fact until a break covers it: in #395 no break changed the
+# Expected Quantity or the Counted At of a history row, and only the Standards review found it (#395 retro, decision
+# 8177530695). An attribute, a template, a comment, a constant, a branch line and a file that is no .tsx are left out.
+shown=$(git rev-parse HEAD)
+cat >apps/web/src/Row.tsx <<'TSX'
+export const Row = ({ count }: { count: Count }) => (
+  <li key={count.id} data-testid={`row-${count.id}`}>
+    {EXPECTED_QUANTITY_LABEL}: {count.expected_quantity}
+    <time dateTime={count.counted_at}>{thaiDateTime(count.counted_at)}</time>
+    {STATE_LABELS[count.state]}
+    {count.note ?? '-'}
+    {NOTE_LABEL}
+    {/* {count.note} */}
+  </li>
+);
+TSX
+printf '%s\n' '// {count.note}' 'export const text = "{count.note}";' >apps/web/src/row.ts
+git add apps/web/src/Row.tsx apps/web/src/row.ts
+git commit -q -m 'shown facts'
+run --uncovered "$shown" "$tmp/capped.json"
+check '--uncovered lists a shown fact no break changes' 1 \
+  'apps/web/src/Row.tsx:3: a shown fact no break changes: {EXPECTED_QUANTITY_LABEL}: {count.expected_quantity}' \
+  'apps/web/src/Row.tsx:4: a shown fact no break changes: <time' 'apps/web/src/Row.tsx:5: a shown fact no break changes: {STATE_LABELS' \
+  "apps/web/src/Row.tsx:6: {count.note ?? '-'}" '!Row.tsx:6: a shown' '!Row.tsx:2' '!Row.tsx:7' '!Row.tsx:8' '!row.ts'
+breaks facts "[$sorted_breaks,
+  {\"name\": \"S-expected\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{count.expected_quantity}\", \"new\": \"{count.base_quantity}\", \"test\": [\"true\"]},
+  {\"name\": \"S-counted\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{thaiDateTime(count.counted_at)}\", \"new\": \"\", \"test\": [\"true\"]},
+  {\"name\": \"S-state\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{STATE_LABELS[count.state]}\", \"new\": \"\", \"test\": [\"true\"]},
+  {\"name\": \"S-note\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{count.note ?? '-'}\", \"new\": \"{count.note}\", \"test\": [\"true\"]}]"
+run --uncovered "$shown" "$tmp/facts.json"
+check '--uncovered takes a break of the shown fact as cover' 0 'every added branch line has a break'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
