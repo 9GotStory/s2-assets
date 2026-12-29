@@ -62,6 +62,8 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
   const versionOf = async (id: string): Promise<number> => (await stack!.pool.query('SELECT version FROM stocktake_rounds WHERE id = $1', [id])).rows[0].version;
   const voidRound = async (id: string) => rounds.void(otherOfficerUserId, id, { expected_version: await versionOf(id), reason: 'จบการทดสอบ' }, retry());
   const setRole = (role: string) => stack!.pool.query('UPDATE user_roles SET role_id = $2 WHERE user_id = $1', [officerUserId, role]);
+  // A moment as the pages show it.
+  const thaiMoment = (moment: Date) => new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' }).format(moment);
   const readAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
 
   test('Journey F014-T4.1: a Supply Officer edits a Round and voids one opened by mistake, reads in Thai why either is not saved, and each form goes once the Round is changed, counted or voided meanwhile or the grant is gone', async ({ page, context }) => {
@@ -117,7 +119,12 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
       /^เปิดรอบ โดย officer_round เมื่อ /,
       /^แก้ไขข้อมูลรอบ โดย officer_round เมื่อ .+ชื่อรอบ: ตรวจนับกลางปี → ตรวจนับปลายปีปีงบประมาณ: 2569 → 2570หมายเหตุ: สองคน → ไม่ระบุ$/,
     ]);
-    // A void alone has a reason.
+    // Each at its own moment, and a void alone has a reason.
+    const { rows: events } = await stack!.pool.query('SELECT recorded_at FROM stocktake_round_events WHERE stocktake_round_id = $1 ORDER BY recorded_at', [round.id]);
+    for (const [index, { recorded_at: recordedAt }] of events.entries()) {
+      await expect(history.nth(index).locator('time')).toHaveText(thaiMoment(recordedAt));
+      await expect(history.nth(index).locator('time')).toHaveAttribute('datetime', recordedAt.toISOString());
+    }
     await expect(history.first()).not.toContainText('เหตุผล');
 
     // Another Supply Officer edits it while the form is open: the save is refused as stale, whatever the page has read
@@ -323,7 +330,10 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await expect(refused).toHaveText('เพิ่มไม่ได้ เพราะรอบนี้มีวัสดุนี้อยู่แล้ว: หลอดไฟ');
     await refused.getByRole('link').click();
     await expect(page).toHaveURL(new RegExp(`/stocktake-rounds/${round.id}/items/${bulbItemId}$`));
-    await expect(page.locator('[data-testid="stocktake-late-addition"]')).toHaveText(/^เพิ่มเข้ารอบภายหลัง โดย other_officer_round เมื่อ .+เหตุผล: อีกคนเพิ่มก่อน$/);
+    const { joined_at: joinedAt } = (await stack!.pool.query('SELECT joined_at FROM stocktake_items WHERE id = $1', [bulbItemId])).rows[0];
+    const mark = page.locator('[data-testid="stocktake-late-addition"]');
+    await expect(mark).toHaveText(`เพิ่มเข้ารอบภายหลัง โดย other_officer_round เมื่อ ${thaiMoment(joinedAt)}เหตุผล: อีกคนเพิ่มก่อน`);
+    await expect(mark.locator('time')).toHaveAttribute('datetime', joinedAt.toISOString());
 
     // The Count Sheet: a read that fails and a filter that holds no Item open no print window.
     const print = page.locator('#stocktake-count-sheet-print');

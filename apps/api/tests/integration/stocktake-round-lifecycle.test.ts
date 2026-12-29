@@ -86,11 +86,13 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
     it('leaves a field it is not sent as it is, lists only what changed, and takes blank notes as none', async () => {
       const id = await open();
 
-      expect((await editRound(id, { expected_version: 1, name: NAME, notes: ' ' })).statusCode).toBe(200);
+      expect((await editRound(id, { expected_version: 1, fiscal_year: 2570 })).statusCode).toBe(200);
+      expect(await roundOf(id)).toMatchObject({ name: NAME, fiscal_year: 2570, notes: 'กรรมการสามคน' });
+      expect((await editRound(id, { expected_version: 2, name: NAME, notes: ' ' })).statusCode).toBe(200);
 
       const round = await roundOf(id);
-      expect(round).toMatchObject({ name: NAME, fiscal_year: 2569, notes: null });
-      expect(round.history[1].changes).toEqual([{ field: 'notes', before: 'กรรมการสามคน', after: null }]);
+      expect(round).toMatchObject({ name: NAME, fiscal_year: 2570, notes: null });
+      expect(round.history.map((event: any) => event.changes)).toEqual([[], [{ field: 'fiscal_year', before: 2569, after: 2570 }], [{ field: 'notes', before: 'กรรมการสามคน', after: null }]]);
     });
 
     it('refuses an edit that changes nothing, whether it sends the same values or none', async () => {
