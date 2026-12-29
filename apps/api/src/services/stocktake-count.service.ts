@@ -30,7 +30,7 @@ export interface CorrectCountInput {
   reason: string;
 }
 
-/** A Stocktake Round that is not open takes no count and no Count Correction. Nothing is saved, and the answer gives its state (#392 P6). */
+/** A Stocktake Round that is not open takes none of the writes made while one is open. Nothing is saved, and the answer gives its state (#392 P6). */
 export class StocktakeRoundNotOpenError extends Error {
   statusCode = 409;
   code = 'STOCKTAKE_ROUND_NOT_OPEN';

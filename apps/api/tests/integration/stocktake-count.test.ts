@@ -307,25 +307,24 @@ describe('Counting a Stocktake Item (Seam A - F014-T2)', () => {
       expect((await itemOf(round, item)).current_count).toEqual(kept);
     });
 
-    it('refuses a count in a Round that is closed or voided with its state, before the count the Item has', async () => {
+    // In a voided one: stocktake-round-lifecycle.test.ts (#396).
+    it('refuses a count in a Closed Round with its state, before the count the Item has', async () => {
       const { round, item } = await inRound();
-      // Until T4 (#396) voids a Round and T7 (#399) closes one, SQL does.
+      // Until T7 (#399) closes a Round, SQL does.
       const setState = (state: string) => api.pool.query('UPDATE stocktake_rounds SET state = $2 WHERE id = $1', [round, state]);
-      const refused = async (state: string) => {
+      const refused = async () => {
         const res = await count(round, item, { quantity: '1', unit_id: ream });
         expect(res.statusCode, res.body).toBe(409);
-        expect(res.json()).toEqual({ statusCode: 409, code: 'STOCKTAKE_ROUND_NOT_OPEN', error: 'STOCKTAKE_ROUND_NOT_OPEN', message: `The Stocktake Round is not open: ${state}`, state });
+        expect(res.json()).toEqual({ statusCode: 409, code: 'STOCKTAKE_ROUND_NOT_OPEN', error: 'STOCKTAKE_ROUND_NOT_OPEN', message: 'The Stocktake Round is not open: CLOSED', state: 'CLOSED' });
       };
       await setState('CLOSED');
-      await refused('CLOSED');
-      await setState('VOIDED');
-      await refused('VOIDED');
-      expect(await itemOf(round, item)).toMatchObject({ round: { state: 'VOIDED' }, current_count: null });
+      await refused();
+      expect(await itemOf(round, item)).toMatchObject({ round: { state: 'CLOSED' }, current_count: null });
 
       await setState('OPEN');
       await counted(round, item, { quantity: '1', unit_id: ream });
       await setState('CLOSED');
-      await refused('CLOSED');
+      await refused();
     });
 
     it('answers 404 for an Item of another Round or none and 400 for an id that is not a UUID, writing nothing', async () => {

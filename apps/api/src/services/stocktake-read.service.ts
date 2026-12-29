@@ -58,6 +58,9 @@ export interface StocktakeRoundList {
 export interface StocktakeRoundEvent {
   id: string;
   kind: 'OPENED' | 'EDITED' | 'CLOSED' | 'REOPENED' | 'VOIDED';
+  // F014-T4 (#396 R7): why the Round was voided, null for a kind that takes no reason, and each field an edit changed.
+  reason: string | null;
+  changes: { field: 'name' | 'fiscal_year' | 'notes'; before: string | number | null; after: string | number | null }[];
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -91,6 +94,8 @@ export interface StocktakeItemRow {
   has_stock_movement: boolean;
   // F014-T2 (#394): its current count, or null while Not Counted (ยังไม่ได้นับ).
   current_count: StocktakeCount | null;
+  // F014-T4 (#396 R6): who added it to the open Round, when and why (เพิ่มเข้ารอบภายหลัง), or null for one of the opening.
+  late_addition: { recorded_by: string; recorded_by_username: string; recorded_at: string; reason: string } | null;
 }
 
 // F014-T2 (#394): an Item's own page.
@@ -112,12 +117,18 @@ export interface StocktakeItemPage {
   has_more: boolean;
 }
 
+// F014-T4 (#396 R8): an Item as the Count Sheet (ใบตรวจนับ) prints it, without its Snapshot, Expected or counted quantity, so
+// that whoever counts has no number to go by (#392 Q19).
+export type CountSheetItem = Pick<StocktakeItemRow, 'id' | 'name' | 'brand_name' | 'model' | 'specification' | 'base_unit'>;
+
 export interface StocktakeItemFilters {
   // Text found in the name, Brand or Model an Item joined with (#392 Q18).
   search?: string;
   // The id of a Material Category, or 'none' for ไม่มีหมวด.
   material_category_id?: string;
   count_result?: CountResult;
+  // F014-T4 (#396 SQ3): the Late Additions alone.
+  late_addition?: true;
 }
 
 // The facts of the Round `r` that the list and its page share.
@@ -131,11 +142,16 @@ const roundFigures = (roundId: string): string =>
     LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
     WHERE i.stocktake_round_id = ${roundId})`;
 
+/** F014-T4 (#396): the figures of the Round `roundId` as they are now, as a write reads them behind its lock. */
+export async function stocktakeRoundFiguresOf(client: pg.PoolClient, roundId: string): Promise<StocktakeRoundFigures> {
+  return (await client.query(`SELECT fg.* FROM ${roundFigures('$1')} fg`, [roundId])).rows[0];
+}
+
 // The order of a Round's Items joined as `item`: by Material Category then name, ไม่มีหมวด last (#392 Q18).
 const itemOrder = (item: string): string => `lower(${item}.material_category_name) NULLS LAST, lower(${item}.name), ${item}.id`;
 
 // SQL holding for an Item joined as `i`, its current count as `cc`, that passes `filters`; it adds their values to `params`.
-const passes = ({ search, material_category_id: categoryId, count_result: countResult }: StocktakeItemFilters, params: unknown[]): string => {
+const passes = ({ search, material_category_id: categoryId, count_result: countResult, late_addition: lateAddition }: StocktakeItemFilters, params: unknown[]): string => {
   const conditions = ['true'];
   if (search !== undefined) {
     params.push(containsPattern(search));
@@ -150,18 +166,29 @@ const passes = ({ search, material_category_id: categoryId, count_result: countR
   if (countResult !== undefined) {
     conditions.push(COUNT_RESULTS[countResult]);
   }
+  if (lateAddition) {
+    conditions.push(`i.joined_as = 'LATE_ADDITION'`);
+  }
   return conditions.join(' AND ');
 };
 
-// The Material Categories the rows of `table` name in a Round, by name, ไม่มีหมวด last as null.
-const categoriesIn = (table: 'stocktake_round_categories' | 'stocktake_items') =>
-  `SELECT DISTINCT material_category_id AS id, material_category_name AS name, lower(material_category_name) AS name_order
-   FROM ${table} WHERE stocktake_round_id = $1
-   ORDER BY name_order NULLS LAST, id`;
+// The Material Categories a Round was opened with, by name, ไม่มีหมวด last as null.
+const CHOSEN_CATEGORIES = `SELECT material_category_id AS id, material_category_name AS name
+   FROM stocktake_round_categories WHERE stocktake_round_id = $1
+   ORDER BY lower(material_category_name) NULLS LAST, id`;
+
+// Those its Items joined under, in the same order, each once: a rename between two Items leaves it the name of the one that
+// joined last (F014-T4, #396 SQ2).
+const HELD_CATEGORIES = `SELECT held.id, held.name
+   FROM (SELECT DISTINCT ON (material_category_id) material_category_id AS id, material_category_name AS name
+         FROM stocktake_items WHERE stocktake_round_id = $1
+         ORDER BY material_category_id, joined_at DESC) held
+   ORDER BY lower(held.name) NULLS LAST, held.id`;
 
 const categoryOf = ({ id, name }: { id: string | null; name: string | null }): NamedListEntry | null => (id === null ? null : { id, name: name! });
 
-// An Item as its row of stocktake_items, with `snapshot`, its Snapshot Quantity as text, and its current count give it.
+// An Item as its row of stocktake_items, with `snapshot`, its Snapshot Quantity as text, `added_by_username`, who recorded
+// it, and its current count give it.
 const itemOf = (row: any, count: StocktakeCount | undefined): StocktakeItemRow => ({
   id: row.id,
   stock_material_id: row.stock_material_id,
@@ -175,6 +202,10 @@ const itemOf = (row: any, count: StocktakeCount | undefined): StocktakeItemRow =
   snapshot_quantity: row.snapshot,
   has_stock_movement: row.has_stock_movement,
   current_count: count ?? null,
+  late_addition:
+    row.joined_as === 'LATE_ADDITION'
+      ? { recorded_by: row.recorded_by, recorded_by_username: row.added_by_username, recorded_at: row.joined_at.toISOString(), reason: row.reason }
+      : null,
 });
 
 /** The open Stocktake Round, or null when none is. */
@@ -226,10 +257,10 @@ export class StocktakeReadService {
     if (!row) {
       return null;
     }
-    const chosen = await this.db.query(categoriesIn('stocktake_round_categories'), [id]);
-    const held = await this.db.query(categoriesIn('stocktake_items'), [id]);
+    const chosen = await this.db.query(CHOSEN_CATEGORIES, [id]);
+    const held = await this.db.query(HELD_CATEGORIES, [id]);
     const history = await this.db.query(
-      `SELECT ev.id, ev.kind, ev.recorded_by, u.username AS recorded_by_username, ev.recorded_at
+      `SELECT ev.id, ev.kind, ev.reason, ev.changes, ev.recorded_by, u.username AS recorded_by_username, ev.recorded_at
        FROM stocktake_round_events ev JOIN users u ON u.id = ev.recorded_by
        WHERE ev.stocktake_round_id = $1
        ORDER BY ev.recorded_at, ev.id`,
@@ -248,8 +279,7 @@ export class StocktakeReadService {
    * its current count, or null when there is no such Round.
    */
   async items(roundId: string, { limit, offset, ...filters }: StocktakeItemFilters & { limit: number; offset: number }): Promise<StocktakeItemPage | null> {
-    const exists = await this.db.query('SELECT 1 FROM stocktake_rounds WHERE id = $1', [roundId]);
-    if (exists.rowCount === 0) {
+    if (!(await this.hasRound(roundId))) {
       return null;
     }
     const params: unknown[] = [roundId];
@@ -263,9 +293,10 @@ export class StocktakeReadService {
             ),
             counted AS (SELECT count(*)::int AS total_count FROM filtered),
             paged AS (SELECT * FROM filtered f ORDER BY ${itemOrder('f')} LIMIT $${params.length - 1} OFFSET $${params.length})
-       SELECT p.*, trim_scale(p.snapshot_quantity)::text AS snapshot, c.total_count
+       SELECT p.*, trim_scale(p.snapshot_quantity)::text AS snapshot, u.username AS added_by_username, c.total_count
        FROM counted c
        LEFT JOIN paged p ON true
+       LEFT JOIN users u ON u.id = p.recorded_by
        ORDER BY ${itemOrder('p')}`,
       params
     );
@@ -276,11 +307,35 @@ export class StocktakeReadService {
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
   }
 
+  /**
+   * F014-T4 (#396 R8): every Item of the Round `roundId` that passes `filters`, in the order of the list, as the Count Sheet
+   * prints it, or null when there is no such Round.
+   */
+  async countSheet(roundId: string, filters: StocktakeItemFilters): Promise<{ items: CountSheetItem[] } | null> {
+    if (!(await this.hasRound(roundId))) {
+      return null;
+    }
+    const params: unknown[] = [roundId];
+    const condition = passes(filters, params);
+    const res = await this.db.query(
+      `SELECT i.id, i.name, i.brand_name, i.model, i.specification, json_build_object('unit_id', i.base_unit_id, 'name', i.base_unit_name) AS base_unit
+       FROM stocktake_items i LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
+       WHERE i.stocktake_round_id = $1 AND ${condition}
+       ORDER BY ${itemOrder('i')}`,
+      params
+    );
+    return { items: res.rows };
+  }
+
+  private async hasRound(roundId: string): Promise<boolean> {
+    return (await this.db.query('SELECT 1 FROM stocktake_rounds WHERE id = $1', [roundId])).rowCount > 0;
+  }
+
   /** F014-T2 (#394): the Item `itemId` of the Round `roundId`, with its current count and the Units it may be counted in, or null when there is none. */
   async item(roundId: string, itemId: string): Promise<StocktakeItemDetail | null> {
     const res = await this.db.query(
-      `SELECT i.*, trim_scale(i.snapshot_quantity)::text AS snapshot, r.name AS round_name, r.state AS round_state
-       FROM stocktake_items i JOIN stocktake_rounds r ON r.id = i.stocktake_round_id
+      `SELECT i.*, trim_scale(i.snapshot_quantity)::text AS snapshot, u.username AS added_by_username, r.name AS round_name, r.state AS round_state
+       FROM stocktake_items i JOIN stocktake_rounds r ON r.id = i.stocktake_round_id JOIN users u ON u.id = i.recorded_by
        WHERE i.id = $1 AND i.stocktake_round_id = $2`,
       [itemId, roundId]
     );

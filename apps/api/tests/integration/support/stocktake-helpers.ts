@@ -56,12 +56,30 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
     return res.json().current_count;
   };
 
+  // F014-T4 (#396): an edit of the Round `id` and a void of it, each naming the version it saw, as the page sends them.
+  type WriteOptions = { token?: string; actor?: Actor };
+  const editRound = (id: string, payload: unknown, { token = crypto.randomUUID(), actor = context().officer }: WriteOptions = {}) =>
+    context().api.patch(actor, `/stocktake-rounds/${id}`, payload, { 'x-retry-token': token });
+  const voidRound = (id: string, payload: unknown, { token = crypto.randomUUID(), actor = context().officer }: WriteOptions = {}) =>
+    context().api.post(actor, `/stocktake-rounds/${id}/void`, payload, { 'x-retry-token': token });
+
+  // A Late Addition of the Stock Material `materialId` to the Round `id` as the page sends it, and one that joined: its Item's id.
+  const addLate = (id: string, materialId: string, { reason = 'ตกจากรอบ', ...options }: WriteOptions & { reason?: string } = {}) => {
+    const { token = crypto.randomUUID(), actor = context().officer } = options;
+    return context().api.post(actor, `/stocktake-rounds/${id}/late-additions`, { stock_material_id: materialId, reason }, { 'x-retry-token': token });
+  };
+  const addedLate = async (id: string, materialId: string, options: WriteOptions & { reason?: string } = {}): Promise<string> => {
+    const res = await addLate(id, materialId, options);
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json().stocktake_item_id;
+  };
+
   // A Counted At as it is entered: the minute of `moment` in Asia/Bangkok, 'YYYY-MM-DDTHH:mm' (#394 R2).
   const minuteOf = (moment: string | Date): string => new Date(new Date(moment).getTime() + 7 * 3_600_000).toISOString().slice(0, 16);
 
   /**
-   * Takes every Round away with SQL, so that a test may open its own: no API voids one until T4 (#396) or closes one until
-   * T7 (#399). Each table by itself, never TRUNCATE … CASCADE, which would reach the stock tables.
+   * Takes every Round away with SQL, so that a test may open its own: no API voids one that holds a count (#392 Q2), or
+   * closes one until T7 (#399). Each table by itself, never TRUNCATE … CASCADE, which would reach the stock tables.
    */
   const removeRounds = async () => {
     for (const table of ['stocktake_count_corrections', 'stocktake_count_revisions', 'stocktake_round_events', 'stocktake_items', 'stocktake_round_categories', 'stocktake_rounds']) {
@@ -69,5 +87,5 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
     }
   };
 
-  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, itemOf, count, counted, correctCount, voided, minuteOf, removeRounds };
+  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, itemOf, count, counted, correctCount, voided, editRound, voidRound, addLate, addedLate, minuteOf, removeRounds };
 }

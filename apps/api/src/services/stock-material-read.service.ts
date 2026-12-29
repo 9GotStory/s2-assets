@@ -202,6 +202,15 @@ export async function lockedStockMaterial(client: pg.PoolClient, stockMaterialId
 }
 
 /**
+ * F014-T4 (#396): the ids of the list entries that name the Brand and the Material Category of the Stock Material
+ * `stockMaterialId`, locked FOR SHARE as `lockedStockMaterial` locks it, or null when there is none.
+ */
+export async function lockedStockMaterialEntryIds(client: pg.PoolClient, stockMaterialId: string): Promise<{ brand_id: string | null; material_category_id: string | null } | null> {
+  const res = await client.query('SELECT brand_id, material_category_id FROM stock_materials WHERE id = $1 FOR SHARE', [stockMaterialId]);
+  return res.rows[0] ?? null;
+}
+
+/**
  * F010-T2 (#233): the names of the Stock Materials `ids`, by id, each locked FOR UPDATE in id order, as a write that
  * adds Stock Movements locks them (#231 P4). A Units write and a Material Correction lock a Stock Material FOR UPDATE
  * too, so each waits for the write or is seen by it. An id with no Stock Material is left out.

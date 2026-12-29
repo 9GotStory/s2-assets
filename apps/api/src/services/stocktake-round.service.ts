@@ -2,15 +2,20 @@ import pg from 'pg';
 import { REMARK_MAX_LENGTH, bangkokDate, normalizeLine, normalizeText } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
 import type { NamedListEntry } from './catalog-list-entries.ts';
-import { lockedCatalogListEntry } from './catalog-list.service.ts';
+import { catalogListEntryOf, lockedCatalogListEntry } from './catalog-list.service.ts';
 import { asTheOnlyOpenRound } from './one-open-round.ts';
 import { commitOnce } from './retryable-write.ts';
+import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
+import { uuidOf } from './stock-line-input.ts';
 import { ACTIVE_OR_IN_STOCK, STOCK_MATERIALS_WITH_STOCK } from './stock-material-joins.ts';
-import { NO_MATERIAL_CATEGORY, openStocktakeRoundOf, type OpenStocktakeRound } from './stocktake-read.service.ts';
+import { lockedStockMaterialEntryIds, stockMaterialUnitsOf } from './stock-material-read.service.ts';
+import { StocktakeRoundNotOpenError } from './stocktake-count.service.ts';
+import { NO_MATERIAL_CATEGORY, openStocktakeRoundOf, stocktakeRoundFiguresOf, type OpenStocktakeRound } from './stocktake-read.service.ts';
 import { ValidationError } from './validation-error.ts';
 
 export const STOCKTAKE_ROUND_NAME_MAX_LENGTH = 200;
 export const STOCKTAKE_ROUND_NOTES_MAX_LENGTH = REMARK_MAX_LENGTH;
+export const STOCKTAKE_ROUND_REASON_MAX_LENGTH = REMARK_MAX_LENGTH;
 
 export interface OpenStocktakeRoundInput {
   name: string;
@@ -19,6 +24,24 @@ export interface OpenStocktakeRoundInput {
   notes?: string | null;
   // Ids of Material Categories, and 'none' for ไม่มีหมวด; none of either is the whole catalog (#392 Q3).
   material_category_ids?: string[];
+}
+
+// F014-T4 (#396 R1): what an edit changes of the Round it read at `expected_version`; a field left out stays.
+export interface EditStocktakeRoundInput {
+  expected_version: number;
+  name?: string;
+  fiscal_year?: number;
+  notes?: string | null;
+}
+
+export interface VoidStocktakeRoundInput {
+  expected_version: number;
+  reason: string;
+}
+
+export interface LateAdditionInput {
+  stock_material_id: string;
+  reason: string;
 }
 
 // What a Round write answers: the Round it wrote and the version a later write must expect.
@@ -51,21 +74,67 @@ export class EmptyStocktakeScopeError extends Error {
   }
 }
 
-// An opening as it is saved and as its retry token's fingerprint covers it.
-interface OpeningFacts {
+/** A Round that holds a count in effect is not voided. Nothing is saved, and the answer says how many Items are counted (#396 R2). */
+export class StocktakeRoundHasCountsError extends Error {
+  statusCode = 409;
+  code = 'STOCKTAKE_ROUND_HAS_COUNTS';
+  counted_count: number;
+
+  constructor(countedCount: number) {
+    super(`The Stocktake Round holds ${countedCount} count${countedCount === 1 ? '' : 's'} in effect`);
+    this.name = 'StocktakeRoundHasCountsError';
+    this.counted_count = countedCount;
+  }
+}
+
+/** A Late Addition of a Stock Material the Round already holds is refused, and the answer names its Item as it joined (#396 R4). */
+export class StockMaterialAlreadyInRoundError extends Error {
+  statusCode = 409;
+  code = 'STOCK_MATERIAL_ALREADY_IN_ROUND';
+  stocktake_item: { id: string; name: string };
+
+  constructor(item: { id: string; name: string }) {
+    super(`The Stocktake Round already holds the Stock Material: ${item.name}`);
+    this.name = 'StockMaterialAlreadyInRoundError';
+    this.stocktake_item = item;
+  }
+}
+
+// The facts of a Round an edit may change, in the order its history lists them (F014-T4, #396 R1).
+const EDITABLE_FIELDS = ['name', 'fiscal_year', 'notes'] as const;
+interface EditableFacts {
   name: string;
+  // A four-digit year, as the route's schema holds it.
   fiscal_year: number;
   notes: string | null;
+}
+
+// An opening as it is saved and as its retry token's fingerprint covers it.
+interface OpeningFacts extends EditableFacts {
   // Each once and in order, so that a replay fingerprints alike and concurrent writes lock them in one order.
   material_category_ids: string[];
   none: boolean;
 }
 
-const normalizeOpening = (input: OpenStocktakeRoundInput): OpeningFacts => {
-  const name = normalizeLine(input.name, 'name', STOCKTAKE_ROUND_NAME_MAX_LENGTH);
+const normalizeName = (value: string): string => {
+  const name = normalizeLine(value, 'name', STOCKTAKE_ROUND_NAME_MAX_LENGTH);
   if (name === null) {
     throw new ValidationError('name is required', { field: 'name', code: 'REQUIRED' });
   }
+  return name;
+};
+const normalizeNotes = (value: string | null | undefined): string | null => normalizeText(value, 'notes', STOCKTAKE_ROUND_NOTES_MAX_LENGTH, '');
+
+const normalizeReason = (value: string): string => {
+  const reason = normalizeText(value, 'reason', STOCKTAKE_ROUND_REASON_MAX_LENGTH, '');
+  if (reason === null) {
+    throw new ValidationError('reason must not be blank', { field: 'reason', code: 'REQUIRED' });
+  }
+  return reason;
+};
+
+const normalizeOpening = (input: OpenStocktakeRoundInput): OpeningFacts => {
+  const name = normalizeName(input.name);
   const chosen = new Set((input.material_category_ids ?? []).map((id) => id.trim().toLowerCase()));
   const none = chosen.delete(NO_MATERIAL_CATEGORY);
   if (![...chosen].every(isValidUuid)) {
@@ -74,11 +143,37 @@ const normalizeOpening = (input: OpenStocktakeRoundInput): OpeningFacts => {
   return {
     name,
     fiscal_year: input.fiscal_year,
-    notes: normalizeText(input.notes, 'notes', STOCKTAKE_ROUND_NOTES_MAX_LENGTH, ''),
+    notes: normalizeNotes(input.notes),
     material_category_ids: [...chosen].sort(),
     none,
   };
 };
+
+// The facts an edit sets, as an opening keeps them; one left out is not in the result.
+const normalizeEdit = ({ name, fiscal_year: fiscalYear, notes }: EditStocktakeRoundInput): Partial<EditableFacts> => ({
+  ...(name !== undefined && { name: normalizeName(name) }),
+  ...(fiscalYear !== undefined && { fiscal_year: fiscalYear }),
+  ...(notes !== undefined && { notes: normalizeNotes(notes) }),
+});
+
+/**
+ * Locks the Round `roundId` FOR UPDATE, so that a count, a Count Correction and a Late Addition, which lock it FOR SHARE,
+ * wait for this write and it for them (#392 P4), and answers what an edit may change of it. A Round that is not open
+ * refuses the write whatever version it saw, and an open one that changed since then does too (#396 R3).
+ */
+async function lockOpenRoundAt(client: pg.PoolClient, roundId: string, expectedVersion: number): Promise<EditableFacts> {
+  const round = (await client.query('SELECT state, version, name, fiscal_year, notes FROM stocktake_rounds WHERE id = $1 FOR UPDATE', [roundId])).rows[0];
+  if (!round) {
+    throw new NotFoundError('Stocktake Round not found');
+  }
+  if (round.state !== 'OPEN') {
+    throw new StocktakeRoundNotOpenError(round.state);
+  }
+  if (round.version !== expectedVersion) {
+    throw new StaleBeforeConflictError('The Stocktake Round changed since it was read', { version: round.version }, { version: expectedVersion });
+  }
+  return round;
+}
 
 /**
  * The chosen Material Categories under their names now, Inactive ones included, as their Stock Materials are still
@@ -97,25 +192,61 @@ async function chosenCategories(client: pg.PoolClient, ids: string[]): Promise<N
   return chosen;
 }
 
+// How an Item joins its Round: when the Round opens, or as a Late Addition with its reason (MST-06).
+type Joining = { joined_as: 'OPENING'; reason: null } | { joined_as: 'LATE_ADDITION'; reason: string };
+
 /**
- * Takes the Items of an opening Round: each Stock Material of its scope that is not Inactive, or still holds stock
- * (Q3, MC-14), with its identity and Snapshot Quantity now, in one statement so that they show one moment (Q4). It locks
- * no Stock Material; the foreign key of an Item waits for a stock write that holds its Stock Material, so the Items go in
- * by id, the order those writes lock in (#393 L3). Returns how many joined.
+ * Takes the Stock Materials `m` for which the SQL `condition` holds, its values `params` from $5 on, into a Round, each
+ * with its identity and Snapshot Quantity now, in one statement so that they show one moment (Q4). It locks no Stock
+ * Material itself; the foreign key of an Item waits for a stock write that holds its Stock Material, so the Items go in by
+ * id, the order those writes lock in (#393 L3). One the Round already holds is left out. Answers the ids of the Items that
+ * joined.
  */
-async function insertItems(client: pg.PoolClient, roundId: string, actorId: string, { material_category_ids: ids, none }: OpeningFacts): Promise<number> {
-  const wholeCatalog = ids.length === 0 && !none;
+async function insertItems(client: pg.PoolClient, roundId: string, actorId: string, { joined_as: joinedAs, reason }: Joining, condition: string, params: unknown[]): Promise<string[]> {
   const res = await client.query(
-    `INSERT INTO stocktake_items (stocktake_round_id, stock_material_id, joined_as, recorded_by, name, brand_name, model, specification,
+    `INSERT INTO stocktake_items (stocktake_round_id, stock_material_id, joined_as, reason, recorded_by, name, brand_name, model, specification,
                                   material_category_id, material_category_name, base_unit_id, base_unit_name, is_active, snapshot_quantity, has_stock_movement)
-     SELECT $1, m.id, 'OPENING', $2, m.name, br.name, m.model, m.specification, mc.id, mc.name, u.id, u.name, m.is_active, coalesce(f.current_stock, 0), f.has_stock_movement
+     SELECT $1, m.id, $2, $3, $4, m.name, br.name, m.model, m.specification, mc.id, mc.name, u.id, u.name, m.is_active, coalesce(f.current_stock, 0), f.has_stock_movement
      FROM ${STOCK_MATERIALS_WITH_STOCK}
-     WHERE ${ACTIVE_OR_IN_STOCK}
-       AND ($3 OR m.material_category_id = ANY($4::uuid[]) OR ($5 AND m.material_category_id IS NULL))
-     ORDER BY m.id`,
-    [roundId, actorId, wholeCatalog, ids, none]
+     WHERE ${condition}
+     ORDER BY m.id
+     ON CONFLICT ON CONSTRAINT stocktake_items_stock_material_once DO NOTHING
+     RETURNING id`,
+    [roundId, joinedAs, reason, actorId, ...params]
   );
-  return res.rowCount!;
+  return res.rows.map((row: any) => row.id);
+}
+
+// The scope of an opening: each Stock Material of the chosen Material Categories, or of the whole catalog when none is
+// chosen, that is not Inactive or still holds stock (Q3, MC-14).
+const insertOpeningItems = (client: pg.PoolClient, roundId: string, actorId: string, { material_category_ids: ids, none }: OpeningFacts): Promise<string[]> =>
+  insertItems(
+    client,
+    roundId,
+    actorId,
+    { joined_as: 'OPENING', reason: null },
+    `${ACTIVE_OR_IN_STOCK} AND ($5 OR m.material_category_id = ANY($6::uuid[]) OR ($7 AND m.material_category_id IS NULL))`,
+    [ids.length === 0 && !none, ids, none]
+  );
+
+/**
+ * Locks what a Late Addition keeps of the Stock Material `stockMaterialId`, the Stock Material FOR SHARE and then the list
+ * entries that name its Brand, Material Category and Units FOR SHARE, so that each write that changes one of them or adds
+ * a Stock Movement waits for the Late Addition or is seen by it. Answers whether there is such a Stock Material.
+ */
+async function lockForLateAddition(client: pg.PoolClient, stockMaterialId: string): Promise<boolean> {
+  const entries = await lockedStockMaterialEntryIds(client, stockMaterialId);
+  if (entries === null) {
+    return false;
+  }
+  if (entries.brand_id !== null) {
+    await catalogListEntryOf(client, 'brand', entries.brand_id);
+  }
+  if (entries.material_category_id !== null) {
+    await catalogListEntryOf(client, 'material-category', entries.material_category_id);
+  }
+  await stockMaterialUnitsOf(client, stockMaterialId, { locked: true });
+  return true;
 }
 
 /** F014-T1 (#393): the writes of a Stocktake Round (รอบตรวจนับวัสดุ). It shares nothing with a Verification Round (P2). */
@@ -154,12 +285,87 @@ export class StocktakeRoundService {
             category?.name ?? null,
           ]);
         }
-        if ((await insertItems(client, round.id, actorId, facts)) === 0) {
+        if ((await insertOpeningItems(client, round.id, actorId, facts)).length === 0) {
           throw new EmptyStocktakeScopeError();
         }
         await client.query(`INSERT INTO stocktake_round_events (stocktake_round_id, kind, recorded_by) VALUES ($1, 'OPENED', $2)`, [round.id, actorId]);
         return { stocktake_round_id: round.id, version: round.version };
       }
     );
+  }
+
+  /**
+   * F014-T4 (#396 R1): changes the name, the label or the notes of an open Round, each changed one before and after in its
+   * history (#392 Q2). An edit must change something; the start date and the Items are never edited.
+   */
+  async edit(actorId: string, roundId: string, input: EditStocktakeRoundInput, { retryToken }: { retryToken: string }): Promise<StocktakeRoundVersion> {
+    const facts = normalizeEdit(input);
+    const payload = { stocktake_round_id: roundId, expected_version: input.expected_version, ...facts };
+    return commitOnce(this.db, { actorId, operation: 'stocktake:edit', retryToken, payload, explicitContinuation: false }, async (client) => {
+      const before = await lockOpenRoundAt(client, roundId, input.expected_version);
+      const after = { ...before, ...facts };
+      const changes = EDITABLE_FIELDS.filter((field) => after[field] !== before[field]).map((field) => ({ field, before: before[field], after: after[field] }));
+      if (changes.length === 0) {
+        throw new ValidationError('This edit changes nothing', { field: null, code: 'CHANGES_NOTHING' });
+      }
+      const res = await client.query('UPDATE stocktake_rounds SET name = $2, fiscal_year = $3, notes = $4, version = version + 1 WHERE id = $1 RETURNING version', [
+        roundId,
+        after.name,
+        after.fiscal_year,
+        after.notes,
+      ]);
+      await client.query(`INSERT INTO stocktake_round_events (stocktake_round_id, kind, changes, recorded_by) VALUES ($1, 'EDITED', $2, $3)`, [roundId, JSON.stringify(changes), actorId]);
+      return { stocktake_round_id: roundId, version: res.rows[0].version };
+    });
+  }
+
+  /**
+   * F014-T4 (#396 R2): voids an open Round opened by mistake, with a reason, while it holds no count in effect (#392 Q2). It
+   * stays listed with its Items, and another Round may be opened. A count waits for its lock, so that the count either
+   * lands first and refuses the void, or finds the Round voided.
+   */
+  async void(actorId: string, roundId: string, input: VoidStocktakeRoundInput, { retryToken }: { retryToken: string }): Promise<StocktakeRoundVersion> {
+    const reason = normalizeReason(input.reason);
+    const payload = { stocktake_round_id: roundId, expected_version: input.expected_version, reason };
+    return commitOnce(this.db, { actorId, operation: 'stocktake:void-round', retryToken, payload, explicitContinuation: false }, async (client) => {
+      await lockOpenRoundAt(client, roundId, input.expected_version);
+      const { counted_count: countedCount } = await stocktakeRoundFiguresOf(client, roundId);
+      if (countedCount > 0) {
+        throw new StocktakeRoundHasCountsError(countedCount);
+      }
+      const res = await client.query(`UPDATE stocktake_rounds SET state = 'VOIDED', version = version + 1 WHERE id = $1 RETURNING version`, [roundId]);
+      await client.query(`INSERT INTO stocktake_round_events (stocktake_round_id, kind, reason, recorded_by) VALUES ($1, 'VOIDED', $2, $3)`, [roundId, reason, actorId]);
+      return { stocktake_round_id: roundId, version: res.rows[0].version };
+    });
+  }
+
+  /**
+   * F014-T4 (#396 R4, R5): adds a Stock Material to an open Round as a Late Addition, with a reason (#392 Q3, MST-06), any one
+   * the Round does not hold, Inactive or not, with its identity and Snapshot Quantity of now. It changes no fact of the
+   * Round, so it locks it FOR SHARE as a count does, and names no version. Two at once of one Stock Material are decided by
+   * its one Item in a Round: the later waits, and is refused with the Item the first added.
+   */
+  async addLate(actorId: string, roundId: string, input: LateAdditionInput, { retryToken }: { retryToken: string }): Promise<{ stocktake_item_id: string }> {
+    const stockMaterialId = uuidOf(input.stock_material_id, 'stock_material_id');
+    const reason = normalizeReason(input.reason);
+    const payload = { stocktake_round_id: roundId, stock_material_id: stockMaterialId, reason };
+    return commitOnce(this.db, { actorId, operation: 'stocktake:add-late', retryToken, payload, explicitContinuation: false }, async (client) => {
+      const round = (await client.query('SELECT state FROM stocktake_rounds WHERE id = $1 FOR SHARE', [roundId])).rows[0];
+      if (!round) {
+        throw new NotFoundError('Stocktake Round not found');
+      }
+      if (round.state !== 'OPEN') {
+        throw new StocktakeRoundNotOpenError(round.state);
+      }
+      if (!(await lockForLateAddition(client, stockMaterialId))) {
+        throw new ValidationError('stock_material_id is not a Stock Material', { field: 'stock_material_id', code: 'UNKNOWN_STOCK_MATERIAL' });
+      }
+      const [itemId] = await insertItems(client, roundId, actorId, { joined_as: 'LATE_ADDITION', reason }, 'm.id = $5', [stockMaterialId]);
+      if (itemId === undefined) {
+        const held = await client.query('SELECT id, name FROM stocktake_items WHERE stocktake_round_id = $1 AND stock_material_id = $2', [roundId, stockMaterialId]);
+        throw new StockMaterialAlreadyInRoundError(held.rows[0]);
+      }
+      return { stocktake_item_id: itemId };
+    });
   }
 }
