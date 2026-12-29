@@ -243,7 +243,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
 
   /**
    * GET /stocktake-rounds/:id
-   * A Stocktake Round's page: its facts, the Material Categories it was opened with, its figures and its history. F014-T4 (#396 R7): and `can_manage`, whether the reader may edit it or add to it (stocktake:manage), and
+   * A Stocktake Round's page: its facts, the Material Categories it was opened with, its figures and its history.
+   * F014-T4 (#396 R7): and `can_manage`, whether the reader may edit it or add to it (stocktake:manage), and
    * `can_correct`, whether they may void it (stocktake:correct). A failed lookup fails closed.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */

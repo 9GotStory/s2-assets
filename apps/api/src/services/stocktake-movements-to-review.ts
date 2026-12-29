@@ -32,7 +32,7 @@ export async function movementsToReviewOfCount(
      ${joinStockMovementSource('tr')}
      WHERE cr.id = $1
      ORDER BY ${timelineOrder('tr')}`,
-    [countId ?? null]
+    [countId]
   );
   return {
     items: res.rows.map((row: any) => ({ ...sourcedStockMovementOf(row, { mayViewMaterialRequests }), timing: row.timing })),

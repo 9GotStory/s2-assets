@@ -76,9 +76,9 @@ export const lowStock = (figures: string, minimumStock: string): string =>
  * - `balance`: the sum of the Base Quantities up to and including it, the stock right after it (#231 P3);
  * - `position`: its place in the business timeline, from 1.
  * Both follow the timeline of `timelineOrder`, so a backdated fact takes its place by its Effective Date, and the balance
- * between a Reversal and the new Stock Movement of its correction is always the stock taken back. The window spans every Stock Movement of the Stock Material, so a filter
- * over the rows keeps each balance the whole ledger's: the ledger never restarts at a new year (MSL-09; #235 start
- * decision 4).
+ * between a Reversal and the new Stock Movement of its correction is always the stock taken back. The window spans every
+ * Stock Movement of the Stock Material, so a filter over the rows keeps each balance the whole ledger's: the ledger never
+ * restarts at a new year (MSL-09; #235 start decision 4).
  * F013-T9 (#342 SQ1): and `negative_running_balance`, holding on the last Stock Movement of an Effective Date when the
  * balance after it is below nothing: the Negative Running Balance (คงเหลือติดลบย้อนหลัง, #332 P4, ADR 0006) is counted by
  * date, so the Reversal a correction records before its new Stock Movement, and a Stock Movement reversed on its own

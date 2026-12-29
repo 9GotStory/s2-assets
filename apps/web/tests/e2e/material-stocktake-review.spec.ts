@@ -152,6 +152,9 @@ test.describe.serial('Movements to Review: Real SPA -> Composed API -> PostgreSQ
     await expect(row).toContainText('ขาด 3 รีม');
     await expect(row).not.toContainText(MARK);
     await expect(figure).toHaveText('0');
+    await page.locator('#back-stocktake-round-list-link').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/stocktake-rounds`);
+    await expect(listed).toContainText('มีผลต่าง 1 · มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0');
   });
 
   test('Journey F014-T5.1: a reader reaches the records behind the Movements to Review their grants allow, a count or a void saved takes the list away before the page is read again, and the filter keeps the Items to review alone', async ({
@@ -205,8 +208,15 @@ test.describe.serial('Movements to Review: Real SPA -> Composed API -> PostgreSQ
 
     // The filter, which the Item's page and the way back keep, and which the Count Sheet names.
     const printCount = await countPrints(page);
+    const session = await holdRead(page, /\/auth\/session-check$/);
     await page.goto(roundUrl());
     await expect(itemNames).toHaveCount(4);
+    // The Round's actions wait for the session's CSRF token.
+    await twoFrames(page);
+    await expect(page.locator('#stocktake-round-actions')).toHaveCount(0);
+    await session.release();
+    await expect(page.locator('#stocktake-round-actions')).toBeVisible();
+    await expect(toReviewFilter).not.toBeChecked();
     await expect(figure).toHaveText('1');
     await page.getByLabel(MARK, { exact: true }).click();
     await expect(page).toHaveURL(/\?movement_to_review=true$/);

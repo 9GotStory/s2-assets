@@ -266,6 +266,12 @@ describe('Movements to Review of a count (Seam A - F014-T5)', () => {
     const next = await api.get(reader, `/stocktake-rounds/${round}/items/${ids['ก ตรงมี']}/next-not-counted?movement_to_review=true`);
     expect(next.statusCode).toBe(400);
     expect(next.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('movement_to_review') });
+
+    // The state of the Round plays no part (R3). Until T7 (#399) no API closes one.
+    await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [round]);
+    expect(await roundOf(round)).toMatchObject({ state: 'CLOSED', ...figures });
+    expect(await namesOf(toReview)).toEqual(['ก ตรงมี', 'ข ขาดมี', 'ง ตรงมี']);
+    expect((await reviewOf(round, ids['ก ตรงมี'])).items).toHaveLength(2);
   });
 
   it("gives the id of a Material Issue only to a holder of material-request:view, any other source's to every reader, shows them to the four roles that read stock records and to no other, and fails closed (R5)", async () => {
