@@ -159,7 +159,11 @@
 # each test added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or through a helper
 # of its file, an order test, when no
 # break names it in "red": a break that moves a read ahead of its lock turns it red, and no branch line marks that read
-# (#271 retro). It lists each line added under apps/*/src or packages/*/src that sorts (an SQL `ORDER BY` or Kysely's
+# (#271 retro). It lists such a test too when each break that names it only drops a lock or a check: the break that proves
+# the order keeps every lock it touches and awaits the read ahead of it, by a swap of the two lines or a second read. A
+# test of the order two writes lock in, which no read moved ahead turns red, stays listed: give the reason in the review
+# map. In #396 every order test had been red by a dropped lock or check alone (#396 retro, decision 8186613843). It lists
+# each line added under apps/*/src or packages/*/src that sorts (an SQL `ORDER BY` or Kysely's
 # `.orderBy(`) when no break covers it: a stated order ("lowest Return Number first") goes red only under a break that
 # reverses it, and no branch line marks it. In #338 `ORDER BY r.return_number` had no break, and only the Spec review
 # found it (#338 retro, decision 7898938880). It lists each line added under apps/api/src/routes that caps a shape
@@ -176,9 +180,11 @@
 # not the first. In #312, a refusal's field built from facts.lines.indexOf(line) stayed green under C-left-field, the
 # test having moved line 0, until review fixes added a test that moved the second (#312 retro, decision 7506835146).
 # A line added under apps/api/src that names a capability (requireCapability(, requireAnyCapability(, hasCapability(
-# or viewer.may…) also needs a break, one that swaps the capability for another: it goes red only in a test where the
-# two differ, an isolating test. In #333 { mayViewReturns: viewer.mayViewPlan } had none, the Supply Officer holding
-# both capabilities, and only the Standards review found it (#333 retro, decision 7552541275).
+# or viewer.may…) also needs a break, one that lets another capability in too, as requireAnyCapability(['material:view',
+# 'stocktake:manage']) does: it goes red only in a test that denies the one to an actor who holds the other, an isolating
+# test. In #333 { mayViewReturns: viewer.mayViewPlan } had none, the Supply Officer holding both capabilities, and only
+# the Standards review found it (#333 retro, decision 7552541275). A break that swaps the capability also goes red when
+# an allowed actor loses the page: in #396 one did, with no isolating test there (#396 retro, decision 8186613843).
 # A JSX line added under apps/web/src that shows a fact (`{count.expected_quantity}`, `{thaiDateTime(count.counted_at)}`
 # or `{LABELS[round.state]}` as text) also needs a break, one that shows another fact or none: no branch line marks it.
 # One break covers its line, so a line with two facts takes a break for each. In #395 the history of a Stocktake Item
@@ -364,17 +370,33 @@ painted = subprocess.run(['git', '-c', 'color.diff.new=green', '-c', 'color.diff
                           '--color-moved=blocks', '--color-moved-ws=allow-indentation-change', base, '--', *SCOPE],
                          capture_output=True, text=True, check=True).stdout
 breaks = json.load(open(batch, encoding='utf-8'))
-olds, always, zeroed = {}, {}, {}
+olds, always, zeroed, widened = {}, {}, {}, {}
 # A break whose new text opens `{true &&` renders a conditional render always (#308 retro).
 ALWAYS = re.compile(r'\{\s*true\s*&&')
+# A capability by its name, 'material:view', or by a reader's flag, viewer.mayIssue. A break that names more of them than
+# the text it replaces lets another capability in (#396 retro).
+NAMED_CAPABILITY = re.compile(r"'[\w-]+:[\w-]+'|\bviewer\.may[A-Z]\w*")
+# A row lock in SQL, or a call of a helper that takes locks, such as lockOpenRoundAt( (#396 retro).
+LOCK = re.compile(r'\bFOR (?:NO KEY )?(?:UPDATE|SHARE)\b|\block[A-Z]\w*\(')
+
+def edits_of(b):
+    return b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}]
+
+def moves_a_read(b):
+    """Whether a break may move a read ahead of its lock: it keeps every lock it touches, and awaits something."""
+    old, new = (' '.join(e[side] for e in edits_of(b)) for side in ('old', 'new'))
+    return 'await' in new and len(LOCK.findall(new)) >= len(LOCK.findall(old))
+
 for b in breaks:
-    for e in b.get('edits') or [{'file': b['file'], 'old': b['old'], 'new': b['new']}]:
+    for e in edits_of(b):
         parts = [part.strip() for part in e['old'].split('\n') if len(part.strip()) >= 8]
         olds.setdefault(e['file'], []).extend(parts)
         if ALWAYS.search(e['new']):
             always.setdefault(e['file'], []).extend(parts)
         if '[0]' in e['new']:
             zeroed.setdefault(e['file'], []).extend(parts)
+        if len(NAMED_CAPABILITY.findall(e['new'])) > len(NAMED_CAPABILITY.findall(e['old'])):
+            widened.setdefault(e['file'], []).extend(parts)
 # A branch: if, throw, && or ||, ??, or the ? of a ? : choice (not ?. or an optional `name?:`).
 BRANCH = re.compile(r'\bif \(|\bthrow\b|&&|\|\||\?\?|\s\?\s')
 COMMENT = re.compile(r'^\s*(//|/?\*|\{/\*)')
@@ -417,8 +439,8 @@ for painted_line in painted.splitlines():
             listed.append(f'{path}:{line}: a path from a computed index no break puts [0] in: {stripped[:120]}')
         # A branch line already listed says so once.
         if path.startswith('apps/api/src/') and CAPABILITY.search(stripped) and not COMMENT.match(stripped) \
-                and not covered and not branch:
-            listed.append(f'{path}:{line}: a capability no break swaps: {stripped[:120]}')
+                and not branch and not any(part in stripped or stripped in part for part in widened.get(path, [])):
+            listed.append(f'{path}:{line}: a capability no break widens: {stripped[:120]}')
         if '/src/' in path and ORDER.search(stripped) and not COMMENT.match(stripped) and not covered:
             listed.append(f'{path}:{line}: an order no break reverses: {stripped[:120]}')
         if path.startswith('apps/api/src/routes/') and CAP.search(stripped) and not COMMENT.match(stripped) and not covered:
@@ -431,8 +453,10 @@ for painted_line in painted.splitlines():
 # An order test queues another write with whileHolding or whileWriting. It goes red only when a break moves a read ahead
 # of its lock, and no branch line marks that read. In #271 none of 79 breaks did, so D1-D6 and C1-C5 had only been seen
 # green, and only the Standards review found it (#271 retro, decision 7300383693). Each order test the change adds is
-# named in some break's "red".
+# named in the "red" of some break that may move a read: one that drops the lock, or the check under it, turns the test
+# red and leaves the order unproved. In #396 every order test had such breaks alone (#396 retro, decision 8186613843).
 named = [part for b in breaks for part in b.get('red') or []]
+moving = [part for b in breaks if moves_a_read(b) for part in b.get('red') or []]
 INTEGRATION_TESTS = 'apps/api/tests/integration'
 # A test of the plain it( or test( form. An it.each test is not read: no order test uses one.
 TITLE = re.compile(r'''^\s*(?:it|test)\((['"`])(.*?)\1''')
@@ -487,6 +511,8 @@ for path in changed:
         order_tests += 1
         if not any(part in found.group(2) for part in named):
             uncovered.append(f'{path}:{start}: an order test no break names in "red": {found.group(2)[:120]}')
+        elif not any(part in found.group(2) for part in moving):
+            uncovered.append(f'{path}:{start}: an order test no break moves a read ahead for: {found.group(2)[:120]}')
 # Each break's edits can be applied, as --batch checks them too (text_problems).
 misplaced = []
 for b, problem in zip(breaks, json.loads(texts)):

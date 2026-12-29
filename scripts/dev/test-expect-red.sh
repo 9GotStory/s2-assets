@@ -15,6 +15,8 @@
 #     test printed no summary (#293 retro); and the host's load a web run started at (#341 retro);
 #   - a web break green under its -g run over its whole spec, RED BEYOND -g; a break --changed-since keeps for a
 #     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro);
+#   - the breaks --uncovered takes for no proof: one that only drops a lock or a check of an order test, and one that
+#     swaps a capability (#396 retro);
 #   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro);
 #   - a cap of a route's shape (.max(, .min() --uncovered asks a break of, and a RED by an earlier journey of the ticket
 #     a break names (#340 retro);
@@ -652,10 +654,35 @@ check '--uncovered lists the order tests no break names' 1 \
   'apps/api/tests/integration/old-order.test.ts:28: an order test no break names in "red": D2: waits through the helper' \
   'apps/api/tests/integration/old-order.test.ts:31: an order test no break names in "red": D3: waits through two helpers' \
   '!C9: an order test' '!counts the rows' '!reads the page'
-breaks order "[{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]},
-  {\"name\": \"O-lock\", \"file\": \"apps/api/tests/integration/old-order.test.ts\", \"old\": \"    await read(write(label('page')));\", \"new\": \"\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]}]"
+
+# A break that drops the lock, or the check under it, turns an order test red and leaves the order unproved: in #396
+# every order test was named by such a break alone, and only the Standards review found it (#396 retro, decision
+# 8186613843). A break that moves a read ahead keeps every lock and reads somewhere else.
+mkdir -p apps/api/src
+cat >apps/api/src/locked.ts <<'TS'
+export const decide = async (client: any) => {
+  const row = await client.query('SELECT state FROM rows FOR UPDATE');
+  const figures = await figuresOf(client);
+  return row.state === figures.state;
+};
+TS
+git add apps/api/src/locked.ts
+git commit -q -m 'a read under a lock'
+skipped="{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]}"
+moved="{\"name\": \"O-moved\", \"file\": \"apps/api/src/locked.ts\", \"old\": \"  const row = await client.query('SELECT state FROM rows FOR UPDATE');\\n  const figures = await figuresOf(client);\\n\", \"new\": \"  const figures = await figuresOf(client);\\n  const row = await client.query('SELECT state FROM rows FOR UPDATE');\\n\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]}"
+breaks dropped "[$skipped,
+  {\"name\": \"O-dropped\", \"file\": \"apps/api/src/locked.ts\", \"old\": \"await client.query('SELECT state FROM rows FOR UPDATE');\", \"new\": \"await client.query('SELECT state FROM rows');\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\"]},
+  {\"name\": \"O-unchecked\", \"file\": \"apps/api/src/locked.ts\", \"old\": \"  return row.state === figures.state;\", \"new\": \"  return true;\", \"test\": [\"true\"], \"red\": [\"D2:\", \"D3:\"]}]"
+run --uncovered "$base" "$tmp/dropped.json"
+check '--uncovered lists an order test whose breaks only drop a lock or a check' 1 \
+  'apps/api/tests/integration/old-order.test.ts:21: an order test no break moves a read ahead for: D1: waits for a decide' \
+  'apps/api/tests/integration/old-order.test.ts:25: an order test no break moves a read ahead for: C1: waits for an update' \
+  'apps/api/tests/integration/old-order.test.ts:28: an order test no break moves a read ahead for: D2: waits through the helper' \
+  'apps/api/tests/integration/old-order.test.ts:31: an order test no break moves a read ahead for: D3: waits through two helpers' \
+  '!C9: an order test' '!no break names in "red"'
+breaks order "[$skipped, $moved]"
 run --uncovered "$base" "$tmp/order.json"
-check '--uncovered takes a break naming each order test in "red" as cover' 0 '4 added order test(s) named in "red"'
+check '--uncovered takes a break that moves a read ahead, naming each order test in "red", as cover' 0 '4 added order test(s) named in "red"'
 
 # --uncovered lists a JSX line under apps/web/src that renders on a condition until a break renders it always: in #308,
 # W1-W3 dropped each operand of the form's จ่ายแล้ว line and none rendered it on every form, so no journey looked for
@@ -677,8 +704,8 @@ TSX
 printf '%s\n' 'export const rules = (a: boolean, b: boolean) => [' "  { field: 'reason', required: a && (b || !a) }," '];' >apps/api/src/rules.ts
 git add apps/web/src/Issued.tsx apps/api/src/rules.ts
 git commit -q -m 'a conditional render'
-covered="{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]},
-  {\"name\": \"O-lock\", \"file\": \"apps/api/tests/integration/old-order.test.ts\", \"old\": \"    await read(write(label('page')));\", \"new\": \"\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]},
+covered="$skipped,
+  $moved,
   {\"name\": \"B-drop\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"(a: boolean, b: boolean) => a && (b || a);\", \"new\": \"(a: boolean, b: boolean) => a;\", \"test\": [\"true\"]},
   {\"name\": \"Q-drop\", \"file\": \"apps/api/src/rules.ts\", \"old\": \"required: a && (b || !a)\", \"new\": \"required: a\", \"test\": [\"true\"]},
   {\"name\": \"R-drop\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{(state === 'PARTLY_ISSUED' || state === 'ISSUE_COMPLETE') && (\", \"new\": \"{state === 'ISSUE_COMPLETE' && (\", \"test\": [\"true\"]},
@@ -720,10 +747,12 @@ breaks zeroed "[$indexed,
 run --uncovered "$base" "$tmp/zeroed.json"
 check '--uncovered takes a break that puts [0] in the path as cover' 0 'every added branch line has a break'
 
-# --uncovered lists a line under apps/api/src that names a capability until a break covers it, one that swaps the
-# capability: in #333 { mayViewReturns: viewer.mayViewPlan } had no break, the Supply Officer holding both
-# capabilities, and only the Standards review found it (#333 retro, decision 7552541275). A branch line is listed once,
-# as a branch; a comment and a line of the web app are left out.
+# --uncovered lists a line under apps/api/src that names a capability until a break widens it, letting another
+# capability in too: in #333 { mayViewReturns: viewer.mayViewPlan } had no break, the Supply Officer holding both
+# capabilities, and only the Standards review found it (#333 retro, decision 7552541275). A break that swaps the
+# capability is no cover: in #396 one went red because a reader lost the page, and no test denied the capability to an
+# actor who held the other (#396 retro, decision 8186613843). A branch line is listed once, as a branch; a comment and a
+# line of the web app are left out.
 cat >apps/api/src/gate.ts <<'TS'
 export const routes = (fastify: any) => fastify.get('/x', { preHandler: [requireCapability('a:read')] }, handler);
 export const partOf = (viewer: { mayViewPlan: boolean }) => ({ mayViewReturns: viewer.mayViewPlan });
@@ -737,17 +766,24 @@ zeroed="$indexed,
   {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}"
 breaks ungated "[$zeroed]"
 run --uncovered "$base" "$tmp/ungated.json"
-check '--uncovered lists a capability no break swaps' 1 \
-  "apps/api/src/gate.ts:1: a capability no break swaps: export const routes" \
-  'apps/api/src/gate.ts:2: a capability no break swaps: export const partOf' \
+check '--uncovered lists a capability no break widens' 1 \
+  "apps/api/src/gate.ts:1: a capability no break widens: export const routes" \
+  'apps/api/src/gate.ts:2: a capability no break widens: export const partOf' \
   'apps/api/src/gate.ts:4: export const shown' '!gate.ts:4: a capability' '!gate.ts:3' '!apps/web/src/gate.ts'
-gates="$zeroed,
+shown="{\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}"
+breaks swapped "[$zeroed, $shown,
   {\"name\": \"G-route\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"requireCapability('a:read')\", \"new\": \"requireCapability('b:read')\", \"test\": [\"true\"]},
-  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayIssue }\", \"test\": [\"true\"]},
-  {\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}"
+  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayIssue }\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/swapped.json"
+check '--uncovered lists a capability whose break only swaps it' 1 \
+  "apps/api/src/gate.ts:1: a capability no break widens: export const routes" \
+  'apps/api/src/gate.ts:2: a capability no break widens: export const partOf' '!gate.ts:4'
+gates="$zeroed, $shown,
+  {\"name\": \"G-route\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"requireCapability('a:read')\", \"new\": \"requireAnyCapability(['a:read', 'b:read'])\", \"test\": [\"true\"]},
+  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayViewPlan || viewer.mayIssue }\", \"test\": [\"true\"]}"
 breaks gated "[$gates]"
 run --uncovered "$base" "$tmp/gated.json"
-check '--uncovered takes a break that swaps the capability as cover' 0 'every added branch line has a break'
+check '--uncovered takes a break that widens the capability as cover' 0 'every added branch line has a break'
 
 # --uncovered lists a line under apps/*/src that sorts, an SQL ORDER BY or Kysely's orderBy, until a break covers it,
 # one that reverses the order: in #338 `ORDER BY r.return_number` ("lowest Return Number first") had no break, and only
