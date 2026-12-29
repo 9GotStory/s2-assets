@@ -301,7 +301,7 @@ describe('Counting a Stocktake Item (Seam A - F014-T2)', () => {
         statusCode: 409,
         code: 'STOCKTAKE_COUNT_CHANGED',
         error: 'STOCKTAKE_COUNT_CHANGED',
-        message: 'The Stocktake Item was counted since it was read',
+        message: 'The current count of the Stocktake Item changed since it was read',
         current_count: kept,
       });
       expect((await itemOf(round, item)).current_count).toEqual(kept);

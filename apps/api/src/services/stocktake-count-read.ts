@@ -27,36 +27,96 @@ export interface StocktakeCount {
   recorded_at: string;
 }
 
+// A Count Correction as it is kept (#392 Q11): why a count was voided, by whom and when.
+export interface StocktakeCountCorrection {
+  reason: string;
+  recorded_by: string;
+  recorded_by_username: string;
+  recorded_at: string;
+}
+
+// One count as an Item's history lists it, with its Count Correction when it is voided (F014-T3, #395 R6).
+export interface ListedStocktakeCount extends StocktakeCount {
+  correction: StocktakeCountCorrection | null;
+}
+
+// The rows of stocktake_count_revisions as `cr`, each with its Count Difference (#392 P3).
+const COUNTS = 'SELECT cr.*, cr.base_quantity - cr.expected_quantity AS count_difference FROM stocktake_count_revisions cr';
+
 /**
  * A LATERAL subquery for `LEFT JOIN LATERAL … ON true`, giving the current count of the Stocktake Item whose id is the SQL
  * expression `itemId`, the latest Count Revision not voided (#392 P3), with its columns and `count_difference`; no row
  * for an Item Not Counted.
  */
 export const currentCount = (itemId: string): string =>
-  `(SELECT cr.*, cr.base_quantity - cr.expected_quantity AS count_difference
-    FROM stocktake_count_revisions cr
+  `(${COUNTS}
     WHERE cr.stocktake_item_id = ${itemId} AND NOT cr.is_voided
     ORDER BY cr.revision_number DESC
     LIMIT 1)`;
 
-/** The current counts of the Stocktake Items `itemIds`, by Item; one Not Counted is left out. */
-export async function currentCountsOf(runner: pg.Pool | pg.PoolClient, itemIds: string[]): Promise<Map<string, StocktakeCount>> {
-  const res = await runner.query(
-    `SELECT cc.stocktake_item_id, cc.id, cc.revision_number, trim_scale(cc.original_quantity)::text AS quantity,
+// What a StocktakeCount takes of a row `cc` of `COUNTS`, and the joins it takes it through.
+const COUNT_FIELDS = `cc.id, cc.revision_number, trim_scale(cc.original_quantity)::text AS quantity,
             jsonb_build_object('unit_id', cc.original_unit_id, 'name', ou.name) AS unit, trim_scale(cc.conversion_factor)::text AS conversion_factor,
             trim_scale(cc.base_quantity)::text AS base_quantity, jsonb_build_object('unit_id', cc.base_unit_id, 'name', bu.name) AS base_unit,
             trim_scale(cc.expected_quantity)::text AS expected_quantity, trim_scale(cc.count_difference)::text AS count_difference,
-            cc.counted_at, cc.note, cc.recorded_by, u.username AS recorded_by_username, cc.recorded_at
+            cc.counted_at, cc.note, cc.recorded_by, u.username AS recorded_by_username, cc.recorded_at`;
+const COUNT_JOINS = `${joinUnitEntry('ou', 'cc.original_unit_id')}
+     ${joinUnitEntry('bu', 'cc.base_unit_id')}
+     JOIN users u ON u.id = cc.recorded_by`;
+
+const countOf = (row: any): StocktakeCount => ({ ...row, counted_at: row.counted_at.toISOString(), recorded_at: row.recorded_at.toISOString() });
+
+/** The current counts of the Stocktake Items `itemIds`, by Item; one Not Counted is left out. */
+export async function currentCountsOf(runner: pg.Pool | pg.PoolClient, itemIds: string[]): Promise<Map<string, StocktakeCount>> {
+  const res = await runner.query(
+    `SELECT cc.stocktake_item_id, ${COUNT_FIELDS}
      FROM unnest($1::uuid[]) AS i (id)
      CROSS JOIN LATERAL ${currentCount('i.id')} cc
-     ${joinUnitEntry('ou', 'cc.original_unit_id')}
-     ${joinUnitEntry('bu', 'cc.base_unit_id')}
-     JOIN users u ON u.id = cc.recorded_by`,
+     ${COUNT_JOINS}`,
     [itemIds]
   );
-  return new Map(
-    res.rows.map(({ stocktake_item_id: itemId, ...row }: any) => [itemId, { ...row, counted_at: row.counted_at.toISOString(), recorded_at: row.recorded_at.toISOString() }])
+  return new Map(res.rows.map(({ stocktake_item_id: itemId, ...row }: any) => [itemId, countOf(row)]));
+}
+
+/** Every Count Revision of the Stocktake Item `itemId`, newest first, voided ones included (F014-T3, #395 R12). */
+export async function countRevisionsOf(runner: pg.Pool | pg.PoolClient, itemId: string): Promise<ListedStocktakeCount[]> {
+  const res = await runner.query(
+    `SELECT ${COUNT_FIELDS},
+            co.reason, co.recorded_by AS voided_by, vu.username AS voided_by_username, co.recorded_at AS voided_at
+     FROM (${COUNTS} WHERE cr.stocktake_item_id = $1) cc
+     ${COUNT_JOINS}
+     LEFT JOIN stocktake_count_corrections co ON co.count_revision_id = cc.id
+     LEFT JOIN users vu ON vu.id = co.recorded_by
+     ORDER BY cc.revision_number DESC`,
+    [itemId]
   );
+  return res.rows.map(({ reason, voided_by: voidedBy, voided_by_username: voidedByUsername, voided_at: voidedAt, ...row }: any) => ({
+    ...countOf(row),
+    correction: reason === null ? null : { reason, recorded_by: voidedBy, recorded_by_username: voidedByUsername, recorded_at: voidedAt.toISOString() },
+  }));
+}
+
+// A Stocktake Round as the answers about a Stock Material's Base Unit name it.
+export interface StocktakeRoundWithCount {
+  id: string;
+  name: string;
+}
+
+/**
+ * The Stocktake Rounds in which the Stock Material `stockMaterialId` has a current count, whatever their state, the last
+ * opened first: a Stock Material with one keeps its Base Unit (F014-T3, #395 R7, R8; #392 Q25).
+ */
+export async function stocktakeRoundsWithCountOf(runner: pg.Pool | pg.PoolClient, stockMaterialId: string): Promise<StocktakeRoundWithCount[]> {
+  const res = await runner.query(
+    `SELECT r.id, r.name
+     FROM stocktake_items i
+     JOIN stocktake_rounds r ON r.id = i.stocktake_round_id
+     CROSS JOIN LATERAL ${currentCount('i.id')} cc
+     WHERE i.stock_material_id = $1
+     ORDER BY r.recorded_at DESC, r.id`,
+    [stockMaterialId]
+  );
+  return res.rows;
 }
 
 // A Counted At as it is entered: a date and time in Asia/Bangkok, to the minute (#394 R2).

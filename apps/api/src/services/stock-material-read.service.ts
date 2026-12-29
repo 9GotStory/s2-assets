@@ -7,6 +7,7 @@ import { allowedRequestedItemCounts } from './material-request-allowed-count.ts'
 import type { NewNegativeRunningBalance, PlannedStockChange } from './negative-running-balance.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
 import { ACTIVE_OR_IN_STOCK, STOCK_MATERIALS_WITH_STOCK } from './stock-material-joins.ts';
+import { stocktakeRoundsWithCountOf, type StocktakeRoundWithCount } from './stocktake-count-read.ts';
 
 // One row of the Stock Material list (#175 Q15).
 export interface StockMaterialRow {
@@ -141,6 +142,8 @@ export interface StockMaterialDetail extends StockFigures {
   // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย or จ่ายบางส่วน (#310 R9), of every Requestable Material, plan it, for the
   // confirmation of making it Inactive (#270 Q18, P10). The list gains no such field (user story 32).
   allowed_requested_item_count: number;
+  // F014-T3 (#395 R7): the Stocktake Rounds in which it has a count in effect, which keeps its Base Unit (#392 Q25).
+  stocktake_rounds_with_count: StocktakeRoundWithCount[];
 }
 
 /**
@@ -518,6 +521,7 @@ export class StockMaterialReadService {
       units,
       history: history.rows.map((row: any) => ({ ...row, recorded_by_username: row.recorded_by_username ?? null, recorded_at: new Date(row.recorded_at).toISOString() })),
       allowed_requested_item_count: (await allowedRequestedItemCounts(this.db, [id], null)).get(id)!,
+      stocktake_rounds_with_count: await stocktakeRoundsWithCountOf(this.db, id),
     };
   }
 }

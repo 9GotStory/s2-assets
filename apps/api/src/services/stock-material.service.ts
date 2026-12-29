@@ -9,6 +9,7 @@ import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { duplicateCandidatesOf, stockMaterialUnitsOf, type DuplicateCandidates, type StockMaterialHistoryChange, type StockMaterialHistoryKind, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { baseUnitAmountOf, normalizeUnitSet, unitFieldOf, type AlternateUnitInput, type BaseUnitInput, type UnitSetting } from './stock-material-units.ts';
+import { stocktakeRoundsWithCountOf, type StocktakeRoundWithCount } from './stocktake-count-read.ts';
 import { ValidationError } from './validation-error.ts';
 
 // #175 P7: the longest name, Model and Specification; the note takes REMARK_MAX_LENGTH.
@@ -112,15 +113,20 @@ export class DuplicateCandidatesFoundError extends Error {
 
 /**
  * F010-T5 (#236): a Units write that would change the Base Unit of a Stock Material with a Stock Movement, Reversals
- * included, so that no past quantity is silently rebased (#231 story 53, Q15, Q28, MC-21). Nothing is written.
+ * included, so that no past quantity is silently rebased (#231 story 53, Q15, Q28, MC-21). F014-T3 (#395 R7): or of one
+ * with no Stock Movement but a count in the Stocktake Rounds `countedIn`, which the answer names (#392 Q25). Nothing is
+ * written.
  */
 export class BaseUnitFrozenError extends Error {
   statusCode = 409;
   code = 'BASE_UNIT_FROZEN';
+  // Left out for a Stock Movement.
+  stocktake_rounds_with_count?: StocktakeRoundWithCount[];
 
-  constructor(baseUnitId: string) {
-    super(`base_unit.unit_id must stay ${baseUnitId}: a Stock Material with a Stock Movement keeps its Base Unit`);
+  constructor(baseUnitId: string, countedIn?: StocktakeRoundWithCount[]) {
+    super(`base_unit.unit_id must stay ${baseUnitId}: a Stock Material with a ${countedIn ? 'count in a Stocktake Round' : 'Stock Movement'} keeps its Base Unit`);
     this.name = 'BaseUnitFrozenError';
+    this.stocktake_rounds_with_count = countedIn;
   }
 }
 
@@ -458,6 +464,7 @@ export class StockMaterialService {
    * an Alternate Unit added, made Inactive or reactivated, or another Base Unit. No Unit is removed, and the Base
    * Unit stays changeable in Feature 008 (MC-21, Q9). F008-T6 (#182): another Base Unit takes the Minimum Stock again.
    * F010-T5 (#236): once the Stock Material has a Stock Movement, its Base Unit no longer changes (#231 Q15, MC-21).
+   * F014-T3 (#395): nor while it has a count in effect in any Stocktake Round (#392 Q25).
    */
   async replaceUnits(actorId: string, stockMaterialId: string, input: ReplaceUnitsInput, { retryToken }: { retryToken: string }): Promise<StockMaterialVersion> {
     const expectedVersion = input.expected_version;
@@ -489,8 +496,16 @@ export class StockMaterialService {
       const baseUnitChanges = !stored.get(units[0].unit_id)?.is_base;
       // F010-T5 (#236): read after the lock above, which a confirm adding a Stock Movement also takes (#231 P4), so
       // the Base Unit change either waits for it and is refused or goes first and the confirm counts in the new one.
-      if (baseUnitChanges && (await hasStockMovement(client, stockMaterialId))) {
-        throw new BaseUnitFrozenError(before.find(({ is_base }) => is_base)!.unit_id);
+      // F014-T3 (#395): a count and a Count Correction hold that lock FOR SHARE, so each is finished before this reads.
+      if (baseUnitChanges) {
+        const baseUnitId = before.find(({ is_base }) => is_base)!.unit_id;
+        if (await hasStockMovement(client, stockMaterialId)) {
+          throw new BaseUnitFrozenError(baseUnitId);
+        }
+        const countedIn = await stocktakeRoundsWithCountOf(client, stockMaterialId);
+        if (countedIn.length > 0) {
+          throw new BaseUnitFrozenError(baseUnitId, countedIn);
+        }
       }
       const minimumStockAfter = minimumStockAfterUnitsWrite(storedMinimumStock, minimumStock, baseUnitChanges, units[0].whole_number_only);
       if (units.length === before.length && units.every((unit) => sameSetting(stored.get(unit.unit_id)!, unit))) {
