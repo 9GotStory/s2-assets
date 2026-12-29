@@ -235,6 +235,11 @@ export interface StockLedger {
   fiscal_years: number[];
 }
 
+// What the reader's grants let a source show: `mayViewMaterialRequests` for a holder of material-request:view.
+export interface SourceGrants {
+  mayViewMaterialRequests: boolean;
+}
+
 // The record of the source line a ledger row names: an Opening Balance, a Material Receipt, a Material Issue or a
 // Material Return, whose id only a reader who may open its page is given.
 const sourceOf = (row: any, mayViewMaterialRequests: boolean): StockMovementSource => {
@@ -274,7 +279,7 @@ export const joinStockMovementSource = (alias: string): string =>
    ${joinReplacementOfLine('rpl', `${alias}.replacement_line_id`)}
    ${joinStockAdjustmentOfLine('adj', `${alias}.stock_adjustment_line_id`)}`;
 
-export const sourcedStockMovementOf = (row: any, { mayViewMaterialRequests }: { mayViewMaterialRequests: boolean }): SourcedStockMovementRow => ({
+export const sourcedStockMovementOf = (row: any, { mayViewMaterialRequests }: SourceGrants): SourcedStockMovementRow => ({
   ...stockMovementOf(row),
   source: sourceOf(row, mayViewMaterialRequests),
 });
@@ -294,7 +299,7 @@ export class StockMovementReadService {
    * Return's id are given only when `mayViewMaterialRequests`, for a holder of material-request:view (F012-T2, #306 R5;
    * F013-T2, #334 R4).
    */
-  async ledgerOf(stockMaterialId: string, filters: StockLedgerFilters, { mayViewMaterialRequests }: { mayViewMaterialRequests: boolean }): Promise<StockLedger | null> {
+  async ledgerOf(stockMaterialId: string, filters: StockLedgerFilters, grants: SourceGrants): Promise<StockLedger | null> {
     const params: unknown[] = [stockMaterialId];
     const conditions: string[] = [];
     if (filters.fiscalYear !== undefined) {
@@ -328,7 +333,7 @@ export class StockMovementReadService {
     const items: StockLedgerRow[] = res.rows
       .filter((row: any) => row.id !== null)
       .map((row: any) => ({
-        ...sourcedStockMovementOf(row, { mayViewMaterialRequests }),
+        ...sourcedStockMovementOf(row, grants),
         balance: row.balance,
         negative_running_balance: row.negative_running_balance,
       }));

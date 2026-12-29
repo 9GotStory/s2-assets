@@ -3,6 +3,7 @@ import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { materialRecords } from './support/material-records.ts';
+import { expectNoSidewaysScroll, twoFrames } from './support/page-state.ts';
 import { countPrints } from './support/print.ts';
 import { bangkokToday, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
@@ -83,11 +84,6 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
 
   // #392 Q19: the pages are used on a phone.
   test.use({ viewport: { width: 390, height: 844 } });
-
-  // The page fits the viewport's width: nothing scrolls sideways.
-  const expectNoSidewaysScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-
-  const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
   const itemRows = (page: Page) => page.locator('[data-testid^="stocktake-item-"]');
   const itemNames = (page: Page) => itemRows(page).getByRole('link');

@@ -5,6 +5,7 @@ import { bangkokDate } from './assignment.service.ts';
 import { fiscalYearOf, movementsToReviewOf } from './current-stock.ts';
 import { stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { countRevisionsOf, currentCount, currentCountsOf, enteredCountedAt, stockAtCount, type ListedStocktakeCount, type StocktakeCount } from './stocktake-count-read.ts';
+import type { SourceGrants } from './stock-movements.ts';
 import { movementsToReviewOfCount, type MovementsToReview } from './stocktake-movements-to-review.ts';
 
 // ไม่มีหมวด, where a Round is opened or its Items are filtered by Material Category id (#392 Q3, Q18).
@@ -360,7 +361,7 @@ export class StocktakeReadService {
    * F014-T2 (#394): the Item `itemId` of the Round `roundId`, with its current count and the Units it may be counted in, or
    * null when there is none. F014-T5 (#397): `mayViewMaterialRequests` as in `movementsToReviewOfCount`.
    */
-  async item(roundId: string, itemId: string, grants: { mayViewMaterialRequests: boolean }): Promise<StocktakeItemDetail | null> {
+  async item(roundId: string, itemId: string, grants: SourceGrants): Promise<StocktakeItemDetail | null> {
     const res = await this.db.query(
       `SELECT i.*, trim_scale(i.snapshot_quantity)::text AS snapshot, u.username AS added_by_username, r.name AS round_name, r.state AS round_state
        FROM stocktake_items i JOIN stocktake_rounds r ON r.id = i.stocktake_round_id JOIN users u ON u.id = i.recorded_by

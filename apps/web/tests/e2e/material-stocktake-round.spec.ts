@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
+import { readAgain } from './support/page-state.ts';
 import { countPrints } from './support/print.ts';
 import { expectThaiAlone, retry } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
@@ -65,7 +66,6 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
   const setRole = (role: string) => stack!.pool.query('UPDATE user_roles SET role_id = $2 WHERE user_id = $1', [officerUserId, role]);
   // A moment as the pages show it.
   const thaiMoment = (moment: Date) => new Intl.DateTimeFormat('th-TH', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Bangkok' }).format(moment);
-  const readAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
 
   test('Journey F014-T4.1: a Supply Officer edits a Round and voids one opened by mistake, reads in Thai why either is not saved, and each form goes once the Round is changed, counted or voided meanwhile or the grant is gone', async ({ page, context }) => {
     test.setTimeout(120_000);

@@ -5,10 +5,11 @@ import { StockMovementSourceLink } from './StockMovementSourceLink';
 import { MOVEMENT_TIMING_LABELS, MOVEMENT_TO_REVIEW_LABEL, type MovementsToReview } from './stocktakeFacts';
 
 /**
- * รายการเคลื่อนไหวที่ต้องตรวจสอบ of a Stocktake Item's current count, with their sum in the Base Unit named `unitName`, and
- * nothing with none (F014-T5, #397 R9). Rows that wrap, not a table, so that a phone needs no sideways scroll (#392 Q19).
+ * รายการเคลื่อนไหวที่ต้องตรวจสอบ of a Stocktake Item's current count, with their sum, and nothing with none (F014-T5, #397 R9).
+ * Each quantity is in the Stock Movements' own Base Unit, which a Stock Material with a Stock Movement keeps: the Item may have
+ * joined its Round with another. Rows that wrap, not a table, so that a phone needs no sideways scroll (#392 Q19).
  */
-export const StocktakeMovementsToReview: React.FC<{ movements: MovementsToReview; unitName: string }> = ({ movements, unitName }) =>
+export const StocktakeMovementsToReview: React.FC<{ movements: MovementsToReview }> = ({ movements }) =>
   movements.items.length > 0 && (
     <section
       id="stocktake-movements-to-review"
@@ -35,13 +36,13 @@ export const StocktakeMovementsToReview: React.FC<{ movements: MovementsToReview
               {RECORDED_AT_LABEL}: <time dateTime={movement.recorded_at}>{thaiDateTime(movement.recorded_at)}</time>
             </div>
             <div>
-              จำนวน: {movement.base_quantity} {unitName}
+              จำนวน: {movement.base_quantity} {movement.base_unit.name}
             </div>
           </li>
         ))}
       </ul>
       <p id="stocktake-movements-to-review-sum" style={{ margin: '0.5rem 0 0 0', fontWeight: 600, color: '#111827' }}>
-        รวม: {movements.base_quantity} {unitName}
+        รวม: {movements.base_quantity} {movements.items[0].base_unit.name}
       </p>
     </section>
   );

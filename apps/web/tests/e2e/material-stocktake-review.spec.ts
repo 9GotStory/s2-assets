@@ -3,6 +3,7 @@ import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { materialRecords, materialsHandedOut } from './support/material-records.ts';
+import { expectNoSidewaysScroll, readAgain, twoFrames } from './support/page-state.ts';
 import { countPrints } from './support/print.ts';
 import { bangkokToday, daysAgo, retry, thai } from './support/refusal-journey.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
@@ -66,10 +67,6 @@ test.describe.serial('Movements to Review: Real SPA -> Composed API -> PostgreSQ
   // A Stock Adjustment of `date` taking `quantity` รีม off `material`.
   const adjusted = (material: string, quantity: string, date: string) =>
     adjustments.record(officerUserId, { adjustment_date: date, reason: 'ปรับตามใบเบิกเก่า', lines: [{ stock_material_id: material, unit_id: units.ream, direction: 'DECREASE', quantity }] }, retry());
-
-  const readAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const expectNoSidewaysScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   const partsOf = (page: Page) => ({
     recount: page.locator('#stocktake-recount-action'),
@@ -272,5 +269,12 @@ test.describe.serial('Movements to Review: Real SPA -> Composed API -> PostgreSQ
     await quantity.fill('20');
     await submit.click();
     await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้ว');
+
+    // Each quantity is in the Unit under its name now, as the count above them, and not the one the Item joined with.
+    await new CatalogListService({ db: stack!.pool }).rename(officerUserId, 'unit', units.ream, { expected_version: 1, name: 'รีมใหญ่' }, retry());
+    await page.goto(urlOf(item));
+    await expect(physical).toHaveText('20 รีมใหญ่');
+    await expect(movements.last()).toContainText('จำนวน: -2 รีมใหญ่');
+    await expect(sum).toHaveText('รวม: -6 รีมใหญ่');
   });
 });

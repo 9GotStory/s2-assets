@@ -30,7 +30,7 @@ describe('Movements to Review of a count (Seam A - F014-T5)', () => {
   const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader }));
   const requests = materialRequestHelpers(() => ({ api, requester, officer, reader, requestUnit: ream }));
   const { issued } = materialIssueHelpers(() => ({ api, officer, issueDate: today }));
-  const { opened, counted, voided, roundOf, roundsOf, itemsOf, itemOf, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, addedLate, counted, voided, roundOf, roundsOf, itemsOf, itemOf, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   beforeAll(async () => {
     api = await startApiHarness();
@@ -219,25 +219,35 @@ describe('Movements to Review of a count (Seam A - F014-T5)', () => {
   });
 
   it('marks each Item that has one, filters the Items and the Count Sheet by it beside the other filters, and counts the Items, not the Stock Movements, on the Round page and in the list (R6, R7)', async () => {
-    const [paper, ink] = [await materialCategoryNamed(), await materialCategoryNamed()];
+    const [paper, ink, left] = [await materialCategoryNamed(), await materialCategoryNamed(), await materialCategoryNamed()];
     const materials: Record<string, string> = {};
-    for (const [name, category] of [['ก ตรงมี', paper], ['ข ขาดมี', paper], ['ค ขาดไม่มี', paper], ['ง ตรงมี', ink], ['จ ยังไม่นับ', ink]] as const) {
+    for (const [name, category] of [
+      ['ก ตรงมี', paper],
+      ['ข ขาดมี', paper],
+      ['ค ขาดไม่มี', paper],
+      ['ง ตรงมี', ink],
+      ['จ ยังไม่นับ', ink],
+      ['ฉ เพิ่มมี', left],
+      ['ช เพิ่มไม่มี', left],
+    ] as const) {
       materials[name] = await inStock(category, name);
     }
     const round = await opened([paper, ink]);
+    await addedLate(round, materials['ฉ เพิ่มมี']);
+    await addedLate(round, materials['ช เพิ่มไม่มี']);
     const listed = async (query: Record<string, string> = {}) => (await itemsOf(round, { limit: '100', ...query })).items;
     const namesOf = async (query: Record<string, string>) => (await listed(query)).map((item: any) => item.name).sort();
     const ids = Object.fromEntries((await listed()).map((item: any) => [item.name, item.id]));
-    for (const [name, quantity] of [['ก ตรงมี', '40'], ['ข ขาดมี', '39'], ['ค ขาดไม่มี', '38'], ['ง ตรงมี', '40']]) {
+    for (const [name, quantity] of [['ก ตรงมี', '40'], ['ข ขาดมี', '39'], ['ค ขาดไม่มี', '38'], ['ง ตรงมี', '40'], ['ฉ เพิ่มมี', '40'], ['ช เพิ่มไม่มี', '40']]) {
       await counted(round, ids[name], { quantity, unit_id: ream });
     }
-    expect(await roundOf(round)).toMatchObject({ counted_count: 4, difference_count: 2, movement_to_review_count: 0 });
-    // Three Items with one, the first with two, and one Not Counted, which has none.
-    for (const name of ['ก ตรงมี', 'ก ตรงมี', 'ข ขาดมี', 'ง ตรงมี', 'จ ยังไม่นับ']) {
+    expect(await roundOf(round)).toMatchObject({ counted_count: 6, difference_count: 2, movement_to_review_count: 0 });
+    // Four Items with one, the first with two, and one Not Counted, which has none.
+    for (const name of ['ก ตรงมี', 'ก ตรงมี', 'ข ขาดมี', 'ง ตรงมี', 'จ ยังไม่นับ', 'ฉ เพิ่มมี']) {
       await adjusted([[materials[name], 'DECREASE', '1', ream]]);
     }
 
-    const figures = { item_count: 5, counted_count: 4, not_counted_count: 1, difference_count: 2, movement_to_review_count: 3 };
+    const figures = { item_count: 7, counted_count: 6, not_counted_count: 1, difference_count: 2, movement_to_review_count: 4 };
     expect(await roundOf(round)).toMatchObject(figures);
     expect((await roundsOf()).items[0]).toMatchObject({ id: round, ...figures });
     expect(Object.fromEntries((await listed()).map((item: any) => [item.name, item.has_movement_to_review]))).toEqual({
@@ -246,31 +256,35 @@ describe('Movements to Review of a count (Seam A - F014-T5)', () => {
       'ค ขาดไม่มี': false,
       'ง ตรงมี': true,
       'จ ยังไม่นับ': false,
+      'ฉ เพิ่มมี': true,
+      'ช เพิ่มไม่มี': false,
     });
 
+    // Each other filter alone gives one Item more, which has none.
     const toReview = { movement_to_review: 'true' };
-    expect(await namesOf(toReview)).toEqual(['ก ตรงมี', 'ข ขาดมี', 'ง ตรงมี']);
-    expect(await itemsOf(round, { ...toReview, limit: '1' })).toMatchObject({ total_count: 3, has_more: true });
+    const allToReview = ['ก ตรงมี', 'ข ขาดมี', 'ง ตรงมี', 'ฉ เพิ่มมี'];
+    expect(await namesOf(toReview)).toEqual(allToReview);
+    expect(await itemsOf(round, { ...toReview, limit: '1' })).toMatchObject({ total_count: 4, has_more: true });
     expect(await namesOf({ ...toReview, material_category_id: paper })).toEqual(['ก ตรงมี', 'ข ขาดมี']);
-    expect(await namesOf({ ...toReview, count_result: 'match' })).toEqual(['ก ตรงมี', 'ง ตรงมี']);
+    expect(await namesOf({ ...toReview, count_result: 'match' })).toEqual(['ก ตรงมี', 'ง ตรงมี', 'ฉ เพิ่มมี']);
     expect(await namesOf({ ...toReview, search: 'ข' })).toEqual(['ข ขาดมี']);
-    expect(await namesOf({ ...toReview, late_addition: 'true' })).toEqual([]);
+    expect(await namesOf({ ...toReview, late_addition: 'true' })).toEqual(['ฉ เพิ่มมี']);
     const sheet = await api.get(reader, `/stocktake-rounds/${round}/count-sheet?movement_to_review=true`);
     expect(sheet.statusCode, sheet.body).toBe(200);
-    expect(sheet.json().items.map((item: any) => item.name).sort()).toEqual(['ก ตรงมี', 'ข ขาดมี', 'ง ตรงมี']);
+    expect(sheet.json().items.map((item: any) => item.name).sort()).toEqual(allToReview);
 
     const refused = await api.get(reader, `/stocktake-rounds/${round}/items?movement_to_review=false`);
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('movement_to_review') });
+    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringMatching(/^movement_to_review: /) });
     // An Item Not Counted has none, so what is next takes no such filter (R8).
     const next = await api.get(reader, `/stocktake-rounds/${round}/items/${ids['ก ตรงมี']}/next-not-counted?movement_to_review=true`);
     expect(next.statusCode).toBe(400);
-    expect(next.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('movement_to_review') });
+    expect(next.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Unrecognized key: "movement_to_review"') });
 
     // The state of the Round plays no part (R3). Until T7 (#399) no API closes one.
     await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [round]);
     expect(await roundOf(round)).toMatchObject({ state: 'CLOSED', ...figures });
-    expect(await namesOf(toReview)).toEqual(['ก ตรงมี', 'ข ขาดมี', 'ง ตรงมี']);
+    expect(await namesOf(toReview)).toEqual(allToReview);
     expect((await reviewOf(round, ids['ก ตรงมี'])).items).toHaveLength(2);
   });
 

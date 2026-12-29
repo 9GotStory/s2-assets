@@ -3,6 +3,7 @@ import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { materialRecords } from './support/material-records.ts';
+import { expectNoSidewaysScroll, readAgain, twoFrames } from './support/page-state.ts';
 import { expectThaiAlone, retry } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
@@ -66,10 +67,6 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
   const voidBeside = (itemId: string, id: string) => counts.correct(adminUserId, roundId, itemId, { count_revision_id: id, reason: 'กรอกผิดรายการ' }, retry());
   const setState = (state: string) => stack!.pool.query('UPDATE stocktake_rounds SET state = $2 WHERE id = $1', [roundId, state]);
   const setRole = (role: string) => stack!.pool.query('UPDATE user_roles SET role_id = $2 WHERE user_id = $1', [officerUserId, role]);
-
-  const readAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  const twoFrames = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  const expectNoSidewaysScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
   const partsOf = (page: Page) => ({
     recount: page.locator('#stocktake-recount-action'),

@@ -94,6 +94,14 @@ const RoundEventItem: React.FC<{ event: StocktakeRoundEvent }> = ({ event }) => 
   </li>
 );
 
+// A filter that only narrows, 'true' in the URL or left out of it.
+const OnlyThoseFilter: React.FC<{ id: string; label: string; value: string; onChange: (value: string) => void }> = ({ id, label, value, onChange }) => (
+  <label htmlFor={id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem', color: '#374151' }}>
+    <input id={id} type="checkbox" checked={value !== ''} onChange={(e) => onChange(e.target.checked ? 'true' : '')} />
+    {label}
+  </label>
+);
+
 // The Round's Items by Material Category then name, with the filters, the search, the pages and, in an open Round, the
 // Count Sheet of the filters in use.
 const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => void }> = ({ round, onPermissionRevoked }) => {
@@ -216,14 +224,8 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
             </option>
           ))}
         </select>
-        <label htmlFor="stocktake-item-late-filter" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem', color: '#374151' }}>
-          <input id="stocktake-item-late-filter" type="checkbox" checked={lateAddition !== ''} onChange={(e) => show({ late_addition: e.target.checked ? 'true' : '' })} />
-          {LATE_ADDITION_LABEL}
-        </label>
-        <label htmlFor="stocktake-item-review-filter" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: '0.875rem', color: '#374151' }}>
-          <input id="stocktake-item-review-filter" type="checkbox" checked={movementToReview !== ''} onChange={(e) => show({ movement_to_review: e.target.checked ? 'true' : '' })} />
-          {MOVEMENT_TO_REVIEW_LABEL}
-        </label>
+        <OnlyThoseFilter id="stocktake-item-late-filter" label={LATE_ADDITION_LABEL} value={lateAddition} onChange={(value) => show({ late_addition: value })} />
+        <OnlyThoseFilter id="stocktake-item-review-filter" label={MOVEMENT_TO_REVIEW_LABEL} value={movementToReview} onChange={(value) => show({ movement_to_review: value })} />
       </div>
       {round.state === 'OPEN' && <StocktakeCountSheet round={round} filters={filtersWith()} filterLines={filterLines} onPermissionRevoked={onPermissionRevoked} />}
 

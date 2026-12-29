@@ -258,7 +258,7 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
                 {NOT_COUNTED_LABEL}
               </p>
             )}
-            <StocktakeMovementsToReview movements={facts.movements_to_review} unitName={facts.base_unit.name} />
+            <StocktakeMovementsToReview movements={facts.movements_to_review} />
 
             {next.isFetching && (
               <div role="status" aria-busy="true" style={{ padding: '1rem 0', color: '#6b7280', fontSize: '0.875rem' }}>
