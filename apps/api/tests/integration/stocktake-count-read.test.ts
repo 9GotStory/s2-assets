@@ -120,7 +120,9 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
         { unit_id: ream, name: 'รีม อ่าน', unit_is_active: true, is_base: true, conversion_factor: '1', whole_number_only: false, is_active: true },
         { unit_id: box, name: 'กล่อง อ่าน', unit_is_active: true, is_base: false, conversion_factor: '12', whole_number_only: true, is_active: true },
       ],
+      count_revisions: [],
       can_record: true,
+      can_correct: true,
     });
     // The database's clock and this one's are the host's, seconds apart at most.
     expect(Math.abs(new Date(page.joined_at).getTime() - before)).toBeLessThan(60_000);

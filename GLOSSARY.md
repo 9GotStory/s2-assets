@@ -345,7 +345,9 @@ A group from a flat shared list that sorts Stock Materials, at most one for each
 A name for how a quantity is counted, such as แผ่น, รีม or ลิตร, from a shared list.
 
 **Base Unit** (หน่วยนับหลัก):
-The one Unit in which a Stock Material's stock is kept and every quantity of it is finally counted.
+The one Unit in which a Stock Material's stock is kept and every quantity of it is finally counted. It
+no longer changes once the Stock Material has a Stock Movement, nor while it has a current count in any
+Stocktake Round; a wrong one is changed after its counts are voided.
 
 **Alternate Unit** (หน่วยนับอื่น):
 Another Unit a Stock Material may be handled in, with its own Conversion Factor.
@@ -757,7 +759,8 @@ changes it. For a Stock Material with no Stock Movement yet it is nothing (0), s
 **Count Revision**:
 One recorded count of a Stocktake Item: its Physical Quantity, its Counted At and its Expected
 Quantity. The latest one not voided is the Item's current count, shown as ผลการนับ. An Item that has
-one is counted (นับแล้ว).
+one is counted (นับแล้ว). An Item's Count Revisions, newest first and voided ones included, are its
+ประวัติการนับ.
 
 **Physical Quantity** (จำนวนที่นับได้):
 How much of a Stock Material was counted by hand, entered as one quantity in one of its Units and
@@ -781,7 +784,7 @@ more, ตรง when the same. A count that is ขาด or เกิน has one
 entered, and changes no stock; a Stock Adjustment may follow from it. It is not an Asset Verification's Discrepancy.
 
 **Not Counted** (ยังไม่ได้นับ):
-A Stocktake Item with no count. It stays so when its Round closes; it is not a Physical Quantity of
+A Stocktake Item with no current count. It stays so when its Round closes; it is not a Physical Quantity of
 nothing.
 
 **Recount** (นับซ้ำ):

@@ -165,8 +165,11 @@ const refusalOf = (err: unknown) => {
   if (err instanceof ValidationError) {
     return validationErrorBody(err);
   }
-  // F010-T5 (#236): BASE_UNIT_FROZEN joins them, with its reason.
-  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof BaseUnitFrozenError) {
+  // F010-T5 (#236): with its reason; F014-T3 (#395): and the Stocktake Rounds, when a count is that reason.
+  if (err instanceof BaseUnitFrozenError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), stocktake_rounds_with_count: err.stocktake_rounds_with_count };
+  }
+  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
   return null;

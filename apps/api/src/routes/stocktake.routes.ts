@@ -50,7 +50,6 @@ const ExpectedQuantityQuerySchema = z.object({ counted_at: z.string().optional()
 const INVALID_ROUND_ID = errorBody(400, 'INVALID_ID', 'Stocktake Round ID must be a valid UUID string');
 const ROUND_NOT_FOUND = errorBody(404, 'NOT_FOUND', 'Stocktake Round not found');
 
-// F014-T2 (#394): a count names no count it saw, so any the Item has refuses it.
 const CountSchema = z
   .object({
     quantity: z.string(),
@@ -58,9 +57,13 @@ const CountSchema = z
     // To the minute, in Asia/Bangkok; now when left out (#392 Q5).
     counted_at: z.string().nullable().optional(),
     note: z.string().nullable().optional(),
+    // F014-T3 (#395 R1): the current count the person saw, none when left out.
+    expected_count_id: z.string().nullable().optional(),
     retry_token: z.string().optional(),
   })
   .strict();
+
+const CountCorrectionSchema = z.object({ count_revision_id: z.string(), reason: z.string(), retry_token: z.string().optional() }).strict();
 
 const INVALID_ITEM_ID = errorBody(400, 'INVALID_ID', 'Stocktake Round ID and Stocktake Item ID must be valid UUID strings');
 const ITEM_NOT_FOUND = errorBody(404, 'NOT_FOUND', 'Stocktake Item not found');
@@ -71,7 +74,7 @@ const itemNamedBy = (params: unknown): { roundId: string; itemId: string } | nul
   return isValidUuid(id) && isValidUuid(itemId) ? { roundId: id.trim().toLowerCase(), itemId: itemId.trim().toLowerCase() } : null;
 };
 
-// The answer to a refused opening or count, or null for an error that is not a refusal.
+// The answer to a refused opening, count or Count Correction, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
   if (err instanceof AnotherStocktakeRoundOpenError) {
     return { ...errorBody(err.statusCode, err.code, err.message), open_round: err.open_round };
@@ -94,6 +97,7 @@ const refusalOf = (err: unknown) => {
 /**
  * F014-T1 (#393): the Stocktake Rounds (รอบตรวจนับวัสดุ), opened by the Supply Officer and read by every material:view
  * holder (#392 Q15). F014-T2 (#394): and the counts of their Items, by Verification Staff and the Supply Officer.
+ * F014-T3 (#395): and the Count Corrections of those, by the Supply Officer and the Administrator.
  */
 export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async (fastify, options) => {
   const { stocktakeRoundService, stocktakeCountService, stocktakeReadService, capabilityService } = options;
@@ -178,7 +182,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
   /**
    * GET /stocktake-rounds/:id/items/:itemId
    * F014-T2 (#394): a Stocktake Item's page: how it joined, its current count, the Units it may be counted in, and
-   * `can_record`, whether the reader may count (stocktake:record); a failed lookup fails closed.
+   * `can_record`, whether the reader may count (stocktake:record); F014-T3 (#395): every count of it, and `can_correct`,
+   * whether the reader may void one (stocktake:correct). A failed lookup fails closed.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stocktake-rounds/:id/items/:itemId', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
@@ -192,7 +197,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
       return reply.status(404).send(ITEM_NOT_FOUND);
     }
     const canRecord = await capabilityService.hasCapability(request.user!.id, 'stocktake:record');
-    return reply.status(200).send({ ...item, can_record: canRecord });
+    const canCorrect = await capabilityService.hasCapability(request.user!.id, 'stocktake:correct');
+    return reply.status(200).send({ ...item, can_record: canRecord, can_correct: canCorrect });
   });
 
   /**
@@ -245,7 +251,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
   /**
    * POST /stocktake-rounds/:id/items/:itemId/counts
    * F014-T2 (#394): records a count of an Item of an open Round and answers 201 with the count as kept, its Expected
-   * Quantity and Count Difference among it; 409 when the Round is not open, or the Item has a count, with it.
+   * Quantity and Count Difference among it; 409 when the Round is not open, or the current count is not the one the
+   * request saw, with it. F014-T3 (#395): a Recount is a count that names the current one.
    * Protected: requires 'stocktake:record' capability (Verification Staff, Supply Officer)
    */
   fastify.post('/stocktake-rounds/:id/items/:itemId/counts', { preHandler: [requireCapability('stocktake:record')] }, async (request, reply) => {
@@ -260,6 +267,34 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
     const { retry_token: _retryToken, ...input } = parsed.data;
     try {
       return reply.status(201).send(await stocktakeCountService.record(request.user!.id, named.roundId, named.itemId, input, { retryToken: parsed.retryToken }));
+    } catch (err) {
+      const refusal = refusalOf(err);
+      if (!refusal) {
+        throw err;
+      }
+      return reply.status(refusal.statusCode).send(refusal);
+    }
+  });
+
+  /**
+   * POST /stocktake-rounds/:id/items/:itemId/count-corrections
+   * F014-T3 (#395): a Count Correction voids the current count of an Item of an open Round, with a reason, and answers 201
+   * with the count current after it, or null; 409 when the Round is not open, or that count is not the current one, with
+   * the current one.
+   * Protected: requires 'stocktake:correct' capability (Supply Officer, Administrator)
+   */
+  fastify.post('/stocktake-rounds/:id/items/:itemId/count-corrections', { preHandler: [requireCapability('stocktake:correct')] }, async (request, reply) => {
+    const named = itemNamedBy(request.params);
+    if (named === null) {
+      return reply.status(400).send(INVALID_ITEM_ID);
+    }
+    const parsed = parseWrite(CountCorrectionSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    try {
+      return reply.status(201).send(await stocktakeCountService.correct(request.user!.id, named.roundId, named.itemId, input, { retryToken: parsed.retryToken }));
     } catch (err) {
       const refusal = refusalOf(err);
       if (!refusal) {

@@ -4,7 +4,7 @@ import type { NamedListEntry } from './catalog-list-entries.ts';
 import { bangkokDate } from './assignment.service.ts';
 import { fiscalYearOf } from './current-stock.ts';
 import { stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
-import { currentCount, currentCountsOf, enteredCountedAt, stockAtCount, type StocktakeCount } from './stocktake-count-read.ts';
+import { countRevisionsOf, currentCount, currentCountsOf, enteredCountedAt, stockAtCount, type ListedStocktakeCount, type StocktakeCount } from './stocktake-count-read.ts';
 
 // ไม่มีหมวด, where a Round is opened or its Items are filtered by Material Category id (#392 Q3, Q18).
 export const NO_MATERIAL_CATEGORY = 'none';
@@ -100,6 +100,8 @@ export interface StocktakeItemDetail extends StocktakeItemRow {
   joined_at: string;
   // The active Units of its Stock Material as they are now, the Base Unit first (#392 Q7).
   units: StockMaterialUnit[];
+  // F014-T3 (#395 R6): every count of it, newest first, voided ones included.
+  count_revisions: ListedStocktakeCount[];
 }
 
 export interface StocktakeItemPage {
@@ -293,6 +295,7 @@ export class StocktakeReadService {
       round: { id: roundId, name: row.round_name, state: row.round_state },
       joined_at: row.joined_at.toISOString(),
       units: units.filter((unit) => unit.is_active),
+      count_revisions: await countRevisionsOf(this.db, itemId),
     };
   }
 

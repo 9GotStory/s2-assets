@@ -5,8 +5,12 @@ import { thaiDateTime } from '../components/assignmentFacts';
 import { INACTIVE_LABEL, MATERIAL_CATEGORY_LABEL, STOCK_MATERIAL_LABEL } from '../components/materialFacts';
 import { readJson, useCsrfToken } from '../components/materialQueries';
 import { StocktakeCountForm } from '../components/StocktakeCountForm';
+import { StocktakeCountRevisionList } from '../components/StocktakeCountRevisionList';
+import { StocktakeCountVoidForm } from '../components/StocktakeCountVoidForm';
 import {
+  COUNT_CORRECTION_LABEL,
   COUNT_DIFFERENCE_LABEL,
+  COUNT_REVISIONS_LABEL,
   COUNTED_AT_LABEL,
   countDifferenceLine,
   CURRENT_COUNT_LABEL,
@@ -17,6 +21,7 @@ import {
   NOT_COUNTED_LABEL,
   PHYSICAL_QUANTITY_LABEL,
   physicalQuantityLine,
+  RECOUNT_LABEL,
   roundCategoryName,
   SNAPSHOT_QUANTITY_LABEL,
   snapshotQuantityLine,
@@ -47,6 +52,7 @@ const factsStyle: React.CSSProperties = { display: 'grid', gridTemplateColumns: 
 const termStyle: React.CSSProperties = { fontWeight: 500, color: '#4b5563' };
 const valueStyle: React.CSSProperties = { margin: 0, color: '#111827', minWidth: 0, overflowWrap: 'anywhere' };
 const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', margin: '1rem 0', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem' };
+const actionStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#ffffff', color: '#1d4ed8', border: '1px solid #1d4ed8', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const noticeStyle: React.CSSProperties = { padding: '0.75rem 1rem', margin: '1rem 0 0 0', borderRadius: '6px', backgroundColor: '#ecfdf5', color: '#065f46', fontSize: '0.875rem', overflowWrap: 'anywhere' };
 
 const CountFacts: React.FC<{ count: StocktakeCount }> = ({ count }) => (
@@ -90,14 +96,17 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
   // The result filter does not narrow what is next: an Item Not Counted has no result (#394 R10).
   const nextFilters = new URLSearchParams(filters);
   nextFilters.delete('count_result');
-  // The count this page saved, with the Counted At it was given, once it has.
+  // The first count this page saved, with the Counted At it was given, while it is the current one and no form is opened on it.
   const [saved, setSaved] = useState<{ justCounted: JustCounted; countedAt: string | null } | null>(null);
+  // The form open, and the count it is for.
+  const [openForm, setOpenForm] = useState<{ kind: 'RECOUNT' | 'VOID'; countId: string } | null>(null);
 
   const itemUrl = `/stocktake-rounds/${encodeURIComponent(roundId)}/items/${encodeURIComponent(itemId)}`;
   const itemKey = ['stocktake-item', roundId, itemId];
   const item = useQuery<ItemDetail, ReadError>({ queryKey: itemKey, queryFn: ({ signal }) => readJson(itemUrl, signal) });
   const next = useQuery<{ next_item: { id: string; name: string } | null }, ReadError>({
-    queryKey: ['stocktake-next-item', roundId, itemId, nextFilters.toString()],
+    // By count, so that one counted again after its count was voided looks for what is next again.
+    queryKey: ['stocktake-next-item', roundId, itemId, nextFilters.toString(), saved?.justCounted.count.id],
     queryFn: ({ signal }) => readJson(`${itemUrl}/next-not-counted?${nextFilters}`, signal),
     enabled: saved !== null,
     refetchOnWindowFocus: false,
@@ -125,16 +134,49 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
     return `/stocktake-rounds/${roundId}/items/${id}?${query}`;
   };
 
-  // Once, when the next Item is known: its page takes this one's place. The page of an Item counted earlier stays, though
-  // what was next to it is still in the cache.
+  // Once, when the next Item is known: its page takes this one's place. The page of an Item counted earlier stays.
   useEffect(() => {
     if (saved && nextItem) {
       navigate(pathOf(nextItem.id, saved.countedAt), { state: { justCounted: saved.justCounted } });
     }
   }, [nextItem]);
 
-  const mayCount = facts?.can_record === true && facts.round.state === 'OPEN' && facts.current_count === null;
-  const csrfToken = useCsrfToken(mayCount).data ?? null;
+  const current = facts?.current_count;
+  const isOpen = facts?.round.state === 'OPEN';
+  const mayRecord = isOpen && facts.can_record;
+  const mayCorrect = isOpen && facts.can_correct;
+  const csrfToken = useCsrfToken(mayRecord || mayCorrect).data ?? null;
+  const currentId = current?.id;
+  const mayTake = { RECOUNT: mayRecord, VOID: mayCorrect };
+  const shownForm = openForm !== null && openForm.countId === currentId && mayTake[openForm.kind] ? openForm.kind : null;
+
+  // A form closes for good once a read shows another current count, or none, a Round that is not open or a grant gone
+  // (#395 R11): the count it was for may be the current one again later.
+  useEffect(() => {
+    if (shownForm === null) {
+      setOpenForm(null);
+    }
+  }, [shownForm]);
+  // So does what the page says of the count it saved, and the way to the next Item.
+  useEffect(() => {
+    setSaved((kept) => (kept?.justCounted.count.id === currentId ? kept : null));
+  }, [currentId]);
+  const open = (kind: 'RECOUNT' | 'VOID', countId: string) => {
+    setSaved(null);
+    setOpenForm({ kind, countId });
+  };
+
+  // The page shows what a save made the current count from here on, and reads its history again.
+  const showCurrent = (count: StocktakeCount | null) => {
+    queryClient.setQueryData<ItemDetail>(itemKey, (page) => page && { ...page, current_count: count });
+    void item.refetch();
+  };
+  const formEvents = {
+    onReload: () => void item.refetch(),
+    onCancel: () => setOpenForm(null),
+    // The page read again tells a lost grant from an ended session, which it answers with the sign-in page.
+    onPermissionRevoked: () => void item.refetch(),
+  };
 
   return (
     <main style={{ minHeight: '100vh', backgroundColor: '#f3f4f6', padding: '1rem', fontFamily: 'system-ui, -apple-system, sans-serif', boxSizing: 'border-box' }}>
@@ -226,22 +268,54 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
               </div>
             )}
 
-            {mayCount && csrfToken !== null && (
+            {mayRecord && current === null && csrfToken !== null && (
               <StocktakeCountForm
+                {...formEvents}
                 item={facts}
+                recountedId={null}
                 csrfToken={csrfToken}
                 // One typed into the URL that is no time is left out.
                 carriedCountedAt={carriedCountedAt && enteredMoment(carriedCountedAt) ? carriedCountedAt : null}
                 onSaved={(count, countedAt) => {
-                  // The page shows the count from here on, whatever becomes of the next Item.
-                  queryClient.setQueryData<ItemDetail>(itemKey, (page) => page && { ...page, current_count: count });
+                  showCurrent(count);
                   setSaved({ justCounted: { id: itemId, name: facts.name, count }, countedAt });
                 }}
-                onReload={() => void item.refetch()}
                 onCancel={() => navigate(roundPath)}
-                // The page read again tells a lost grant from an ended session, which it answers with the sign-in page.
-                onPermissionRevoked={() => void item.refetch()}
               />
+            )}
+            {current && csrfToken !== null && (
+              <div style={{ margin: '1rem 0' }}>
+                {shownForm === null && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+                    {mayRecord && (
+                      <button type="button" id="stocktake-recount-action" onClick={() => open('RECOUNT', current.id)} style={actionStyle}>
+                        {RECOUNT_LABEL}
+                      </button>
+                    )}
+                    {mayCorrect && (
+                      <button
+                        type="button"
+                        id="stocktake-void-action"
+                        onClick={() => open('VOID', current.id)}
+                        style={{ ...actionStyle, color: '#991b1b', borderColor: '#991b1b' }}
+                      >
+                        {COUNT_CORRECTION_LABEL}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {shownForm === 'RECOUNT' && (
+                  <StocktakeCountForm {...formEvents} item={facts} recountedId={current.id} csrfToken={csrfToken} carriedCountedAt={null} onSaved={showCurrent} />
+                )}
+                {shownForm === 'VOID' && <StocktakeCountVoidForm {...formEvents} item={facts} count={current} csrfToken={csrfToken} onVoided={showCurrent} />}
+              </div>
+            )}
+
+            {facts.count_revisions.length > 0 && (
+              <>
+                <h2 style={{ fontSize: '1.125rem', fontWeight: 600, color: '#111827', margin: '1.5rem 0 0.75rem 0' }}>{COUNT_REVISIONS_LABEL}</h2>
+                <StocktakeCountRevisionList revisions={facts.count_revisions} />
+              </>
             )}
           </>
         )}
@@ -253,6 +327,8 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
 /**
  * F014-T2 (#394, #392 Q18, Q19): a Stocktake Item's page: what it joined its Round with and its current count, for a holder
  * of material:view; a holder of stocktake:record counts one Not Counted in an open Round here, and goes on to the next.
+ * F014-T3 (#395): and counts one again, a holder of stocktake:correct voids its current count, and the page stays; every
+ * count of it is listed.
  */
 export const StocktakeItemDetail: React.FC = () => {
   const { id = '', itemId = '' } = useParams();

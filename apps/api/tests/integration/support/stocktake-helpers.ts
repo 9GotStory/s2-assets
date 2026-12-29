@@ -41,6 +41,21 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
     return res.json();
   };
 
+  // F014-T3 (#395): a Count Correction of the count `countId` of the Item `itemId` as the page sends it.
+  const correctCount = (
+    id: string,
+    itemId: string,
+    countId: string,
+    { reason = 'นับผิดรายการ', token = crypto.randomUUID(), actor = context().officer }: { reason?: string; token?: string; actor?: Actor } = {}
+  ) => context().api.post(actor, `/stocktake-rounds/${id}/items/${itemId}/count-corrections`, { count_revision_id: countId, reason }, { 'x-retry-token': token });
+
+  // A Count Correction recorded as `correctCount` records it: the current count it leaves, or null.
+  const voided = async (id: string, itemId: string, countId: string, options: { reason?: string; token?: string; actor?: Actor } = {}) => {
+    const res = await correctCount(id, itemId, countId, options);
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json().current_count;
+  };
+
   // A Counted At as it is entered: the minute of `moment` in Asia/Bangkok, 'YYYY-MM-DDTHH:mm' (#394 R2).
   const minuteOf = (moment: string | Date): string => new Date(new Date(moment).getTime() + 7 * 3_600_000).toISOString().slice(0, 16);
 
@@ -49,10 +64,10 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
    * T7 (#399). Each table by itself, never TRUNCATE … CASCADE, which would reach the stock tables.
    */
   const removeRounds = async () => {
-    for (const table of ['stocktake_count_revisions', 'stocktake_round_events', 'stocktake_items', 'stocktake_round_categories', 'stocktake_rounds']) {
+    for (const table of ['stocktake_count_corrections', 'stocktake_count_revisions', 'stocktake_round_events', 'stocktake_items', 'stocktake_round_categories', 'stocktake_rounds']) {
       await context().api.pool.query(`DELETE FROM ${table}`);
     }
   };
 
-  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, itemOf, count, counted, minuteOf, removeRounds };
+  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, itemOf, count, counted, correctCount, voided, minuteOf, removeRounds };
 }

@@ -116,7 +116,7 @@ describe('Order of a count (Seam A - F014-T2)', () => {
 
     expect(first.statusCode, first.body).toBe(201);
     expect(second.statusCode, second.body).toBe(409);
-    expect(second.json()).toMatchObject({ code: 'STOCKTAKE_COUNT_CHANGED', message: 'The Stocktake Item was counted since it was read', current_count: first.json() });
+    expect(second.json()).toMatchObject({ code: 'STOCKTAKE_COUNT_CHANGED', message: 'The current count of the Stocktake Item changed since it was read', current_count: first.json() });
     expect((await itemOf(round, stocktakeItem)).current_count).toEqual(first.json());
   });
 

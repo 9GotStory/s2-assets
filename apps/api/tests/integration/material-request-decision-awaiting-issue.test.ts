@@ -163,6 +163,7 @@ describe('Awaiting Issue on the decide form (Seam A - F011-T5)', () => {
     // The page and the list keep Feature 010's fields alone: no Awaiting Issue and no figure that takes it off (Q15, R6).
     // F011-T6 (#276 R3) adds to the page how many ให้จ่าย Requested Items plan it, a count and no stock figure.
     // F013-T9 (#342 R1) adds to both the first Negative Running Balance date, which no Awaiting Issue enters.
+    // F014-T3 (#395 R7) adds to the page the Stocktake Rounds with a count of it, names and no stock figure.
     expect(pageBefore.fields).toEqual([
       'allowed_requested_item_count',
       'brand',
@@ -182,6 +183,7 @@ describe('Awaiting Issue on the decide form (Seam A - F011-T5)', () => {
       'note',
       'recorded_at',
       'specification',
+      'stocktake_rounds_with_count',
       'units',
       'version',
     ]);
