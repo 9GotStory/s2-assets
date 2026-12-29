@@ -175,6 +175,15 @@ describe('Late Addition to a Stocktake Round (Seam A - F014-T4)', () => {
         expect(res.statusCode, problem.message).toBe(400);
         expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: problem.message, problems: [problem] });
       }
+      // No reason at all, and the version of the Round, which it does not name (R4).
+      for (const [payload, message] of [
+        [{ stock_material_id: found }, 'reason: Invalid input: expected string, received undefined'],
+        [{ stock_material_id: found, reason: 'พบบนชั้น', expected_version: 1 }, 'Unrecognized key: "expected_version"'],
+      ] as const) {
+        const res = await api.post(officer, `/stocktake-rounds/${id}/late-additions`, payload, { 'x-retry-token': crypto.randomUUID() });
+        expect(res.statusCode, message).toBe(400);
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining(message) });
+      }
       expect((await itemsOf(id)).total_count).toBe(1);
       const longest = 'ก'.repeat(2000);
       expect((await itemOf(id, await addedLate(id, found, { reason: longest }))).late_addition.reason).toBe(longest);
