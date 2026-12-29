@@ -163,6 +163,8 @@ export interface StockMaterialDetail extends StockFigures, NegativeRunningBalanc
   // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย or จ่ายบางส่วน (F012-T6, #310 R9), of every Requestable
   // Material, plan it.
   allowed_requested_item_count: number;
+  // F014-T3 (#395 R7): the Stocktake Rounds in which it has a count in effect, which keeps its Base Unit.
+  stocktake_rounds_with_count: { id: string; name: string }[];
 }
 
 export const STOCK_MATERIAL_LABEL = 'วัสดุ';

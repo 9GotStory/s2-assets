@@ -1,5 +1,5 @@
-// What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393) and their counts (F014-T2, #394), and
-// their labels from GLOSSARY.md (#392).
+// What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393), their counts (F014-T2, #394) and the
+// Count Corrections of those (F014-T3, #395), and their labels from GLOSSARY.md (#392).
 
 import { BRAND_LABEL, MODEL_LABEL, NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, SPECIFICATION_LABEL, UNIT_LABEL, type NamedListEntry, type StockMaterialUnit } from './materialFacts';
 import type { RefusalNames } from './refusalText';
@@ -59,6 +59,7 @@ export interface StocktakeRound extends StocktakeRoundSummary {
 // A count as it is kept, its Units under their names now.
 export interface StocktakeCount {
   id: string;
+  revision_number: number;
   quantity: string;
   unit: { unit_id: string; name: string };
   base_quantity: string;
@@ -70,6 +71,11 @@ export interface StocktakeCount {
   note: string | null;
   recorded_by_username: string;
   recorded_at: string;
+}
+
+// One count as an Item's history lists it, with its Count Correction when it is voided.
+export interface ListedStocktakeCount extends StocktakeCount {
+  correction: { reason: string; recorded_by_username: string; recorded_at: string } | null;
 }
 
 export interface StocktakeItem {
@@ -94,7 +100,10 @@ export interface StocktakeItemDetail extends StocktakeItem {
   joined_at: string;
   // The active Units of its Stock Material now, the Base Unit first.
   units: StockMaterialUnit[];
+  // Newest first, the current one and the voided ones among them.
+  count_revisions: ListedStocktakeCount[];
   can_record: boolean;
+  can_correct: boolean;
 }
 
 export interface StocktakeItemPage {
@@ -119,6 +128,9 @@ export const PHYSICAL_QUANTITY_LABEL = 'จำนวนที่นับได�
 export const COUNTED_AT_LABEL = 'วันเวลาที่นับ';
 export const EXPECTED_QUANTITY_LABEL = 'ยอดตามระบบ ณ เวลานับ';
 export const COUNT_DIFFERENCE_LABEL = 'ผลต่าง';
+export const RECOUNT_LABEL = 'นับซ้ำ';
+export const COUNT_CORRECTION_LABEL = 'แก้ไขรายการที่บันทึกผิด';
+export const COUNT_REVISIONS_LABEL = 'ประวัติการนับ';
 
 // What the Items of a Round are filtered by, as the API takes it.
 export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
@@ -181,6 +193,14 @@ export const STOCKTAKE_ROUND_REFUSAL_NAMES: RefusalNames = {
 // The fields of a count, as a refusal names them (#394).
 export const STOCKTAKE_COUNT_REFUSAL_NAMES: RefusalNames = {
   fields: { quantity: PHYSICAL_QUANTITY_LABEL, unit_id: UNIT_LABEL, counted_at: COUNTED_AT_LABEL, note: 'หมายเหตุ' },
+  line: () => '',
+  record: CURRENT_COUNT_LABEL,
+};
+
+// The field of a Count Correction, as its form and a refusal name it (#395).
+export const COUNT_CORRECTION_REASON_LABEL = 'เหตุผลที่ยกเลิก';
+export const COUNT_CORRECTION_REFUSAL_NAMES: RefusalNames = {
+  fields: { reason: COUNT_CORRECTION_REASON_LABEL },
   line: () => '',
   record: CURRENT_COUNT_LABEL,
 };

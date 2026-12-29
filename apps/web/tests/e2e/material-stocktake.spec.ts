@@ -655,6 +655,44 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page).toHaveURL(/\/login$/);
   });
 
+  test('Journey J3.1: a Supply Officer who counted the wrong Stocktake Item goes back to it from the next one and voids the count with a reason, which leaves it struck through and the Item ยังไม่ได้นับ, to be counted again', async ({
+    page,
+    context,
+  }) => {
+    const roundId = await openRoundId();
+    const wrong = await itemNamed(roundId, 'ดินสอ 05');
+    const roundUrl = `${targetBaseUrl}/stocktake-rounds/${roundId}`;
+    const counted = page.locator('#stocktake-round-counted-count');
+    await loginAs(context, officerUserId);
+    await page.goto(roundUrl);
+    const before = Number(await counted.innerText());
+
+    await page.goto(`${roundUrl}/items/${wrong.id}`);
+    await page.locator('#stocktake-count-quantity').fill('6');
+    await page.locator('#stocktake-count-submit').click();
+    await page.locator('#stocktake-just-counted').getByRole('link', { name: 'ดินสอ 05' }).click();
+    await expect(page.locator('#stocktake-item-name')).toHaveText('ดินสอ 05');
+    await expect(page.locator('#stocktake-physical-quantity')).toHaveText('6 ชิ้น');
+
+    await page.locator('#stocktake-void-action').click();
+    await expect(page.getByRole('heading', { level: 3, name: 'แก้ไขรายการที่บันทึกผิด' })).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await page.getByLabel('เหตุผลที่ยกเลิก').fill('กรอกผิดรายการ');
+    await page.locator('#stocktake-void-submit').click();
+
+    await expect(page.locator('#stocktake-not-counted')).toHaveText('ยังไม่ได้นับ');
+    const listed = page.locator('[data-testid="stocktake-count-revision-1"]');
+    await expect(listed).toContainText('ครั้งที่ 1');
+    await expect(page.locator('[data-testid="stocktake-count-revision-1-voided"]')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('[data-testid="stocktake-count-revision-1-facts"]')).toContainText('6 ชิ้น · เกิน 6 ชิ้น');
+    await expect(page.locator('[data-testid="stocktake-count-revision-1-facts"]')).toHaveCSS('text-decoration-line', 'line-through');
+    await expect(page.locator('[data-testid="stocktake-count-revision-1-correction"]')).toHaveText(/^ยกเลิกโดย officer_stocktake เมื่อ .+ เหตุผล: กรอกผิดรายการ$/);
+    // The form for a first count is offered again, and the Round counts the Item as ยังไม่ได้นับ.
+    await expect(page.locator('#stocktake-count-submit')).toHaveText('บันทึกและไปรายการถัดไป');
+    await page.goto(roundUrl);
+    await expect(counted).toHaveText(String(before));
+  });
+
   test('Journey F014-T1.2: the list, the opening form and the Round\'s page say when they are loading and when a read fails, offer it again, and close when the grant or the session is gone', async ({ page, context }) => {
     test.setTimeout(90_000);
     const db = stack!.pool;

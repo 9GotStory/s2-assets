@@ -15,17 +15,17 @@ import {
   enteredMoment,
   EXPECTED_QUANTITY_LABEL,
   PHYSICAL_QUANTITY_LABEL,
-  physicalQuantityLine,
+  RECOUNT_LABEL,
   STOCKTAKE_COUNT_REFUSAL_NAMES,
-  STOCKTAKE_ROUND_LABEL,
   type StocktakeCount,
   type StocktakeItemDetail,
-  type StocktakeRoundState,
 } from './stocktakeFacts';
-import { ROUND_STATE_LABELS } from './verificationFacts';
+import { changedItemRefusal } from './StocktakeCountRefusal';
 
 export interface StocktakeCountFormProps {
   item: StocktakeItemDetail;
+  // The current count the user saw, which a Recount names, or null for an Item Not Counted.
+  recountedId: string | null;
   csrfToken: string;
   // The Counted At the last count was given, 'YYYY-MM-DDTHH:mm' in Asia/Bangkok, or null for now.
   carriedCountedAt: string | null;
@@ -56,9 +56,10 @@ const readExpected = async (url: string, signal: AbortSignal): Promise<ExpectedA
 /**
  * "บันทึกและไปรายการถัดไป": counts a Stocktake Item Not Counted (F014-T2, #394; #392 Q5 to Q7): one quantity in one active
  * Unit, now or at a Counted At entered, with the quantity in the Base Unit, the Expected Quantity then and the Count
- * Difference as they are typed. The server works them out again and decides everything this form checks.
+ * Difference as they are typed. "นับซ้ำ" counts one again, against the count `recountedId` (F014-T3, #395 R2, R10). The
+ * server works them out again and decides everything this form checks.
  */
-export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, csrfToken, carriedCountedAt, onSaved, onReload, onCancel, onPermissionRevoked }) => {
+export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, recountedId, csrfToken, carriedCountedAt, onSaved, onReload, onCancel, onPermissionRevoked }) => {
   const baseUnit = item.units.find(({ is_base }) => is_base)!;
   const [quantity, setQuantity] = useState('');
   const [unitId, setUnitId] = useState(baseUnit.unit_id);
@@ -91,42 +92,21 @@ export const StocktakeCountForm: React.FC<StocktakeCountFormProps> = ({ item, cs
     return countedAt === '' ? `กรุณาระบุ${COUNTED_AT_LABEL}` : null;
   };
 
-  const refusedList = (body: any): React.ReactNode => {
-    const reload = (
-      <button type="button" id="stocktake-count-reload" onClick={onReload}>
-        โหลดข้อมูลล่าสุด
-      </button>
-    );
-    if (body?.code === 'STOCKTAKE_COUNT_CHANGED') {
-      const count = body.current_count as StocktakeCount;
-      return (
-        <>
-          บันทึกไม่ได้ เพราะรายการนี้มี{CURRENT_COUNT_LABEL}แล้ว: {physicalQuantityLine(count)} บันทึกโดย {count.recorded_by_username} เมื่อ {thaiDateTime(count.recorded_at)} {reload}
-        </>
-      );
-    }
-    if (body?.code === 'STOCKTAKE_ROUND_NOT_OPEN') {
-      return (
-        <>
-          บันทึกไม่ได้ เพราะ{STOCKTAKE_ROUND_LABEL}นี้{ROUND_STATE_LABELS[body.state as StocktakeRoundState]} {reload}
-        </>
-      );
-    }
-    return refusalProblems(body, STOCKTAKE_COUNT_REFUSAL_NAMES, 'บันทึก', 'stocktake-count-problems');
-  };
-
   return (
     <LoanSaveForm
       idPrefix="stocktake-count"
-      heading={`บันทึก${CURRENT_COUNT_LABEL}`}
+      heading={recountedId === null ? `บันทึก${CURRENT_COUNT_LABEL}` : RECOUNT_LABEL}
       saveUrl={`${itemUrl}/counts`}
       csrfToken={csrfToken}
       requestError={requestError}
-      requestBody={() => ({ quantity: quantity.trim(), unit_id: unitId, counted_at: countedAt, note })}
-      refusedList={refusedList}
+      requestBody={() => ({ quantity: quantity.trim(), unit_id: unitId, counted_at: countedAt, note, expected_count_id: recountedId })}
+      refusedList={(body) =>
+        changedItemRefusal(body, { action: 'บันทึก', sawNone: recountedId === null, idPrefix: 'stocktake-count', onReload }) ??
+        refusalProblems(body, STOCKTAKE_COUNT_REFUSAL_NAMES, 'บันทึก', 'stocktake-count-problems')
+      }
       forbiddenMessage={`คุณไม่มีสิทธิ์บันทึก${CURRENT_COUNT_LABEL}`}
       refusedMessage={`ไม่สามารถบันทึก${CURRENT_COUNT_LABEL}ได้`}
-      submitLabel="บันทึกและไปรายการถัดไป"
+      submitLabel={recountedId === null ? 'บันทึกและไปรายการถัดไป' : undefined}
       onSaved={async (body) => onSaved(body, countedAt)}
       onCancel={onCancel}
       onPermissionRevoked={onPermissionRevoked}
