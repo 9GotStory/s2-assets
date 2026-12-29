@@ -57,12 +57,12 @@ describe('Citation of a count by a Stock Adjustment (Seam A - F014-T6)', () => {
   };
 
   it('refuses a count that is none', async () => {
-    const { places } = await countedRound({ 'ก ไม่มีผล': '39' });
+    const { places } = await countedRound({ 'ก ไม่มีผล': '39', 'ข ไม่ใช่รหัส': '39' });
     const { material, item } = places['ก ไม่มีผล'];
     await expectRefused([[material, 'DECREASE', '1', ream, item]], [[0, 'is not a count', { code: 'UNKNOWN_COUNT' }]]);
-    const noUuid = await adjust([[material, 'DECREASE', '1', ream, 'x']]);
+    const noUuid = await adjust([[material, 'DECREASE', '1', ream], [places['ข ไม่ใช่รหัส'].material, 'DECREASE', '1', ream, 'x']]);
     expect(noUuid.statusCode, noUuid.body).toBe(400);
-    expect(noUuid.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('lines[0].count_revision_id must be a valid UUID') });
+    expect(noUuid.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('lines[1].count_revision_id must be a valid UUID') });
   });
 
   it('refuses a count of another Stock Material, naming that one', async () => {

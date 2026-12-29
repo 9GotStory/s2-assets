@@ -144,6 +144,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await expect(itemNames).toHaveText(['กระดาษ ก', 'กระดาษ ข', 'กระดาษ ค', 'กระดาษ ง']);
     // One that is ตรง and one ยังไม่ได้นับ have nothing to adjust.
     await expect(boxes).toHaveCount(2);
+    await expect(page.locator('#stocktake-item-list [data-testid^="stocktake-adjustment-"]')).toHaveCount(2);
     await filter.selectOption({ label: 'ยังไม่ได้ปรับยอด' });
     await expect(itemNames).toHaveText(['กระดาษ ก', 'กระดาษ ข']);
     await expect(page.locator(`[data-testid="stocktake-adjustment-${short.stock_material_id}"]`)).toHaveText('ยังไม่ได้ปรับยอด');
@@ -181,6 +182,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
 
     await review.click();
     await expect(page.locator('#stock-adjustment-summary-date')).toHaveText(thai(daysAgo(2)));
+    await expect(entry).toHaveCount(0);
     await expect(page.locator('[data-testid="adjustment-summary-line-0"]')).toContainText('จากผลการนับ: ขาด 2 รีม');
     await confirm.click();
     await expect(page).toHaveURL(/\/stock-adjustments\/[0-9a-f-]{36}$/);
@@ -245,10 +247,15 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await expect(chosen).toHaveText('เลือกไว้ 3 รายการ');
     await boxes.first().click();
     await expect(chosen).toHaveText('เลือกไว้ 2 รายการ');
+    // Beside Items with nothing to adjust too.
+    await searchFor(page, 'กระดาษ ค');
+    await expect(itemNames).toHaveText(['กระดาษ ค']);
+    await expect(chosen).toHaveText('เลือกไว้ 2 รายการ');
     await clear.click();
+    await expect(page.locator('#stocktake-adjust-choice')).toHaveCount(0);
+    await searchFor(page, 'อะไหล่');
     await expect(chosen).toHaveText('เลือกไว้ 0 รายการ');
     await expect(clear).toBeDisabled();
-    await searchFor(page, 'อะไหล่');
     await expect(itemNames).toHaveCount(25);
     for (let shown = 25; shown <= 200; shown += 25) {
       await expect(itemNames.first()).toHaveText(`อะไหล่ ${String(shown - 24).padStart(3, '0')}`);
@@ -400,6 +407,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await readAgain(page);
     await expect(page.locator('#stocktake-adjustment-state')).toHaveText('ยังไม่ได้ปรับยอด');
     await expect(listed).toContainText('ผลการนับที่อ้างถึงยกเลิกแล้ว');
+    await expect(listed.getByText('ยกเลิกแล้ว', { exact: true })).toHaveCount(0);
     await expect(listed.locator('div').first()).not.toHaveCSS('text-decoration-line', 'line-through');
     await adjustments.void(officerUserId, citing, { expected_version: 1, reason: 'ปรับจากผลที่ผิด' }, retry());
     await readAgain(page);
@@ -434,6 +442,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     // What is next is not narrowed by it: an Item Not Counted has nothing to adjust, and the last one leaves none.
     await page.goto(`${roundUrl()}/items/${(await itemNamed('กระดาษ ง')).id}?adjustment=adjusted`);
     await page.locator('#stocktake-count-quantity').fill('20');
+    await expect(page.locator('#stocktake-item-adjustments')).toHaveCount(0);
     await page.locator('#stocktake-count-submit').click();
     await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้ว');
 
@@ -444,5 +453,31 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await choosePage.click();
     await adjust.click();
     await expect(lines).toHaveCount(2);
+
+    // One who may not record it, at the same address with the same choice, has the form refused and no count read.
+    await switchActor(page, context, adminUserId);
+    await page.goBack();
+    await expect(page).toHaveURL(formUrl());
+    const countReads: string[] = [];
+    page.on('request', (request) => {
+      if (countsRead.test(request.url())) {
+        countReads.push(request.url());
+      }
+    });
+    await page.reload();
+    await expect(page.locator('#stock-adjustment-forbidden')).toBeVisible();
+    await twoFrames(page);
+    expect(countReads).toEqual([]);
+
+    // Without a count, the form and the page of a Stock Adjustment say nothing of one.
+    await switchActor(page, context, officerUserId);
+    await page.goto(formUrl());
+    await expect(entry).toBeVisible();
+    await expect(page.locator('#stock-adjustment-from-round')).toHaveCount(0);
+    await expect(page.locator('#stock-adjustment-counts-error')).toHaveCount(0);
+    const { stock_adjustment_id: uncited } = await adjusted((await itemNamed('กระดาษ ค')).stock_material_id, '1', null);
+    await page.goto(`${targetBaseUrl}/stock-adjustments/${uncited}`);
+    await expect(page.locator('[data-testid="stock-adjustment-line-0"]')).toBeVisible();
+    await expect(citedOnPage).toHaveCount(0);
   });
 });

@@ -263,7 +263,7 @@ const StockAdjustmentDetailContent: React.FC<{ id: string }> = ({ id }) => {
                               <Link to={`/stocktake-rounds/${line.cited_count.stocktake_round.id}/items/${line.cited_count.stocktake_item_id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
                                 {line.cited_count.stocktake_round.name}
                               </Link>
-                              {line.cited_count.state !== 'CURRENT' && <span style={{ display: 'block' }}>{CITED_COUNT_STATE_TEXTS[line.cited_count.state]}</span>}
+                              <span style={{ display: 'block' }}>{CITED_COUNT_STATE_TEXTS[line.cited_count.state]}</span>
                             </span>
                           )}
                         </td>

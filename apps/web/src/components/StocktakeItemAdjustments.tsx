@@ -26,7 +26,7 @@ export const StocktakeItemAdjustments: React.FC<{ adjustments: CitingStockAdjust
           <div style={adjustment.is_voided ? STRUCK_ROW : undefined}>
             {ADJUSTMENT_DATE_LABEL} <time dateTime={adjustment.adjustment_date}>{thaiDate(adjustment.adjustment_date)}</time> · {adjustedQuantityLine(adjustment)}
           </div>
-          {adjustment.count_state !== 'CURRENT' && <div>{CITED_COUNT_STATE_TEXTS[adjustment.count_state]}</div>}
+          <div>{CITED_COUNT_STATE_TEXTS[adjustment.count_state]}</div>
         </li>
       ))}
     </ul>

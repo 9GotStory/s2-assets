@@ -317,12 +317,12 @@ const StockAdjustmentCreateContent: React.FC = () => {
           </div>
         )}
 
-        {mayRecord && counts.isLoading && (
+        {counts.isLoading && (
           <div role="status" aria-busy="true" style={{ padding: '2rem', textAlign: 'center', color: '#6b7280', fontSize: '0.875rem' }}>
             กำลังโหลด{CURRENT_COUNT_LABEL}...
           </div>
         )}
-        {mayRecord && counts.isError && !isSignedOut && (
+        {counts.isError && (
           <div role="alert" id="stock-adjustment-counts-error" style={alertStyle}>
             เกิดข้อผิดพลาดในการโหลด{CURRENT_COUNT_LABEL}{' '}
             <button type="button" id="stock-adjustment-counts-retry" onClick={() => counts.refetch()}>
