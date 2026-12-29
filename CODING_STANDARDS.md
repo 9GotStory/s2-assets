@@ -14,6 +14,11 @@ A Seam A test covers each capability check that a change adds or touches:
   read that `asset:view` would also let through. An actor who lacks the substitute is refused by the
   wrong gate too, and the test stays green (#176: `GET /units` gated by `asset:view`).
 
+Prove it with a break that lets the substitute in too, such as `requireAnyCapability` with both:
+`scripts/dev/expect-red.sh --uncovered` lists each added capability until one does. In #396 a break that swapped the
+Count Sheet's capability went red because a reader lost the page, and only the Standards review found that no
+test denied it to an actor who held the other.
+
 Roles grant capabilities together, so the role map can hide a gate that fails open. In F003-T1
 (#51), a registration refused for `assignment:reassign` answered 403 and still committed the Asset.
 Only the isolating test showed it.
@@ -84,7 +89,8 @@ from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches o
 its text, or the part a helper checks, never `expect.any(String)`: `REFUSAL_MESSAGE_ANY` flags it beside any code in
 every integration file (#309 retro: a 403's any-string message passed in #309's review S1). A test that asserts a 4xx
 and reads nothing of its body is flagged by `REFUSAL_STATUS_ALONE` (#342 retro); one read of a `code` or a `message` lets
-the whole test through, so the review still checks each refusal in it. A test that asserts `problems` with
+the whole test through, so the review still checks each refusal in it. `REFUSAL_ANSWER_DROPPED` flags a 4xx asserted on an
+answer the test does not keep, `expect((await …).statusCode)`, whatever else the test reads (#396 retro). A test that asserts `problems` with
 no status, or with no `expect(res.json())` of its own, is flagged by `REFUSAL_PROBLEMS_ALONE` (#370, #371 retros).
 
 A retry-token mismatch case replays the token with one field of the payload changed, one case per field
@@ -133,9 +139,11 @@ Repair Source check read the Loan Return after the Asset lock that a Loan Correc
 failed when the check was moved before it, and only the Spec review found the gap.
 
 The test goes red when the read moves ahead of the lock: check it with `scripts/dev/expect-red.sh`, whose
-`--uncovered` lists each order test the change adds when no break names it in "red". An order test calls
+`--uncovered` lists each order test the change adds until a break that moves a read ahead names it in "red";
+one that drops the lock, or the check under it, goes red and proves no order. An order test calls
 `whileHolding` or `whileWriting`, itself or through a helper of its file. In F011-T1 (#271), none of 79
-breaks moved a read ahead of the Material Request lock, and only the Standards review found it. A
+breaks moved a read ahead of the Material Request lock, and in F014-T4 (#396) each only dropped a lock or a
+check; the Standards review found both. A
 write that creates a fact reads nothing of it before the lock, so moving its read changes no answer;
 test the order on a write that changes a fact that already exists. In F005-T7 (#105), the Repair Conflict
 tests of a Repair Start and a Loan start stayed green with the check moved ahead of the lock; those of the
