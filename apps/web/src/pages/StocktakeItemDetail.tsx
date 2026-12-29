@@ -7,9 +7,12 @@ import { readJson, useCsrfToken } from '../components/materialQueries';
 import { StocktakeCountForm } from '../components/StocktakeCountForm';
 import { StocktakeCountRevisionList } from '../components/StocktakeCountRevisionList';
 import { StocktakeCountVoidForm } from '../components/StocktakeCountVoidForm';
+import { StocktakeItemAdjustments } from '../components/StocktakeItemAdjustments';
 import { StocktakeLateAdditionMark } from '../components/StocktakeLateAdditionMark';
 import { StocktakeMovementsToReview } from '../components/StocktakeMovementsToReview';
+import { STOCK_ADJUSTMENT_LABEL } from '../components/stockAdjustmentFacts';
 import {
+  adjustmentStateLine,
   COUNT_CORRECTION_LABEL,
   COUNT_DIFFERENCE_LABEL,
   COUNT_REVISIONS_LABEL,
@@ -57,7 +60,8 @@ const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', margin: '1rem
 const actionStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#ffffff', color: '#1d4ed8', border: '1px solid #1d4ed8', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const noticeStyle: React.CSSProperties = { padding: '0.75rem 1rem', margin: '1rem 0 0 0', borderRadius: '6px', backgroundColor: '#ecfdf5', color: '#065f46', fontSize: '0.875rem', overflowWrap: 'anywhere' };
 
-const CountFacts: React.FC<{ count: StocktakeCount }> = ({ count }) => (
+// `adjustment` is whether the count is adjusted, null when it has nothing to adjust (F014-T6, #398 R8).
+const CountFacts: React.FC<{ count: StocktakeCount; adjustment: string | null }> = ({ count, adjustment }) => (
   <dl id="stocktake-current-count" style={factsStyle}>
     <dt style={termStyle}>{PHYSICAL_QUANTITY_LABEL}:</dt>
     <dd id="stocktake-physical-quantity" style={{ ...valueStyle, fontWeight: 600 }}>
@@ -71,6 +75,14 @@ const CountFacts: React.FC<{ count: StocktakeCount }> = ({ count }) => (
     <dd id="stocktake-count-result" style={{ ...valueStyle, fontWeight: 600 }}>
       {countDifferenceLine(count.count_difference, count.base_unit.name)}
     </dd>
+    {adjustment !== null && (
+      <>
+        <dt style={termStyle}>{STOCK_ADJUSTMENT_LABEL}:</dt>
+        <dd id="stocktake-adjustment-state" style={{ ...valueStyle, fontWeight: 600 }}>
+          {adjustment}
+        </dd>
+      </>
+    )}
     <dt style={termStyle}>{COUNTED_AT_LABEL}:</dt>
     <dd id="stocktake-counted-at" style={valueStyle}>
       <time dateTime={count.counted_at}>{thaiDateTime(count.counted_at)}</time>
@@ -95,10 +107,11 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
   const [params] = useSearchParams();
   const carriedCountedAt = params.get('counted_at');
   const filters = itemFilterQuery((name) => params.get(name));
-  // Neither the result filter nor that of the Movements to Review narrows what is next: an Item Not Counted has no result
-  // (#394 R10) and none of those (F014-T5, #397 R8).
+  // The filters by what a count has do not narrow what is next: an Item Not Counted has no result (#394 R10), no Movement to
+  // Review (F014-T5, #397 R8) and nothing to adjust (F014-T6, #398 R6).
   const nextFilters = new URLSearchParams(filters);
   nextFilters.delete('count_result');
+  nextFilters.delete('adjustment');
   nextFilters.delete('movement_to_review');
   // The first count this page saved, with the Counted At it was given, while it is the current one and no form is opened on it.
   const [saved, setSaved] = useState<{ justCounted: JustCounted; countedAt: string | null } | null>(null);
@@ -170,10 +183,11 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
     setOpenForm({ kind, countId });
   };
 
-  // The page shows what a save made the current count from here on, and reads its history and its Movements to Review again:
-  // those shown were the count's before it (F014-T5, #397 R10).
+  // The page shows what a save made the current count from here on, and reads its history, its Movements to Review and
+  // whether it is adjusted again: those shown were the count's before it (F014-T5, #397 R10; F014-T6, #398).
   const showCurrent = (count: StocktakeCount | null) => {
-    queryClient.setQueryData<ItemDetail>(itemKey, (page) => page && { ...page, current_count: count, movements_to_review: { items: [], base_quantity: '0' } });
+    const unread = { movements_to_review: { items: [], base_quantity: '0' }, adjustment_state: null, stock_adjustment: null };
+    queryClient.setQueryData<ItemDetail>(itemKey, (page) => page && { ...page, current_count: count, ...unread });
     void item.refetch();
   };
   const formEvents = {
@@ -252,7 +266,7 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
 
             <h2 style={{ fontSize: '1.125rem', fontWeight: 600, color: '#111827', margin: '1.5rem 0 0.75rem 0' }}>{CURRENT_COUNT_LABEL}</h2>
             {facts.current_count ? (
-              <CountFacts count={facts.current_count} />
+              <CountFacts count={facts.current_count} adjustment={adjustmentStateLine(facts)} />
             ) : (
               <p id="stocktake-not-counted" style={{ margin: '0 0 1rem 0', fontSize: '0.9375rem', color: '#4b5563' }}>
                 {NOT_COUNTED_LABEL}
@@ -322,6 +336,7 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
               </div>
             )}
 
+            {facts.stock_adjustments.length > 0 && <StocktakeItemAdjustments adjustments={facts.stock_adjustments} />}
             {facts.count_revisions.length > 0 && (
               <>
                 <h2 style={{ fontSize: '1.125rem', fontWeight: 600, color: '#111827', margin: '1.5rem 0 0.75rem 0' }}>{COUNT_REVISIONS_LABEL}</h2>
@@ -340,7 +355,8 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
  * of material:view; a holder of stocktake:record counts one Not Counted in an open Round here, and goes on to the next.
  * F014-T3 (#395): and counts one again, a holder of stocktake:correct voids its current count, and the page stays; every
  * count of it is listed. F014-T4 (#396): a Late Addition says who added it, when and why. F014-T5 (#397): and the
- * Movements to Review of the current count are listed under it.
+ * Movements to Review of the current count are listed under it. F014-T6 (#398): and it says whether that count is adjusted,
+ * and lists the Stock Adjustments that cite a count of the Item.
  */
 export const StocktakeItemDetail: React.FC = () => {
   const { id = '', itemId = '' } = useParams();

@@ -21,7 +21,7 @@ export interface StockAdjustmentRoutesOptions {
 const StockAdjustmentListQuerySchema = z.object(pageQueryFields).strict();
 
 // P8: a Stock Adjustment holds at most 200 Adjustment Lines.
-const MAX_ADJUSTMENT_LINES = 200;
+export const MAX_ADJUSTMENT_LINES = 200;
 
 // R1, R2: a Stock Adjustment with วันที่ปรับยอด, its reason, evidence note and lines, each a Stock Material, เพิ่ม or ลด,
 // a quantity as a decimal string (#175 P1) and its Unit. No version: it reads no record first. Only the request's shape
@@ -32,7 +32,18 @@ const RecordAdjustmentSchema = z
     reason: z.string().nullable(),
     evidence_note: z.string().nullable().optional(),
     lines: z
-      .array(z.object({ stock_material_id: z.string(), direction: z.enum(['INCREASE', 'DECREASE']), quantity: z.string(), unit_id: z.string() }).strict())
+      .array(
+        z
+          .object({
+            stock_material_id: z.string(),
+            direction: z.enum(['INCREASE', 'DECREASE']),
+            quantity: z.string(),
+            unit_id: z.string(),
+            // F014-T6 (#398 R1): the count the line follows from, when it follows from one.
+            count_revision_id: z.string().nullable().optional(),
+          })
+          .strict()
+      )
       .max(MAX_ADJUSTMENT_LINES),
     // F013-T9 (#342 R3): saves it although it makes a date below nothing.
     acknowledge_negative_running_balance: z.boolean().optional(),

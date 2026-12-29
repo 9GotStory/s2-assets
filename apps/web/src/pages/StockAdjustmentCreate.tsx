@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { bangkokToday, thaiDate } from '../components/assignmentFacts';
 import { LoanSaveForm } from '../components/LoanSaveForm';
@@ -24,6 +24,7 @@ import {
   type AdjustmentDirection,
   type StockAdjustmentList,
 } from '../components/stockAdjustmentFacts';
+import { AWAITING_ADJUSTMENT_LABEL, countDifferenceLine, CURRENT_COUNT_LABEL, type CountsToAdjust } from '../components/stocktakeFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 
 const CHOICES_PAGE_SIZE = 25;
@@ -32,8 +33,10 @@ const LOAD_ERRORS: Record<number, string> = {
   403: `คุณไม่มีสิทธิ์${STOCK_ADJUSTMENT_LABEL} (403 Forbidden)`,
 };
 
-const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.375rem 0.5rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
-const cellStyle: React.CSSProperties = { padding: '0.375rem 0.5rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
+// The lines fit a phone's width, as the form opens from a Stocktake Round's page (F014-T6, #398; #392 Q19); long names of
+// Units scroll in the table's own box, not the page.
+const headStyle: React.CSSProperties = { textAlign: 'left', padding: '0.375rem 0.25rem', fontSize: '0.8125rem', color: '#4b5563', borderBottom: '1px solid #e5e7eb' };
+const cellStyle: React.CSSProperties = { padding: '0.375rem 0.25rem', fontSize: '0.875rem', color: '#111827', verticalAlign: 'top' };
 const alertStyle: React.CSSProperties = { padding: '0.75rem 1rem', borderRadius: '6px', backgroundColor: '#fee2e2', color: '#991b1b', fontSize: '0.875rem', marginBottom: '1rem' };
 const primaryStyle: React.CSSProperties = { padding: '0.5rem 1.25rem', backgroundColor: '#2563eb', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer' };
 const secondaryStyle: React.CSSProperties = { padding: '0.5rem 1rem', backgroundColor: '#f3f4f6', color: '#374151', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.875rem', textDecoration: 'none' };
@@ -51,7 +54,32 @@ interface Line {
   direction: AdjustmentDirection | '';
   quantity: string;
   unit_id: string;
+  // The count it cites, with its Count Difference in words, for a line filled in from one (F014-T6, #398 R14).
+  cited_count?: { id: string; difference: string };
 }
+
+// What "ปรับยอดวัสดุ" on a Stocktake Round's page chose, as the form's history entry keeps it (#398 R17).
+interface FromCounts {
+  roundId: string;
+  itemIds: string[];
+}
+
+// One line an Item: ลด for ขาด and เพิ่ม for เกิน, by the Count Difference in the Base Unit (#398 R14).
+const linesFrom = ({ items }: CountsToAdjust): Line[] =>
+  items.map((item) => {
+    const [base] = item.units;
+    const isShort = item.count_difference.startsWith('-');
+    return {
+      key: crypto.randomUUID(),
+      stock_material: item.stock_material,
+      stock: stockOf(item, base.name),
+      units: item.units,
+      direction: isShort ? 'DECREASE' : 'INCREASE',
+      quantity: isShort ? item.count_difference.slice(1) : item.count_difference,
+      unit_id: base.unit_id,
+      cited_count: { id: item.count_revision_id, difference: countDifferenceLine(item.count_difference, base.name) },
+    };
+  });
 
 // A Stock Material as its line, its choice and the summary name it: "(หยุดใช้)" while Inactive, which a Stock Adjustment
 // accepts (#332 Q12).
@@ -67,6 +95,7 @@ const REFUSAL_NAMES: RefusalNames = {
     reason: ADJUSTMENT_REASON_LABEL,
     evidence_note: EVIDENCE_NOTE_LABEL,
     quantity: 'จำนวน',
+    count_revision_id: CURRENT_COUNT_LABEL,
   },
   line: () => '',
   record: STOCK_ADJUSTMENT_LABEL,
@@ -77,6 +106,8 @@ const StockAdjustmentCreateContent: React.FC = () => {
   const [params] = useSearchParams();
   // "ปรับยอดวัสดุ" on a Stock Material's page opens the form with that Stock Material as its first line.
   const firstStockMaterial = params.get('stock_material_id');
+  // "ปรับยอดวัสดุ" on a Stocktake Round's page opens it with the Items chosen there; a reload keeps them (#398 R16, R17).
+  const fromCounts = (useLocation().state as { fromCounts?: FromCounts } | null)?.fromCounts;
   const [step, setStep] = useState<'entry' | 'summary'>('entry');
   const [adjustmentDate, setAdjustmentDate] = useState(bangkokToday);
   const [reason, setReason] = useState('');
@@ -97,14 +128,35 @@ const StockAdjustmentCreateContent: React.FC = () => {
     queryKey: ['stock-adjustment-grant'],
     queryFn: ({ signal }) => readJson('/stock-adjustments?limit=1', signal),
   });
-  const isSignedOut = grant.error?.status === 401;
+  // A failed read again keeps its last data: the grant holds only while the last read succeeded (fails closed).
+  const mayRecord = grant.isSuccess && grant.data.can_record;
+  // The counts of the chosen Items as they are now; once read, the lines are the person's to change (#398 R13, R16).
+  const counts = useQuery<CountsToAdjust, Error & { status?: number }>({
+    queryKey: ['counts-to-adjust', fromCounts],
+    queryFn: ({ signal }) => readJson(`/stocktake-rounds/${encodeURIComponent(fromCounts!.roundId)}/counts-to-adjust?item_ids=${fromCounts!.itemIds.map(encodeURIComponent).join(',')}`, signal),
+    enabled: mayRecord && fromCounts !== undefined,
+    staleTime: Infinity,
+  });
+  const [isFilledIn, setIsFilledIn] = useState(fromCounts === undefined);
+  useEffect(() => {
+    if (counts.data === undefined) {
+      return;
+    }
+    // With none left to adjust the form opens empty (#398 R15).
+    if (counts.data.items.length > 0) {
+      setLines(linesFrom(counts.data));
+      setAdjustmentDate(counts.data.items.map((item) => item.counted_on).sort().at(-1)!);
+      setReason(`ผลตรวจนับ ${counts.data.stocktake_round.name}`);
+    }
+    setIsFilledIn(true);
+  }, [counts.data]);
+
+  const isSignedOut = grant.error?.status === 401 || counts.error?.status === 401;
   useEffect(() => {
     if (isSignedOut) {
       navigate('/login', { replace: true });
     }
   }, [isSignedOut, navigate]);
-  // A failed read again keeps its last data: the grant holds only while the last read succeeded (fails closed).
-  const mayRecord = grant.isSuccess && grant.data.can_record;
   const session = useCsrfToken(mayRecord);
   const csrfToken = session.data ?? null;
 
@@ -199,7 +251,13 @@ const StockAdjustmentCreateContent: React.FC = () => {
       adjustment_date: adjustmentDate,
       reason,
       evidence_note: evidenceNote,
-      lines: lines.map((line) => ({ stock_material_id: line.stock_material.id, direction: line.direction, quantity: line.quantity, unit_id: line.unit_id })),
+      lines: lines.map((line) => ({
+        stock_material_id: line.stock_material.id,
+        direction: line.direction,
+        quantity: line.quantity,
+        unit_id: line.unit_id,
+        count_revision_id: line.cited_count?.id ?? null,
+      })),
     };
   };
 
@@ -259,8 +317,35 @@ const StockAdjustmentCreateContent: React.FC = () => {
           </div>
         )}
 
-        {mayRecord && step === 'entry' && (
+        {mayRecord && counts.isLoading && (
+          <div role="status" aria-busy="true" style={{ padding: '2rem', textAlign: 'center', color: '#6b7280', fontSize: '0.875rem' }}>
+            กำลังโหลด{CURRENT_COUNT_LABEL}...
+          </div>
+        )}
+        {mayRecord && counts.isError && !isSignedOut && (
+          <div role="alert" id="stock-adjustment-counts-error" style={alertStyle}>
+            เกิดข้อผิดพลาดในการโหลด{CURRENT_COUNT_LABEL}{' '}
+            <button type="button" id="stock-adjustment-counts-retry" onClick={() => counts.refetch()}>
+              ลองใหม่
+            </button>
+          </div>
+        )}
+
+        {mayRecord && isFilledIn && step === 'entry' && (
           <form id="stock-adjustment-entry" noValidate onSubmit={toSummary}>
+            {counts.data && (
+              <p id="stock-adjustment-from-round" style={{ margin: '0 0 1rem 0', fontSize: '0.875rem', color: '#4b5563', overflowWrap: 'anywhere' }}>
+                จาก{CURRENT_COUNT_LABEL}{' '}
+                <Link to={`/stocktake-rounds/${counts.data.stocktake_round.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+                  {counts.data.stocktake_round.name}
+                </Link>
+              </p>
+            )}
+            {counts.data && counts.data.left_out.length > 0 && (
+              <div role="status" id="stock-adjustment-left-out" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '6px', backgroundColor: '#fef3c7', color: '#92400e', fontSize: '0.875rem', overflowWrap: 'anywhere' }}>
+                รายการที่เลือกซึ่งไม่มี{CURRENT_COUNT_LABEL}ที่{AWAITING_ADJUSTMENT_LABEL}แล้ว จึงไม่ได้กรอกให้: {counts.data.left_out.map(({ name }) => name).join(', ')}
+              </div>
+            )}
             {/* #332 story 76 (MADJ-04): what a Stock Adjustment is not for, before anything is typed. */}
             <div id="stock-adjustment-guidance" style={{ padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '6px', backgroundColor: '#eff6ff', color: '#1e3a8a', fontSize: '0.875rem' }}>
               <p style={{ margin: 0 }}>ถ้ารู้ว่ารายการใดบันทึกผิด ให้แก้รายการนั้น</p>
@@ -302,77 +387,84 @@ const StockAdjustmentCreateContent: React.FC = () => {
             </div>
 
             {lines.length > 0 && (
-              <table id="stock-adjustment-lines-entry" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '1rem' }}>
-                <thead>
-                  <tr>
-                    <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
-                    <th style={headStyle}>{`${INCREASE_LABEL}/${DECREASE_LABEL}`}</th>
-                    <th style={headStyle}>จำนวน</th>
-                    <th style={headStyle} aria-label="ลบรายการ" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map((line, index) => (
-                    <tr key={line.key} data-testid={`adjustment-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                      <td style={cellStyle}>
-                        {nameOf(line.stock_material)}
-                        <div data-testid={`adjustment-line-stock-${index}`} style={{ fontSize: '0.8125rem', color: '#4b5563' }}>
-                          {line.stock}
-                        </div>
-                      </td>
-                      <td style={cellStyle}>
-                        <select
-                          id={`adjustment-line-direction-${index}`}
-                          aria-label={`${INCREASE_LABEL}หรือ${DECREASE_LABEL} ${line.stock_material.name}`}
-                          value={line.direction}
-                          onChange={(e) => changeLine(line.key, { direction: e.target.value as AdjustmentDirection | '' })}
-                          style={{ ...fieldInputStyle, width: 'auto' }}
-                        >
-                          <option value="">เลือก</option>
-                          <option value="INCREASE">{ADJUSTMENT_DIRECTION_LABELS.INCREASE}</option>
-                          <option value="DECREASE">{ADJUSTMENT_DIRECTION_LABELS.DECREASE}</option>
-                        </select>
-                      </td>
-                      <td style={cellStyle}>
-                        <input
-                          id={`adjustment-line-quantity-${index}`}
-                          type="text"
-                          inputMode="decimal"
-                          aria-label={`จำนวน ${line.stock_material.name}`}
-                          value={line.quantity}
-                          onChange={(e) => changeLine(line.key, { quantity: e.target.value })}
-                          style={{ ...fieldInputStyle, width: '8rem' }}
-                        />{' '}
-                        <select
-                          id={`adjustment-line-unit-${index}`}
-                          aria-label={`หน่วยนับ ${line.stock_material.name}`}
-                          value={line.unit_id}
-                          onChange={(e) => changeLine(line.key, { unit_id: e.target.value })}
-                          style={{ ...fieldInputStyle, width: 'auto' }}
-                        >
-                          {line.units.map((unit) => (
-                            <option key={unit.unit_id} value={unit.unit_id}>
-                              {unit.name}
-                            </option>
-                          ))}
-                        </select>
-                        <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`adjustment-line-problems-${index}`} />
-                      </td>
-                      <td style={cellStyle}>
-                        <button
-                          type="button"
-                          id={`adjustment-line-remove-${index}`}
-                          aria-label={`ลบ ${line.stock_material.name}`}
-                          onClick={() => setLines((current) => current.filter(({ key }) => key !== line.key))}
-                          style={secondaryStyle}
-                        >
-                          ลบ
-                        </button>
-                      </td>
+              <div id="stock-adjustment-lines-box" style={{ overflowX: 'auto', marginBottom: '1rem' }}>
+                <table id="stock-adjustment-lines-entry" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr>
+                      <th style={headStyle}>{STOCK_MATERIAL_LABEL}</th>
+                      <th style={headStyle}>{`${INCREASE_LABEL}/${DECREASE_LABEL}`}</th>
+                      <th style={headStyle}>จำนวน</th>
+                      <th style={headStyle} aria-label="ลบรายการ" />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {lines.map((line, index) => (
+                      <tr key={line.key} data-testid={`adjustment-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                        <td style={cellStyle}>
+                          {nameOf(line.stock_material)}
+                          <div data-testid={`adjustment-line-stock-${index}`} style={{ fontSize: '0.8125rem', color: '#4b5563' }}>
+                            {line.stock}
+                          </div>
+                          {line.cited_count && (
+                            <div data-testid={`adjustment-line-count-${index}`} style={{ fontSize: '0.8125rem', color: '#4b5563' }}>
+                              จาก{CURRENT_COUNT_LABEL}: {line.cited_count.difference}
+                            </div>
+                          )}
+                        </td>
+                        <td style={cellStyle}>
+                          <select
+                            id={`adjustment-line-direction-${index}`}
+                            aria-label={`${INCREASE_LABEL}หรือ${DECREASE_LABEL} ${line.stock_material.name}`}
+                            value={line.direction}
+                            onChange={(e) => changeLine(line.key, { direction: e.target.value as AdjustmentDirection | '' })}
+                            style={{ ...fieldInputStyle, width: 'auto' }}
+                          >
+                            <option value="">เลือก</option>
+                            <option value="INCREASE">{ADJUSTMENT_DIRECTION_LABELS.INCREASE}</option>
+                            <option value="DECREASE">{ADJUSTMENT_DIRECTION_LABELS.DECREASE}</option>
+                          </select>
+                        </td>
+                        <td style={cellStyle}>
+                          <input
+                            id={`adjustment-line-quantity-${index}`}
+                            type="text"
+                            inputMode="decimal"
+                            aria-label={`จำนวน ${line.stock_material.name}`}
+                            value={line.quantity}
+                            onChange={(e) => changeLine(line.key, { quantity: e.target.value })}
+                            style={{ ...fieldInputStyle, width: '6rem' }}
+                          />{' '}
+                          <select
+                            id={`adjustment-line-unit-${index}`}
+                            aria-label={`หน่วยนับ ${line.stock_material.name}`}
+                            value={line.unit_id}
+                            onChange={(e) => changeLine(line.key, { unit_id: e.target.value })}
+                            style={{ ...fieldInputStyle, width: 'auto' }}
+                          >
+                            {line.units.map((unit) => (
+                              <option key={unit.unit_id} value={unit.unit_id}>
+                                {unit.name}
+                              </option>
+                            ))}
+                          </select>
+                          <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`adjustment-line-problems-${index}`} />
+                        </td>
+                        <td style={cellStyle}>
+                          <button
+                            type="button"
+                            id={`adjustment-line-remove-${index}`}
+                            aria-label={`ลบ ${line.stock_material.name}`}
+                            onClick={() => setLines((current) => current.filter(({ key }) => key !== line.key))}
+                            style={{ ...secondaryStyle, padding: '0.5rem' }}
+                          >
+                            ลบ
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
 
             {/* At most 200 lines (P8): the server refuses more with 400. */}
@@ -499,7 +591,14 @@ const StockAdjustmentCreateContent: React.FC = () => {
                   <tbody>
                     {lines.map((line, index) => (
                       <tr key={line.key} data-testid={`adjustment-summary-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                        <td style={cellStyle}>{nameOf(line.stock_material)}</td>
+                        <td style={cellStyle}>
+                          {nameOf(line.stock_material)}
+                          {line.cited_count && (
+                            <div data-testid={`adjustment-summary-count-${index}`} style={{ fontSize: '0.8125rem', color: '#4b5563' }}>
+                              จาก{CURRENT_COUNT_LABEL}: {line.cited_count.difference}
+                            </div>
+                          )}
+                        </td>
                         {/* The entry stops a line with neither, so each has one here. */}
                         <td style={cellStyle}>{ADJUSTMENT_DIRECTION_LABELS[line.direction as AdjustmentDirection]}</td>
                         <td style={cellStyle}>
@@ -523,7 +622,8 @@ const StockAdjustmentCreateContent: React.FC = () => {
  * F013-T8 (#340 R14): "เพิ่มรายการปรับยอดวัสดุ", a Stock Adjustment: its วันที่ปรับยอด, reason and evidence note, and each
  * Stock Material that is more or less than the records say, เพิ่ม or ลด, in one of its active Units; a summary, then
  * "ยืนยันการปรับยอด", then the new Stock Adjustment's page. For a holder of material:manage, as the list's can_record
- * says; it fails closed (#332 Q8, Q17, P7; story 76).
+ * says; it fails closed (#332 Q8, Q17, P7; story 76). F014-T6 (#398): opened from a Stocktake Round, it is filled in from
+ * the counts chosen there, each cited by its line, and stays the person's to change.
  */
 export const StockAdjustmentCreate: React.FC = () => {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }));

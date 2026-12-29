@@ -2,9 +2,11 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields, stocktakeItemSearchField } from './list-query.ts';
+import { MAX_ADJUSTMENT_LINES } from './stock-adjustment.routes.ts';
 import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
 import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
+import { ADJUSTMENT_FILTER_NAMES } from '../services/stocktake-citation.ts';
 import { StocktakeCountChangedError, StocktakeRoundNotOpenError, type StocktakeCountService } from '../services/stocktake-count.service.ts';
 import { COUNT_RESULT_NAMES, NO_MATERIAL_CATEGORY, type StocktakeReadService } from '../services/stocktake-read.service.ts';
 import { AnotherStocktakeRoundOpenError, EmptyStocktakeScopeError, StockMaterialAlreadyInRoundError, StocktakeRoundHasCountsError, type StocktakeRoundService } from '../services/stocktake-round.service.ts';
@@ -66,11 +68,26 @@ const itemFilterFields = {
   // F014-T4 (#396 SQ3): the Late Additions alone.
   late_addition: onlyThose,
 };
-// F014-T5 (#397 R7): and by what only a current count has, its result and a Movement to Review.
-const CountSheetQuerySchema = z.object({ ...itemFilterFields, count_result: z.enum(COUNT_RESULT_NAMES).optional(), movement_to_review: onlyThose }).strict();
+// F014-T5 (#397 R7): and by what only a current count has, its result and a Movement to Review; F014-T6 (#398 R6): and
+// whether it is ปรับยอดแล้ว.
+const CountSheetQuerySchema = z
+  .object({ ...itemFilterFields, count_result: z.enum(COUNT_RESULT_NAMES).optional(), movement_to_review: onlyThose, adjustment: z.enum(ADJUSTMENT_FILTER_NAMES).optional() })
+  .strict();
 const ItemListQuerySchema = CountSheetQuerySchema.extend(pageQueryFields).strict();
 const NextItemQuerySchema = z.object(itemFilterFields).strict();
 const ExpectedQuantityQuerySchema = z.object({ counted_at: z.string().optional() }).strict();
+
+// F014-T6 (#398 R13): the ids of the chosen Items, separated by commas, as many as a Stock Adjustment holds lines.
+const CountsToAdjustQuerySchema = z
+  .object({
+    item_ids: z
+      .string()
+      .transform((ids) => ids.split(','))
+      .refine((ids) => ids.length <= MAX_ADJUSTMENT_LINES, `must name at most ${MAX_ADJUSTMENT_LINES} Stocktake Items`)
+      .refine((ids) => ids.every(isValidUuid), 'must be valid UUIDs separated by commas')
+      .transform((ids) => ids.map((id) => id.trim().toLowerCase())),
+  })
+  .strict();
 
 const INVALID_ROUND_ID = errorBody(400, 'INVALID_ID', 'Stocktake Round ID must be a valid UUID string');
 const ROUND_NOT_FOUND = errorBody(404, 'NOT_FOUND', 'Stocktake Round not found');
@@ -245,7 +262,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
    * GET /stocktake-rounds/:id
    * A Stocktake Round's page: its facts, the Material Categories it was opened with, its figures and its history.
    * F014-T4 (#396 R7): and `can_manage`, whether the reader may edit it or add to it (stocktake:manage), and
-   * `can_correct`, whether they may void it (stocktake:correct). A failed lookup fails closed.
+   * `can_correct`, whether they may void it (stocktake:correct). F014-T6 (#398 R12): and `can_adjust`, whether they may
+   * record a Stock Adjustment from its counts (material:manage). A failed lookup fails closed.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stocktake-rounds/:id', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
@@ -260,7 +278,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
     }
     const canManage = await capabilityService.hasCapability(request.user!.id, 'stocktake:manage');
     const canCorrect = await capabilityService.hasCapability(request.user!.id, 'stocktake:correct');
-    return reply.status(200).send({ ...round, can_manage: canManage, can_correct: canCorrect });
+    const canAdjust = await capabilityService.hasCapability(request.user!.id, 'material:manage');
+    return reply.status(200).send({ ...round, can_manage: canManage, can_correct: canCorrect, can_adjust: canAdjust });
   });
 
   /**
@@ -303,6 +322,26 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
     }
     const sheet = await stocktakeReadService.countSheet(id.trim().toLowerCase(), parsed.data);
     return sheet ? reply.status(200).send(sheet) : reply.status(404).send(ROUND_NOT_FOUND);
+  });
+
+  /**
+   * GET /stocktake-rounds/:id/counts-to-adjust
+   * F014-T6 (#398 R13): the current counts of the Items `item_ids` names, as the Stock Adjustment form fills its lines from
+   * them, each with its Stock Material as it is now, and the names of those that are not Awaiting Adjustment.
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
+   */
+  fastify.get('/stocktake-rounds/:id/counts-to-adjust', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(INVALID_ROUND_ID);
+    }
+    const parsed = CountsToAdjustQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.status(400).send(invalidQueryBody(parsed.error));
+    }
+    const counts = await stocktakeReadService.countsToAdjust(id.trim().toLowerCase(), parsed.data.item_ids);
+    return counts ? reply.status(200).send(counts) : reply.status(404).send(ITEM_NOT_FOUND);
   });
 
   /**

@@ -3,8 +3,8 @@ import { expect } from 'vitest';
 import type { Actor, ApiHarness } from './api-harness.ts';
 
 // One line of a Stock Adjustment as a test names it: the Stock Material, เพิ่ม (INCREASE) or ลด (DECREASE), the quantity
-// and its Unit.
-export type AdjustmentLine = [stockMaterialId: string, direction: string, quantity: string, unitId: string];
+// and its Unit, and the Count Revision it cites when it cites one (F014-T6, #398).
+export type AdjustmentLine = [stockMaterialId: string, direction: string, quantity: string, unitId: string, countRevisionId?: string];
 
 export interface AdjustOptions {
   // วันที่ปรับยอด, the context's `adjustmentDate` when left out.
@@ -41,7 +41,13 @@ export function stockAdjustmentHelpers(context: () => { api: ApiHarness; officer
       {
         adjustment_date: date ?? context().adjustmentDate,
         reason,
-        lines: lines.map(([stock_material_id, direction, quantity, unit_id]) => ({ stock_material_id, direction, quantity, unit_id })),
+        lines: lines.map(([stock_material_id, direction, quantity, unit_id, count_revision_id]) => ({
+          stock_material_id,
+          direction,
+          quantity,
+          unit_id,
+          ...(count_revision_id === undefined ? {} : { count_revision_id }),
+        })),
         ...extra,
       },
       { 'x-retry-token': token }

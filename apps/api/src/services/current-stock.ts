@@ -2,8 +2,10 @@
 // CODING_STANDARDS, "A derived condition has one SQL source"): its Current Stock (คงเหลือ), whether it has a Stock
 // Movement, whether one is in effect, and Low Stock (ต่ำกว่าขั้นต่ำ). The Stock Material list and page read it, and an
 // Opening Balance confirm checks "in effect" through it. No stored copy exists (MSL-06). A leaf of the Stock Movement
-// module: it imports nothing.
+// module: it imports other leaves alone.
 // F010-T4 (#235): and the running balance after each Stock Movement in the business timeline.
+
+import { adjustmentLineCites } from './stock-adjustment-joins.ts';
 
 /**
  * SQL holding when the Stock Movement joined as `movement` is in effect: neither a Reversal nor reversed by one (#231
@@ -45,7 +47,8 @@ export const stockKnownAt = (stockMaterialId: string, moment: string): string =>
  * `stockMaterialId` (#392 Q10): its Stock Movements dated on or before the Bangkok day of Counted At that the Expected
  * Quantity of `stockKnownAt` left out, being recorded after Counted At, or begun before the count and finished after it,
  * which their later recording number tells (Q24). Each has every column of stock_movements and `timing`, 'SAME_DAY'
- * (วันเดียวกับที่นับ) or 'BACKDATED' (ย้อนหลัง).
+ * (วันเดียวกับที่นับ) or 'BACKDATED' (ย้อนหลัง). F014-T6 (#398 R11): the Stock Movement of an Adjustment Line that cites that
+ * count, and its Reversal, which keeps the line, are never one.
  */
 export const movementsToReviewOf = (stockMaterialId: string, count: string): string =>
   `(SELECT tr.*, CASE WHEN tr.effective_date = counting.day THEN 'SAME_DAY' ELSE 'BACKDATED' END AS timing
@@ -53,7 +56,8 @@ export const movementsToReviewOf = (stockMaterialId: string, count: string): str
     CROSS JOIN (SELECT (${count}.counted_at AT TIME ZONE 'Asia/Bangkok')::date AS day) counting
     WHERE tr.stock_material_id = ${stockMaterialId}
       AND tr.effective_date <= counting.day
-      AND (tr.recorded_at > ${count}.counted_at OR tr.recording_number > ${count}.last_recording_number))`;
+      AND (tr.recorded_at > ${count}.counted_at OR tr.recording_number > ${count}.last_recording_number)
+      AND NOT ${adjustmentLineCites('tr.stock_adjustment_line_id', `${count}.id`)})`;
 
 /**
  * The order of the Stock Movements joined as `movement` in the business timeline: Effective Date, then Recorded At, then

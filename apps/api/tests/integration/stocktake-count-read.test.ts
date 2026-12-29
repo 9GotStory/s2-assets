@@ -123,6 +123,9 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
       ],
       count_revisions: [],
       movements_to_review: { items: [], base_quantity: '0' },
+      adjustment_state: null,
+      stock_adjustment: null,
+      stock_adjustments: [],
       can_record: true,
       can_correct: true,
     });

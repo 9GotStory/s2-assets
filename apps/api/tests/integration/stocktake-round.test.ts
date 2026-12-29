@@ -174,6 +174,8 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
           current_count: null,
           late_addition: null,
           has_movement_to_review: false,
+          adjustment_state: null,
+          stock_adjustment: null,
         },
       ]);
 
@@ -235,6 +237,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
         not_counted_count: 2,
         difference_count: 0,
         movement_to_review_count: 0,
+        awaiting_adjustment_count: 0,
         notes: 'กรรมการ:\nสมชาย',
         version: 1,
         chosen_material_categories: [{ id: category, name: expect.stringContaining('หมวดของรอบ') }],
@@ -242,6 +245,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
         // F014-T4 (#396): what the reader who asks may do to it.
         can_manage: false,
         can_correct: false,
+        can_adjust: false,
         history: [{ id: expect.any(String), kind: 'OPENED', reason: null, changes: [], recorded_by: officer.id, recorded_by_username: 'officer_stocktake', recorded_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/) }],
       });
     });

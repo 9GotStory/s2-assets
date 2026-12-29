@@ -3,7 +3,17 @@ import { containsPattern } from './asset-lookups.ts';
 import type { NamedListEntry } from './catalog-list-entries.ts';
 import { bangkokDate } from './assignment.service.ts';
 import { fiscalYearOf, movementsToReviewOf } from './current-stock.ts';
-import { stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
+import { adjustmentLinesCiting, type CitingAdjustmentLine } from './stock-adjustment-read.service.ts';
+import { stockFiguresOfStockMaterials, stockMaterialSummariesOf, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
+import {
+  ADJUSTMENT_FILTERS,
+  citedCountsOf,
+  countAdjustmentsOf,
+  IS_AWAITING_ADJUSTMENT,
+  type AdjustmentFilter,
+  type CitedCountState,
+  type CountAdjustment,
+} from './stocktake-citation.ts';
 import { countRevisionsOf, currentCount, currentCountsOf, enteredCountedAt, stockAtCount, type ListedStocktakeCount, type StocktakeCount } from './stocktake-count-read.ts';
 import type { SourceGrants } from './stock-movements.ts';
 import { movementsToReviewOfCount, type MovementsToReview } from './stocktake-movements-to-review.ts';
@@ -30,6 +40,8 @@ export interface StocktakeRoundFigures {
   difference_count: number;
   // F014-T5 (#397 SQ1): those whose current count has a Movement to Review, however many.
   movement_to_review_count: number;
+  // F014-T6 (#398 R7): those whose current count is Awaiting Adjustment (ยังไม่ได้ปรับยอด).
+  awaiting_adjustment_count: number;
 }
 
 // One row of the "รอบตรวจนับวัสดุ" list.
@@ -103,13 +115,13 @@ export interface StocktakeItemRow {
 }
 
 // An Item as the Round's page lists it.
-export interface ListedStocktakeItem extends StocktakeItemRow {
+export interface ListedStocktakeItem extends StocktakeItemRow, CountAdjustment {
   // F014-T5 (#397 R6): whether its current count has a Movement to Review (รายการเคลื่อนไหวที่ต้องตรวจสอบ).
   has_movement_to_review: boolean;
 }
 
 // F014-T2 (#394): an Item's own page.
-export interface StocktakeItemDetail extends StocktakeItemRow {
+export interface StocktakeItemDetail extends StocktakeItemRow, CountAdjustment {
   round: { id: string; name: string; state: StocktakeRoundState };
   // No count of it is earlier (#392 Q5).
   joined_at: string;
@@ -119,6 +131,9 @@ export interface StocktakeItemDetail extends StocktakeItemRow {
   count_revisions: ListedStocktakeCount[];
   // F014-T5 (#397): the Movements to Review of its current count.
   movements_to_review: MovementsToReview;
+  // F014-T6 (#398 R9): the Adjustment Lines that cite a count of it, voided ones included, the last recorded first, each
+  // with whether that count was replaced or voided since (#392 Q11).
+  stock_adjustments: (Omit<CitingAdjustmentLine, 'count_revision_id'> & { count_state: CitedCountState })[];
 }
 
 export interface StocktakeItemPage {
@@ -133,6 +148,24 @@ export interface StocktakeItemPage {
 // that whoever counts has no number to go by (#392 Q19).
 export type CountSheetItem = Pick<StocktakeItemRow, 'id' | 'name' | 'brand_name' | 'model' | 'specification' | 'base_unit'>;
 
+// F014-T6 (#398 R13): the chosen Items as the Stock Adjustment form reads them when it opens.
+export interface CountsToAdjust {
+  stocktake_round: { id: string; name: string };
+  items: {
+    stocktake_item_id: string;
+    // The current count, its Count Difference in the Base Unit, and the day of its Counted At in Asia/Bangkok.
+    count_revision_id: string;
+    count_difference: string;
+    counted_on: string;
+    // As it is now, with its Current Stock, null with no Stock Movement, and its active Units, the Base Unit first.
+    stock_material: { id: string; name: string; is_active: boolean };
+    current_stock: string | null;
+    units: { unit_id: string; name: string }[];
+  }[];
+  // Those no longer Awaiting Adjustment, under the names they joined with.
+  left_out: { stocktake_item_id: string; name: string }[];
+}
+
 export interface StocktakeItemFilters {
   // Text found in the name, Brand or Model an Item joined with (#392 Q18).
   search?: string;
@@ -143,6 +176,8 @@ export interface StocktakeItemFilters {
   late_addition?: true;
   // F014-T5 (#397 R7): those with a Movement to Review alone.
   movement_to_review?: true;
+  // F014-T6 (#398 R6): those ยังไม่ได้ปรับยอด, or those ปรับยอดแล้ว.
+  adjustment?: AdjustmentFilter;
 }
 
 // SQL holding for an Item joined as `item` whose current count, joined as `cc`, has a Movement to Review (F014-T5, #397);
@@ -156,7 +191,8 @@ const ROUND_COLUMNS = `r.id, r.name, r.fiscal_year, to_char(r.start_date, 'YYYY-
 const roundFigures = (roundId: string): string =>
   `(SELECT count(*)::int AS item_count, count(cc.id)::int AS counted_count, (count(*) - count(cc.id))::int AS not_counted_count,
            (count(*) FILTER (WHERE cc.count_difference <> 0))::int AS difference_count,
-           (count(*) FILTER (WHERE ${hasMovementToReview('i')}))::int AS movement_to_review_count
+           (count(*) FILTER (WHERE ${hasMovementToReview('i')}))::int AS movement_to_review_count,
+           (count(*) FILTER (WHERE ${IS_AWAITING_ADJUSTMENT}))::int AS awaiting_adjustment_count
     FROM stocktake_items i
     LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
     WHERE i.stocktake_round_id = ${roundId})`;
@@ -171,7 +207,7 @@ const itemOrder = (item: string): string => `lower(${item}.material_category_nam
 
 // SQL holding for an Item joined as `i`, its current count as `cc`, that passes `filters`; it adds their values to `params`.
 const passes = (
-  { search, material_category_id: categoryId, count_result: countResult, late_addition: lateAddition, movement_to_review: movementToReview }: StocktakeItemFilters,
+  { search, material_category_id: categoryId, count_result: countResult, late_addition: lateAddition, movement_to_review: movementToReview, adjustment }: StocktakeItemFilters,
   params: unknown[]
 ): string => {
   const conditions = ['true'];
@@ -193,6 +229,9 @@ const passes = (
   }
   if (movementToReview) {
     conditions.push(hasMovementToReview('i'));
+  }
+  if (adjustment !== undefined) {
+    conditions.push(ADJUSTMENT_FILTERS[adjustment]);
   }
   return conditions.join(' AND ');
 };
@@ -328,8 +367,14 @@ export class StocktakeReadService {
     );
     const totalCount: number = res.rows[0].total_count;
     const rows = res.rows.filter((row: any) => row.id !== null);
-    const counts = await currentCountsOf(this.db, rows.map((row: any) => row.id));
-    const items: ListedStocktakeItem[] = rows.map((row: any) => ({ ...itemOf(row, counts.get(row.id)), has_movement_to_review: row.has_movement_to_review }));
+    const itemIds: string[] = rows.map((row: any) => row.id);
+    const counts = await currentCountsOf(this.db, itemIds);
+    const adjustments = await countAdjustmentsOf(this.db, itemIds);
+    const items: ListedStocktakeItem[] = rows.map((row: any) => ({
+      ...itemOf(row, counts.get(row.id)),
+      has_movement_to_review: row.has_movement_to_review,
+      ...adjustments.get(row.id)!,
+    }));
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
   }
 
@@ -374,19 +419,66 @@ export class StocktakeReadService {
     }
     const units = await stockMaterialUnitsOf(this.db, row.stock_material_id);
     const count = (await currentCountsOf(this.db, [itemId])).get(itemId);
+    const revisions = await countRevisionsOf(this.db, itemId);
+    const revisionIds = revisions.map(({ id }) => id);
+    const citedCounts = await citedCountsOf(this.db, revisionIds);
+    const citing = await adjustmentLinesCiting(this.db, revisionIds);
     return {
       ...itemOf(row, count),
+      ...(await countAdjustmentsOf(this.db, [itemId])).get(itemId)!,
       round: { id: roundId, name: row.round_name, state: row.round_state },
       joined_at: row.joined_at.toISOString(),
       units: units.filter((unit) => unit.is_active),
-      count_revisions: await countRevisionsOf(this.db, itemId),
+      count_revisions: revisions,
       movements_to_review: await movementsToReviewOfCount(this.db, count?.id, grants),
+      stock_adjustments: citing.map(({ count_revision_id: countId, ...line }) => ({ ...line, count_state: citedCounts.get(countId)!.state })),
     };
   }
 
   /** F014-T2 (#394): whether the Round `roundId` has the Item `itemId`. */
   private async hasItem(roundId: string, itemId: string): Promise<boolean> {
     return (await this.db.query('SELECT 1 FROM stocktake_items WHERE id = $1 AND stocktake_round_id = $2', [itemId, roundId])).rowCount > 0;
+  }
+
+  /**
+   * F014-T6 (#398 R13): the current counts of the Items `itemIds` of the Round `roundId` as the Stock Adjustment form fills
+   * its lines from them, in the order of the list, each with its Stock Material as it is now; the Items that are not
+   * Awaiting Adjustment are named apart. Null when an id is no Item of the Round.
+   */
+  async countsToAdjust(roundId: string, itemIds: string[]): Promise<CountsToAdjust | null> {
+    const res = await this.db.query(
+      `SELECT i.id, i.name, i.stock_material_id, r.name AS round_name, ${IS_AWAITING_ADJUSTMENT} AS is_awaiting, cc.id AS count_id,
+              trim_scale(cc.count_difference)::text AS count_difference, to_char(cc.counted_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS counted_on
+       FROM stocktake_items i
+       JOIN stocktake_rounds r ON r.id = i.stocktake_round_id
+       LEFT JOIN LATERAL ${currentCount('i.id')} cc ON true
+       WHERE i.stocktake_round_id = $1 AND i.id = ANY($2::uuid[])
+       ORDER BY ${itemOrder('i')}`,
+      [roundId, itemIds]
+    );
+    if (res.rows.length !== new Set(itemIds).size) {
+      return null;
+    }
+    const awaiting = res.rows.filter((row: any) => row.is_awaiting);
+    const materialIds: string[] = awaiting.map((row: any) => row.stock_material_id);
+    const materials = new Map((await stockMaterialSummariesOf(this.db, materialIds)).map((material) => [material.stock_material_id, material]));
+    const figures = await stockFiguresOfStockMaterials(this.db, materialIds);
+    return {
+      stocktake_round: { id: roundId, name: res.rows[0].round_name },
+      items: awaiting.map((row: any) => {
+        const { name, is_active, units } = materials.get(row.stock_material_id)!;
+        return {
+          stocktake_item_id: row.id,
+          count_revision_id: row.count_id,
+          count_difference: row.count_difference,
+          counted_on: row.counted_on,
+          stock_material: { id: row.stock_material_id, name, is_active },
+          current_stock: figures.get(row.stock_material_id)!.current_stock,
+          units: units.filter((unit) => unit.is_active).map(({ unit_id, name: unitName }) => ({ unit_id, name: unitName })),
+        };
+      }),
+      left_out: res.rows.filter((row: any) => !row.is_awaiting).map(({ id, name }: any) => ({ stocktake_item_id: id, name })),
+    };
   }
 
   /**
@@ -407,7 +499,7 @@ export class StocktakeReadService {
    * `filters`, starting again from the first past the last one; `next_item` is null when none of them is Not Counted. Null
    * when there is no such Item.
    */
-  async nextNotCounted(roundId: string, itemId: string, filters: Omit<StocktakeItemFilters, 'count_result' | 'movement_to_review'>): Promise<{ next_item: { id: string; name: string } | null } | null> {
+  async nextNotCounted(roundId: string, itemId: string, filters: Omit<StocktakeItemFilters, 'count_result' | 'movement_to_review' | 'adjustment'>): Promise<{ next_item: { id: string; name: string } | null } | null> {
     if (!(await this.hasItem(roundId, itemId))) {
       return null;
     }

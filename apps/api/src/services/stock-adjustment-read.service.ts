@@ -3,6 +3,7 @@ import { joinUnitEntry } from './catalog-list-entries.ts';
 import { rollbackQuietly } from './retryable-write.ts';
 import { adjustmentLineInEffect } from './stock-adjustment-joins.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
+import { citedCountsOf, type CitedCount } from './stocktake-citation.ts';
 
 // F013-T8 (#340): what is read of a Stock Adjustment (ปรับยอดวัสดุ): the "ปรับยอดวัสดุ" list and a Stock Adjustment's
 // page, for a holder of material:view (#332 Q17, R11), and what holds a Stock Material for an Opening Balance's rules
@@ -47,6 +48,9 @@ export interface StockAdjustmentLine {
   // ยกเลิกแล้ว, and then the reason, who voided it and when; null while it is in effect.
   is_voided: boolean;
   voided: { reason: string; voided_by: string; voided_by_username: string; voided_at: string } | null;
+  // F014-T6 (#398 R10): the Stocktake Item whose count it cites, its Round, and whether that count was replaced or voided
+  // since (#392 Q11); null for a line that cites none.
+  cited_count: Pick<CitedCount, 'stocktake_round' | 'stocktake_item_id' | 'state'> | null;
 }
 
 // One entry of its history: RECORDED at version 1, then a VOIDED entry per void, with its reason and the lines it voided.
@@ -141,7 +145,7 @@ export class StockAdjustmentReadService {
         `SELECT l.id, l.position, l.stock_material_id, sm.name AS stock_material_name, sm.is_active AS stock_material_is_active, l.direction,
                 trim_scale(l.quantity)::text AS quantity, u.id AS unit_id, u.name AS unit_name, trim_scale(l.conversion_factor)::text AS conversion_factor,
                 trim_scale(l.base_quantity)::text AS base_quantity, bu.id AS base_unit_id, bu.name AS base_unit_name,
-                l.is_voided, v.reason AS voided_reason, v.recorded_by AS voided_by, vu.username AS voided_by_username, v.recorded_at AS voided_at
+                l.count_revision_id, l.is_voided, v.reason AS voided_reason, v.recorded_by AS voided_by, vu.username AS voided_by_username, v.recorded_at AS voided_at
          FROM stock_adjustment_lines l
          -- The VOIDED entry naming a voided line, which one void records once; only a void names a line by 'line_id' there.
          LEFT JOIN stock_adjustment_history v ON v.stock_adjustment_id = l.stock_adjustment_id AND v.kind = 'VOIDED'
@@ -165,7 +169,9 @@ export class StockAdjustmentReadService {
          ORDER BY h.version`,
         [id]
       );
+      const citedCounts = await citedCountsOf(client, lines.rows.map((line: any) => line.count_revision_id));
       await client.query('COMMIT');
+      const placeOf = ({ stocktake_round, stocktake_item_id, state }: CitedCount) => ({ stocktake_round, stocktake_item_id, state });
       return {
         ...rowOf(row),
         evidence_note: row.evidence_note,
@@ -187,6 +193,7 @@ export class StockAdjustmentReadService {
           voided: line.is_voided
             ? { reason: line.voided_reason, voided_by: line.voided_by, voided_by_username: line.voided_by_username, voided_at: new Date(line.voided_at).toISOString() }
             : null,
+          cited_count: line.count_revision_id === null ? null : placeOf(citedCounts.get(line.count_revision_id)!),
         })),
         history: history.rows.map((entry: any) => ({ ...entry, recorded_at: new Date(entry.recorded_at).toISOString() })),
       };
@@ -204,6 +211,32 @@ export class StockAdjustmentReadService {
 export interface InEffectStockAdjustment {
   stock_adjustment_id: string;
   adjustment_number: string;
+}
+
+// F014-T6 (#398 R9): an Adjustment Line that cites a count, as the page of that count's Stocktake Item lists it: its Stock
+// Adjustment, and its Base Quantity, signed by its direction, in the Base Unit.
+export interface CitingAdjustmentLine extends InEffectStockAdjustment {
+  count_revision_id: string;
+  adjustment_date: string;
+  base_quantity: string;
+  base_unit: { unit_id: string; name: string };
+  is_voided: boolean;
+}
+
+/** The Adjustment Lines, voided ones included, that cite one of the counts `countIds`, the last recorded first (F014-T6, #398). */
+export async function adjustmentLinesCiting(runner: pg.Pool | pg.PoolClient, countIds: string[]): Promise<CitingAdjustmentLine[]> {
+  // Stock Adjustments name a Stock Material once, so none holds two lines that cite counts of one Stocktake Item.
+  const res = await runner.query(
+    `SELECT l.count_revision_id, a.id AS stock_adjustment_id, a.adjustment_number::text AS adjustment_number, a.adjustment_date::text AS adjustment_date,
+            trim_scale(l.base_quantity)::text AS base_quantity, json_build_object('unit_id', bu.id, 'name', bu.name) AS base_unit, l.is_voided
+     FROM stock_adjustment_lines l
+     JOIN stock_adjustments a ON a.id = l.stock_adjustment_id
+     ${joinUnitEntry('bu', 'l.base_unit_id')}
+     WHERE l.count_revision_id = ANY($1::uuid[])
+     ORDER BY a.adjustment_number DESC`,
+    [countIds]
+  );
+  return res.rows;
 }
 
 // An Adjustment Line in effect of the Stock Materials `$1`, the SQL of the two holder reads below.

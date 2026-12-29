@@ -184,6 +184,7 @@ describe('Stock Adjustment reads (Seam A - F013-T8)', () => {
             base_unit: { unit_id: ream, name: 'รีม' },
             is_voided: false,
             voided: null,
+            cited_count: null,
           },
           {
             id: expect.any(String),
@@ -199,6 +200,7 @@ describe('Stock Adjustment reads (Seam A - F013-T8)', () => {
             base_unit: { unit_id: ream, name: 'รีม' },
             is_voided: false,
             voided: null,
+            cited_count: null,
           },
         ],
         history: [{ version: 1, kind: 'RECORDED', reason: null, voided_line_ids: [], recorded_by: officer.id, recorded_by_username: 'officer_adjustment_read', recorded_at: page.recorded_at }],

@@ -12,6 +12,7 @@ import {
   ADJUSTMENT_DIRECTION_LABELS,
   ADJUSTMENT_REASON_LABEL,
   ADJUSTMENT_REASON_MAX_LENGTH,
+  CITED_COUNT_STATE_TEXTS,
   DECREASE_LABEL,
   EVIDENCE_NOTE_LABEL,
   INCREASE_LABEL,
@@ -21,6 +22,7 @@ import {
   type StockAdjustmentLine,
   type StockAdjustmentPage,
 } from '../components/stockAdjustmentFacts';
+import { CURRENT_COUNT_LABEL } from '../components/stocktakeFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 import { STRUCK_ROW, VoidedTag, voidedFactsLine } from '../components/VoidedTag';
 
@@ -254,6 +256,16 @@ const StockAdjustmentDetailContent: React.FC<{ id: string }> = ({ id }) => {
                           {line.stock_material_name}
                           {!line.stock_material_is_active && ` (${INACTIVE_LABEL})`}
                           {line.is_voided && <VoidedTag testId={`stock-adjustment-line-${line.position}-voided`} />}
+                          {/* F014-T6 (#398 R10): the count it was recorded from, not struck through as the line is once voided. */}
+                          {line.cited_count && (
+                            <span data-testid={`stock-adjustment-line-${line.position}-count`} style={{ display: 'inline-block', width: '100%', fontSize: '0.8125rem', color: '#4b5563', overflowWrap: 'anywhere' }}>
+                              จาก{CURRENT_COUNT_LABEL}{' '}
+                              <Link to={`/stocktake-rounds/${line.cited_count.stocktake_round.id}/items/${line.cited_count.stocktake_item_id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
+                                {line.cited_count.stocktake_round.name}
+                              </Link>
+                              {line.cited_count.state !== 'CURRENT' && <span style={{ display: 'block' }}>{CITED_COUNT_STATE_TEXTS[line.cited_count.state]}</span>}
+                            </span>
+                          )}
                         </td>
                         <td style={cellStyle}>{ADJUSTMENT_DIRECTION_LABELS[line.direction]}</td>
                         <td style={cellStyle}>
@@ -301,7 +313,8 @@ const StockAdjustmentDetailContent: React.FC<{ id: string }> = ({ id }) => {
 /**
  * F013-T8 (#340 R14): a Stock Adjustment's page, "ปรับยอดวัสดุ เลขที่ปรับยอด N", for a holder of material:view: its
  * วันที่ปรับยอด, reason, evidence note, who recorded it and when, each Adjustment Line, and its history; its void,
- * "ยกเลิกรายการ", of the whole Stock Adjustment or of some lines, for a holder of material:manage.
+ * "ยกเลิกรายการ", of the whole Stock Adjustment or of some lines, for a holder of material:manage. F014-T6 (#398): a line
+ * recorded from a count names its Stocktake Round, linked to the Stocktake Item.
  */
 export const StockAdjustmentDetail: React.FC = () => {
   const { id = '' } = useParams<{ id: string }>();

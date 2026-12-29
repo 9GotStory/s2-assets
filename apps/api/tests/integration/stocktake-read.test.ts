@@ -65,7 +65,7 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       expect(first).toMatchObject({ limit: 2, offset: 0, total_count: 4, has_more: true });
       expect(second).toMatchObject({ limit: 2, offset: 2, total_count: 4, has_more: false });
       const { start_date: startDate } = await roundOf(open);
-      const nothingCounted = { counted_count: 0, difference_count: 0, movement_to_review_count: 0 };
+      const nothingCounted = { counted_count: 0, difference_count: 0, movement_to_review_count: 0, awaiting_adjustment_count: 0 };
       expect(first.items[0]).toEqual({ id: open, name: 'รอบที่เปิด', fiscal_year: 2570, start_date: startDate, state: 'OPEN', item_count: 2, not_counted_count: 2, ...nothingCounted });
       expect(second.items[1]).toEqual({ id: oldest, name: 'รอบแรก', fiscal_year: 2568, start_date: '2026-09-30', state: 'CLOSED', item_count: 0, not_counted_count: 0, ...nothingCounted });
 
