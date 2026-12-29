@@ -3,201 +3,161 @@
 # first seen green is not done until breaking the code it covers turns it red.
 #
 #   scripts/dev/expect-red.sh <file> <old text> <new text> -- <test command...>
+#   scripts/dev/expect-red.sh --uncovered <base> <breaks.json>
+#   scripts/dev/expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>] [--changed-since <sha>] [--worktree]
 #
 # for example:
 #   scripts/dev/expect-red.sh apps/api/src/routes/loan.routes.ts "'must not be blank'" "'blank'" \
 #     -- scripts/ci/integration.sh tests/integration/loan-list.test.ts -t "refuse a value"
 #
-# A condition joined by && or || takes a break per operand: drop each one in turn, since a break of the whole
-# condition leaves an operand no test needs (F008-T6, #182).
+# ONE BREAK
 #
-# A void that cascades is filtered twice: a Loan void marks each LoanItem voided, and a Repair Record void
-# its Outcome. A break that removes one of the two filters stays green, so remove both (F007-T6, #160).
+# <old text> must occur exactly once in <file> and is replaced as literal text, not a pattern. A break of several
+# edits, such as moving a read ahead of a lock and using its result later, gives one <file> <old text> <new text>
+# triple per edit before the --. They apply in order, each to the file as the earlier ones left it. Every file is
+# restored however the run ends, Ctrl-C included.
 #
-# Check that the red names the test you broke the code for. Run a file whose tests share state, such as
-# a Seam C migration file, whole: a -t filter skips the test that sets the state up, and the rest go red
-# for that alone.
+# Exits 0 when the test command fails (red), 1 when it passes (the test did not notice the break), and 2 for a usage
+# error or when the test command ran no test: the scripts in scripts/ci exit 4 for a -t or -g that names no test.
+# Check that the red names the test you broke the code for.
 #
-# <old text> must occur exactly once in <file> and is replaced as literal text, not a pattern. The file
-# is restored however the run ends, Ctrl-C included. Exits 0 when the test command fails (red) and 1
-# when it passes (the test did not notice the break); 2 for a usage error, or when the test command ran
-# no test. The scripts in scripts/ci exit 4 for that: a -t or -g that names no test would otherwise pass
-# in vitest, skipping every test, and fail in Playwright, which reads as red (#234 retro, break M1).
+# WRITING A BREAK
 #
-# A break that takes several edits, such as moving a read ahead of a lock and using its result later,
-# gives one <file> <old text> <new text> triple per edit before the --. They apply in order, each to the
-# file as the earlier ones left it, and every file named is restored.
+# - A condition joined by && or || takes a break per operand: a break of the whole leaves an operand no test needs.
+# - A void that cascades is filtered twice (a Loan and its LoanItems, a Repair Record and its Outcome): remove both
+#   filters, as a break of one stays green.
+# - Run a file whose tests share state, such as a Seam C migration file, whole: a -t filter skips the test that sets
+#   the state up, and the rest go red for that alone.
+# - Keep the parameters a broken query leaves: an unused $3 fails the query itself, which is no red of the rule.
+# - A route that no longer refuses a service error (its instanceof check dropped) answers through the app's error
+#   handler, with the error's own status in the shape { error: { code: 'CONFLICT', … } }: aim "says" at that.
+# - An order test takes a break that moves the read ahead of its lock and keeps every lock it touches.
+# - A race run with --repeat-each 10 that goes red once in ten still leaves its test passing wrongly: read the Runs
+#   column.
 #
-#   scripts/dev/expect-red.sh --batch <breaks.json> [--only <regex>] [--part <k>/<n>] [--changed-since <sha>] [--worktree]
+# THE BREAKS FILE
 #
-# runs several breaks in turn, each as above, and ends with a table of RED or STAYED GREEN and the first
-# failing test. <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]},
-# or of {"name", "edits": [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a
-# line break inside old or new as \n. Exits 0 when every break is red, 1 when one stayed green or was
-# RED ELSEWHERE, RED EARLIER, RED BY 500 or RED BEYOND -g, 2 when one could not be applied or ran no test, and 3 when
-# those that ran were red and the time limit left some to run. A test run that failed and printed no test result is an
-# ERROR too, and its output is kept beside <breaks.json> as <breaks.json>.<name>.out (#384 retro).
-# Ctrl-C, or a TERM or HUP, passes on to the running break and waits for it to restore its files and its test run to clean up, then ends the
-# batch with no table and exit 128 + the signal: 130, 143 or 129. subprocess.run killed the break 0.25 s
-# after a Ctrl-C, before its restore, and left the break in the tree (#247, decision 7266727909).
+# <breaks.json> is an array of {"name", "file", "old", "new", "test": [command, args...]}, or of {"name", "edits":
+# [{"file", "old", "new"}, ...], "test"} for a break of several edits; write a line break inside old or new as \n.
 #
-# --changed-since <sha> keeps the breaks that the change since <sha> touched, judged by git diff <sha>...HEAD,
-# so commit a review's fixes before running their breaks again. A break is kept when its file, a file in
-# its edits, or a test file its test command names changed. The command's arguments name files as its
-# script reads them: scripts/ci/integration.sh and unit.sh from apps/api, e2e.sh from apps/web, any other
-# command from the top of the tree. The values of -t and -g, and any directory or part of a name, which
-# vitest and Playwright read as filters, name no file. A break whose test names no file runs a whole suite,
-# and is always kept. The selection comes before --only and --part, and the run says how many breaks it
-# kept and skipped, and names those skipped. An unknown <sha> exits 2, and so does a selection that keeps
-# no break, as with the other options: a batch that ran no break is no evidence (#247, decision 7266114060).
-# It also keeps a break whose definition changed since a batch last ran it: each batch records, beside
-# <breaks.json> as <breaks.json>.runs, a fingerprint of each break it ran, by name, and a break whose text
-# differs from its fingerprint is kept whatever its files. In #333 the "says" of seven route breaks was
-# corrected with no file changed, and the next batch skipped them (#333 retro, decision 7552541275).
+# "red": [<part of each test's name>, ...] lists every test the break must turn red; it is a list, for one test too. A
+# web break always names its journey there, as "Journey F010-T7.2:", and --uncovered and --batch refuse one that names
+# none: a serial spec stops at its first failure, so a flake before the break's journey would read as RED.
 #
-# --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of
-# n runs of consecutive breaks. A run started in a
-# working tree that another run is breaking waits for it to end, and says so (hold_tree, #367 retro).
+# "says": the text of the Error: line the test prints when it fails. A test that runs its rounds in turn stops at its
+# first failing round, so a break aimed at a later one names that round here. Give each round's expect its round as the
+# message, as expect(alert, stage), which Playwright prints as "Error: <stage>".
 #
-# A batch ends itself within 9 minutes of its start, that wait included: before a break that would end later, were it as
-# long as the longest so far, it prints its table and the command that runs the rest. So run a batch as a foreground call
-# with a timeout of 10 minutes, then the command it prints, until it prints none. Past 10 minutes Claude Code moves the
-# call to the background, where its low-memory reaper stopped a batch of 220 breaks at break 173 (#237 retro); in #368
-# eight parts cut by hand ran over (#368 retro, decision 8051711416). EXPECT_RED_MINUTES sets another limit, 0 none.
+# A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's arguments, as in
+# "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a test.describe.serial whose later
+# journeys build on what earlier ones left, so the pattern also matches every journey before the broken one.
+#
+# --uncovered: RUN IT BEFORE --batch
+#
+# It lists what the change adds since <base> (the working tree's tracked files included) that no break covers, and each
+# break whose old text, its edits applied in order, does not occur exactly once. Give each line it lists a break, or a
+# reason it has none in the review map. A break covers a line when a line of its old text, at least 8 characters, is
+# part of it, or it is part of that line; a throw right under a covered if goes with it. It reads apps/*/src,
+# packages/*/src and apps/*/tests/e2e/support, and lists:
+#
+# - A line that holds a branch: if, throw, &&, ||, ??, or a ? : choice.
+# - A JSX line that renders on a condition (`{<condition> && (` or `{<condition> && <`), until a break's new text opens
+#   `{true &&`, besides those that drop each operand: always rendered, it goes red only in a journey that looks for it
+#   absent in a state where it would be there.
+# - A JSX line that shows a fact (`{count.expected_quantity}`, `{LABELS[round.state]}`), until a break shows another fact
+#   or none. One break covers its line, so a line with two facts takes a break for each.
+# - A line that sorts (`ORDER BY`, `.orderBy(`): it goes red only under a break that reverses the order.
+# - A line under apps/api/src/routes that caps a shape (zod's `.max(` or `.min(`): it goes red only under a break that
+#   moves or removes the cap, as a rule under the lock may answer the same status.
+# - A line that builds a path from a computed index (`[${` in a template), until a break puts `[0]` there: it goes red
+#   only in a test whose line is not the first.
+# - A line under apps/api/src that names a capability (requireCapability(, requireAnyCapability(, hasCapability( or
+#   viewer.may…), until a break lets another capability in too, as requireAnyCapability(['material:view',
+#   'stocktake:manage']) does: it goes red only in an isolating test, which denies the one to an actor who holds the
+#   other. A break that swaps the capability proves less: it also goes red when an allowed actor loses the page.
+# - An order test: one added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or
+#   through a helper of its file, until a break that names it in "red" awaits the read ahead of its lock and keeps every
+#   lock, by a swap of the two lines or a second read. A break that only drops a lock or a check does not prove the
+#   order. A test of the order two writes lock in, which no read moved ahead turns red, stays listed: give the reason.
+#
+# A line of a block that moved unchanged, its indentation aside (git diff --color-moved=blocks), is listed apart and
+# needs no break, unless it decides something else where it is now, such as a guard moved ahead of another.
+#
+# Code no test can turn red is deleted only when neither the spec nor a Product Owner decision names what it does;
+# otherwise write the test that turns it red. A branch for a value its input's type admits (null, an optional field, a
+# find that finds nothing) is reachable until a test shows otherwise: build that state through the API in the test that
+# covers the line, and delete the branch only when that state passes without it or the type itself rules the value out.
+# A page's line has a reason only when no journey can reach it: a Seam A test covers the API, not what the page does
+# itself, such as sending a filter or removing a Draft from its page.
+#
+# Exits 0 when every such line is covered or moved and every old text occurs once, and 1 otherwise. A change that adds
+# no line there is told so, not that every branch line has a break.
+#
+# --batch: ITS RESULTS
+#
+# It runs the breaks in turn and ends with a table: each break's result, its failed runs of all its runs, its first
+# failing test and its first Error: line. The last line names the commit it ran at and whether the tree was clean: only
+# a clean one is evidence for that commit.
+#
+#   RED             every test "red" names failed, and an Error: line holds "says". A web break is RED too when an
+#                   earlier journey of its own ticket (the same "F013-T8" before the last number) failed: the row
+#                   names it.
+#   STAYED GREEN    the test, or a test "red" names, passed with the code broken.
+#   RED ELSEWHERE   another test, or another round than "says", failed in its place, such as a flake: run it again, or
+#                   name the test that covers the line.
+#   RED EARLIER     an earlier journey of the serial spec failed, so the named ones did not run: name that journey.
+#   RED BY 500      the first Error: line received a 500: the route failed, not the rule. Name the 500 in "says" when
+#                   the break aims at one.
+#   RED BEYOND -g   green under its -g, red over its whole spec: widen the -g to the journey named, and name it in "red".
+#   ERROR           the break could not be applied, or its run printed no test result; that run's output is kept beside
+#                   <breaks.json> as <breaks.json>.<name>.out.
+#
+# Exits 0 when every break is red; 1 when one stayed green or was RED ELSEWHERE, RED EARLIER, RED BY 500 or RED BEYOND
+# -g; 2 when one could not be applied or ran no test; 3 when those that ran were red and the time limit left some to
+# run. It refuses to start (exit 2) when an old text of a break it would run does not occur exactly once.
+#
+# --batch: ITS TIME
+#
+# Run it as a foreground call with a timeout of 10 minutes, then the command it prints, until it prints none. A batch
+# ends itself within 9 minutes of its start: before a break that would end later, were it as long as the longest so
+# far, it prints its table and the command that runs the rest. EXPECT_RED_MINUTES sets another limit, 0 none. Past 10
+# minutes Claude Code moves the call to the background, where its low-memory reaper may stop it.
+#
+# Ctrl-C, a TERM or a HUP passes on to the running break and waits for it to restore its files and its test run to
+# clean up, then ends the batch with no table and exit 128 + the signal. A run started in a working tree that another
+# run is breaking waits for it to end, and says so (hold_tree).
 #
 # A batch prepares the runner of each script in scripts/ci once: CI_BATCH tells the runs after the first that its images
 # are built and its lockfile installed (common.sh, already_prepared). A break of a file which that preparation reads, or
-# of scripts/ci itself, runs without it, and the next break prepares anew (#393 retro, decision 8143738308).
+# of scripts/ci itself, runs without it, and the next break prepares anew.
 #
-# --worktree runs the batch in a detached worktree of HEAD under ~/.cache/s2-assets-expect-red, so the
-# working tree stays free for edits and readers while it runs: in #235 a batch of 82 breaks held the tree
-# for 40 minutes. It refuses to start (exit 2) while a tracked file has uncommitted changes, and names
-# them, so that the result is evidence for the HEAD it names. The worktree's own copy of this script
-# applies each break there and runs its test there, and the scripts in scripts/ci install the frozen
-# lockfile in it, as in a fresh clone. A break's files are named from the top of the tree: one named as an
-# absolute path or with .. is refused before any break runs. The worktree is removed however the batch
-# ends, and when it cannot be, the batch exits 2 and says how to remove it. A kill -9 leaves it, and its
-# path is in the batch's first notes. Test runs still take turns through the job lock in
+# e2e.sh alone waits up to 10 minutes for a quiet host; a batch has it wait 2 unless E2E_QUIET_MINUTES (e2e.sh) is set,
+# and once one break has waited its minutes out, those after it start at once. A run that starts at a load of 6 or more
+# says so in its Runs column, as "1 of 1 failed, host load 12.40". The load alone can fail a journey, so that RED counts
+# beside a pass of the same journey with nothing broken, run the same way.
+#
+# --batch: ITS OPTIONS
+#
+# --changed-since <sha> keeps the breaks that the change since <sha> touched, judged by git diff <sha>...HEAD, so commit
+# a review's fixes first. It keeps a break when its file, a file in its edits, or a test file its test command names
+# changed; when its test names no file, which runs a whole suite; and when its definition changed since a batch last ran
+# it, by the fingerprints each batch records in <breaks.json>.runs. The command's arguments name files as its script
+# reads them: scripts/ci/integration.sh and unit.sh from apps/api, e2e.sh from apps/web, any other command from the top
+# of the tree. The values of -t and -g, and any directory or part of a name, name no file. The selection comes before
+# --only and --part, and the run names the breaks it skipped. An unknown <sha> exits 2, and so does a selection that
+# keeps no break, as with the other options: a batch that ran no break is no evidence.
+#
+# --only keeps the breaks whose name the regular expression matches, and --part k/n then runs the k-th of n runs of
+# consecutive breaks.
+#
+# --worktree runs the batch in a detached worktree of HEAD under ~/.cache/s2-assets-expect-red, so the working tree stays
+# free for edits and readers while it runs. It refuses to start (exit 2) while a tracked file has uncommitted changes,
+# and names them, so that the result is evidence for the HEAD it names. The worktree's own copy of this script applies
+# each break and runs its test there, and the scripts in scripts/ci install the frozen lockfile in it. A break's files
+# are named from the top of the tree: one named as an absolute path or with .. is refused before any break runs. The
+# worktree is removed however the batch ends, and when it cannot be, the batch exits 2 and says how to remove it. A
+# kill -9 leaves it, and its path is in the batch's first notes. Test runs still take turns through the job lock in
 # scripts/ci/common.sh, so a test run started meanwhile waits for the running break.
-#
-# A break that must turn several tests red, such as a read moved ahead of a lock that three order tests
-# cover, lists them in "red": [<part of each test's name>, ...]. The break is red only when every one of
-# them fails, and the table names each that passed as STAYED GREEN: the table shows one failing test,
-# so the others went unseen and were rerun one by one with -t (F009-T3 retro, #205). A run in which
-# tests failed but none it names is RED ELSEWHERE: another test failed in its place, such as a flake.
-# Run it again, or name the test that covers the line. A web break whose named journeys did not run, after
-# an earlier journey of its serial spec failed, is RED EARLIER: name that earlier journey (#335 retro). When that
-# earlier journey is of the ticket the break names (the same "F013-T8" before the last number), the break is RED and
-# its row names the journey that failed: in #340, 13 breaks ran again only to name another journey of T8 (#340 retro,
-# decision 7973144256).
-#
-# A web break names its journey in "red", as "Journey F010-T7.2:", and --uncovered and --batch refuse one
-# that names none: a serial spec stops at its first failure, so a flake before the break's journey read
-# as RED. In F010-T7 (#238 retro) "OBF factor no unit" was RED at T2.1, then went red at T7.2 when run again.
-#
-# A test that runs its rounds in turn stops at its first failing round, so a break aimed at a later round names that
-# round in "says": the text of the Error: line the round prints when it fails. The break is RED only when an Error:
-# line holds it, and RED ELSEWHERE when the test failed at another round. Give each round's expect its round as the
-# message, as expect(alert, stage), which Playwright prints as "Error: <stage>". In #287 Journey T7.18 ran three
-# stages, and two breaks that turned its first stage red showed nothing of the other two. The table's last column
-# is each failed break's first Error: line, so the round is read there rather than in the kept results, of which
-# e2e.sh keeps three (#287 retro).
-#
-# A break whose first Error: line received a 500 ("expected 500 to be 200") is RED BY 500: the route failed, not the
-# rule its test checks. In #275 a break that dropped "AND i.id <> ${exceptItem}" left the query's $3 unused, and the
-# query failed for that alone. Keep the parameters a break of a query leaves, or name the 500 in "says" when the break aims at one.
-# A break that drops a route's refusal of a service error (its instanceof check) answers through the app's error
-# handler, which sends the error's own status in its own shape, as { error: { code: 'CONFLICT', … } }, not a 500: aim
-# its "says" at that. In #333 eleven such breaks named a 500 and read RED ELSEWHERE (#333 retro, decision 7552541275).
-#
-# A web break that stays green under its -g runs once more over its whole spec, with no -g: a red there is RED BEYOND
-# -g, naming the journey that failed, so widen the -g to it and name it in "red". In #333 a break of the return form's
-# refetch ran -g F013-T1\.1 while the journey step that covers it was in T1.3, and stayed green in two batches
-# (#333 retro, decision 7552541275).
-#
-# A break is RED when one run of its test fails, so the table's Runs column shows how many of the test runs that
-# Playwright's or Vitest's summary counts failed, as "3 of 10 failed": a break of a race run with --repeat-each 10 that
-# goes red once in ten still leaves its test passing wrongly. With a -g that selects the broken journey alone, these are
-# its rounds. A -g that also selects the journeys before it adds their runs to the total, and the failed number is still
-# the rounds that failed while those journeys passed. In #293 each break's count was read from logs teed by hand (#293
-# retro, decisions 7397505937 and 7398043501).
-#
-# e2e.sh alone waits up to 10 minutes for a quiet host, all that a foreground call has. A batch has it wait 2 unless
-# E2E_QUIET_MINUTES (e2e.sh) is set: in #395 the first web batch waited the 10 out and ran one break (#395 retro,
-# decision 8177530695). A run that then starts at a load of 6 or more says so in its Runs column, as "1 of 1
-# failed, host load 12.40". The load alone can fail a journey, so that RED counts beside a pass of the same journey
-# with nothing broken, run the same way (#341 retro, decision 8012877045). Once one break of a batch has waited its
-# minutes out, those after it start at once: in #369 six web breaks each waited 2 minutes and then started on the busy
-# host all the same, 12 of 20 minutes (#369 retro, decision 8083604027).
-#
-# A batch refuses to start (exit 2) when an old text of a break it would run does not occur exactly once, and its last
-# line under the table names the commit it ran at and whether the tree was clean: only a clean one is evidence for that
-# commit (#369 retro, decision 8083604027).
-#
-# A web break may skip the journeys after the one it breaks: Playwright takes the rest of e2e.sh's
-# arguments, as in "test": ["scripts/ci/e2e.sh", "tests/e2e/<spec>", "-g", "<pattern>"]. Each spec is a
-# test.describe.serial whose later journeys build on what earlier ones left, so the pattern also matches
-# every journey before the broken one: alone, Journey F009-T2.1 fails for want of T1.1's "กระดาษ A4"
-# (F009-T2 retro, #204).
-#
-#   scripts/dev/expect-red.sh --uncovered <base> <breaks.json>
-#
-# lists each line the change adds under apps/*/src, packages/*/src or apps/*/tests/e2e/support since <base> (the
-# working tree's tracked files included) that holds a branch (if, throw, &&, ||, ??, or a ? : choice), when no break in
-# <breaks.json> edits it: a break covers a line when a line of its old text, at least 8 characters, is
-# part of it, or it is part of that line; a throw right under a covered if goes with it. Run it before --batch, and give each line it lists a break or
-# a reason it has none. Code no test can turn red, a branch or not, is deleted only when neither the spec nor a
-# Product Owner decision names what it does; otherwise write the test that turns it red (#210 retro). In #212,
-# 85458cf deleted the key's trim, which decision 7253261853 implied ("the secret the plugin already signs cookies
-# with"), and only the Spec review found it. A branch for a value its input's type admits (null, an optional field, a
-# find that finds nothing) is reachable until a test shows otherwise: build that state through the API in the test
-# that covers the line, and delete the branch only when that state passes without it or the type itself rules the
-# value out (#307 retro). In #307, 578f4ef dropped inRequestUnit's unknown-factor branch and the row note's empty-text
-# guard as unreachable, and a planned row whose compatibility had ended, its Request Unit Inactive, crashed the issue
-# form. A page's line has a reason only when no journey can reach it: a Seam A test covers the
-# API, not what the page does itself, such as sending a filter or removing a Draft from its page (#234 retro). It lists
-# each test added under apps/api/tests/integration that calls whileHolding( or whileWriting(, itself or through a helper
-# of its file, an order test, when no
-# break names it in "red": a break that moves a read ahead of its lock turns it red, and no branch line marks that read
-# (#271 retro). It lists such a test too when each break that names it only drops a lock or a check: the break that proves
-# the order keeps every lock it touches and awaits the read ahead of it, by a swap of the two lines or a second read. A
-# test of the order two writes lock in, which no read moved ahead turns red, stays listed: give the reason in the review
-# map. In #396 every order test had been red by a dropped lock or check alone (#396 retro, decision 8186613843). It lists
-# each line added under apps/*/src or packages/*/src that sorts (an SQL `ORDER BY` or Kysely's
-# `.orderBy(`) when no break covers it: a stated order ("lowest Return Number first") goes red only under a break that
-# reverses it, and no branch line marks it. In #338 `ORDER BY r.return_number` had no break, and only the Spec review
-# found it (#338 retro, decision 7898938880). It lists each line added under apps/api/src/routes that caps a shape
-# (zod's `.max(` or `.min(`) when no break covers it: a cap goes red only under a break that moves or removes it. In
-# #340 the cap of a void's `line_ids` had no break, and its test stayed green without it, as the rule under the lock
-# answered the same status (#340 retro, decision 7973144256). It also lists each break whose old text, its edits applied in order, does not occur
-# exactly once, which --batch would answer with ERROR. A JSX line added under apps/web/src that renders on a
-# condition (`{<condition> && (` or `{<condition> && <`) also needs a break whose new text opens `{true &&`, which
-# renders it always, besides the breaks that drop each operand: it then goes red only in a journey that looks for it
-# absent, in a state where it would be there. In #308, W1-W3 dropped the operands of the form's จ่ายแล้ว line, none
-# rendered it on every form, and only the Standards review found that no journey looked for it where nothing was
-# issued (#308 retro, decision 7438534828). A line added under apps/*/src that builds a path from a computed index
-# (`[${` in a template) also needs a break whose new text puts `[0]` there: it goes red only in a test whose line is
-# not the first. In #312, a refusal's field built from facts.lines.indexOf(line) stayed green under C-left-field, the
-# test having moved line 0, until review fixes added a test that moved the second (#312 retro, decision 7506835146).
-# A line added under apps/api/src that names a capability (requireCapability(, requireAnyCapability(, hasCapability(
-# or viewer.may…) also needs a break, one that lets another capability in too, as requireAnyCapability(['material:view',
-# 'stocktake:manage']) does: it goes red only in a test that denies the one to an actor who holds the other, an isolating
-# test. In #333 { mayViewReturns: viewer.mayViewPlan } had none, the Supply Officer holding both capabilities, and only
-# the Standards review found it (#333 retro, decision 7552541275). A break that swaps the capability also goes red when
-# an allowed actor loses the page: in #396 one did, with no isolating test there (#396 retro, decision 8186613843).
-# A JSX line added under apps/web/src that shows a fact (`{count.expected_quantity}`, `{thaiDateTime(count.counted_at)}`
-# or `{LABELS[round.state]}` as text) also needs a break, one that shows another fact or none: no branch line marks it.
-# One break covers its line, so a line with two facts takes a break for each. In #395 the history of a Stocktake Item
-# showed its Expected Quantity and its Counted At with no break, a journey skipped both with `.*`, and only the
-# Standards review found it (#395 retro, decision 8177530695).
-# A line of a block that moved unchanged, its indentation aside (git diff --color-moved=blocks), is listed apart and needs
-# no break: give it one when it decides something else where it is now, such as a guard moved ahead of another. In #368
-# seven breaks, 19 minutes, went to lines that a new function had only taken in (#368 retro, decision 8051711416).
-# Exits 0 when every such line is covered or moved and every old text
-# occurs once, and 1 otherwise. In F009-T2 (#204) a plan
-# of 83 breaks missed the Brand, the Model, a blank search and the loading line of a picker, and only
-# review found them. A change that adds no line there is told so, not that every branch line has a break: in #261
-# the e2e support helper lay outside the scope, and the run read as covered (#261 retro, decision 7279812699).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

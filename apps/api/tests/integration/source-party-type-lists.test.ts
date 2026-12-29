@@ -150,7 +150,7 @@ describe.each([
       const name = `ไม่มีโทเคน ${crypto.randomUUID().slice(0, 8)}`;
       const res = await api.post(officer, path, { name });
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('retry') });
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('retry token') });
       expect((await listOf()).items.some((entry: { name: string }) => entry.name === name)).toBe(false);
     });
   });
@@ -501,7 +501,7 @@ describe('Source Party note (Seam A - F010-T1)', () => {
     const name = `วิธีได้มา ${crypto.randomUUID().slice(0, 8)}`;
     const refused = await add({ name, note: 'ไม่มีหมายเหตุ' }, '/source-types');
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('note') });
+    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Unrecognized key: "note"') });
     expect((await listOf('/source-types')).items.some((entry: { name: string }) => entry.name === name)).toBe(false);
 
     const res = await add({ name }, '/source-types');

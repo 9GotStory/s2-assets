@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
+import { readAgain } from './support/page-state.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { createServer, type ViteDevServer } from 'vite';
@@ -619,8 +620,6 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
       { requested_items: [{ requestable_material_id: paperId, requested_quantity: '1' }] },
       { retryToken: crypto.randomUUID() }
     );
-    // React Query reads again on the window's visibilitychange, which a page coming back to view sends.
-    const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
 
     await loginAs(context, requesterId);
     // "คำขอของฉัน" says it is loading, with no list until its first page arrives (#241), newest first, 25 to a page.
@@ -674,7 +673,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
 
     // A read that fails hides what the last one showed and offers it again.
     await page.route(listUrl, (route: any) => route.fulfill({ status: 500, body: '{}' }));
-    await readAgain();
+    await readAgain(page);
     await expect(page.locator('#material-request-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดคำขอของฉัน');
     await expect(page.locator('#material-request-list-table')).toHaveCount(0);
     await page.unroute(listUrl);
@@ -706,7 +705,7 @@ test.describe.serial('Material Request journeys: Real SPA -> Composed API -> Pos
     await expect(page.locator('#material-request-number')).toHaveText(firstNumber);
     await page.unroute(detailUrl);
     await page.route(detailUrl, (route: any) => (route.request().resourceType() === 'fetch' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()));
-    await readAgain();
+    await readAgain(page);
     await expect(page.locator('#material-request-error')).toContainText('เกิดข้อผิดพลาดในการโหลดข้อมูลคำขอเบิก');
     await expect(page.locator('#material-request-number')).toHaveCount(0);
     await page.unroute(detailUrl);

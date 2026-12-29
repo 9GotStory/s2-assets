@@ -196,6 +196,14 @@ const REFUSAL_MESSAGE_ANY = {
   message: "Assert the refusal's message itself, not expect.any(String): the code holds for every rule that answers it (CODING_STANDARDS.md, #210 and #309 retros).",
 };
 
+// #397 retro item 2 (decision 8192021339): a refusal's message held as one bare word, such as a field's name, stays green
+// when another rule names that field, or a longer name that holds it.
+const REFUSAL_MESSAGE_ONE_WORD = {
+  selector:
+    "Property[key.name='message'][value.callee.object.name='expect'][value.callee.property.name='stringContaining'][value.arguments.0.value=/^[a-z0-9_.]+$/]",
+  message: "Assert the refusal's own wording, such as 'Invalid query: state: ' or 'name is required': a field's name alone is in every message about it (CODING_STANDARDS.md, #397 retro).",
+};
+
 // #235 retro: an absence check on a number, such as a Receipt Number of one or two digits, over a body that holds a
 // request id or a UUID, matches inside them by chance (CODING_STANDARDS.md, "A test of absence needs a state where the
 // thing would be there"; #80 had '090'). The check searches for a value only the broken answer can hold, such as a name.
@@ -261,6 +269,17 @@ const E2E_GUARDS = [
     // #233 retro: six specs each held a copy of the session delay, and a journey that left it on ran past its budget.
     selector: "VariableDeclarator > Identifier.id[name=/^(delaySessionCheck|endSessionDelay)$/], FunctionDeclaration > Identifier.id[name=/^(delaySessionCheck|endSessionDelay)$/]",
     message: 'Take delaySessionCheck and endSessionDelay from tests/e2e/support/session-check.ts, the one session delay of every journey (#233 retro).',
+  },
+  {
+    // #397 retro item 3 (decision 8192021339): five journey files each held the event that has a page read again.
+    selector: "ArrowFunctionExpression > CallExpression.body[callee.property.name='dispatchEvent']:has(NewExpression > Literal[value='visibilitychange'])",
+    message: 'Take readAgain from tests/e2e/support/page-state.ts, which has the page read its data again (#397 retro).',
+  },
+  {
+    // #397 retro item 5 (decision 8192021339): check() reads the box right after its click, before the page has rendered
+    // the URL the box follows, and fails.
+    selector: `ExpressionStatement[expression.argument.callee.property.name=/^(check|uncheck)$/] + ExpressionStatement:has(${URL_WAIT})`,
+    message: 'Click a checkbox that follows the URL with click(), then wait with toHaveURL: check() reads the box before the page renders the new URL (#397 retro).',
   },
   {
     // #272 retro 4: cookies cleared while the page's read was in flight came back with its answer (Journey F011-T2.3).
@@ -537,7 +556,7 @@ const REFUSAL_ANSWER_DROPPED_EXEMPT = [
 
 // A later block replaces no-restricted-syntax whole, so the blocks on the integration files share these.
 const integrationRule = (...guards) => ({
-  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, REFUSAL_PROBLEMS_ALONE, CAP_OF_COPIES, ABSENCE_OF_A_NUMBER, ...guards],
+  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, REFUSAL_MESSAGE_ONE_WORD, REFUSAL_PROBLEMS_ALONE, CAP_OF_COPIES, ABSENCE_OF_A_NUMBER, ...guards],
 });
 
 // The rules that came after some integration files, each with those files: a ticket that touches one takes it off the list.

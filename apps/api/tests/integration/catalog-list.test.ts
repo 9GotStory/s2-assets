@@ -137,7 +137,7 @@ describe.each([
       const before = await entryCount();
       const res = await addEntry('   ');
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('name') });
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('name must not be blank') });
       expect(await entryCount()).toBe(before);
     });
 

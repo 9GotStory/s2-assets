@@ -478,7 +478,7 @@ describe('Inactive and reactivate a Stock Material (Seam A - F008-T7)', () => {
       for (const value of ['Inactive', 'ACTIVE', 'none', 'true', '']) {
         const res = await api.get(readonly, `/stock-materials?status=${value}`);
         expect(res.statusCode, value).toBe(400);
-        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('status') });
+        expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: status: ') });
       }
     });
   });

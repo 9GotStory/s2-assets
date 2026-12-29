@@ -20,6 +20,7 @@ import { MaterialIssueService } from '../../../api/src/services/material-issue.s
 import { MaterialReceiptService } from '../../../api/src/services/material-receipt.service.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { holdRead } from './support/held-read.ts';
+import { readAgain } from './support/page-state.ts';
 import { thai } from './support/refusal-journey.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
 import { repositoryProxyConfig } from '../../vite.config.ts';
@@ -898,7 +899,7 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     // A read again of the same page that fails hides what the list showed, as a grant lost meanwhile would, and is
     // offered again.
     const againList = await holdRead(page, listUrl);
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await readAgain(page);
     await againList.fail(500);
     await expect(page.locator('#material-issue-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดการจ่ายวัสดุ');
     await expect(page.locator('#material-issue-list-table, #material-issue-list-count')).toHaveCount(0);
@@ -937,10 +938,9 @@ test.describe.serial('Material Issue journeys: Real SPA -> Composed API -> Postg
     // the Base Unit apart (#304 breakdown; another Unit since T3, #307).
     await expect(page.locator('[data-testid="material-issue-line-0"] td')).toHaveText(['ปากกา', 'ปากกา (คลัง)', '1 กล่อง', '1 กล่อง', '12 ด้าม']);
 
-    // A read again that fails hides what the page showed, and is offered again. React Query reads again on the window's
-    // visibilitychange, which a page coming back to view sends.
+    // A read again that fails hides what the page showed, and is offered again.
     const againRead = await holdRead(page, pageUrl);
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await readAgain(page);
     await againRead.fail(500);
     await expect(page.locator('#material-issue-page-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลการจ่ายวัสดุ ลองใหม่');
     await expect(heading).toHaveCount(0);

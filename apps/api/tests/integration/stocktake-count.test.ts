@@ -388,7 +388,7 @@ describe('Counting a Stocktake Item (Seam A - F014-T2)', () => {
       expect(tokenless.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('retry token') });
       const unknown = await count(round, item, { quantity: '1', unit_id: ream, expected_quantity: '1' });
       expect(unknown.statusCode).toBe(400);
-      expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('expected_quantity') });
+      expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Unrecognized key: "expected_quantity"') });
       expect((await itemOf(round, item)).current_count).toBeNull();
     });
   });

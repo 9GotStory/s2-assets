@@ -164,7 +164,7 @@ describe('Voiding a count (Seam A - F014-T3)', () => {
     const problemOf = async (reason: string) => {
       const res = await correctCount(round, item, only.id, { reason });
       expect(res.statusCode, res.body).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('reason') });
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('reason must ') });
       return res.json().problems;
     };
     expect(await problemOf(' \n ')).toEqual([{ field: 'reason', code: 'REQUIRED', message: 'reason must not be blank' }]);
@@ -199,7 +199,7 @@ describe('Voiding a count (Seam A - F014-T3)', () => {
     expect(tokenless.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('retry token') });
     const unknown = await api.post(officer, url, { ...payload, quantity: '1' }, { 'x-retry-token': crypto.randomUUID() });
     expect(unknown.statusCode).toBe(400);
-    expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('quantity') });
+    expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Unrecognized key: "quantity"') });
     expect((await itemOf(round, item)).current_count).toEqual(only);
   });
 

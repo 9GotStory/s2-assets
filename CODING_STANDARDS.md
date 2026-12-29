@@ -57,6 +57,11 @@ journeys opened was handed over in a Request Unit that was its Stock Material's 
 showed one number as the quantity, the Request Unit quantity and the Base Quantity, and swapping two
 of those columns stayed green until the Spec review asked for a Unit of 12.
 
+A stored copy, such as the Base Unit's name a Stocktake Item joined with, equals its source until the source
+changes. A test of a place that shows either one renames the source after the copy, then says which of the
+two that place shows. In F014-T5 (#397), the Movements to Review named their Unit by the Item's copy, and
+every test stayed green until the Spec review found it.
+
 ## A journey reads the headings of a table the reading lists
 
 A table whose columns the start reading or the specification lists, in order, has a journey step that asserts its
