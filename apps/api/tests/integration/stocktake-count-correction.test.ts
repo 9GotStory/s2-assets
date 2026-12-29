@@ -144,21 +144,17 @@ describe('Voiding a count (Seam A - F014-T3)', () => {
     expect((await itemOf(round, item)).count_revisions).toHaveLength(3);
   });
 
-  it('voids nothing in a Round that is closed or voided, answering its state, before the count is looked at', async () => {
+  // In a voided one: stocktake-round-lifecycle.test.ts (#396).
+  it('voids nothing in a Closed Round, answering its state, before the count is looked at', async () => {
     const { round, item } = await inRound();
     const [only] = await countedAs(round, item, ['7']);
-    // Until T4 (#396) voids a Round and T7 (#399) closes one, SQL does.
-    const setState = (state: string) => api.pool.query('UPDATE stocktake_rounds SET state = $2 WHERE id = $1', [round, state]);
-    const refused = async (state: string, countId: string) => {
+    // Until T7 (#399) closes a Round, SQL does.
+    await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [round]);
+    for (const countId of [only.id, crypto.randomUUID()]) {
       const res = await correctCount(round, item, countId);
       expect(res.statusCode, res.body).toBe(409);
-      expect(res.json()).toEqual({ statusCode: 409, code: 'STOCKTAKE_ROUND_NOT_OPEN', error: 'STOCKTAKE_ROUND_NOT_OPEN', message: `The Stocktake Round is not open: ${state}`, state });
-    };
-    await setState('CLOSED');
-    await refused('CLOSED', only.id);
-    await refused('CLOSED', crypto.randomUUID());
-    await setState('VOIDED');
-    await refused('VOIDED', only.id);
+      expect(res.json()).toEqual({ statusCode: 409, code: 'STOCKTAKE_ROUND_NOT_OPEN', error: 'STOCKTAKE_ROUND_NOT_OPEN', message: 'The Stocktake Round is not open: CLOSED', state: 'CLOSED' });
+    }
     expect((await itemOf(round, item)).current_count).toEqual(only);
   });
 

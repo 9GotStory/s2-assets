@@ -4,10 +4,10 @@ import { requireCapability } from '../middleware/authorization.ts';
 import { invalidQueryBody, pageQueryFields, stocktakeItemSearchField } from './list-query.ts';
 import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
-import { NotFoundError, RetryTokenConflictError } from '../services/service-errors.ts';
+import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from '../services/service-errors.ts';
 import { StocktakeCountChangedError, StocktakeRoundNotOpenError, type StocktakeCountService } from '../services/stocktake-count.service.ts';
 import { COUNT_RESULT_NAMES, NO_MATERIAL_CATEGORY, type StocktakeReadService } from '../services/stocktake-read.service.ts';
-import { AnotherStocktakeRoundOpenError, EmptyStocktakeScopeError, type StocktakeRoundService } from '../services/stocktake-round.service.ts';
+import { AnotherStocktakeRoundOpenError, EmptyStocktakeScopeError, StockMaterialAlreadyInRoundError, StocktakeRoundHasCountsError, type StocktakeRoundService } from '../services/stocktake-round.service.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
 export interface StocktakeRoutesOptions {
@@ -32,6 +32,21 @@ const OpenRoundSchema = z
   })
   .strict();
 
+// F014-T4 (#396 R1): an edit names the version of the Round it saw, and none of its start date, scope or Items.
+const EditRoundSchema = z
+  .object({
+    expected_version: z.number().int().min(1),
+    name: OpenRoundSchema.shape.name.optional(),
+    fiscal_year: OpenRoundSchema.shape.fiscal_year.optional(),
+    notes: OpenRoundSchema.shape.notes,
+    retry_token: z.string().optional(),
+  })
+  .strict();
+
+const VoidRoundSchema = z.object({ expected_version: z.number().int().min(1), reason: z.string(), retry_token: z.string().optional() }).strict();
+
+const LateAdditionSchema = z.object({ stock_material_id: z.string(), reason: z.string(), retry_token: z.string().optional() }).strict();
+
 const RoundListQuerySchema = z.object(pageQueryFields).strict();
 
 const itemFilterFields = {
@@ -42,8 +57,14 @@ const itemFilterFields = {
     // PostgreSQL reads a UUID in either case but refuses spaces around it.
     .transform((id) => id.trim())
     .optional(),
+  // F014-T4 (#396 SQ3): the Late Additions alone.
+  late_addition: z
+    .literal('true')
+    .transform(() => true as const)
+    .optional(),
 };
-const ItemListQuerySchema = z.object({ ...pageQueryFields, ...itemFilterFields, count_result: z.enum(COUNT_RESULT_NAMES).optional() }).strict();
+const CountSheetQuerySchema = z.object({ ...itemFilterFields, count_result: z.enum(COUNT_RESULT_NAMES).optional() }).strict();
+const ItemListQuerySchema = CountSheetQuerySchema.extend(pageQueryFields).strict();
 const NextItemQuerySchema = z.object(itemFilterFields).strict();
 const ExpectedQuantityQuerySchema = z.object({ counted_at: z.string().optional() }).strict();
 
@@ -74,7 +95,7 @@ const itemNamedBy = (params: unknown): { roundId: string; itemId: string } | nul
   return isValidUuid(id) && isValidUuid(itemId) ? { roundId: id.trim().toLowerCase(), itemId: itemId.trim().toLowerCase() } : null;
 };
 
-// The answer to a refused opening, count or Count Correction, or null for an error that is not a refusal.
+// The answer to a refused write, or null for an error that is not a refusal.
 const refusalOf = (err: unknown) => {
   if (err instanceof AnotherStocktakeRoundOpenError) {
     return { ...errorBody(err.statusCode, err.code, err.message), open_round: err.open_round };
@@ -82,22 +103,42 @@ const refusalOf = (err: unknown) => {
   if (err instanceof StocktakeRoundNotOpenError) {
     return { ...errorBody(err.statusCode, err.code, err.message), state: err.state };
   }
+  if (err instanceof StocktakeRoundHasCountsError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), counted_count: err.counted_count };
+  }
+  if (err instanceof StockMaterialAlreadyInRoundError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), stocktake_item: err.stocktake_item };
+  }
   if (err instanceof StocktakeCountChangedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), current_count: err.current_count };
   }
-  if (err instanceof NotFoundError) {
-    return ITEM_NOT_FOUND;
+  if (err instanceof StaleBeforeConflictError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), current_values: err.current_values, expected_values: err.expected_values };
   }
-  if (err instanceof EmptyStocktakeScopeError || err instanceof RetryTokenConflictError) {
+  if (err instanceof NotFoundError || err instanceof EmptyStocktakeScopeError || err instanceof RetryTokenConflictError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
   return err instanceof ValidationError ? validationErrorBody(err) : null;
 };
 
+// What a handler replies to `write`: `statusCode` with what it wrote, or its refusal.
+const answerOf = async (statusCode: number, write: () => Promise<object>): Promise<{ statusCode: number; body: object }> => {
+  try {
+    return { statusCode, body: await write() };
+  } catch (err) {
+    const refusal = refusalOf(err);
+    if (!refusal) {
+      throw err;
+    }
+    return { statusCode: refusal.statusCode, body: refusal };
+  }
+};
+
 /**
  * F014-T1 (#393): the Stocktake Rounds (รอบตรวจนับวัสดุ), opened by the Supply Officer and read by every material:view
  * holder (#392 Q15). F014-T2 (#394): and the counts of their Items, by Verification Staff and the Supply Officer.
- * F014-T3 (#395): and the Count Corrections of those, by the Supply Officer and the Administrator.
+ * F014-T3 (#395): and the Count Corrections of those, by the Supply Officer and the Administrator. F014-T4 (#396): a Round
+ * is edited and added to by the Supply Officer, and voided by the Supply Officer and the Administrator.
  */
 export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async (fastify, options) => {
   const { stocktakeRoundService, stocktakeCountService, stocktakeReadService, capabilityService } = options;
@@ -114,15 +155,68 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
       return reply.status(400).send(parsed.refusal);
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
-    try {
-      return reply.status(201).send(await stocktakeRoundService.open(request.user!.id, input, { retryToken: parsed.retryToken }));
-    } catch (err) {
-      const refusal = refusalOf(err);
-      if (!refusal) {
-        throw err;
-      }
-      return reply.status(refusal.statusCode).send(refusal);
+    const answer = await answerOf(201, () => stocktakeRoundService.open(request.user!.id, input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
+  });
+
+  /**
+   * PATCH /stocktake-rounds/:id
+   * F014-T4 (#396 R1): changes the name, the fiscal-year label or the notes of an open Round, against the version the client
+   * saw, and answers 200 with the new version; 409 when the Round is not open, with its state, or changed since.
+   * Protected: requires 'stocktake:manage' capability (Supply Officer)
+   */
+  fastify.patch('/stocktake-rounds/:id', { preHandler: [requireCapability('stocktake:manage')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(INVALID_ROUND_ID);
     }
+    const parsed = parseWrite(EditRoundSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    const answer = await answerOf(200, () => stocktakeRoundService.edit(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
+  });
+
+  /**
+   * POST /stocktake-rounds/:id/void
+   * F014-T4 (#396 R2): voids an open Round that holds no count in effect, with a reason, against the version the client saw,
+   * and answers 201 with the new version; 409 when the Round is not open, with its state, changed since, or holds a count.
+   * Protected: requires 'stocktake:correct' capability (Supply Officer, Administrator)
+   */
+  fastify.post('/stocktake-rounds/:id/void', { preHandler: [requireCapability('stocktake:correct')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(INVALID_ROUND_ID);
+    }
+    const parsed = parseWrite(VoidRoundSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    const answer = await answerOf(201, () => stocktakeRoundService.void(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
+  });
+
+  /**
+   * POST /stocktake-rounds/:id/late-additions
+   * F014-T4 (#396 R4): adds a Stock Material to an open Round as a Late Addition, with a reason, and answers 201 with the id of
+   * its Item; 409 when the Round is not open, with its state, or already holds it, with its Item.
+   * Protected: requires 'stocktake:manage' capability (Supply Officer)
+   */
+  fastify.post('/stocktake-rounds/:id/late-additions', { preHandler: [requireCapability('stocktake:manage')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(INVALID_ROUND_ID);
+    }
+    const parsed = parseWrite(LateAdditionSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    const answer = await answerOf(201, () => stocktakeRoundService.addLate(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
   });
 
   /**
@@ -145,7 +239,9 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
 
   /**
    * GET /stocktake-rounds/:id
-   * A Stocktake Round's page: its facts, the Material Categories it was opened with, how many Items it holds and its history.
+   * A Stocktake Round's page: its facts, the Material Categories it was opened with, how many Items it holds and its
+   * history. F014-T4 (#396 R7): and `can_manage`, whether the reader may edit it or add to it (stocktake:manage), and
+   * `can_correct`, whether they may void it (stocktake:correct). A failed lookup fails closed.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stocktake-rounds/:id', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
@@ -155,13 +251,19 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
       return reply.status(400).send(INVALID_ROUND_ID);
     }
     const round = await stocktakeReadService.read(id.trim().toLowerCase());
-    return round ? reply.status(200).send(round) : reply.status(404).send(ROUND_NOT_FOUND);
+    if (!round) {
+      return reply.status(404).send(ROUND_NOT_FOUND);
+    }
+    const canManage = await capabilityService.hasCapability(request.user!.id, 'stocktake:manage');
+    const canCorrect = await capabilityService.hasCapability(request.user!.id, 'stocktake:correct');
+    return reply.status(200).send({ ...round, can_manage: canManage, can_correct: canCorrect });
   });
 
   /**
    * GET /stocktake-rounds/:id/items
    * The Stocktake Items of a Round by Material Category then name, a page at a time, by Material Category, by text in the
-   * name, Brand or Model, and by the result of their count, each as it joined with its current count.
+   * name, Brand or Model, by the result of their count, and by whether they are Late Additions (F014-T4, #396), each as it
+   * joined with its current count.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stocktake-rounds/:id/items', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
@@ -177,6 +279,26 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
     const { limit = 25, offset = 0, ...filters } = parsed.data;
     const page = await stocktakeReadService.items(id.trim().toLowerCase(), { ...filters, limit, offset });
     return page ? reply.status(200).send(page) : reply.status(404).send(ROUND_NOT_FOUND);
+  });
+
+  /**
+   * GET /stocktake-rounds/:id/count-sheet
+   * F014-T4 (#396 R8): every Item of a Round that passes the filters of its list, in the same order, as the Count Sheet
+   * prints it: what names it and its Base Unit, and no quantity the system knows (#392 Q19).
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
+   */
+  fastify.get('/stocktake-rounds/:id/count-sheet', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(INVALID_ROUND_ID);
+    }
+    const parsed = CountSheetQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.status(400).send(invalidQueryBody(parsed.error));
+    }
+    const sheet = await stocktakeReadService.countSheet(id.trim().toLowerCase(), parsed.data);
+    return sheet ? reply.status(200).send(sheet) : reply.status(404).send(ROUND_NOT_FOUND);
   });
 
   /**
@@ -230,8 +352,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
 
   /**
    * GET /stocktake-rounds/:id/items/:itemId/next-not-counted
-   * F014-T2 (#394 SQ1): the next Item Not Counted after this one in the list's order, by Material Category and by text,
-   * from the first again past the last one, or none when none is left.
+   * F014-T2 (#394 SQ1): the next Item Not Counted after this one in the list's order, by Material Category, by text and,
+   * F014-T4 (#396 SQ3), among the Late Additions, from the first again past the last one, or none when none is left.
    * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stocktake-rounds/:id/items/:itemId/next-not-counted', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
@@ -265,15 +387,8 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
       return reply.status(400).send(parsed.refusal);
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
-    try {
-      return reply.status(201).send(await stocktakeCountService.record(request.user!.id, named.roundId, named.itemId, input, { retryToken: parsed.retryToken }));
-    } catch (err) {
-      const refusal = refusalOf(err);
-      if (!refusal) {
-        throw err;
-      }
-      return reply.status(refusal.statusCode).send(refusal);
-    }
+    const answer = await answerOf(201, () => stocktakeCountService.record(request.user!.id, named.roundId, named.itemId, input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
   });
 
   /**
@@ -293,14 +408,7 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
       return reply.status(400).send(parsed.refusal);
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
-    try {
-      return reply.status(201).send(await stocktakeCountService.correct(request.user!.id, named.roundId, named.itemId, input, { retryToken: parsed.retryToken }));
-    } catch (err) {
-      const refusal = refusalOf(err);
-      if (!refusal) {
-        throw err;
-      }
-      return reply.status(refusal.statusCode).send(refusal);
-    }
+    const answer = await answerOf(201, () => stocktakeCountService.correct(request.user!.id, named.roundId, named.itemId, input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
   });
 };

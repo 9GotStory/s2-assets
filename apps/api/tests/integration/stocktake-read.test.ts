@@ -38,20 +38,20 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
     created({ name, material_category_id: category, base_unit: { unit_id: ream, whole_number_only: false }, ...fields });
 
   describe('The "รอบตรวจนับวัสดุ" list (R11)', () => {
-    // Until T7 (#399): no API closes a Round, and none voids one until T4 (#396), so the Rounds that are not open are
-    // planted with SQL (#393 SQ2). T7 closes them through the API instead.
-    const planted = async (name: string, state: 'CLOSED' | 'VOIDED', startDate: string, recordedAt: string): Promise<string> =>
+    // Until T7 (#399) no API closes a Round, so the Closed ones are planted with SQL (#393 SQ2). T7 closes them through the
+    // API instead. A voided one is listed in stocktake-round-lifecycle.test.ts (#396).
+    const planted = async (name: string, startDate: string, recordedAt: string): Promise<string> =>
       (
         await api.pool.query(
-          'INSERT INTO stocktake_rounds (name, fiscal_year, start_date, state, opened_by, recorded_at) VALUES ($1, 2568, $2, $3, $4, $5) RETURNING id',
-          [name, startDate, state, officer.id, recordedAt]
+          `INSERT INTO stocktake_rounds (name, fiscal_year, start_date, state, opened_by, recorded_at) VALUES ($1, 2568, $2, 'CLOSED', $3, $4) RETURNING id`,
+          [name, startDate, officer.id, recordedAt]
         )
       ).rows[0].id;
 
     it('lists every Round a page at a time, the last recorded first whatever its start date, each with its label, start date, state and number of Items', async () => {
-      const oldest = await planted('รอบแรก', 'CLOSED', '2026-09-30', '2026-01-01T00:00:00.000Z');
+      const oldest = await planted('รอบแรก', '2026-09-30', '2026-01-01T00:00:00.000Z');
       // Two recorded at one moment, which the page break splits: the larger id first.
-      const tied = [await planted('รอบที่ปิด', 'CLOSED', '2026-05-01', '2026-05-01T00:00:00.000Z'), await planted('รอบที่ยกเลิก', 'VOIDED', '2026-05-01', '2026-05-01T00:00:00.000Z')].sort().reverse();
+      const tied = [await planted('รอบที่สอง', '2026-05-01', '2026-05-01T00:00:00.000Z'), await planted('รอบที่สาม', '2026-05-01', '2026-05-01T00:00:00.000Z')].sort().reverse();
       const category = await materialCategoryNamed();
       await material(category, 'กระดาษ');
       await material(category, 'ซอง');
@@ -67,7 +67,6 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       const { start_date: startDate } = await roundOf(open);
       expect(first.items[0]).toEqual({ id: open, name: 'รอบที่เปิด', fiscal_year: 2570, start_date: startDate, state: 'OPEN', item_count: 2, counted_count: 0, not_counted_count: 2, difference_count: 0 });
       expect(second.items[1]).toEqual({ id: oldest, name: 'รอบแรก', fiscal_year: 2568, start_date: '2026-09-30', state: 'CLOSED', item_count: 0, counted_count: 0, not_counted_count: 0, difference_count: 0 });
-      expect([first.items[1], second.items[0]].map((round: any) => round.state).sort()).toEqual(['CLOSED', 'VOIDED']);
 
       const past = await roundsOf('offset=9');
       expect(past).toMatchObject({ items: [], limit: 25, total_count: 4, has_more: false });

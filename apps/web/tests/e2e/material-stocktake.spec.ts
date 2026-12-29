@@ -3,6 +3,7 @@ import { actorSwitch } from './support/actors.ts';
 import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { materialRecords } from './support/material-records.ts';
+import { countPrints } from './support/print.ts';
 import { bangkokToday, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
@@ -139,10 +140,13 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(itemNames(page)).toHaveText(['กระดาษถ่ายเอกสาร', 'ถุงดำ']);
     await expect(page.locator('#stocktake-item-category-filter option')).toHaveText(['ทั้งหมด', 'กระดาษ', 'ไม่มีหมวด']);
 
-    // No page voids a Round until T4 (#396), so this journey takes its own away with SQL before the next opens one.
-    for (const table of ['stocktake_round_events', 'stocktake_items', 'stocktake_round_categories', 'stocktake_rounds']) {
-      await stack!.pool.query(`DELETE FROM ${table}`);
-    }
+    // Opened for this journey alone, it is voided with a reason, so that the next may open one; it stays shown.
+    await page.locator('#stocktake-round-void-action').click();
+    await page.getByLabel('เหตุผลที่ยกเลิกรอบ').fill('เปิดผิดหมวด');
+    await page.locator('#stocktake-round-void-submit').click();
+    await expect(page.locator('#stocktake-round-state')).toHaveText('ยกเลิกแล้ว');
+    await expect(page.locator('[data-testid="stocktake-round-history"] li')).toHaveText([/^เปิดรอบ โดย officer_stocktake เมื่อ /, /^ยกเลิกรอบ โดย officer_stocktake เมื่อ .+เหตุผล: เปิดผิดหมวด$/]);
+    await expect(itemNames(page)).toHaveText(['กระดาษถ่ายเอกสาร', 'ถุงดำ']);
   });
 
   test('Journey J1.1: a Supply Officer opens a Stocktake Round over the whole catalog, finds its Items by page, Material Category and search, and may open no second one; Verification Staff read it and are offered no opening', async ({
@@ -698,17 +702,142 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(counted).toHaveText(String(before));
   });
 
+  test('Journey J3.2: a Supply Officer adds a Stock Material found on a shelf to the open Round with a reason, sees it marked เพิ่มเข้ารอบภายหลัง and counts it, and prints the Count Sheet of the filter in use and of the whole Round, which holds no quantity from the system', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(60_000);
+    const printCount = await countPrints(page);
+    const roundId = await openRoundId();
+    const roundUrl = `${targetBaseUrl}/stocktake-rounds/${roundId}`;
+    const refused = page.locator('[data-testid="stocktake-late-refused"]');
+    const search = page.getByLabel('วัสดุที่จะเพิ่ม');
+    const choices = page.locator('#stocktake-late-choices li');
+    await loginAs(context, officerUserId);
+    await page.goto(roundUrl);
+    await page.locator('#stocktake-round-add-action').click();
+    await expect(page.getByRole('heading', { level: 3, name: 'เพิ่มเข้ารอบภายหลัง' })).toBeVisible();
+    // It holds counts, so it is not voided (#392 Q2); the actions wait while a form is open.
+    await expect(page.locator('#stocktake-round-edit-action')).toHaveCount(0);
+
+    // One the Round holds already is refused, with the way to its Item. The whole catalog is more than the choices show.
+    await page.locator('#stocktake-late-search-submit').click();
+    await expect(choices).toHaveCount(25);
+    const more = page.locator('#stocktake-late-more');
+    await expect(more).toHaveText('ยังมีวัสดุอื่นอีก ค้นหาให้แคบลงเพื่อเลือก');
+    await search.fill('กระดาษถ่าย');
+    await search.press('Enter');
+    await expect(choices).toHaveText([/^กระดาษถ่ายเอกสาร/]);
+    await expect(more).toHaveCount(0);
+    // Enter searched, and saved nothing.
+    await expect(page.locator('[data-testid="stocktake-late-form-error"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'เลือก กระดาษถ่ายเอกสาร' }).click();
+    await expect(page.locator('#stocktake-late-chosen')).toContainText('ยี่ห้อ ดับเบิ้ลเอ · รุ่น เอสี่ · คุณลักษณะ แปดสิบแกรม · หน่วยนับหลัก ชิ้น');
+    await page.getByLabel('เหตุผลที่เพิ่มเข้ารอบ').fill('พบบนชั้นหลังห้อง\nไม่มีในรอบ');
+    await page.locator('#stocktake-late-submit').click();
+    await expect(refused).toHaveText('เพิ่มไม่ได้ เพราะรอบนี้มีวัสดุนี้อยู่แล้ว: กระดาษถ่ายเอกสาร');
+    await expectThaiAlone(refused);
+    await expect(refused.getByRole('link')).toHaveAttribute('href', `/stocktake-rounds/${roundId}/items/${(await itemNamed(roundId, 'กระดาษถ่ายเอกสาร')).id}`);
+
+    // The staples are หยุดใช้ and held nothing, so the opening left them out.
+    await page.locator('#stocktake-late-change').click();
+    await search.fill('ลวดเย็บ');
+    await page.locator('#stocktake-late-search-submit').click();
+    await expect(choices).toHaveText([/^ลวดเย็บ \(หยุดใช้\)/]);
+    await page.getByRole('button', { name: 'เลือก ลวดเย็บ' }).click();
+    await expect(page.locator('#stocktake-late-chosen')).toContainText('ลวดเย็บ');
+    await expectNoSidewaysScroll(page);
+    await page.locator('#stocktake-late-submit').click();
+    const added = page.locator('#stocktake-late-added');
+    await expect(added).toHaveText('เพิ่มเข้ารอบภายหลังแล้ว: ลวดเย็บ');
+    await expect(page.locator('#stocktake-late-form')).toHaveCount(0);
+    await expect(page.locator('#stocktake-round-item-count')).toHaveText('29');
+    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 29');
+    await expect(page.locator('[data-testid="stocktake-round-history"] li')).toHaveCount(1);
+    await expect(page.locator('#stocktake-round-void-action')).toHaveCount(0);
+    // The next action takes the notice away.
+    await page.locator('#stocktake-round-edit-action').click();
+    await expect(added).toHaveCount(0);
+    await page.locator('#stocktake-edit-cancel').click();
+    await expect(page.locator('#stocktake-round-edit-action')).toBeVisible();
+
+    // The checkbox leaves the Late Additions alone, each marked with who, when and why.
+    const lateFilter = page.getByRole('checkbox', { name: 'เพิ่มเข้ารอบภายหลัง' });
+    // Clicked, not checked: the box follows the URL.
+    await expect(lateFilter).not.toBeChecked();
+    await lateFilter.click();
+    await expect(page).toHaveURL(/\?late_addition=true$/);
+    await expect(lateFilter).toBeChecked();
+    await expect(itemNames(page)).toHaveText(['ลวดเย็บ']);
+    const mark = /^เพิ่มเข้ารอบภายหลัง โดย officer_stocktake เมื่อ .+เหตุผล: พบบนชั้นหลังห้อง\s*ไม่มีในรอบ$/;
+    await expect(page.locator(`[data-testid="stocktake-late-addition-${materials.staples}"]`)).toHaveText(mark);
+    await expectNoSidewaysScroll(page);
+
+    // The Count Sheet of that filter: on the paper it is alone, with no quantity from the system.
+    const sheet = page.locator('#stocktake-count-sheet');
+    const paperRows = sheet.locator('tbody tr');
+    const print = page.locator('#stocktake-count-sheet-print');
+    await expect(print).toHaveText('พิมพ์ใบตรวจนับ');
+    await print.click();
+    await expect.poll(printCount).toBe(1);
+    await page.emulateMedia({ media: 'print' });
+    await expect(sheet.getByRole('heading', { name: 'ใบตรวจนับ' })).toBeVisible();
+    await expect(page.locator('#stocktake-round-name')).toBeHidden();
+    await expect(page.locator('#stocktake-count-sheet-round')).toHaveText(`ตรวจนับวัสดุประจำปี · ปีงบประมาณ ${fiscalYear} · วันที่เริ่มตรวจนับ ${thai(bangkokToday())}`);
+    await expect(page.locator('#stocktake-count-sheet-filters')).toHaveText('ตัวกรอง เพิ่มเข้ารอบภายหลัง · จำนวน 1 รายการ');
+    await expect(sheet.locator('th')).toHaveText(['วัสดุ', 'ยี่ห้อ', 'รุ่น', 'คุณลักษณะ', 'หน่วยนับหลัก', 'จำนวนที่นับได้', 'วันเวลาที่นับ']);
+    await expect(paperRows.locator('td')).toHaveText(['ลวดเย็บ', '', '', '', 'ชิ้น', '', '']);
+    await page.emulateMedia({ media: null });
+    await expect(sheet).toBeHidden();
+
+    // Printed again without the button, the paper says to use it.
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    await page.emulateMedia({ media: 'print' });
+    await expect(sheet).toHaveText('กรุณากดปุ่ม “พิมพ์ใบตรวจนับ” ในหน้ารอบ เพื่อพิมพ์รายการสำหรับนับ');
+    await expect(sheet).toBeVisible();
+    await expect(page.locator('#stocktake-round-name')).toBeHidden();
+    await page.emulateMedia({ media: null });
+
+    // "บันทึกและไปรายการถัดไป" keeps to the Late Additions, of which none is left.
+    await itemNames(page).click();
+    await expect(page.locator('[data-testid="stocktake-late-addition"]')).toHaveText(mark);
+    await page.locator('#stocktake-count-quantity').fill('0');
+    await page.locator('#stocktake-count-submit').click();
+    await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้วในตัวกรองนี้');
+    await page.locator('#back-stocktake-round-link').click();
+    await expect(page).toHaveURL(/\?late_addition=true$/);
+    await expect(lateFilter).toBeChecked();
+    await lateFilter.click();
+    await expect(page).toHaveURL(roundUrl);
+    await expect(lateFilter).not.toBeChecked();
+    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 29');
+
+    // A reader prints it too, every Item of the Round and not the page shown alone, and is offered no other action.
+    await switchActor(page, context, readerUserId);
+    await page.goto(roundUrl);
+    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 29');
+    await print.click();
+    await expect.poll(printCount).toBe(1);
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('#stocktake-count-sheet-filters')).toHaveText('ทุกรายการในรอบ · จำนวน 29 รายการ');
+    await expect(paperRows).toHaveCount(29);
+    await expect(paperRows.first().locator('td')).toHaveText(['กระดาษถ่ายเอกสาร', 'ดับเบิ้ลเอ', 'เอสี่', 'แปดสิบแกรม', 'ชิ้น', '', '']);
+    await expect(paperRows.last().locator('td').first()).toHaveText('ถุงดำ');
+    await page.emulateMedia({ media: null });
+    await expect(page.locator('#stocktake-round-actions')).toHaveCount(0);
+  });
+
   test('Journey F014-T1.2: the list, the opening form and the Round\'s page say when they are loading and when a read fails, offer it again, and close when the grant or the session is gone', async ({ page, context }) => {
     test.setTimeout(90_000);
     const db = stack!.pool;
     // The Round Journey J1.1 left open.
     const roundId = (await db.query(`SELECT id FROM stocktake_rounds WHERE state = 'OPEN'`)).rows[0].id;
-    // Until T7 (#399): no page closes a Round, so the 25 that fill the list's first page with it are planted with SQL
-    // (#393 SQ2), and taken away once the list has been read.
+    // Until T7 (#399): no page closes a Round, so the 24 that fill the list's first page with it and the one Journey
+    // F014-T1.1 voided are planted with SQL (#393 SQ2), and taken away once the list has been read.
     await db.query(
       // eslint-disable-next-line no-restricted-syntax -- closed Rounds for the list alone, until T7 closes them (#393 SQ2)
       `INSERT INTO stocktake_rounds (name, fiscal_year, start_date, state, opened_by, recorded_at)
-       SELECT 'รอบเก่า ' || n, 2560, '2017-01-01', 'CLOSED', $1, '2017-01-01T00:00:00Z'::timestamptz + n * interval '1 day' FROM generate_series(1, 25) n`,
+       SELECT 'รอบเก่า ' || n, 2560, '2017-01-01', 'CLOSED', $1, '2017-01-01T00:00:00Z'::timestamptz + n * interval '1 day' FROM generate_series(1, 24) n`,
       [officerUserId]
     );
     const readAgain = () => page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
@@ -754,7 +883,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
     await db.query(`DELETE FROM stocktake_rounds WHERE state = 'CLOSED'`);
     await page.locator('#stocktake-round-list-retry').click();
-    await expect(listCount).toHaveText('รายการที่ 1–1 จาก 1');
+    await expect(listCount).toHaveText('รายการที่ 1–2 จาก 2');
 
     // The form with no Material Category to choose from offers that read again, and names one that is หยุดใช้.
     const categoryRead = await holdRead(page, /\/material-categories$/);
@@ -774,10 +903,11 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.locator('#stocktake-open-submit').click();
     await expect(page.locator('#stocktake-open-name')).toHaveCount(0);
     await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
-    await expect(listed).toHaveCount(1);
+    await expect(listed).toHaveCount(2);
     await db.query(`UPDATE user_roles SET role_id = 'SUPPLY_OFFICER' WHERE user_id = $1`, [officerUserId]);
 
-    // The Round's page says it is loading, and a read again that fails hides it.
+    // The Round's page says it is loading; a read again that fails offers it again and leaves the page, as its forms may
+    // hold what is typed in them (#394 D2, #396).
     const roundUrl = new RegExp(`/stocktake-rounds/${roundId}$`);
     const roundName = page.locator('#stocktake-round-name');
     const roundError = page.locator('#stocktake-round-error');
@@ -793,8 +923,9 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await readAgain();
     await againRound.fail(500);
     await expect(roundError).toHaveText('เกิดข้อผิดพลาดในการโหลดรอบตรวจนับวัสดุ ลองใหม่');
-    await expect(roundName).toHaveCount(0);
+    await expect(roundName).toBeVisible();
     await page.locator('#stocktake-round-retry').click();
+    await expect(roundError).toHaveCount(0);
     await expect(roundName).toBeVisible();
 
     // So do its Items: the last page stays until the next arrives, and goes when that read fails.
@@ -814,14 +945,15 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(itemError).toHaveText('เกิดข้อผิดพลาดในการโหลดรายการตรวจนับ ลองใหม่');
     await expect(page.locator('#stocktake-item-list, #stocktake-item-count')).toHaveCount(0);
     await page.locator('#stocktake-item-retry').click();
-    await expect(itemRows(page)).toHaveCount(3);
+    // 28 of the opening and the one Journey J3.2 added.
+    await expect(itemRows(page)).toHaveCount(4);
     const againItems = await holdRead(page, itemsUrl);
     await readAgain();
     await againItems.fail(500);
     await expect(itemError).toBeVisible();
     await expect(page.locator('#stocktake-item-list, #stocktake-item-count')).toHaveCount(0);
     await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}?offset=-25`);
-    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 28');
+    await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 29');
 
     // No such Round, and an id that is none, are not offered again.
     for (const id of [crypto.randomUUID(), 'not-an-id']) {
@@ -853,6 +985,6 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
       await page.goto(`${targetBaseUrl}${path}`);
       await expect(page).toHaveURL(/\/login$/);
     }
-    expect((await db.query('SELECT name FROM stocktake_rounds')).rows).toEqual([{ name: 'ตรวจนับวัสดุประจำปี' }]);
+    expect((await db.query('SELECT name FROM stocktake_rounds ORDER BY recorded_at')).rows).toEqual([{ name: 'ตรวจนับปลายปี' }, { name: 'ตรวจนับวัสดุประจำปี' }]);
   });
 });

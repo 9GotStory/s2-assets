@@ -114,6 +114,7 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
       snapshot_quantity: '7',
       has_stock_movement: true,
       current_count: null,
+      late_addition: null,
       round: { id: round, name: 'รอบ หน้าอ่าน', state: 'OPEN' },
       joined_at: expect.any(String),
       units: [
