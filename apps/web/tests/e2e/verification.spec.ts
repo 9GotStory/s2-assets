@@ -381,11 +381,28 @@ test.describe.serial('Verification journeys: Real SPA -> Composed API -> Postgre
     );
     await verificationService.record(custodianUserId, roundId, laptop.id, { result: 'FOUND', condition: 'NORMAL', note: 'ครั้งแรก' }, { retryToken: crypto.randomUUID() });
     const revisions = page.locator(`[data-testid="verification-revisions-${roundId}-${laptop.id}"]`);
+    // AV-23 (#419): the panel says on which day and at what time its result was recorded, as the database holds them for
+    // the result `revisionNumber`, the time in Asia/Bangkok.
+    const expectPanelTimesOf = async (revisionNumber: number) => {
+      const { rows } = await pool.query(
+        `SELECT v.recorded_at, to_char(v.recorded_at AT TIME ZONE 'Asia/Bangkok', 'HH24:MI') AS time_of_day, v.verification_date::text AS verification_date
+         FROM verification_revisions v JOIN verification_scope_entries e ON e.id = v.verification_scope_entry_id
+         WHERE e.verification_round_id = $1 AND e.asset_id = $2 AND v.revision_number = $3`,
+        [roundId, laptop.id, revisionNumber]
+      );
+      const timeAfter = (label: string) =>
+        page.locator('[data-testid="verification-panel-current"] dt').filter({ hasText: label }).locator('xpath=following-sibling::dd[1]/time');
+      await expect(timeAfter('วันที่ตรวจ:')).toHaveAttribute('datetime', rows[0].verification_date);
+      await expect(timeAfter('บันทึกเมื่อ:')).toHaveAttribute('datetime', rows[0].recorded_at.toISOString());
+      await expect(timeAfter('บันทึกเมื่อ:')).toContainText(rows[0].time_of_day);
+    };
 
     // The panel shows the latest result and "ตรวจซ้ำ"; Verification Staff are offered no void.
     await loginAs(context, staffUserId);
     await page.goto(`${targetBaseUrl}/assets/${laptop.id}`);
     await expect(page.locator('[data-testid="verification-panel-current-result"]')).toHaveText('พบ · สภาพปกติ');
+    await expect(page.locator('[data-testid="verification-panel-current-recorded-by"]')).toHaveText('custodian_verification');
+    await expectPanelTimesOf(1);
     await expect(page.locator('#verification-record-form')).toHaveCount(0);
     await expect(page.locator('#verification-void-action')).toHaveCount(0);
     await page.locator('#verification-reverify-action').click();
@@ -401,6 +418,7 @@ test.describe.serial('Verification journeys: Real SPA -> Composed API -> Postgre
     // The panel shows the new result, and the revisions show both, newest first.
     await expect(page.locator('[data-testid="verification-panel-current-result"]')).toHaveText('ไม่พบในการตรวจ');
     await expect(page.locator('[data-testid="verification-panel-current-recorded-by"]')).toHaveText('staff_verification');
+    await expectPanelTimesOf(2);
     await expect(page.locator('#verification-record-form')).toHaveCount(0);
     await expect(revisions.locator('summary')).toHaveText('ประวัติผลตรวจ (2 ครั้ง)');
     await revisions.locator('summary').click();

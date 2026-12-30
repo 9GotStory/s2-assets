@@ -15,7 +15,7 @@ describe('Observed Location and Discrepancies (Seam A - F006-T3)', () => {
   // 12:00 on 12 November 2026 in Bangkok, unless a test moves it.
   let now = new Date('2026-11-12T05:00:00Z');
 
-  const { entry } = assignmentHelpers(() => ({ api, admin, reader: readonly }));
+  const { entry, detailOf } = assignmentHelpers(() => ({ api, admin, reader: readonly }));
   const { opened, roundOf, roundsOf, entriesOf, record, recorded, entryOf, closeOpenRound } = verificationHelpers(() => ({ api, custodian, reader: readonly }));
 
   const room = (name: string) => entry('locations', `${name} ${crypto.randomUUID()}`);
@@ -129,6 +129,24 @@ describe('Observed Location and Discrepancies (Seam A - F006-T3)', () => {
         data_mismatch_note: 'ยี่ห้อไม่ตรง',
         discrepancies: ['LOCATION_MISMATCH', 'DAMAGED', 'LABEL_MISSING_OR_DAMAGED', 'DATA_MISMATCH'],
       });
+    });
+
+    it('leaves the Asset as it was, its Asset Number included, when its label is missing or damaged (AR-14)', async () => {
+      const place = await room('ห้องป้ายหาย');
+      const assetNumber = `LABEL-${crypto.randomUUID()}`;
+      const assetId = await registeredIn(place, { asset_number: assetNumber });
+      const roundId = await opened({ location_ids: [place.id] });
+      const factsOf = async () => {
+        const { verification: _verification, ...facts } = await detailOf(assetId);
+        return facts;
+      };
+      const before = await factsOf();
+      expect(before.asset.asset_number).toBe(assetNumber);
+
+      await recorded(roundId, assetId, { label_missing_or_damaged: true }, staff);
+
+      expect((await entryOf(roundId, assetId)).current.discrepancies).toEqual(['LABEL_MISSING_OR_DAMAGED']);
+      expect(await factsOf()).toEqual(before);
     });
 
     it('records Not Found with no Discrepancy, and takes unticked flags with it', async () => {

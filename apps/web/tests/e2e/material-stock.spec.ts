@@ -125,6 +125,14 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
 
   const { loginAs, switchActor } = actorSwitch(() => sessionService, () => targetBaseUrl);
 
+  // #419: a Stock Material counted in the Unit `unitId` that is made Inactive (หยุดใช้): its id.
+  const inactiveMaterial = async (name: string, unitId: string): Promise<string> => {
+    const stockMaterials = new StockMaterialService({ db: pool });
+    const { stock_material_id: id, version } = await stockMaterials.create(officerUserId, { name, base_unit: { unit_id: unitId } }, { retryToken: crypto.randomUUID() });
+    await stockMaterials.inactivate(officerUserId, id, { expected_version: version }, { retryToken: crypto.randomUUID() });
+    return id;
+  };
+
   test('Journey F010-T2.1: a Supply Officer sets a Minimum Stock, saves an Opening Balance Draft without ที่มาของยอด, and is refused its confirm with the rule named', async ({ page, context }) => {
     // The fact the journey needs, made here: a Stock Material counted in a whole-number Base Unit "รีม", with a
     // "กล่อง" of 5 รีม, no Minimum Stock and no Stock Movement.
@@ -168,6 +176,18 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     await expect(page.getByRole('heading', { level: 1, name: 'ยอดตั้งต้น', exact: true })).toBeVisible();
     await page.locator('#opening-balance-add-action').click();
     await expect(page.getByRole('heading', { level: 1, name: 'เพิ่มยอดตั้งต้น' })).toBeVisible();
+
+    // MC-14 (#419): the search offers no Inactive Stock Material until "รวมรายการที่หยุดใช้" is ticked.
+    const inactiveId = await inactiveMaterial(`กระดาษเลิกใช้ ${tag}`, reamUnit.id);
+    const choices = page.locator('#opening-balance-stock-material-choices li');
+    await page.locator('#opening-balance-stock-material-search').fill(tag);
+    await page.locator('#opening-balance-stock-material-search-submit').click();
+    await expect(choices).toHaveCount(1);
+    await expect(choices).toContainText(name);
+    await page.locator('#opening-balance-include-inactive').check();
+    await expect(choices).toHaveCount(2);
+    await expect(choices.filter({ has: page.locator(`[data-testid="opening-balance-choose-${inactiveId}"]`) })).toContainText(`กระดาษเลิกใช้ ${tag} (หยุดใช้)`);
+    await page.locator('#opening-balance-include-inactive').uncheck();
 
     // A Draft saves without ที่มาของยอด, and with a line in กล่อง whose quantity is not yet counted.
     await page.locator('#opening-balance-as-of-date').fill('2026-09-30');
@@ -345,6 +365,18 @@ test.describe.serial('Material Stock journeys: Real SPA -> Composed API -> Postg
     // The form loaded for a Supply Officer: no "not allowed" line, and no total while it has no line.
     await expect(page.locator('#material-receipt-form-not-allowed')).toHaveCount(0);
     await expect(page.locator('[data-testid="material-receipt-total-amount"]')).toHaveCount(0);
+
+    // MC-14 (#419): the search offers no Inactive Stock Material until "รวมรายการที่หยุดใช้" is ticked.
+    const inactiveId = await inactiveMaterial(`ปากกาเลิกใช้ ${tag}`, penUnit.id);
+    const choices = page.locator('#material-receipt-stock-material-choices li');
+    await page.locator('#material-receipt-stock-material-search').fill(tag);
+    await page.locator('#material-receipt-stock-material-search-submit').click();
+    await expect(choices).toHaveCount(1);
+    await expect(choices).toContainText(name);
+    await page.locator('#material-receipt-include-inactive').check();
+    await expect(choices).toHaveCount(2);
+    await expect(choices.filter({ has: page.locator(`[data-testid="material-receipt-choose-${inactiveId}"]`) })).toContainText(`ปากกาเลิกใช้ ${tag} (หยุดใช้)`);
+    await page.locator('#material-receipt-include-inactive').uncheck();
 
     // The Stock Material twice (Q9): 2 กล่อง at 120, then a second line, which takes the Unit no line of it holds, with
     // no quantity yet. An amount shows once its line has both, for reference only (Q8).

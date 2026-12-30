@@ -1077,6 +1077,28 @@ describe('Issue Correction (Seam A - F013-T7)', () => {
       expect((await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '5']], version: 1 })).statusCode).toBe(200);
       expect((await stockOf(stockMaterial)).material.current_stock).toBe('0');
     });
+
+    it('refuses such a fix with the Negative Running Balance acknowledgement too: no Issue Correction is forced (MRQ-25)', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '5');
+      const name = (await materials.materialOf(stockMaterial)).name as string;
+      const { id, issueId, lineId } = await issuedFor(requestable, stockMaterial, '10', '3');
+      const before = await snapshotOf(issueId, id, [stockMaterial]);
+
+      await expectRefused(
+        await correctIssue(issueId, { lines: [[lineId, stockMaterial, ream, '6']], version: 1, extra: { acknowledge_negative_running_balance: true } }),
+        409,
+        {
+          code: 'INSUFFICIENT_STOCK',
+          message: `The write would leave Current Stock below nothing: ${name} short by 1 รีม`,
+          shortfalls: [{ stock_material_id: stockMaterial, name, current_stock: '2', taken: '3', shortfall: '1', base_unit: { unit_id: ream, name: 'รีม' } }],
+        },
+        issueId,
+        id,
+        [stockMaterial],
+        before
+      );
+    });
   });
 
   describe('The Issue Date (R4, Q4, MSL-04)', () => {

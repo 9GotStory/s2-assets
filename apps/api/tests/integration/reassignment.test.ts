@@ -749,6 +749,26 @@ describe('Reassign one Asset (Seam A - F003-T2)', () => {
       expect(reassignment.changes[0].prior.entry).toEqual({ id: room.id, name: 'ห้องชื่อใหม่', is_active: true });
       expect(reassignment.changes[0].new.entry).toEqual({ id: other.id, name: 'ห้องปลายทางที่จะปิด', is_active: false });
     });
+
+    it('still names a Responsible Person who left, deactivated in the list, in the timeline and the Current Assignment (AS-08)', async () => {
+      const former = await entry('persons', 'คุณผู้รับผิดชอบคนก่อน');
+      const leaver = await entry('persons', 'คุณผู้พ้นหน่วยงาน');
+      const assetId = await registered({ name: 'ตรวจผู้พ้นหน่วยงาน', responsible_person_id: former.id, effective_date: '2026-10-01' });
+      expect((await reassign(assetId, { expected_assignment_version: 1, effective_date: '2026-11-01', responsible_person_id: leaver.id })).statusCode).toBe(201);
+
+      for (const person of [former, leaver]) {
+        expect((await post(admin, `/references/persons/${person.id}`, { expected_version: person.version, is_active: false })).statusCode).toBe(200);
+      }
+
+      const formerNow = { id: former.id, name: 'คุณผู้รับผิดชอบคนก่อน', is_active: false };
+      const leaverNow = { id: leaver.id, name: 'คุณผู้พ้นหน่วยงาน', is_active: false };
+      const [initial, reassignment] = await timelineOf(assetId);
+      expect(initial.changes).toEqual([expect.objectContaining({ dimension: 'responsible_person', new: { entry: formerNow, legacy_text: null } })]);
+      expect(reassignment.changes).toEqual([
+        expect.objectContaining({ dimension: 'responsible_person', prior: { entry: formerNow, legacy_text: null }, new: { entry: leaverNow, legacy_text: null } }),
+      ]);
+      expect((await detailOf(assetId)).current_assignment.responsible_person).toEqual(leaverNow);
+    });
   });
 
   describe('Expected assignment version (US 27)', () => {
