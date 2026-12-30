@@ -255,7 +255,7 @@ describe('Negative Running Balance, warning (Seam A - F013-T9)', () => {
       const needless = await adjust([[id, 'DECREASE', '6', ream]], { extra: ACKNOWLEDGED });
 
       expect(denied.json()).toEqual(warned([{ id, name, date: daysAgo(3) }]));
-      expect(malformed.json()).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED', message: expect.stringContaining('acknowledge_negative_running_balance') });
+      expect(malformed.json()).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid request payload: acknowledge_negative_running_balance: ') });
       expect(needless.statusCode, needless.body).toBe(201);
     });
   });

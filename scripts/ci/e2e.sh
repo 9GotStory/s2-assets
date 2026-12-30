@@ -15,8 +15,8 @@
 # The run happens in a copy of the tree at E2E_WORKSPACE (default ~/.cache/s2-assets-e2e), because the
 # repository's node_modules hold the tooling image's Alpine builds and the browser runner is glibc.
 # The copy keeps its root node_modules between runs, so the install is quick. Each run empties the
-# rest of it, so the results of a failed run are copied to
-# ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three. A failed run also names the containers
+# rest of it, but for the later runs of a batch of breaks (common.sh, already_prepared), so the results of a failed run
+# are copied to ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three. A failed run also names the containers
 # of other projects that started during it. A run in which no journey ran,
 # such as one whose -g names none, exits 4 (common.sh, ran_no_test).
 #
@@ -49,26 +49,37 @@ fi
 
 use_podman_socket
 
-note "building $IMAGE"
-podman build --quiet -f deploy/podman/browser.Containerfile -t "$IMAGE" deploy/podman >/dev/null
+copy_tree() {
+  note "copying the tree to $WORKSPACE"
+  tar -cf - --exclude=.git --exclude=node_modules --exclude=test-results --exclude=dist . | tar -xf - -C "$WORKSPACE"
+}
+# Emptying the workspace takes the stamp with it. A later run of a batch copies the tree over the last run's: a break
+# edits files and removes none.
+prepared=$WORKSPACE/.s2-assets-e2e-prepared
+if already_prepared "$prepared" "$IMAGE"; then
+  copy_tree
+else
+  note "building $IMAGE"
+  podman build --quiet -f deploy/podman/browser.Containerfile -t "$IMAGE" deploy/podman >/dev/null
 
-note "copying the tree to $WORKSPACE"
-mkdir -p "$WORKSPACE"
-find "$WORKSPACE" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
-tar -cf - --exclude=.git --exclude=node_modules --exclude=test-results --exclude=dist . | tar -xf - -C "$WORKSPACE"
-test ! -d "$WORKSPACE/.git"
-test ! -d "$WORKSPACE/apps/web/node_modules"
+  mkdir -p "$WORKSPACE"
+  find "$WORKSPACE" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
+  copy_tree
+  test ! -d "$WORKSPACE/.git"
+  test ! -d "$WORKSPACE/apps/web/node_modules"
 
-note "asserting the runner's versions, and installing the frozen lockfile in it"
-podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IMAGE" bash -c '
-  set -euo pipefail
-  test "$(node -v)" = "v24.21.0"
-  test "$(pnpm -v)" = "12.9.1"
-  LOCK_BEFORE=$(sha256sum pnpm-lock.yaml)
-  pnpm install --frozen-lockfile
-  test "$LOCK_BEFORE" = "$(sha256sum pnpm-lock.yaml)"
-  pnpm --filter web exec playwright --version | grep -Eq "1\.63\.0"
-'
+  note "asserting the runner's versions, and installing the frozen lockfile in it"
+  podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IMAGE" bash -c '
+    set -euo pipefail
+    test "$(node -v)" = "v24.21.0"
+    test "$(pnpm -v)" = "12.9.1"
+    LOCK_BEFORE=$(sha256sum pnpm-lock.yaml)
+    pnpm install --frozen-lockfile
+    test "$LOCK_BEFORE" = "$(sha256sum pnpm-lock.yaml)"
+    pnpm --filter web exec playwright --version | grep -Eq "1\.63\.0"
+  '
+  record_prepared "$prepared" "$IMAGE"
+fi
 
 # Lints the files changed from HEAD before any journey, so that a rule speaks at the first run rather than at the
 # commit: #76's placeholderData rule spoke only at #241's commit, after five pages had changed (#241 retro).
@@ -101,6 +112,8 @@ wait_for_quiet_host() {
     sleep 10
     waited=$((waited + 10))
   done
+  # What the wait cost, which nothing said when the load fell in time (#398 retro).
+  ((waited == 0)) || note "the host's load fell to $load after $waited seconds"
 }
 [[ ${GITHUB_ACTIONS:-} == true ]] || wait_for_quiet_host
 

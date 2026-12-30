@@ -63,9 +63,9 @@ describe.each([
     others = [
       await api.actor('admin_source', 'ADMINISTRATOR'),
       readonly,
+      await api.actor('staff_source', 'VERIFICATION_STAFF'),
       await api.actor('requester_source', 'REQUESTER'),
       await api.actor('custodian_source', 'ASSET_CUSTODIAN'),
-      await api.actor('staff_source', 'VERIFICATION_STAFF'),
       await api.actor('maintainer_source', 'SYSTEM_MAINTAINER'),
     ];
   }, 120_000);
@@ -150,7 +150,7 @@ describe.each([
       const name = `ไม่มีโทเคน ${crypto.randomUUID().slice(0, 8)}`;
       const res = await api.post(officer, path, { name });
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('retry') });
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('retry token') });
       expect((await listOf()).items.some((entry: { name: string }) => entry.name === name)).toBe(false);
     });
   });
@@ -291,12 +291,13 @@ describe.each([
     it('lets material:view read the list, telling only the Supply Officer it may manage, and refuses every other role', async () => {
       const id = await entryId();
       expect((await listOf(officer)).can_manage).toBe(true);
-      for (const viewer of [others[0], readonly]) {
+      // The Administrator, the Read-only User and Verification Staff.
+      for (const viewer of others.slice(0, 3)) {
         const list = await listOf(viewer);
         expect(list.can_manage).toBe(false);
         expect(list.items.find((entry: { id: string }) => entry.id === id)).toMatchObject({ usage_count: 0, history: [{ action: 'CREATED' }] });
       }
-      for (const other of others.slice(2)) {
+      for (const other of others.slice(3)) {
         const res = await api.get(other, path);
         expect(res.statusCode).toBe(403);
         expect(res.json()).toMatchObject({ error: { code: 'FORBIDDEN', message: 'Permission denied' } });
@@ -500,7 +501,7 @@ describe('Source Party note (Seam A - F010-T1)', () => {
     const name = `วิธีได้มา ${crypto.randomUUID().slice(0, 8)}`;
     const refused = await add({ name, note: 'ไม่มีหมายเหตุ' }, '/source-types');
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('note') });
+    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Unrecognized key: "note"') });
     expect((await listOf('/source-types')).items.some((entry: { name: string }) => entry.name === name)).toBe(false);
 
     const res = await add({ name }, '/source-types');

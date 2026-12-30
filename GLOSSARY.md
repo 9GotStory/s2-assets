@@ -211,7 +211,8 @@ whose Current Assignment is in chosen OrganizationUnits and Locations. Nothing r
 
 **Late Addition** (เพิ่มเข้ารอบภายหลัง):
 An Asset added to an open Verification Round after it started, noting who added it, when and why.
-A Round never adds an Asset by itself.
+A Round never adds an Asset by itself. A Stock Material added to an open Stocktake Round after it
+started is one too, and joins as a Stocktake Item with the Snapshot Quantity of that moment.
 
 **Asset Verification** (ผลตรวจ):
 The current result for one Asset in one Verification Round, Found or Not Found, with its earlier
@@ -271,11 +272,14 @@ Location ไม่ตรงทะเบียน without Reassigned. A result of
 
 **Closed Round** (ปิดรอบแล้ว):
 A Verification Round no longer taking results, kept as a historical record until a Reopen. Not a
-Closed Loan.
+Closed Loan. A Stocktake Round that is closed is one too: it takes no count, Recount, Count
+Correction, Late Addition, edit or void, but a Stock Adjustment may still be recorded from its
+counts. Each closing of a Stocktake Round keeps the Round's figures of that moment in its history.
 
 **Reopen** (เปิดรอบอีกครั้ง):
 Opening a Closed Round again, with a reason, so its results can be changed and it can be closed
-again.
+again. It is always a person's act, never the system's, and each closing and Reopen stays in the
+Round's history.
 
 ## Retirement
 
@@ -342,7 +346,9 @@ A group from a flat shared list that sorts Stock Materials, at most one for each
 A name for how a quantity is counted, such as แผ่น, รีม or ลิตร, from a shared list.
 
 **Base Unit** (หน่วยนับหลัก):
-The one Unit in which a Stock Material's stock is kept and every quantity of it is finally counted.
+The one Unit in which a Stock Material's stock is kept and every quantity of it is finally counted. It
+no longer changes once the Stock Material has a Stock Movement, nor while it has a current count in any
+Stocktake Round; a wrong one is changed after its counts are voided.
 
 **Alternate Unit** (หน่วยนับอื่น):
 Another Unit a Stock Material may be handled in, with its own Conversion Factor.
@@ -715,13 +721,106 @@ say, for a fact that no other record explains, such as material found spoiled, e
 a difference with no known cause. It is known by its Adjustment Number and dated by the day the fact
 was found (วันที่ปรับยอด). Each of its lines, an Adjustment Line, names a Stock Material once, with
 whether there is more of it (เพิ่ม) or less (ลด), a quantity and a Unit. It may carry a note of where
-the evidence is kept (หมายเหตุหลักฐาน). It has no Draft: it is saved from a summary of every line with
+the evidence is kept (หมายเหตุหลักฐาน). An Adjustment Line may cite the current count of a Stocktake Item whose
+Count Difference it follows from, one line in effect for a count; a Stocktake Round never makes a
+Stock Adjustment by itself. It has
+no Draft: it is saved from a summary of every line with
 ยืนยันการปรับยอด. A mistake in a known record is fixed by that record's correction, not by a Stock
 Adjustment, and a wrong Stock Adjustment is voided (ยกเลิกรายการ).
 _Avoid_: ปรับสต็อก, แก้ยอดคงเหลือ, stock edit
 
 **Adjustment Number** (เลขที่ปรับยอด):
 The running number that names a Stock Adjustment.
+
+## Material Stocktake
+
+**Stocktake Round** (รอบตรวจนับวัสดุ):
+One count of a fixed set of Stock Materials, named and labelled with a Thai fiscal year
+(ปีงบประมาณ). The label is entered, not worked out as a Stock Movement's Fiscal Year is, since a
+year-end count is often opened after the year has ended. Opening one (เปิดรอบตรวจนับ) fixes its
+Stocktake Items; it is then open (เปิดอยู่) from its start date (วันที่เริ่มตรวจนับ) until it is closed,
+and one is open at a time. While it is open, its name, fiscal year and notes may be changed; its
+start date never is. One opened by mistake and holding no count may be voided (ยกเลิกรอบ) and stays
+shown as ยกเลิกแล้ว. It may be closed with Stocktake Items still Not Counted. It moves no stock. It is
+not a Verification Round.
+
+**Stocktake Item** (รายการตรวจนับ):
+One Stock Material in a Stocktake Round, with the identity the catalog showed and its Snapshot
+Quantity when it joined. A Round opens over the whole catalog (วัสดุทุกหมวด) or over chosen Material
+Categories, ไม่มีหมวด among them, and takes every Stock Material there that is not Inactive, with or
+without a Stock Movement, and every Inactive one that still holds stock. None is ever taken out of
+its Round, and nothing recorded later changes what it joined with.
+
+**Snapshot Quantity** (ยอดตามระบบเมื่อเข้ารอบ):
+The Current Stock the system showed for a Stocktake Item at the moment it joined its Stocktake
+Round, in the Base Unit. It is kept as it was: no later record, one dated in the past included, ever
+changes it. For a Stock Material with no Stock Movement yet it is nothing (0), shown with
+ยังไม่มีรายการเคลื่อนไหว, and so is its Expected Quantity.
+
+**Count Revision**:
+One recorded count of a Stocktake Item: its Physical Quantity, its Counted At and its Expected
+Quantity. The latest one not voided is the Item's current count, shown as ผลการนับ. An Item that has
+one is counted (นับแล้ว). An Item's Count Revisions, newest first and voided ones included, are its
+ประวัติการนับ.
+
+**Physical Quantity** (จำนวนที่นับได้):
+How much of a Stock Material was counted by hand, entered as one quantity in one of its Units and
+kept with its Conversion Snapshot and Base Quantity. It counts only material that can still be
+handed out: material found spoiled or expired is left out of it and said in the count's note, so it
+shows as a Count Difference. A count of nothing (0) is a count; it is not Not Counted.
+
+**Counted At** (วันเวลาที่นับ):
+The date and time a Physical Quantity was counted, which may be earlier than its Recorded At, as
+when a count written on paper is entered later. It is never before the Stocktake Item joined its
+Round and never later than now.
+
+**Expected Quantity** (ยอดตามระบบ ณ เวลานับ):
+The Current Stock the system knew at a count's Counted At, in the Base Unit: every Stock Movement
+recorded up to that moment. It is kept with its Count Revision and never worked out again, so a
+record entered later leaves it as it was.
+
+**Count Difference** (ผลต่าง):
+A current count's Physical Quantity less its Expected Quantity: ขาด when less was counted, เกิน when
+more, ตรง when the same. A count that is ขาด or เกิน has one (มีผลต่าง). It is worked out, never
+entered, and changes no stock; a Stock Adjustment may follow from it. It is not an Asset Verification's Discrepancy.
+
+**Not Counted** (ยังไม่ได้นับ):
+A Stocktake Item with no current count. It stays so when its Round closes; it is not a Physical Quantity of
+nothing.
+
+**Recount** (นับซ้ำ):
+Counting a Stocktake Item again in the same open Round on purpose, which makes a new current count
+and keeps the earlier Count Revision. It needs no reason.
+
+**Count Correction** (แก้ไขรายการที่บันทึกผิด):
+A traceable fix to a current count that was wrong as recorded, such as a count entered for the wrong
+Stock Material, by voiding it (ยกเลิกรายการ) with a reason in an open Round. It is not a Recount. The
+voided Count Revision stays shown as ยกเลิกแล้ว, and the latest one not voided becomes the current
+count again, or the Stocktake Item is Not Counted. A Stock Adjustment that cites a count voided or
+replaced by a Recount stays as it is.
+
+**Movement to Review** (รายการเคลื่อนไหวที่ต้องตรวจสอบ):
+A Stock Movement that a current count's Expected Quantity leaves out, being recorded after its
+Counted At, or begun before the count was saved and finished after it, yet dated on or before the day
+of the count: on that day (วันเดียวกับที่นับ), or earlier and entered late (ย้อนหลัง), a Reversal
+included. The Stock Movement of a Stock Adjustment that cites that count is never one. It is shown
+with the count for someone to check; the system changes no count for it, never says which record is
+wrong and never reopens a Round. A Stocktake Round says how many of its Items have one
+(มีรายการเคลื่อนไหวที่ต้องตรวจสอบ), however many each has. A Recount ends it, since the new count's
+Expected Quantity takes those Stock Movements in.
+
+**Adjusted** (ปรับยอดแล้ว):
+A current count whose Count Difference an Adjustment Line in effect cites. It is read from that
+Stock Adjustment, never set by hand: voiding it, or a new current count, ends it. The quantity
+adjusted may differ from the Count Difference and is shown beside it.
+
+**Awaiting Adjustment** (ยังไม่ได้ปรับยอด):
+A current count that is ขาด or เกิน and not Adjusted. It is not a Material Request's Pending.
+
+**Count Sheet** (ใบตรวจนับ):
+A Stocktake Round's Stocktake Items printed for counting by hand, each with its name, Brand, Model,
+Specification and Base Unit and room to write the quantity and the time. It shows no quantity from
+the system: the Expected Quantity is known only once the count has its Counted At.
 
 ## Roles
 
@@ -740,4 +839,6 @@ The role that keeps the Asset register, including its assignment work.
 _Avoid_: Responsible Person, ผู้รับผิดชอบ
 
 **Verification Staff** (ผู้ตรวจ):
-The role that checks Assets in an open Verification Round and records Asset Verifications.
+The role that checks Assets in an open Verification Round and records Asset Verifications, and that
+counts Stocktake Items in an open Stocktake Round. It reads Stock Materials and their Stock
+Movements and changes no stock.

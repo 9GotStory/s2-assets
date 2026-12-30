@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router';
+import { CheckboxChoices } from './CheckboxChoices';
 import { LoanSaveForm } from './LoanSaveForm';
 import { entryLabel, fieldInputStyle, fieldLabelStyle, type ReferenceEntry, type ReferenceLists } from './ReferenceContextFields';
 import { thaiDate } from './assignmentFacts';
@@ -16,35 +17,7 @@ export interface VerificationRoundOpenFormProps {
 
 const fieldStyle: React.CSSProperties = { marginBottom: '0.75rem' };
 
-// The entries of one list a Round covers; none chosen leaves that dimension unfiltered (#125 Q3).
-const FilterChoices: React.FC<{ idPrefix: string; legend: string; entries: ReferenceEntry[]; chosen: string[]; onChange: (chosen: string[]) => void }> = ({
-  idPrefix,
-  legend,
-  entries,
-  chosen,
-  onChange,
-}) => (
-  <fieldset style={{ border: '1px solid #e5e7eb', borderRadius: '6px', padding: '0.5rem 0.75rem', margin: '0 0 0.75rem 0', minWidth: 0 }}>
-    <legend style={{ fontSize: '0.875rem', fontWeight: 600, color: '#374151' }}>{legend}</legend>
-    {entries.length === 0 ? (
-      <span style={{ fontSize: '0.875rem', color: '#6b7280' }}>ไม่มีรายการ</span>
-    ) : (
-      <div style={{ maxHeight: '12rem', overflowY: 'auto', display: 'grid', gap: '0.25rem' }}>
-        {entries.map((entry) => (
-          <label key={entry.id} style={{ fontSize: '0.875rem', color: '#111827' }}>
-            <input
-              type="checkbox"
-              id={`${idPrefix}-${entry.id}`}
-              checked={chosen.includes(entry.id)}
-              onChange={(e) => onChange(e.target.checked ? [...chosen, entry.id] : chosen.filter((id) => id !== entry.id))}
-            />{' '}
-            {entryLabel(entry)}
-          </label>
-        ))}
-      </div>
-    )}
-  </fieldset>
-);
+const choicesOf = (entries: ReferenceEntry[]) => entries.map((entry) => ({ id: entry.id, label: entryLabel(entry) }));
 
 /**
  * "เปิดรอบตรวจ": opens a Verification Round over the whole register, or over the Assets whose Current Assignment
@@ -138,8 +111,14 @@ export const VerificationRoundOpenForm: React.FC<VerificationRoundOpenFormProps>
               {listsError}
             </p>
           )}
-          <FilterChoices idPrefix="verification-open-organization-unit" legend="หน่วยงาน" entries={lists['organization-units']} chosen={organizationUnitIds} onChange={setOrganizationUnitIds} />
-          <FilterChoices idPrefix="verification-open-location" legend="สถานที่" entries={lists.locations} chosen={locationIds} onChange={setLocationIds} />
+          <CheckboxChoices
+            idPrefix="verification-open-organization-unit"
+            legend="หน่วยงาน"
+            choices={choicesOf(lists['organization-units'])}
+            chosen={organizationUnitIds}
+            onChange={setOrganizationUnitIds}
+          />
+          <CheckboxChoices idPrefix="verification-open-location" legend="สถานที่" choices={choicesOf(lists.locations)} chosen={locationIds} onChange={setLocationIds} />
         </fieldset>
       )}
     </LoanSaveForm>

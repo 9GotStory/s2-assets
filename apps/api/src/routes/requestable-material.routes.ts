@@ -122,7 +122,7 @@ export const requestableMaterialRoutes: FastifyPluginAsync<RequestableMaterialRo
    * GET /requestable-materials
    * The Requestable Materials by name, a page at a time, found by text in the name ignoring case and repeated spaces,
    * the active ones unless a status is asked for (F009-T7), with `can_manage` telling the page whether to offer adding one (#202 P9).
-   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/requestable-materials', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');

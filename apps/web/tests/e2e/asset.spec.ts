@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
+import { readAgain } from './support/page-state.ts';
 import { createServer, type ViteDevServer } from 'vite';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
@@ -5537,7 +5538,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     expect(originalReceipt.version).toBe(2);
     expect(originalReceipt.history_id).toEqual(expect.any(String));
 
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await readAgain(page);
     const delivered = page.waitForResponse((r: any) => isEvidenceMutation(r.request()));
     release.resolve();
     expect((await delivered).status()).toBe(200);

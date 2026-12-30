@@ -454,7 +454,7 @@ describe('Decision of a Requested Item (Seam A - F011-T1)', () => {
       }
       const unknown = await api.get(owner, '/my-material-requests?state=allowed');
       expect(unknown.statusCode).toBe(400);
-      expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('state') });
+      expect(unknown.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: state: ') });
     });
 
     it('counts in the Pending count of a Requestable Material only its Requested Items with no Decision and no Cancel (Q12)', async () => {

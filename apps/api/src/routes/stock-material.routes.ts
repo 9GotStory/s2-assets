@@ -165,8 +165,11 @@ const refusalOf = (err: unknown) => {
   if (err instanceof ValidationError) {
     return validationErrorBody(err);
   }
-  // F010-T5 (#236): BASE_UNIT_FROZEN joins them, with its reason.
-  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError || err instanceof BaseUnitFrozenError) {
+  // F010-T5 (#236): with its reason; F014-T3 (#395): and the Stocktake Rounds, when a count is that reason.
+  if (err instanceof BaseUnitFrozenError) {
+    return { ...errorBody(err.statusCode, err.code, err.message), stocktake_rounds_with_count: err.stocktake_rounds_with_count };
+  }
+  if (err instanceof RetryTokenConflictError || err instanceof NotFoundError) {
     return errorBody(err.statusCode, err.code, err.message);
   }
   return null;
@@ -181,7 +184,7 @@ export const stockMaterialRoutes: FastifyPluginAsync<StockMaterialRoutesOptions>
    * The Stock Materials by name, a page at a time, found by text in the name, the Brand's name, the Model or the
    * Specification, by Material Category (F008-T4), by whether a Minimum Stock is set (F008-T6), by status, those in use
    * by default (F008-T7), and Low Stock only (F010-T2), each with its Current Stock, with `can_manage` telling the page whether to offer "เพิ่มวัสดุ" (#175 P9).
-   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/stock-materials', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');

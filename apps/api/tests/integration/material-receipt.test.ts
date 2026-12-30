@@ -645,7 +645,7 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
     it('refuses a state it does not know', async () => {
       const refused = await api.get(readonly, '/material-receipts?state=cancelled');
       expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('state') });
+      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: state: ') });
     });
   });
 
@@ -849,7 +849,7 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
     it('lets every material:view holder read and only the Supply Officer write; every other role is refused on every route, and nothing is written', async () => {
       const paper = await stocked();
       const id = await draft({ receipt_reference: 'สิทธิ์รับ', lines: [line(paper.id, paper.ream, '1')] });
-      for (const reader of [officer, admin, readonly]) {
+      for (const reader of [officer, admin, readonly, staff]) {
         expect((await api.get(reader, '/material-receipts')).statusCode).toBe(200);
         expect((await api.get(reader, `/material-receipts/${id}`)).statusCode).toBe(200);
       }
@@ -866,7 +866,7 @@ describe('Material Receipt (Seam A - F010-T3)', () => {
           expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'Permission denied' });
         }
       }
-      for (const actor of [requester, custodian, staff, maintainer]) {
+      for (const actor of [requester, custodian, maintainer]) {
         for (const url of ['/material-receipts', `/material-receipts/${id}`]) {
           const res = await api.get(actor, url);
           expect(res.statusCode).toBe(403);

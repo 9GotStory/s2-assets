@@ -32,6 +32,7 @@ import { materialIssueRoutes } from './routes/material-issue.routes.ts';
 import { materialReturnRoutes } from './routes/material-return.routes.ts';
 import { replacementRoutes } from './routes/replacement.routes.ts';
 import { stockAdjustmentRoutes } from './routes/stock-adjustment.routes.ts';
+import { stocktakeRoutes } from './routes/stocktake.routes.ts';
 import { materialReceiptRoutes } from './routes/material-receipt.routes.ts';
 import { stockMovementRoutes } from './routes/stock-movement.routes.ts';
 import { openingBalanceRoutes } from './routes/opening-balance.routes.ts';
@@ -73,6 +74,9 @@ import { ReplacementService } from './services/replacement.service.ts';
 import { ReplacementReadService } from './services/replacement-read.service.ts';
 import { StockAdjustmentService } from './services/stock-adjustment.service.ts';
 import { StockAdjustmentReadService } from './services/stock-adjustment-read.service.ts';
+import { StocktakeCountService } from './services/stocktake-count.service.ts';
+import { StocktakeReadService } from './services/stocktake-read.service.ts';
+import { StocktakeRoundService } from './services/stocktake-round.service.ts';
 import { MaterialReceiptReadService } from './services/material-receipt-read.service.ts';
 import { StockMovementReadService } from './services/stock-movements.ts';
 import { MaterialReceiptService } from './services/material-receipt.service.ts';
@@ -399,6 +403,14 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     await app.register(stockAdjustmentRoutes, {
       stockAdjustmentService: new StockAdjustmentService({ db: dbClient, clock: options.clock }),
       stockAdjustmentReadService: new StockAdjustmentReadService({ db: dbClient }),
+      capabilityService,
+    });
+    // F014-T1 (#393): the Supply Officer's opening of a Stocktake Round, and the list, page and Items of material:view.
+    // F014-T2 (#394): the counts of its Items, by the database clock (#392 P5).
+    await app.register(stocktakeRoutes, {
+      stocktakeRoundService: new StocktakeRoundService({ db: dbClient, clock: options.clock }),
+      stocktakeCountService: new StocktakeCountService({ db: dbClient }),
+      stocktakeReadService: new StocktakeReadService({ db: dbClient, clock: options.clock }),
       capabilityService,
     });
     // F010-T2 (#233): the Opening Balances

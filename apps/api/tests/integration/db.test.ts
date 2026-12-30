@@ -53,6 +53,7 @@ const MIGRATIONS = [
   '0036_planned_allocations',
   '0037_material_issues',
   '0038_material_returns_adjustments',
+  '0039_stocktake_rounds',
 ] as const;
 
 describe('Database Migrations Integration', () => {

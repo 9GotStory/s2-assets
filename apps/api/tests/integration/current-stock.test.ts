@@ -96,6 +96,6 @@ describe('Current Stock and Low Stock (Seam A - F010-T2)', () => {
 
     const refused = await api.get(readonly, '/stock-materials?low_stock=false');
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('low_stock') });
+    expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: low_stock: ') });
   });
 });

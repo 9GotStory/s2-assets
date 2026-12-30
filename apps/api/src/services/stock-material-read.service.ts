@@ -6,6 +6,8 @@ import { firstNegativeRunningBalanceDateOf, firstNewNegativeRunningBalanceDateOf
 import { allowedRequestedItemCounts } from './material-request-allowed-count.ts';
 import type { NewNegativeRunningBalance, PlannedStockChange } from './negative-running-balance.ts';
 import { handlesUnit } from './stock-material-handles-unit.ts';
+import { ACTIVE_OR_IN_STOCK, STOCK_MATERIALS_WITH_STOCK } from './stock-material-joins.ts';
+import { stocktakeRoundsWithCountOf, type StocktakeRoundWithCount } from './stocktake-count-read.ts';
 
 // One row of the Stock Material list (#175 Q15).
 export interface StockMaterialRow {
@@ -140,6 +142,8 @@ export interface StockMaterialDetail extends StockFigures {
   // F011-T6 (#276 R3): how many Requested Items that are ให้จ่าย or จ่ายบางส่วน (#310 R9), of every Requestable Material, plan it, for the
   // confirmation of making it Inactive (#270 Q18, P10). The list gains no such field (user story 32).
   allowed_requested_item_count: number;
+  // F014-T3 (#395 R7): the Stocktake Rounds in which it has a current count, which keeps its Base Unit (#392 Q25).
+  stocktake_rounds_with_count: StocktakeRoundWithCount[];
 }
 
 /**
@@ -198,6 +202,15 @@ export async function lockedStockMaterial(client: pg.PoolClient, stockMaterialId
 }
 
 /**
+ * F014-T4 (#396): the ids of the list entries that name the Brand and the Material Category of the Stock Material
+ * `stockMaterialId`, locked FOR SHARE as `lockedStockMaterial` locks it, or null when there is none.
+ */
+export async function lockedStockMaterialEntryIds(client: pg.PoolClient, stockMaterialId: string): Promise<{ brand_id: string | null; material_category_id: string | null } | null> {
+  const res = await client.query('SELECT brand_id, material_category_id FROM stock_materials WHERE id = $1 FOR SHARE', [stockMaterialId]);
+  return res.rows[0] ?? null;
+}
+
+/**
  * F010-T2 (#233): the names of the Stock Materials `ids`, by id, each locked FOR UPDATE in id order, as a write that
  * adds Stock Movements locks them (#231 P4). A Units write and a Material Correction lock a Stock Material FOR UPDATE
  * too, so each waits for the write or is seen by it. An id with no Stock Material is left out.
@@ -208,9 +221,10 @@ export async function lockedStockMaterialsForStock(client: pg.PoolClient, ids: s
 }
 
 /**
- * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them does (#270 P4). A
- * Units write locks a Stock Material FOR UPDATE, so it waits for the decide or the decide's Units read, in a later
- * statement, sees what it wrote. An id with no Stock Material locks nothing.
+ * F011-T2 (#272): locks the Stock Materials `ids` FOR SHARE in id order, as a decide planning them (#270 P4), a count
+ * of a Stocktake Item and a Count Correction (#392 P4) do. A Units write and a write that adds Stock Movements lock a
+ * Stock Material FOR UPDATE, so each waits for the holder, or the holder's reads, in a later statement, see what it
+ * wrote. An id with no Stock Material locks nothing.
  */
 export async function lockStockMaterialsShared(client: pg.PoolClient, ids: string[]): Promise<void> {
   await client.query('SELECT 1 FROM stock_materials WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE', [ids]);
@@ -361,12 +375,7 @@ async function pageOf<Item>(
        SELECT m.id, m.name, m.model, m.specification, trim_scale(m.minimum_stock)::text AS minimum_stock, m.is_active, u.id AS base_unit_id, u.name AS base_unit_name,
               br.id AS brand_id, br.name AS brand_name, mc.id AS material_category_id, mc.name AS material_category_name,
               trim_scale(f.current_stock)::text AS current_stock, f.has_stock_movement, ${lowStock('f', 'm.minimum_stock')} AS low_stock
-       FROM stock_materials m
-       JOIN stock_material_units b ON b.stock_material_id = m.id AND b.is_base
-       ${joinUnitEntry('u', 'b.unit_id')}
-       ${joinCatalogListEntry('brand', 'br', 'm.brand_id')}
-       ${joinCatalogListEntry('material-category', 'mc', 'm.material_category_id')}
-       CROSS JOIN LATERAL ${stockFiguresOf('m.id')} f
+       FROM ${STOCK_MATERIALS_WITH_STOCK}
        ${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}
      ),
      counted AS (SELECT count(*)::int AS total_count FROM filtered),
@@ -464,7 +473,7 @@ export class StockMaterialReadService {
       conditions.push(`m.minimum_stock IS ${filters.minimum_stock === 'set' ? 'NOT NULL' : 'NULL'}`);
     }
     if (filters.status === 'active_or_in_stock') {
-      conditions.push('(m.is_active OR f.current_stock > 0)');
+      conditions.push(ACTIVE_OR_IN_STOCK);
     } else if (filters.status !== 'all') {
       conditions.push(filters.status === 'active' ? 'm.is_active' : 'NOT m.is_active');
     }
@@ -521,6 +530,7 @@ export class StockMaterialReadService {
       units,
       history: history.rows.map((row: any) => ({ ...row, recorded_by_username: row.recorded_by_username ?? null, recorded_at: new Date(row.recorded_at).toISOString() })),
       allowed_requested_item_count: (await allowedRequestedItemCounts(this.db, [id], null)).get(id)!,
+      stocktake_rounds_with_count: await stocktakeRoundsWithCountOf(this.db, id),
     };
   }
 }

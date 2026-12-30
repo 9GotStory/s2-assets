@@ -15,6 +15,8 @@
 #     test printed no summary (#293 retro); and the host's load a web run started at (#341 retro);
 #   - a web break green under its -g run over its whole spec, RED BEYOND -g; a break --changed-since keeps for a
 #     definition changed since its last batch; a capability --uncovered asks a break of (#333 retro);
+#   - the breaks --uncovered takes for no proof: one that only drops a lock or a check of an order test, and one that
+#     swaps a capability (#396 retro);
 #   - an order (ORDER BY, orderBy) --uncovered asks a break of (#338 retro);
 #   - a cap of a route's shape (.max(, .min() --uncovered asks a break of, and a RED by an earlier journey of the ticket
 #     a break names (#340 retro);
@@ -22,7 +24,9 @@
 #   - the lines of a block that moved unchanged, which --uncovered lists apart (#368 retro);
 #   - a break that cannot be applied, refused before any runs; the commit and the tree the table names; and one wait for
 #     a quiet host in a batch (#369 retro);
-#   - a test command that failed and printed no test result: ERROR, with its output kept (#384 retro).
+#   - a test command that failed and printed no test result: ERROR, with its output kept (#384 retro);
+#   - CI_BATCH, which spares the later runs of a batch their preparation, and not a break of what it reads (#393 retro);
+#   - the total of each result under the table (#399 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -84,10 +88,13 @@ stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Ob
 stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
 # Fails as a journey does in a run that e2e.sh started on a busy host (#341 retro).
 stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.40 after 2 minutes; starting, so a journey may run past its timeout\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n"; exit 1'
-# The same, and it writes down the minutes it was told to wait, four seconds standing in for them (#369 retro).
-stand_in "$tmp/busy.sh" "echo \"\$E2E_QUIET_MINUTES\" >>'$tmp/waits'
-[ \"\$E2E_QUIET_MINUTES\" = 0 ] || sleep 4
-printf \"e2e.sh: the host's load is still 12.40 after \$E2E_QUIET_MINUTES minutes; starting, so a journey may run past its timeout\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n\"; exit 1"
+# e2e.sh by name, on a host whose load falls while the first break waits, four seconds standing in for that wait, and is
+# up again for the next. It writes down the minutes it was told to wait (#369, #398 retros).
+mkdir "$tmp/quiet"
+stand_in "$tmp/quiet/e2e.sh" "echo \"\$E2E_QUIET_MINUTES\" >>'$tmp/waits'
+if [ \"\$E2E_QUIET_MINUTES\" = 0 ]; then echo \"e2e.sh: the host's load is still 12.40 after 0 minutes; starting, so a journey may run past its timeout\"
+else sleep 4; echo \"e2e.sh: the host's load fell to 4.10 after 110 seconds\"; fi
+printf '  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n\n    Error: the alert\n\n  1 failed\n'; exit 1"
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
 stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
@@ -286,19 +293,41 @@ check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
 run --batch "$tmp/runs.json"
 check 'Runs counts the failed runs from the summary (#293 retro), and names the load of a busy host (#341 retro)' 1 \
   '| runs-playwright | RED | 3 of 10 failed | ' '| runs-green | STAYED GREEN | 0 of 10 failed | ' \
-  '| runs-loaded | RED | 1 of 1 failed, host load 12.40 | ' \
+  '| runs-loaded | RED | 1 of 1 failed, host load 12.40, waited 120 s | ' \
   '| runs-vitest | RED | 1 of 40 failed | '
+check 'the total of each result under the table (#399 retro)' 1 'expect-red.sh: 3 of the 4 breaks run are RED; 1 STAYED GREEN'
 check_left_behind 'Runs'
-# The second of two web breaks on a busy host is told to wait no minutes (#369 retro, decision 8083604027). Were the
-# first one's wait counted as its length, the second would end past the limit of 7.2 seconds and be left.
-breaks busy "[$(says_of busy-first 'the alert' "$tmp/busy.sh" 'Journey T1:'), $(says_of busy-second 'the alert' "$tmp/busy.sh" 'Journey T1:')]"
-export E2E_QUIET_MINUTES=2 EXPECT_RED_MINUTES=0.12
+# CI_BATCH is one name for a batch, another for the next, and unset for a break of a file that the preparation of a job
+# in scripts/ci reads (#393 retro, decision 8143738308).
+stand_in "$tmp/batch-name.sh" "echo \"\${CI_BATCH-none}\" >>'$tmp/names'; exit 1"
+echo 'the old line of package.json' >package.json
+git add package.json && git commit -q -m 'a package.json'
+breaks prepared "[$(break_of prepared-first README.md "$tmp/batch-name.sh"), $(break_of prepared-package package.json "$tmp/batch-name.sh"),
+  $(break_of prepared-last a.txt "$tmp/batch-name.sh")]"
+run --batch "$tmp/prepared.json"
+run --batch "$tmp/prepared.json" --only first
+mapfile -t names <"$tmp/names"
+problem=
+[[ ${#names[@]} == 4 && ${names[0]} != none && ${names[0]} == "${names[2]}" && ${names[1]} == none && ${names[3]} != "${names[0]}" ]] \
+  || problem="the runs saw ${names[*]}"
+report 'a batch names itself to its runs, but not to a break of what they prepare from' "$problem" ''
+# Of a break of the API and two web breaks, the first web break alone waits for a quiet host, whether or not the load
+# fell in time (#369 retro, decision 8083604027; #398 retro, decision 8206692002). Were its wait counted as its length,
+# the last break would end past the limit of 7.2 seconds and be left.
+breaks busy "[$(break_of busy-api README.md false), $(says_of busy-first 'the alert' "$tmp/quiet/e2e.sh" 'Journey W1:'),
+  $(says_of busy-second 'the alert' "$tmp/quiet/e2e.sh" 'Journey W1:')]"
+export EXPECT_RED_MINUTES=0.12
 run --batch "$tmp/busy.json"
-unset E2E_QUIET_MINUTES EXPECT_RED_MINUTES
-check 'a batch waits for a quiet host once, and does not count that wait as the length of a break' 0 \
-  '| busy-first | RED | 1 of 1 failed, host load 12.40 | ' '| busy-second | RED | 1 of 1 failed, host load 12.40 | '
+unset EXPECT_RED_MINUTES
+check 'a batch waits for a quiet host once, shows that wait, and does not count it as the length of a break' 0 \
+  '| busy-first | RED | 1 of 1 failed, host load 4.10, waited 110 s | ' '| busy-second | RED | 1 of 1 failed, host load 12.40 | '
 [[ $(<"$tmp/waits") == $'2\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
-report 'the break after a busy one starts at once' "$problem" ''
+report 'the first web break waits 2 minutes when none are set, and the next starts at once' "$problem" ''
+# Minutes that are set are the first web break's (#395 retro, decision 8177530695).
+: >"$tmp/waits"
+E2E_QUIET_MINUTES=1 run --batch "$tmp/busy.json"
+[[ $(<"$tmp/waits") == $'1\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
+report 'the first web break waits the minutes that are set' "$problem" ''
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \
@@ -315,7 +344,8 @@ export EXPECT_RED_MINUTES=0.05
 run --batch "$tmp/limited.json" --only '^L.(first|second|third)'
 unset EXPECT_RED_MINUTES
 check 'the time limit leaves the breaks that would end past it' 3 '| L-first | RED |' '!| L second' "!| L-third" \
-  'expect-red.sh: 2 of the 3 breaks did not run within 0.05 minutes. Run them with:'
+  'expect-red.sh: 2 of the 3 breaks did not run within 0.05 minutes. Run them with:' \
+  'expect-red.sh: 1 of the 1 breaks run are RED' '!breaks run are RED;'
 check_left_behind 'the time limit'
 rest=$(sed -n '$p' "$tmp/out")
 [[ $(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1])))' "$tmp/limited.json.runs") == L-first ]] \
@@ -632,10 +662,35 @@ check '--uncovered lists the order tests no break names' 1 \
   'apps/api/tests/integration/old-order.test.ts:28: an order test no break names in "red": D2: waits through the helper' \
   'apps/api/tests/integration/old-order.test.ts:31: an order test no break names in "red": D3: waits through two helpers' \
   '!C9: an order test' '!counts the rows' '!reads the page'
-breaks order "[{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]},
-  {\"name\": \"O-lock\", \"file\": \"apps/api/tests/integration/old-order.test.ts\", \"old\": \"    await read(write(label('page')));\", \"new\": \"\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]}]"
+
+# A break that drops the lock, or the check under it, turns an order test red and leaves the order unproved: in #396
+# every order test was named by such a break alone, and only the Standards review found it (#396 retro, decision
+# 8186613843). A break that moves a read ahead keeps every lock and reads somewhere else.
+mkdir -p apps/api/src
+cat >apps/api/src/locked.ts <<'TS'
+export const decide = async (client: any) => {
+  const row = await client.query('SELECT state FROM rows FOR UPDATE');
+  const figures = await figuresOf(client);
+  return row.state === figures.state;
+};
+TS
+git add apps/api/src/locked.ts
+git commit -q -m 'a read under a lock'
+skipped="{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]}"
+moved="{\"name\": \"O-moved\", \"file\": \"apps/api/src/locked.ts\", \"old\": \"  const row = await client.query('SELECT state FROM rows FOR UPDATE');\\n  const figures = await figuresOf(client);\\n\", \"new\": \"  const figures = await figuresOf(client);\\n  const row = await client.query('SELECT state FROM rows FOR UPDATE');\\n\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]}"
+breaks dropped "[$skipped,
+  {\"name\": \"O-dropped\", \"file\": \"apps/api/src/locked.ts\", \"old\": \"await client.query('SELECT state FROM rows FOR UPDATE');\", \"new\": \"await client.query('SELECT state FROM rows');\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\"]},
+  {\"name\": \"O-unchecked\", \"file\": \"apps/api/src/locked.ts\", \"old\": \"  return row.state === figures.state;\", \"new\": \"  return true;\", \"test\": [\"true\"], \"red\": [\"D2:\", \"D3:\"]}]"
+run --uncovered "$base" "$tmp/dropped.json"
+check '--uncovered lists an order test whose breaks only drop a lock or a check' 1 \
+  'apps/api/tests/integration/old-order.test.ts:21: an order test no break moves a read ahead for: D1: waits for a decide' \
+  'apps/api/tests/integration/old-order.test.ts:25: an order test no break moves a read ahead for: C1: waits for an update' \
+  'apps/api/tests/integration/old-order.test.ts:28: an order test no break moves a read ahead for: D2: waits through the helper' \
+  'apps/api/tests/integration/old-order.test.ts:31: an order test no break moves a read ahead for: D3: waits through two helpers' \
+  '!C9: an order test' '!no break names in "red"'
+breaks order "[$skipped, $moved]"
 run --uncovered "$base" "$tmp/order.json"
-check '--uncovered takes a break naming each order test in "red" as cover' 0 '4 added order test(s) named in "red"'
+check '--uncovered takes a break that moves a read ahead, naming each order test in "red", as cover' 0 '4 added order test(s) named in "red"'
 
 # --uncovered lists a JSX line under apps/web/src that renders on a condition until a break renders it always: in #308,
 # W1-W3 dropped each operand of the form's จ่ายแล้ว line and none rendered it on every form, so no journey looked for
@@ -657,8 +712,8 @@ TSX
 printf '%s\n' 'export const rules = (a: boolean, b: boolean) => [' "  { field: 'reason', required: a && (b || !a) }," '];' >apps/api/src/rules.ts
 git add apps/web/src/Issued.tsx apps/api/src/rules.ts
 git commit -q -m 'a conditional render'
-covered="{\"name\": \"H-skip\", \"file\": \"apps/web/tests/e2e/support/held.ts\", \"old\": \"  if (held.delete(route)) {\", \"new\": \"  {\", \"test\": [\"true\"]},
-  {\"name\": \"O-lock\", \"file\": \"apps/api/tests/integration/old-order.test.ts\", \"old\": \"    await read(write(label('page')));\", \"new\": \"\", \"test\": [\"true\"], \"red\": [\"D1:\", \"C1:\", \"D2:\", \"D3:\"]},
+covered="$skipped,
+  $moved,
   {\"name\": \"B-drop\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"(a: boolean, b: boolean) => a && (b || a);\", \"new\": \"(a: boolean, b: boolean) => a;\", \"test\": [\"true\"]},
   {\"name\": \"Q-drop\", \"file\": \"apps/api/src/rules.ts\", \"old\": \"required: a && (b || !a)\", \"new\": \"required: a\", \"test\": [\"true\"]},
   {\"name\": \"R-drop\", \"file\": \"apps/web/src/Issued.tsx\", \"old\": \"{(state === 'PARTLY_ISSUED' || state === 'ISSUE_COMPLETE') && (\", \"new\": \"{state === 'ISSUE_COMPLETE' && (\", \"test\": [\"true\"]},
@@ -700,10 +755,12 @@ breaks zeroed "[$indexed,
 run --uncovered "$base" "$tmp/zeroed.json"
 check '--uncovered takes a break that puts [0] in the path as cover' 0 'every added branch line has a break'
 
-# --uncovered lists a line under apps/api/src that names a capability until a break covers it, one that swaps the
-# capability: in #333 { mayViewReturns: viewer.mayViewPlan } had no break, the Supply Officer holding both
-# capabilities, and only the Standards review found it (#333 retro, decision 7552541275). A branch line is listed once,
-# as a branch; a comment and a line of the web app are left out.
+# --uncovered lists a line under apps/api/src that names a capability until a break widens it, letting another
+# capability in too: in #333 { mayViewReturns: viewer.mayViewPlan } had no break, the Supply Officer holding both
+# capabilities, and only the Standards review found it (#333 retro, decision 7552541275). A break that swaps the
+# capability is no cover: in #396 one went red because a reader lost the page, and no test denied the capability to an
+# actor who held the other (#396 retro, decision 8186613843). A branch line is listed once, as a branch; a comment and a
+# line of the web app are left out.
 cat >apps/api/src/gate.ts <<'TS'
 export const routes = (fastify: any) => fastify.get('/x', { preHandler: [requireCapability('a:read')] }, handler);
 export const partOf = (viewer: { mayViewPlan: boolean }) => ({ mayViewReturns: viewer.mayViewPlan });
@@ -717,17 +774,24 @@ zeroed="$indexed,
   {\"name\": \"F-first\", \"file\": \"apps/api/src/moved.ts\", \"old\": \"\`lines[\${lines.indexOf(line)}].stock_material_id\`\", \"new\": \"\`lines[0].stock_material_id\`\", \"test\": [\"true\"]}"
 breaks ungated "[$zeroed]"
 run --uncovered "$base" "$tmp/ungated.json"
-check '--uncovered lists a capability no break swaps' 1 \
-  "apps/api/src/gate.ts:1: a capability no break swaps: export const routes" \
-  'apps/api/src/gate.ts:2: a capability no break swaps: export const partOf' \
+check '--uncovered lists a capability no break widens' 1 \
+  "apps/api/src/gate.ts:1: a capability no break widens: export const routes" \
+  'apps/api/src/gate.ts:2: a capability no break widens: export const partOf' \
   'apps/api/src/gate.ts:4: export const shown' '!gate.ts:4: a capability' '!gate.ts:3' '!apps/web/src/gate.ts'
-gates="$zeroed,
+shown="{\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}"
+breaks swapped "[$zeroed, $shown,
   {\"name\": \"G-route\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"requireCapability('a:read')\", \"new\": \"requireCapability('b:read')\", \"test\": [\"true\"]},
-  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayIssue }\", \"test\": [\"true\"]},
-  {\"name\": \"G-shown\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"viewer.mayIssue && issued;\", \"new\": \"issued;\", \"test\": [\"true\"]}"
+  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayIssue }\", \"test\": [\"true\"]}]"
+run --uncovered "$base" "$tmp/swapped.json"
+check '--uncovered lists a capability whose break only swaps it' 1 \
+  "apps/api/src/gate.ts:1: a capability no break widens: export const routes" \
+  'apps/api/src/gate.ts:2: a capability no break widens: export const partOf' '!gate.ts:4'
+gates="$zeroed, $shown,
+  {\"name\": \"G-route\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"requireCapability('a:read')\", \"new\": \"requireAnyCapability(['a:read', 'b:read'])\", \"test\": [\"true\"]},
+  {\"name\": \"G-part\", \"file\": \"apps/api/src/gate.ts\", \"old\": \"{ mayViewReturns: viewer.mayViewPlan }\", \"new\": \"{ mayViewReturns: viewer.mayViewPlan || viewer.mayIssue }\", \"test\": [\"true\"]}"
 breaks gated "[$gates]"
 run --uncovered "$base" "$tmp/gated.json"
-check '--uncovered takes a break that swaps the capability as cover' 0 'every added branch line has a break'
+check '--uncovered takes a break that widens the capability as cover' 0 'every added branch line has a break'
 
 # --uncovered lists a line under apps/*/src that sorts, an SQL ORDER BY or Kysely's orderBy, until a break covers it,
 # one that reverses the order: in #338 `ORDER BY r.return_number` ("lowest Return Number first") had no break, and only
@@ -808,6 +872,38 @@ breaks moved "[$sorted_breaks,
   {\"name\": \"V-price\", \"file\": \"apps/web/src/draft.ts\", \"old\": \"unit_price: unitPrice === ''\", \"new\": \"unit_price: false\", \"test\": [\"true\"]}]"
 run --uncovered "$unmoved" "$tmp/moved.json"
 check '--uncovered asks no break of a moved line' 0 '2 line(s) moved unchanged' 'every added branch line has a break or moved unchanged'
+
+# --uncovered lists a JSX line under apps/web/src that shows a fact until a break covers it: in #395 no break changed the
+# Expected Quantity or the Counted At of a history row, and only the Standards review found it (#395 retro, decision
+# 8177530695). An attribute, a template, a comment, a constant, a branch line and a file that is no .tsx are left out.
+shown=$(git rev-parse HEAD)
+cat >apps/web/src/Row.tsx <<'TSX'
+export const Row = ({ count }: { count: Count }) => (
+  <li key={count.id} data-testid={`row-${count.id}`}>
+    {EXPECTED_QUANTITY_LABEL}: {count.expected_quantity}
+    <time dateTime={count.counted_at}>{thaiDateTime(count.counted_at)}</time>
+    {STATE_LABELS[count.state]}
+    {count.note ?? '-'}
+    {NOTE_LABEL}
+    {/* {count.note} */}
+  </li>
+);
+TSX
+printf '%s\n' '// {count.note}' 'export const text = "{count.note}";' >apps/web/src/row.ts
+git add apps/web/src/Row.tsx apps/web/src/row.ts
+git commit -q -m 'shown facts'
+run --uncovered "$shown" "$tmp/capped.json"
+check '--uncovered lists a shown fact no break changes' 1 \
+  'apps/web/src/Row.tsx:3: a shown fact no break changes: {EXPECTED_QUANTITY_LABEL}: {count.expected_quantity}' \
+  'apps/web/src/Row.tsx:4: a shown fact no break changes: <time' 'apps/web/src/Row.tsx:5: a shown fact no break changes: {STATE_LABELS' \
+  "apps/web/src/Row.tsx:6: {count.note ?? '-'}" '!Row.tsx:6: a shown' '!Row.tsx:2' '!Row.tsx:7' '!Row.tsx:8' '!row.ts'
+breaks facts "[$sorted_breaks,
+  {\"name\": \"S-expected\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{count.expected_quantity}\", \"new\": \"{count.base_quantity}\", \"test\": [\"true\"]},
+  {\"name\": \"S-counted\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{thaiDateTime(count.counted_at)}\", \"new\": \"\", \"test\": [\"true\"]},
+  {\"name\": \"S-state\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{STATE_LABELS[count.state]}\", \"new\": \"\", \"test\": [\"true\"]},
+  {\"name\": \"S-note\", \"file\": \"apps/web/src/Row.tsx\", \"old\": \"{count.note ?? '-'}\", \"new\": \"{count.note}\", \"test\": [\"true\"]}]"
+run --uncovered "$shown" "$tmp/facts.json"
+check '--uncovered takes a break of the shown fact as cover' 0 'every added branch line has a break'
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed

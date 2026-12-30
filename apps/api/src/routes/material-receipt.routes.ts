@@ -164,7 +164,7 @@ export const materialReceiptRoutes: FastifyPluginAsync<MaterialReceiptRoutesOpti
    * The Material Receipts, newest first, a page at a time, by state and found by text in the Receipt Number, the Receipt
    * Reference, the Source Party name or a line's Stock Material name, Drafts included (P8), with `can_manage` for
    * "เพิ่มรายการรับวัสดุ"; by Fiscal Year, with the Fiscal Years they have (F010-T4).
-   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User)
+   * Protected: requires 'material:view' capability (Supply Officer, Administrator, Read-only User, Verification Staff)
    */
   fastify.get('/material-receipts', { preHandler: [requireCapability('material:view')] }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');

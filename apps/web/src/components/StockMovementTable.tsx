@@ -1,12 +1,13 @@
 import React from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { thaiDate } from './assignmentFacts';
 import { FiscalYearSelect } from './FiscalYearSelect';
 import { BASE_UNIT_LABEL, NEGATIVE_RUNNING_BALANCE_LABEL, NO_STOCK_MOVEMENT_LABEL } from './materialFacts';
 import { negativeBalanceBadgeStyle } from './NegativeRunningBalanceWarning';
 import { STOCK_MOVEMENT_LABEL } from './openingBalanceFacts';
-import { EFFECTIVE_DATE_LABEL, RECORDED_AT_LABEL, RUNNING_BALANCE_LABEL, STOCK_MOVEMENT_KIND_LABELS, STOCK_MOVEMENT_SOURCES, type StockLedger } from './stockMovementFacts';
+import { EFFECTIVE_DATE_LABEL, RECORDED_AT_LABEL, RUNNING_BALANCE_LABEL, STOCK_MOVEMENT_KIND_LABELS, type StockLedger } from './stockMovementFacts';
+import { StockMovementSourceLink } from './StockMovementSourceLink';
 import { FISCAL_YEAR_LABEL } from './verificationFacts';
 
 const PAGE_SIZE = 25;
@@ -103,42 +104,33 @@ export const StockMovementTable: React.FC<{ stockMaterialId: string }> = ({ stoc
                   </tr>
                 </thead>
                 <tbody>
-                  {ledger.items.map((row) => {
-                    const source = STOCK_MOVEMENT_SOURCES[row.source.kind];
-                    return (
-                      <tr key={row.id} data-testid={`stock-movement-row-${row.id}`} style={{ borderBottom: '1px solid #e5e7eb' }}>
-                        <td style={cellStyle}>{thaiDate(row.effective_date)}</td>
-                        <td style={cellStyle}>{STOCK_MOVEMENT_KIND_LABELS[row.kind]}</td>
-                        <td style={cellStyle}>
-                          {row.source.id === null ? (
-                            `${source.numberLabel} ${row.source.number}`
-                          ) : (
-                            <Link to={`${source.path}/${row.source.id}`} style={{ color: '#2563eb', textDecoration: 'underline' }}>
-                              {source.numberLabel} {row.source.number}
-                            </Link>
-                          )}
-                        </td>
-                        <td style={cellStyle}>
-                          {row.original_quantity} {row.original_unit.name} × {row.conversion_factor}
-                        </td>
-                        <td style={cellStyle}>
-                          {row.base_quantity} {row.base_unit.name}
-                        </td>
-                        <td style={{ ...cellStyle, fontWeight: 600 }}>
-                          {row.balance} {row.base_unit.name}
-                          {/* F013-T9 (#342 SQ1): the last row of a date that ends below nothing. */}
-                          {row.negative_running_balance && (
-                            <span data-testid={`stock-movement-negative-balance-${row.id}`} style={negativeBalanceBadgeStyle}>
-                              {NEGATIVE_RUNNING_BALANCE_LABEL}
-                            </span>
-                          )}
-                        </td>
-                        <td style={cellStyle}>
-                          <time dateTime={row.recorded_at}>{THAI_DATE_TIME.format(new Date(row.recorded_at))}</time> โดย {row.recorded_by_username}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {ledger.items.map((row) => (
+                    <tr key={row.id} data-testid={`stock-movement-row-${row.id}`} style={{ borderBottom: '1px solid #e5e7eb' }}>
+                      <td style={cellStyle}>{thaiDate(row.effective_date)}</td>
+                      <td style={cellStyle}>{STOCK_MOVEMENT_KIND_LABELS[row.kind]}</td>
+                      <td style={cellStyle}>
+                        <StockMovementSourceLink source={row.source} />
+                      </td>
+                      <td style={cellStyle}>
+                        {row.original_quantity} {row.original_unit.name} × {row.conversion_factor}
+                      </td>
+                      <td style={cellStyle}>
+                        {row.base_quantity} {row.base_unit.name}
+                      </td>
+                      <td style={{ ...cellStyle, fontWeight: 600 }}>
+                        {row.balance} {row.base_unit.name}
+                        {/* F013-T9 (#342 SQ1): the last row of a date that ends below nothing. */}
+                        {row.negative_running_balance && (
+                          <span data-testid={`stock-movement-negative-balance-${row.id}`} style={negativeBalanceBadgeStyle}>
+                            {NEGATIVE_RUNNING_BALANCE_LABEL}
+                          </span>
+                        )}
+                      </td>
+                      <td style={cellStyle}>
+                        <time dateTime={row.recorded_at}>{THAI_DATE_TIME.format(new Date(row.recorded_at))}</time> โดย {row.recorded_by_username}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

@@ -4,6 +4,7 @@ import type { InEffectMaterialIssue } from './material-issue-read.service.ts';
 import type { InEffectMaterialReturn } from './material-return-read.service.ts';
 import type { InEffectHolder } from './opening-balance-holders.ts';
 import type { InEffectOpeningBalance } from './opening-balance-read.service.ts';
+import type { InEffectStockAdjustment } from './stock-adjustment-read.service.ts';
 
 // #367 (#365): why a material write refuses a field, as a code with the figures the web app's Thai text needs beside
 // the English message, which stays as it is. The web app gives every reason here its text
@@ -17,6 +18,9 @@ type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEf
 // Material it is about (#384).
 export type InRequestUnit = { request_unit: { unit_id: string; name: string } };
 
+// The Count Difference of a Stocktake Item's current count, in the Base Unit (F014-T6, #398).
+export type CurrentCountDifference = { count_difference: string; base_unit: { unit_id: string; name: string } };
+
 export type RefusalReason =
   | {
       code:
@@ -26,8 +30,6 @@ export type RefusalReason =
         | 'REQUIRED'
         | 'NOT_A_DATE'
         | 'NO_LINE'
-        // A Unit Price, which may be 0.
-        | 'LESS_THAN_ZERO'
         // A correction that voids every line of its record.
         | 'EVERY_LINE_VOIDED'
         | 'CHANGES_NOTHING'
@@ -137,6 +139,18 @@ export type RefusalReason =
   | { code: 'REPEATED_ISSUE_LINE'; repeated_line: number; stock_material: { id: string; name: string }; issue_number: string; is_usable: boolean }
   | { code: 'REPEATED_RETURNED_STOCK_MATERIAL'; repeated_line: number; stock_material: { id: string; name: string }; is_usable: boolean }
   | { code: 'REPEATED_ADJUSTED_STOCK_MATERIAL'; repeated_line: number; stock_material: { id: string; name: string } }
+  // F014-T2 (#394, #392 Q5): a Counted At before its Stocktake Item joined its Round, or after now by the database clock,
+  // each with the moment it may not pass.
+  | { code: 'BEFORE_ITEM_JOINED'; joined_at: string }
+  | { code: 'AFTER_NOW'; now: string }
+  // F014-T6 (#398 R2): the count an Adjustment Line cites is none there is, is ตรง, is of another Stock Material, is
+  // voided or was replaced by a Recount, each with the count that is current now, null while Not Counted, or is cited by a
+  // line in effect already.
+  | { code: 'UNKNOWN_COUNT' | 'COUNT_WITHOUT_DIFFERENCE' }
+  | { code: 'COUNT_OF_ANOTHER_STOCK_MATERIAL'; stock_material: { id: string; name: string } }
+  | { code: 'COUNT_VOIDED'; current_count: CurrentCountDifference | null }
+  | { code: 'COUNT_NOT_CURRENT'; current_count: CurrentCountDifference }
+  | { code: 'COUNT_ALREADY_CITED'; in_effect_stock_adjustment: InEffectStockAdjustment }
   // Another record in effect holds the Stock Material.
   | ({ code: 'STOCK_MATERIAL_HELD' } & HeldStockMaterial)
   // The As-of Date is on or after `record_date`, the date of a record in effect of the Stock Material.

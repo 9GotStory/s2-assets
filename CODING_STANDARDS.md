@@ -14,6 +14,11 @@ A Seam A test covers each capability check that a change adds or touches:
   read that `asset:view` would also let through. An actor who lacks the substitute is refused by the
   wrong gate too, and the test stays green (#176: `GET /units` gated by `asset:view`).
 
+Prove it with a break that lets the substitute in too, such as `requireAnyCapability` with both:
+`scripts/dev/expect-red.sh --uncovered` lists each added capability until one does. In #396 a break that swapped the
+Count Sheet's capability went red because a reader lost the page, and only the Standards review found that no
+test denied it to an actor who held the other.
+
 Roles grant capabilities together, so the role map can hide a gate that fails open. In F003-T1
 (#51), a registration refused for `assignment:reassign` answered 403 and still committed the Asset.
 Only the isolating test showed it.
@@ -52,6 +57,11 @@ journeys opened was handed over in a Request Unit that was its Stock Material's 
 showed one number as the quantity, the Request Unit quantity and the Base Quantity, and swapping two
 of those columns stayed green until the Spec review asked for a Unit of 12.
 
+A stored copy, such as the Base Unit's name a Stocktake Item joined with, equals its source until the source
+changes. A test of a place that shows either one renames the source after the copy, then says which of the
+two that place shows. In F014-T5 (#397), the Movements to Review named their Unit by the Item's copy, and
+every test stayed green until the Spec review found it.
+
 ## A journey reads the headings of a table the reading lists
 
 A table whose columns the start reading or the specification lists, in order, has a journey step that asserts its
@@ -73,7 +83,7 @@ both asserted only by "note". In F006-T1 (#126), the filter-cap case sent 101 ra
 unknown-entry check refused as well, and it stayed green with the cap removed. It now names one
 real entry 1001 times. In F008-T3 (#178), the Alternate Unit cap case sent 101 copies of one Unit,
 which the duplicate rule refused too; it now sends 101 distinct Units. ESLint flags `Array.from` with a
-callback that gives one name back (`CAP_OF_COPIES`, #371 retro).
+callback that gives one name back, and `Array(n).fill(…)` outside a matcher (`CAP_OF_COPIES`, #371 and #398 retros).
 
 A refusal test asserts the body's `code` and `message`, beside its status: the error handler answers a
 thrown service error with the same status in its own envelope, so a status alone stays green when the
@@ -84,7 +94,8 @@ from before it are listed in `REFUSAL_BODY_HALF_EXEMPT` until a ticket touches o
 its text, or the part a helper checks, never `expect.any(String)`: `REFUSAL_MESSAGE_ANY` flags it beside any code in
 every integration file (#309 retro: a 403's any-string message passed in #309's review S1). A test that asserts a 4xx
 and reads nothing of its body is flagged by `REFUSAL_STATUS_ALONE` (#342 retro); one read of a `code` or a `message` lets
-the whole test through, so the review still checks each refusal in it. A test that asserts `problems` with
+the whole test through, so the review still checks each refusal in it. `REFUSAL_ANSWER_DROPPED` flags a 4xx asserted on an
+answer the test does not keep, `expect((await …).statusCode)`, whatever else the test reads (#396 retro). A test that asserts `problems` with
 no status, or with no `expect(res.json())` of its own, is flagged by `REFUSAL_PROBLEMS_ALONE` (#370, #371 retros).
 
 A retry-token mismatch case replays the token with one field of the payload changed, one case per field
@@ -133,9 +144,11 @@ Repair Source check read the Loan Return after the Asset lock that a Loan Correc
 failed when the check was moved before it, and only the Spec review found the gap.
 
 The test goes red when the read moves ahead of the lock: check it with `scripts/dev/expect-red.sh`, whose
-`--uncovered` lists each order test the change adds when no break names it in "red". An order test calls
+`--uncovered` lists each order test the change adds until a break that moves a read ahead names it in "red";
+one that drops the lock, or the check under it, goes red and proves no order. An order test calls
 `whileHolding` or `whileWriting`, itself or through a helper of its file. In F011-T1 (#271), none of 79
-breaks moved a read ahead of the Material Request lock, and only the Standards review found it. A
+breaks moved a read ahead of the Material Request lock, and in F014-T4 (#396) each only dropped a lock or a
+check; the Standards review found both. A
 write that creates a fact reads nothing of it before the lock, so moving its read changes no answer;
 test the order on a write that changes a fact that already exists. In F005-T7 (#105), the Repair Conflict
 tests of a Repair Start and a Loan start stayed green with the check moved ahead of the lock; those of the
@@ -231,6 +244,14 @@ first save alone: "โหลดข้อมูลล่าสุด" gives the f
 refusal of a change that changes nothing, in English. A journey takes the action in another session
 while the form is open, reloads, and asserts that the form is gone. In #384, "เลิก" of a Compatible Stock
 Material and "หยุดใช้" of a Requestable Material stayed open; only the Spec review found it.
+
+A form opened on one version of a record, such as "นับซ้ำ" on a current count, closes for good once the
+latest read shows another version, a state that takes no such action, or the user's grant gone: clear the
+state that holds it open, as the same version may be the latest again. The page then offers each action
+the user may still take, and stops saying what it said of the version now gone. A status form is the
+exception (#388, decision 8123370744): it holds no quantity, a note at most, so it is hidden and shows
+again when its action can be taken again. In #395 a closed "นับซ้ำ" form opened again after a void, and a role changed
+with a form open left the page with no action; only the review found them (#395 retro, decision 8177530695).
 
 ## Helpers decide, handlers reply
 

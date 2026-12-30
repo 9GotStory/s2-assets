@@ -2,6 +2,7 @@ import pg from 'pg';
 import { assetExists, lockAssetForShare } from './asset-lookups.ts';
 import { REMARK_MAX_LENGTH, assignmentSearch, bangkokDate, isCalendarDate, normalizeLine, normalizeText, readAssignmentsAt } from './assignment.service.ts';
 import { isValidUuid } from './capability.service.ts';
+import { asTheOnlyOpenRound } from './one-open-round.ts';
 import { findUnassignableEntry } from './reference.service.ts';
 import { commitOnce } from './retryable-write.ts';
 import { AssetRetiredError, assetIsRetired, retiredAmong } from './retirement-read.service.ts';
@@ -336,36 +337,13 @@ const FILTER_DIMENSIONS = [
   { field: 'location_ids', column: 'location_id' },
 ] as const;
 
-// How often `asTheOpenRound` tries a write whose rival Round closed before it could be named.
-const OPEN_ROUND_ATTEMPTS = 3;
-
-/**
- * Runs `write`, which makes a Round open, or refuses while another is open, naming it (#125 Q17, Q25). The
- * one-open-Round index decides, between concurrent opens and reopens too: a write meeting an uncommitted open
- * Round waits for it and, once that commits, fails; the savepoint keeps the transaction usable to read the Round
- * that is open. When that Round has closed since, nothing is left to name, so the write is tried again.
- */
+/** Runs `write`, which makes a Verification Round open, or refuses while another is open, naming it (#125 Q17, Q25). */
 export async function asTheOpenRound<T>(client: pg.PoolClient, write: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    await client.query('SAVEPOINT open_verification_round');
-    try {
-      const result = await write();
-      await client.query('RELEASE SAVEPOINT open_verification_round');
-      return result;
-    } catch (err: any) {
-      if (err?.code !== '23505' || err?.constraint !== 'verification_rounds_one_open') {
-        throw err;
-      }
-      await client.query('ROLLBACK TO SAVEPOINT open_verification_round');
-      const openRound = await openVerificationRoundOf(client);
-      if (openRound) {
-        throw new AnotherVerificationRoundOpenError(openRound);
-      }
-      if (attempt === OPEN_ROUND_ATTEMPTS) {
-        throw err;
-      }
-    }
-  }
+  return asTheOnlyOpenRound(
+    client,
+    { index: 'verification_rounds_one_open', openRoundOf: openVerificationRoundOf, refusal: (openRound) => new AnotherVerificationRoundOpenError(openRound) },
+    write
+  );
 }
 
 /** Inserts a Round in the open state, or refuses while another is open, naming it (#125 Q17). */

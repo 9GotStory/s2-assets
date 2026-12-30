@@ -91,6 +91,11 @@ const READS_REPLACEMENT_TABLES = readsFrom(REPLACEMENT_TABLES, 'services/replace
 const STOCK_ADJUSTMENT_TABLES = 'stock_adjustment\\w*';
 const WRITES_TO_STOCK_ADJUSTMENT_TABLES = writesTo(STOCK_ADJUSTMENT_TABLES, 'stock-adjustment.service.ts');
 const READS_STOCK_ADJUSTMENT_TABLES = readsFrom(STOCK_ADJUSTMENT_TABLES, 'services/stock-adjustment*.ts');
+// F014-T1 (#393): 0039's Stocktake Rounds, with their Items, history and counts, belong to the Stocktake module. F014-T2
+// (#394): its counts are written through stocktake-count.service.ts.
+const STOCKTAKE_TABLES = 'stocktake_\\w*';
+const WRITES_TO_STOCKTAKE_TABLES = writesTo(STOCKTAKE_TABLES, 'stocktake-round.service.ts and stocktake-count.service.ts');
+const READS_STOCKTAKE_TABLES = readsFrom(STOCKTAKE_TABLES, 'services/stocktake*.ts');
 // #238 retro: a statement that waited on FOR UPDATE or FOR SHARE rereads only the row it locked, and a subquery in it
 // keeps the snapshot from before the wait. A derived state helper may gain one later, as materialReceiptState did in T7.
 const LOCKS = '\\bFOR (UPDATE|SHARE)\\b';
@@ -149,6 +154,8 @@ const API_GUARDS = [
   READS_REPLACEMENT_TABLES,
   WRITES_TO_STOCK_ADJUSTMENT_TABLES,
   READS_STOCK_ADJUSTMENT_TABLES,
+  WRITES_TO_STOCKTAKE_TABLES,
+  READS_STOCKTAKE_TABLES,
   LOCK_READS_ITS_ROW,
   OWN_CURRENT_COMPATIBLE,
   NO_CAST_DECIMAL,
@@ -162,8 +169,9 @@ const matcher = (name) => `[expression.argument.callee.property.name='${name}']`
 const NEGATED = "[expression.argument.callee.object.property.name='not']";
 const NOT_NEGATED = "[expression.argument.callee.object.property.name!='not']";
 // #209 retro: a status filter's select and a list's back link change the URL, and the next step acts on the URL the
-// page last showed (CODING_STANDARDS, "A journey step waits for the URL it changes").
-const URL_STEP = `ExpressionStatement:matches([expression.argument.callee.property.name='selectOption'][expression.argument.callee.object.arguments.0.value=/-filter$/], [expression.argument.callee.property.name='click'][expression.argument.callee.object.arguments.0.value=/^#back-.*-link$/])`;
+// page last showed (CODING_STANDARDS, "A journey step waits for the URL it changes"). #393 retro: a list's pager, whose
+// buttons end in -next and -previous, changes it too; the Asset search's #next-page-btn keeps its page out of the URL.
+const URL_STEP = `ExpressionStatement:matches([expression.argument.callee.property.name='selectOption'][expression.argument.callee.object.arguments.0.value=/-filter$/], [expression.argument.callee.property.name='click'][expression.argument.callee.object.arguments.0.value=/^#(back-.*-link|.*-(next|previous))$/])`;
 const URL_WAIT = "CallExpression:matches([callee.property.name='toHaveURL'], [callee.property.name='waitForURL'])";
 const ABSENCE = `ExpressionStatement:matches(${matcher('toHaveCount')}[expression.argument.arguments.0.value=0]${NOT_NEGATED}, ${matcher('toBeHidden')}${NOT_NEGATED}, ${matcher('toBeVisible')}${NEGATED}, ${matcher('toBeAttached')}${NEGATED})`;
 
@@ -186,6 +194,14 @@ const REFUSAL_MESSAGE_ANY = {
   selector:
     ":function > BlockStatement:not(:has(MemberExpression[property.name='message'])) ObjectExpression:has(> Property[key.name='code']):has(> Property[key.name='message'][value.callee.object.name='expect'][value.callee.property.name='any'])",
   message: "Assert the refusal's message itself, not expect.any(String): the code holds for every rule that answers it (CODING_STANDARDS.md, #210 and #309 retros).",
+};
+
+// #397 retro item 2 (decision 8192021339): a refusal's message held as one bare word, such as a field's name, stays green
+// when another rule names that field, or a longer name that holds it.
+const REFUSAL_MESSAGE_ONE_WORD = {
+  selector:
+    "Property[key.name='message'][value.callee.object.name='expect'][value.callee.property.name='stringContaining'][value.arguments.0.value=/^[a-z0-9_.]+$/]",
+  message: "Assert the refusal's own wording, such as 'Invalid query: state: ' or 'name is required': a field's name alone is in every message about it (CODING_STANDARDS.md, #397 retro).",
 };
 
 // #235 retro: an absence check on a number, such as a Receipt Number of one or two digits, over a body that holds a
@@ -255,13 +271,30 @@ const E2E_GUARDS = [
     message: 'Take delaySessionCheck and endSessionDelay from tests/e2e/support/session-check.ts, the one session delay of every journey (#233 retro).',
   },
   {
+    // #397 retro item 3 (decision 8192021339): five journey files each held the event that has a page read again.
+    selector: "ArrowFunctionExpression > CallExpression.body[callee.property.name='dispatchEvent']:has(NewExpression > Literal[value='visibilitychange'])",
+    message: 'Take readAgain from tests/e2e/support/page-state.ts, which has the page read its data again (#397 retro).',
+  },
+  {
+    // #397 retro item 5 (decision 8192021339): check() reads the box right after its click, before the page has rendered
+    // the URL the box follows, and fails.
+    selector: `ExpressionStatement[expression.argument.callee.property.name=/^(check|uncheck)$/] + ExpressionStatement:has(${URL_WAIT})`,
+    message: 'Click a checkbox that follows the URL with click(), then wait with toHaveURL: check() reads the box before the page renders the new URL (#397 retro).',
+  },
+  {
     // #272 retro 4: cookies cleared while the page's read was in flight came back with its answer (Journey F011-T2.3).
     selector: "CallExpression[callee.property.name='clearCookies']",
     message: "Sign out with signOutAfterRead from tests/e2e/support/sign-out.ts, which waits for the answers in flight first: each signed-in answer renews the session cookie (#272 retro 4).",
   },
   {
     selector: `${URL_STEP} + :not(:has(${URL_WAIT})), ${URL_STEP}:last-child`,
-    message: 'Wait for the URL a filter select or a back link changes with toHaveURL in the next statement: the page acts on the URL it last showed (#209 retro).',
+    message: 'Wait for the URL a filter select, a back link or a pager changes with toHaveURL in the next statement: the page acts on the URL it last showed (#209, #393 retros).',
+  },
+  {
+    // #393 retro: Journey F013-T3.2 pressed the review 10 ms after it chose a Stock Material, whose line shows once its
+    // Units are read, and met a form with no line (CODING_STANDARDS, "... and for what a read brings").
+    selector: `ExpressionStatement[expression.argument.callee.property.name='click']:has(:matches(TemplateElement[value.raw=/-choose-/], Literal[value=/-choose-/])) + ExpressionStatement[expression.argument.callee.property.name='click']`,
+    message: 'Wait for the line a chosen Stock Material adds before the next click: it shows only after a read answers (#393 retro).',
   },
   {
     // #287 retro 3: T7.18 first waited 500 ms for the page to apply a held session check, and review replaced the wait
@@ -311,6 +344,14 @@ const REFUSAL_STATUS_ALONE = {
   message: "Assert the refusal's code and message beside its status: a status alone stays green when another rule or the error handler answers it (CODING_STANDARDS.md, #342 retro).",
 };
 
+// #396 retro item 4 (decision 8186613843): `expect((await <request>).statusCode).toBe(4xx)` keeps no answer, so nothing can
+// read its body. REFUSAL_STATUS_ALONE let the 401 of #396's Count Sheet through, as the test read the body of its 403.
+const REFUSAL_ANSWER_DROPPED = {
+  selector:
+    "CallExpression[callee.property.name=/^(toBe|toEqual)$/]:has(> Literal.arguments[value>=400][value<500]) > MemberExpression.callee > CallExpression.object[callee.name='expect'] > MemberExpression.arguments:first-child[property.name='statusCode'][object.type='AwaitExpression']",
+  message: "Keep the refusal's answer and assert its code and message beside its status: a status alone stays green when another rule or the error handler answers it (CODING_STANDARDS.md, #396 retro).",
+};
+
 // #370 retro item 2 (decision 8089819825): a test that asserts a refusal's `problems` and no status. The `code` and
 // `message` of a problem let it through both rules above, while the refusal's own go unread: three tests of #370 passed
 // them so in review S1. #371 retro item 1 (decision 8096644452): nor one that asserts the status and no body of its own,
@@ -324,9 +365,12 @@ const REFUSAL_PROBLEMS_ALONE = {
 };
 
 // #371 retro item 1 (decision 8096644452): a cap case built of one entry many times, which a rule on repeats may refuse too
-// (#371's review S2: 201 copies of one Return Line).
+// (#371's review S2: 201 copies of one Return Line). #398 retro item 4 (decision 8206692002): Array(n).fill(…) makes
+// copies too, and #398's cap case passed so. One inside a matcher, as .toEqual(Array(8).fill(201)), is an expected value.
 const CAP_OF_COPIES = {
-  selector: "CallExpression[callee.object.name='Array'][callee.property.name='from'] > ArrowFunctionExpression.arguments[params.length=0][body.type=/^(Identifier|Literal)$/]",
+  selector:
+    "CallExpression[callee.object.name='Array'][callee.property.name='from'] > ArrowFunctionExpression.arguments[params.length=0][body.type=/^(Identifier|Literal)$/], " +
+    "CallExpression[callee.property.name='fill'][callee.object.callee.name='Array']:not(CallExpression[callee.property.name=/^to[A-Z]/] *)",
   message: 'Make each entry over the cap distinct, such as () => ({ ...line, id: crypto.randomUUID() }): a rule on repeats may refuse copies (CODING_STANDARDS.md, #371 retro).',
 };
 
@@ -453,10 +497,86 @@ const REFUSAL_BODY_HALF_EXEMPT = [
   'apps/api/tests/integration/verification-round.test.ts',
 ];
 
+// Integration files from before REFUSAL_ANSWER_DROPPED (#396 retro).
+const REFUSAL_ANSWER_DROPPED_EXEMPT = [
+  'apps/api/tests/integration/asset-verification.test.ts',
+  'apps/api/tests/integration/assignment-conflict.test.ts',
+  'apps/api/tests/integration/assignment-correction.test.ts',
+  'apps/api/tests/integration/bulk-reassignment.test.ts',
+  'apps/api/tests/integration/catalog-list-maintenance.test.ts',
+  'apps/api/tests/integration/catalog-list.test.ts',
+  'apps/api/tests/integration/compatible-stock-material.test.ts',
+  'apps/api/tests/integration/due-date-extension.test.ts',
+  'apps/api/tests/integration/initial-assignment.test.ts',
+  'apps/api/tests/integration/loan-asset-list.test.ts',
+  'apps/api/tests/integration/loan-conflict.test.ts',
+  'apps/api/tests/integration/loan-correction.test.ts',
+  'apps/api/tests/integration/loan-list.test.ts',
+  'apps/api/tests/integration/loan-return.test.ts',
+  'apps/api/tests/integration/loan.test.ts',
+  'apps/api/tests/integration/material-issue-void-order.test.ts',
+  'apps/api/tests/integration/material-receipt-correction.test.ts',
+  'apps/api/tests/integration/material-receipt-void.test.ts',
+  'apps/api/tests/integration/material-receipt.test.ts',
+  'apps/api/tests/integration/material-request.test.ts',
+  'apps/api/tests/integration/material-return-without-request-order.test.ts',
+  'apps/api/tests/integration/negative-running-balance.test.ts',
+  'apps/api/tests/integration/not-returned.test.ts',
+  'apps/api/tests/integration/opening-balance-adjustment-holder-order.test.ts',
+  'apps/api/tests/integration/opening-balance-correction.test.ts',
+  'apps/api/tests/integration/opening-balance-replacement-holder-order.test.ts',
+  'apps/api/tests/integration/opening-balance.test.ts',
+  'apps/api/tests/integration/reassignment-from-verification.test.ts',
+  'apps/api/tests/integration/reassignment.test.ts',
+  'apps/api/tests/integration/reference-context.test.ts',
+  'apps/api/tests/integration/repair-asset-list.test.ts',
+  'apps/api/tests/integration/repair-conflict.test.ts',
+  'apps/api/tests/integration/repair-correction.test.ts',
+  'apps/api/tests/integration/repair-list.test.ts',
+  'apps/api/tests/integration/repair-outcome.test.ts',
+  'apps/api/tests/integration/repair-source-verification.test.ts',
+  'apps/api/tests/integration/repair.test.ts',
+  'apps/api/tests/integration/requestable-material-inactive.test.ts',
+  'apps/api/tests/integration/requestable-material-rename-details.test.ts',
+  'apps/api/tests/integration/requestable-material.test.ts',
+  'apps/api/tests/integration/retirement-conflict.test.ts',
+  'apps/api/tests/integration/retirement-correction.test.ts',
+  'apps/api/tests/integration/retirement.test.ts',
+  'apps/api/tests/integration/source-party-type-lists.test.ts',
+  'apps/api/tests/integration/stock-adjustment-order.test.ts',
+  'apps/api/tests/integration/stock-material-brand-category.test.ts',
+  'apps/api/tests/integration/stock-material-duplicate-correction.test.ts',
+  'apps/api/tests/integration/stock-material-inactive.test.ts',
+  'apps/api/tests/integration/stock-material-units.test.ts',
+  'apps/api/tests/integration/stock-material.test.ts',
+  'apps/api/tests/integration/unit-list.test.ts',
+  'apps/api/tests/integration/verification-correction.test.ts',
+  'apps/api/tests/integration/verification-discrepancy.test.ts',
+  'apps/api/tests/integration/verification-late-addition.test.ts',
+  'apps/api/tests/integration/verification-round-lifecycle.test.ts',
+  'apps/api/tests/integration/verification-round.test.ts',
+];
+
 // A later block replaces no-restricted-syntax whole, so the blocks on the integration files share these.
 const integrationRule = (...guards) => ({
-  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, REFUSAL_PROBLEMS_ALONE, CAP_OF_COPIES, ABSENCE_OF_A_NUMBER, ...guards],
+  'no-restricted-syntax': ['error', AFTER_ALL_TIMEOUT, REFUSAL_LOOP_NAMES_NO_RULE, REFUSAL_MESSAGE_ANY, REFUSAL_MESSAGE_ONE_WORD, REFUSAL_PROBLEMS_ALONE, CAP_OF_COPIES, ABSENCE_OF_A_NUMBER, ...guards],
 });
+
+// The rules that came after some integration files, each with those files: a ticket that touches one takes it off the list.
+const LATER_RULES = [
+  { guards: REFUSAL_BODY_HALF, exempt: REFUSAL_BODY_HALF_EXEMPT },
+  { guards: [REFUSAL_STATUS_ALONE], exempt: REFUSAL_STATUS_ALONE_EXEMPT },
+  { guards: [REFUSAL_ANSWER_DROPPED], exempt: REFUSAL_ANSWER_DROPPED_EXEMPT },
+];
+
+// One block for each set of those rules, none and all included, on the files that no rule of the set exempts. The last
+// block that takes a file decides its rules, and a set comes after each set it holds, so a file gets every rule that does
+// not exempt it.
+const laterRuleBlocks = LATER_RULES.reduce((sets, rule) => [...sets, ...sets.map((set) => [...set, rule])], [[]]).map((set) => ({
+  files: ['apps/api/tests/integration/**/*.ts'],
+  ignores: set.flatMap(({ exempt }) => exempt),
+  rules: integrationRule(...set.flatMap(({ guards }) => guards)),
+}));
 
 export default tseslint.config(
   {
@@ -615,6 +735,15 @@ export default tseslint.config(
     rules: apiRuleOwning(WRITES_TO_STOCK_ADJUSTMENT_TABLES, READS_STOCK_ADJUSTMENT_TABLES),
   },
   {
+    // F014-T1 (#393): the Stocktake module, which owns 0039's Stocktake tables.
+    files: ['apps/api/src/services/stocktake*.ts'],
+    rules: apiRuleOwning(READS_STOCKTAKE_TABLES),
+  },
+  {
+    files: ['apps/api/src/services/stocktake-round.service.ts', 'apps/api/src/services/stocktake-count.service.ts'],
+    rules: apiRuleOwning(WRITES_TO_STOCKTAKE_TABLES, READS_STOCKTAKE_TABLES),
+  },
+  {
     // The modules that wrote is_current before the #276 retro: its writes, the page's list of every pair, the
     // offered and Request Unit reads, and the one source itself.
     files: [
@@ -663,28 +792,7 @@ export default tseslint.config(
     files: ['apps/web/tests/e2e/asset.spec.ts'],
     rules: { 'no-restricted-syntax': ['error', ...E2E_GUARDS] },
   },
-  {
-    // Every integration file. The three blocks after it add REFUSAL_BODY_HALF (#206 retro) and REFUSAL_STATUS_ALONE
-    // (#342 retro) to the files each rule does not exempt: the files on its list come from before it, and a ticket that
-    // touches one takes it off the list.
-    files: ['apps/api/tests/integration/**/*.ts'],
-    rules: integrationRule(),
-  },
-  {
-    files: ['apps/api/tests/integration/**/*.ts'],
-    ignores: REFUSAL_BODY_HALF_EXEMPT,
-    rules: integrationRule(...REFUSAL_BODY_HALF),
-  },
-  {
-    files: ['apps/api/tests/integration/**/*.ts'],
-    ignores: REFUSAL_STATUS_ALONE_EXEMPT,
-    rules: integrationRule(REFUSAL_STATUS_ALONE),
-  },
-  {
-    files: ['apps/api/tests/integration/**/*.ts'],
-    ignores: [...REFUSAL_BODY_HALF_EXEMPT, ...REFUSAL_STATUS_ALONE_EXEMPT],
-    rules: integrationRule(...REFUSAL_BODY_HALF, REFUSAL_STATUS_ALONE),
-  },
+  ...laterRuleBlocks,
   {
     // The helpers that set tests up, which hold no test of their own.
     files: ['apps/api/tests/integration/support/**/*.ts'],

@@ -1,4 +1,4 @@
-import { thaiDate } from './assignmentFacts';
+import { thaiDate, thaiDateTime } from './assignmentFacts';
 import { holderOf, type InEffectHolder, type InEffectHolders } from './inEffectHolder';
 import { BASE_UNIT_LABEL, CURRENT_STOCK_LABEL, INACTIVE_LABEL, MINIMUM_STOCK_LABEL, NO_STOCK_MOVEMENT_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, WHOLE_NUMBER_UNIT_LABEL } from './materialFacts';
 import { ISSUE_DATE_LABEL, ISSUED_QUANTITY_LABEL, issueNumberLine, MATERIAL_ISSUE_LABEL, REMAINING_TO_ISSUE_LABEL, type NamedMaterialReturn } from './materialIssueFacts';
@@ -16,6 +16,8 @@ import { RETURN_DATE_LABEL, RETURN_MATERIAL_LABEL, UNUSABLE_LABEL, USABLE_LABEL 
 import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
 import { REPLACE_LABEL, REPLACEABLE_LABEL } from './replacementFacts';
 import { COMPATIBLE_STOCK_MATERIAL_LABEL, END_COMPATIBLE_STOCK_MATERIAL_LABEL, REQUEST_UNIT_LABEL } from './requestableMaterialFacts';
+import { CITED_COUNT_STATE_TEXTS } from './stockAdjustmentFacts';
+import { ADJUSTED_LABEL, COUNT_DIFFERENCE_LABEL, COUNT_RESULT_LABELS, countDifferenceLine, CURRENT_COUNT_LABEL, NOT_COUNTED_LABEL, STOCKTAKE_ROUND_LABEL } from './stocktakeFacts';
 
 // #367 (#365): why a material write was refused, in Thai, from the problem's code and figures. The API's codes are in
 // apps/api/src/services/refusal-reason.ts; tests/e2e/support/refusal-reasons.ts fails the typecheck when one of them, or
@@ -27,11 +29,16 @@ type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEf
 // The Request Unit a Requested Item's quantities are in.
 type InRequestUnit = { request_unit: { name: string } };
 
+// The current count of a Stocktake Item (F014-T6, #398).
+type CurrentCount = { count_difference: string; base_unit: { name: string } };
+
 // Each code with the figures its text needs.
 interface ReasonFigures {
   REQUIRED: unknown;
   NOT_A_DATE: unknown;
   AFTER_TODAY: { today: string };
+  BEFORE_ITEM_JOINED: { joined_at: string };
+  AFTER_NOW: { now: string };
   TOO_LONG: { max_length: number };
   CONTROL_CHARACTERS: unknown;
   NO_LINE: unknown;
@@ -102,6 +109,12 @@ interface ReasonFigures {
   REPEATED_ISSUE_LINE: { stock_material: { name: string }; issue_number: string; is_usable: boolean };
   REPEATED_RETURNED_STOCK_MATERIAL: { stock_material: { name: string }; is_usable: boolean };
   REPEATED_ADJUSTED_STOCK_MATERIAL: { stock_material: { name: string } };
+  UNKNOWN_COUNT: unknown;
+  COUNT_OF_ANOTHER_STOCK_MATERIAL: { stock_material: { name: string } };
+  COUNT_VOIDED: { current_count: CurrentCount | null };
+  COUNT_NOT_CURRENT: { current_count: CurrentCount };
+  COUNT_WITHOUT_DIFFERENCE: unknown;
+  COUNT_ALREADY_CITED: { in_effect_stock_adjustment: { adjustment_number: string } };
 }
 
 export type RefusalReason = { [Code in keyof ReasonFigures]: { code: Code } & ReasonFigures[Code] }[keyof ReasonFigures];
@@ -142,6 +155,10 @@ const usableLabel = (isUsable: boolean): string => (isUsable ? USABLE_LABEL : UN
 // The names of `records`, each in quotes.
 const quotedNames = (records: { name: string }[]): string => records.map(({ name }) => `"${name}"`).join(', ');
 
+// What to do with a line that may not cite its count (F014-T6, #398), and what the count of its Stocktake Item is now.
+const CHOOSE_COUNT_AGAIN = `ให้ลบรายการนี้ หากยังต้องปรับยอด ให้เลือกใหม่จาก${STOCKTAKE_ROUND_LABEL}`;
+const countNow = (count: CurrentCount | null): string => `${CURRENT_COUNT_LABEL}ขณะนี้: ${count === null ? NOT_COUNTED_LABEL : countDifferenceLine(count.count_difference, count.base_unit.name)}`;
+
 // Each code's text, given what `names` calls the problem's field and its line; null when it names a kind of record not
 // known here.
 type ReasonText<Figures> = (figures: Figures, field: string, names: RefusalNames, line: string) => string | null;
@@ -150,6 +167,9 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   REQUIRED: (_, field) => `ยังไม่ได้ระบุ${field}`,
   NOT_A_DATE: (_, field) => `${field}ยังไม่ได้ระบุหรือไม่ใช่วันที่ที่ถูกต้อง`,
   AFTER_TODAY: ({ today }, field) => `${field}ต้องไม่หลังวันนี้ (${thaiDate(today)})`,
+  // #394: the count form's Counted At.
+  BEFORE_ITEM_JOINED: ({ joined_at }, field) => `${field}ต้องไม่ก่อนเวลาที่รายการนี้เข้ารอบ (${thaiDateTime(joined_at)})`,
+  AFTER_NOW: ({ now }, field) => `${field}ต้องไม่หลังเวลานี้ (${thaiDateTime(now)})`,
   TOO_LONG: ({ max_length }, field) => `${field}ยาวได้ไม่เกิน ${max_length} ตัวอักษร`,
   CONTROL_CHARACTERS: (_, field) => `${field}มีอักขระที่ใช้ไม่ได้`,
   NO_LINE: () => 'ต้องมีอย่างน้อย 1 รายการ',
@@ -263,6 +283,14 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
     `มี ${stock_material.name} ${usableLabel(is_usable)} จาก${MATERIAL_ISSUE_LABEL} ${issueNumberLine(issue_number)} มากกว่า 1 รายการ`,
   REPEATED_RETURNED_STOCK_MATERIAL: ({ stock_material, is_usable }) => `มี ${stock_material.name} ${usableLabel(is_usable)} มากกว่า 1 รายการ`,
   REPEATED_ADJUSTED_STOCK_MATERIAL: ({ stock_material }) => `มี ${stock_material.name} มากกว่า 1 รายการ`,
+  // F014-T6 (#398): the count a line of the Stock Adjustment form cites; a Stock Adjustment that cites it already follows as
+  // a link (InEffectHolderLink).
+  UNKNOWN_COUNT: () => `ไม่พบ${CURRENT_COUNT_LABEL}ที่อ้างถึง ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_OF_ANOTHER_STOCK_MATERIAL: ({ stock_material }) => `${CURRENT_COUNT_LABEL}ที่อ้างถึงเป็นของ "${stock_material.name}" ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_VOIDED: ({ current_count }) => `${CITED_COUNT_STATE_TEXTS.VOIDED} (${countNow(current_count)}) ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_NOT_CURRENT: ({ current_count }) => `${CITED_COUNT_STATE_TEXTS.REPLACED} (${countNow(current_count)}) ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_WITHOUT_DIFFERENCE: () => `${CURRENT_COUNT_LABEL}ที่อ้างถึง${COUNT_RESULT_LABELS.match} ไม่มี${COUNT_DIFFERENCE_LABEL}ให้ปรับยอด ให้ลบรายการนี้`,
+  COUNT_ALREADY_CITED: () => `${CURRENT_COUNT_LABEL}ที่อ้างถึง${ADJUSTED_LABEL} ให้ลบรายการนี้`,
 };
 
 /**

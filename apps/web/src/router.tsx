@@ -42,6 +42,9 @@ import { ReplacementDetail } from './pages/ReplacementDetail';
 import { StockAdjustmentCreate } from './pages/StockAdjustmentCreate';
 import { StockAdjustmentDetail } from './pages/StockAdjustmentDetail';
 import { StockAdjustmentList } from './pages/StockAdjustmentList';
+import { StocktakeItemDetail } from './pages/StocktakeItemDetail';
+import { StocktakeRoundDetail } from './pages/StocktakeRoundDetail';
+import { StocktakeRoundList } from './pages/StocktakeRoundList';
 import { MaterialIssueList } from './pages/MaterialIssueList';
 import { MaterialIssueDetail } from './pages/MaterialIssueDetail';
 import { MaterialIssueCorrect } from './pages/MaterialIssueCorrect';
@@ -540,6 +543,20 @@ export const routes: RouteObject[] = [
   {
     path: '/stock-adjustments/:id',
     element: <StockAdjustmentDetail />,
+  },
+  // F014-T1 (#393, #392 Q18): "รอบตรวจนับวัสดุ", the Stocktake Rounds, and each one's page
+  {
+    path: '/stocktake-rounds',
+    element: <StocktakeRoundList />,
+  },
+  {
+    path: '/stocktake-rounds/:id',
+    element: <StocktakeRoundDetail />,
+  },
+  // F014-T2 (#394): a Stocktake Item's page, where it is counted
+  {
+    path: '/stocktake-rounds/:id/items/:itemId',
+    element: <StocktakeItemDetail />,
   },
 ];
 

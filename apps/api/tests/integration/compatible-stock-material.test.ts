@@ -534,18 +534,18 @@ describe('Compatible Stock Material (Seam A - F009-T2)', () => {
   });
 
   describe('permissions (Q18, P9)', () => {
-    it('lets the Supply Officer, the Administrator and the Read-only User read the Compatible Stock Materials, and no one else', async () => {
+    it('lets the Supply Officer, the Administrator, the Read-only User and Verification Staff read the Compatible Stock Materials, and no one else', async () => {
       const requestable = await requestableIn(ream);
       const paper = await stockMaterialIn(ream, { name: 'กระดาษที่ทุกคนไม่ควรเห็น' });
       expect((await add(requestable, paper)).statusCode).toBe(200);
       const url = `/requestable-materials/${requestable}`;
 
-      for (const viewer of [officer, admin, readonly]) {
+      for (const viewer of [officer, admin, readonly, staff]) {
         const res = await api.get(viewer, url);
         expect(res.statusCode).toBe(200);
         expect(res.json().compatible_stock_materials[0].name).toBe('กระดาษที่ทุกคนไม่ควรเห็น');
       }
-      for (const other of [custodian, staff, maintainer]) {
+      for (const other of [custodian, maintainer]) {
         const res = await api.get(other, url);
         expect(res.statusCode).toBe(403);
         expect(res.body).not.toContain('กระดาษที่ทุกคนไม่ควรเห็น');

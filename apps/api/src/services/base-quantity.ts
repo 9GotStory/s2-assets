@@ -3,7 +3,7 @@ import type { StockMaterialUnit } from './stock-material-read.service.ts';
 
 // The normalize function of #175 (Q8): a quantity in any Unit of a Stock Material becomes its Base Quantity
 // with the Conversion Snapshot it used (MC-06, MC-07, MC-08, MC-09), or is refused. Features 010 to 014 call
-// it for every stock-affecting transaction; nothing calls it over HTTP in Feature 008.
+// it for every stock-affecting transaction, and Feature 014 for a count (F014-T2, #394), which moves no stock.
 
 // One Unit of a Stock Material, as its read gives it.
 export type QuantityUnit = Pick<StockMaterialUnit, 'unit_id' | 'is_base' | 'conversion_factor' | 'whole_number_only' | 'is_active'>;
@@ -31,6 +31,8 @@ export type QuantityRefusal =
   | 'UNKNOWN_CONVERSION_FACTOR'
   | DecimalRefusal
   | 'NOT_GREATER_THAN_ZERO'
+  // Where a quantity may be 0, as a Physical Quantity may (F014-T2, #394 R4).
+  | 'LESS_THAN_ZERO'
   | 'FRACTION_IN_WHOLE_NUMBER_UNIT'
   | 'BASE_QUANTITY_TOO_MANY_DECIMAL_PLACES'
   | 'BASE_QUANTITY_OUT_OF_RANGE'
@@ -47,7 +49,8 @@ const storedFactor = (unitId: string, stored: string): bigint => {
   return factor.scaled;
 };
 
-export const normalizeQuantity = (units: readonly QuantityUnit[], unitId: string, quantity: string): NormalizeResult => {
+// `zeroAllowed` takes a quantity of 0, a count of nothing (MST-04); every stock-affecting transaction refuses it.
+export const normalizeQuantity = (units: readonly QuantityUnit[], unitId: string, quantity: string, { zeroAllowed = false }: { zeroAllowed?: boolean } = {}): NormalizeResult => {
   const baseUnits = units.filter((unit) => unit.is_base);
   if (baseUnits.length !== 1) {
     throw new Error(`a Stock Material has one Base Unit, not ${baseUnits.length}`);
@@ -64,7 +67,10 @@ export const normalizeQuantity = (units: readonly QuantityUnit[], unitId: string
   if (!parsed.ok) {
     return parsed;
   }
-  if (parsed.scaled <= 0n) {
+  if (parsed.scaled < 0n && zeroAllowed) {
+    return { ok: false, reason: 'LESS_THAN_ZERO' };
+  }
+  if (parsed.scaled <= 0n && !zeroAllowed) {
     return { ok: false, reason: 'NOT_GREATER_THAN_ZERO' };
   }
   if (unit.whole_number_only && !isWhole(parsed.scaled)) {

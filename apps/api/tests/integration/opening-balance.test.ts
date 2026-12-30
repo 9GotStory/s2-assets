@@ -544,7 +544,7 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
       expect((await listOf(`search=${encodeURIComponent(tag)}`, officer)).can_manage).toBe(true);
       const refused = await api.get(readonly, '/opening-balances?state=cancelled');
       expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('state') });
+      expect(refused.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Invalid query: state: ') });
     });
 
     it('splits two Opening Balances recorded at the same moment across a page break by id', async () => {
@@ -672,7 +672,7 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
     it('lets every material:view holder read and only the Supply Officer write; every other role is refused on every route, and nothing is written', async () => {
       const paper = await stocked();
       const id = await draft({ source: 'สิทธิ์', lines: [line(paper.id, paper.ream, '1')] });
-      for (const reader of [officer, admin, readonly]) {
+      for (const reader of [officer, admin, readonly, staff]) {
         expect((await api.get(reader, '/opening-balances')).statusCode).toBe(200);
         expect((await api.get(reader, `/opening-balances/${id}`)).statusCode).toBe(200);
       }
@@ -688,7 +688,7 @@ describe('Opening Balance (Seam A - F010-T2)', () => {
           expect(res.statusCode).toBe(403);
         }
       }
-      for (const actor of [requester, custodian, staff, maintainer]) {
+      for (const actor of [requester, custodian, maintainer]) {
         for (const url of ['/opening-balances', `/opening-balances/${id}`, `/stock-materials/${paper.id}`, '/stock-materials']) {
           const res = await api.get(actor, url);
           expect(res.statusCode).toBe(403);

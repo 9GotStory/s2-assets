@@ -9,6 +9,7 @@ import { RECEIVE_MATERIAL_LABEL } from '../components/materialReceiptFacts';
 import { ISSUE_MATERIAL_LABEL } from '../components/materialIssueFacts';
 import { RETURN_MATERIAL_LABEL } from '../components/materialReturnFacts';
 import { STOCK_ADJUSTMENT_LABEL } from '../components/stockAdjustmentFacts';
+import { STOCKTAKE_ROUND_LABEL } from '../components/stocktakeFacts';
 import { CREATE_MATERIAL_REQUEST_LABEL, MATERIAL_REQUEST_LABEL, MY_MATERIAL_REQUESTS_LABEL, REQUEST_MATERIALS_LABEL } from '../components/materialRequestFacts';
 
 export interface SafeUser {
@@ -754,6 +755,23 @@ export const Dashboard: React.FC = () => {
                   {STOCK_ADJUSTMENT_LABEL}
                 </Link>
               )}
+              {/* F014-T1 (#393, #392 Q18): the Stocktake Rounds, read with material:view as the Stock Materials are. */}
+              <Link
+                to="/stocktake-rounds"
+                id="nav-stocktake-round-list"
+                style={{
+                  display: 'inline-block',
+                  padding: '0.5rem 1rem',
+                  backgroundColor: '#4b5563',
+                  color: '#ffffff',
+                  textDecoration: 'none',
+                  borderRadius: '4px',
+                  fontSize: '0.875rem',
+                  fontWeight: 500,
+                }}
+              >
+                {STOCKTAKE_ROUND_LABEL}
+              </Link>
             </div>
           </section>
         )}

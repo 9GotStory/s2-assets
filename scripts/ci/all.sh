@@ -15,7 +15,8 @@
 #
 # The parts: security-scan.sh, quality.sh, integration.sh in quarters, and e2e.sh by whole spec files, since a spec's
 # journeys continue one another. Each part's result is kept in $XDG_STATE_HOME/s2-assets-ci/all (~/.local/state by
-# default) for the HEAD, tree and base it ran on, so a call takes up where the last one ended or was stopped. A new
+# default) for the HEAD, tree and base it ran on, so a call takes up where the last one ended or was stopped. A second
+# call for them while one runs exits 4: in #393 two calls sent together ran the same part (#393 retro). A new
 # commit or an edit starts over. Once the table is out, the next call runs the failed parts again, and the
 # table keeps the failure beside the pass.
 #
@@ -23,9 +24,9 @@
 # as with the code, and it takes about a minute. When it fails, the other jobs are not run, because its
 # fix changes the tree they would test: a lockfile, a Containerfile or an exception. Once it passes,
 # every other part runs, so one failure does not hide another. Each part's log goes in a new
-# temporary directory. The exit status is 0 when every part passed, 1 when one failed, 2 for a usage error and 3 when
-# parts are left. Each job takes the host's job lock itself (common.sh), so this script sources
-# nothing from there: holding the lock here would leave the first job waiting for it.
+# temporary directory. The exit status is 0 when every part passed, 1 when one failed, 2 for a usage error, 3 when
+# parts are left and 4 when another call runs them. Each job takes the host's job lock itself (common.sh), so this
+# script sources nothing from there: holding the lock here would leave the first job waiting for it.
 #
 # Leave the tree as it is while a call runs: e2e.sh copies the tree when its job starts. When HEAD or the tree
 # at a part's end differs from the call's start, or git cannot tell, the part is void and the call fails
@@ -77,8 +78,9 @@ part quality 300 scripts/ci/quality.sh ${base:+--base "$base"}
 for shard in 1 2 3 4; do
   part "integration-$shard" 420 scripts/ci/integration.sh tests/integration "--shard=$shard/4"
 done
-# Spec files in the order of their names, 300 KB at most to a part, as a spec's time grows with its length: in #370 the
-# two longest, 265 and 284 KB, took 345 and 245 s.
+# Spec files in the order of their names, 200 KB at most to a part, a longer one alone, as a spec's time grows with its
+# length: in #370 the two longest, 265 and 284 KB, took 345 and 245 s, and in #393 a part of 212 KB took 10.7 minutes at
+# a load of about 20, past the call's 10 (#393 retro, decision 8143738308).
 specs=()
 size=0
 group=1
@@ -90,7 +92,7 @@ add_journeys() {
 for spec in apps/web/tests/e2e/*.spec.ts; do
   [[ $spec != */auth.spec.ts ]] || continue
   bytes=$(wc -c <"$spec")
-  ((size + bytes <= 300 * 1024)) || add_journeys
+  ((size + bytes <= 200 * 1024)) || add_journeys
   specs+=("tests/e2e/${spec##*/}")
   size=$((size + bytes))
 done
@@ -102,6 +104,9 @@ base_commit=none
 key=${started_on//[^0-9a-zA-Z]/-}
 results=${XDG_STATE_HOME:-$HOME/.local/state}/s2-assets-ci/all/$key-base-$base_commit
 mkdir -p "$results"
+# The parts run without descriptor 8, so that nothing one leaves running holds the lock.
+exec 8>"$results/running"
+flock --nonblock 8 || { echo "all.sh: another call runs these parts: wait for its end, then run $again" >&2; exit 4; }
 
 # Runs one part: $1 names it, the rest is its command. It keeps its result once the part has ended.
 run_part() {
@@ -114,7 +119,7 @@ run_part() {
     e2e-*) pattern='^ *[0-9]+ (passed|failed|flaky|skipped|did not run)' ;;
   esac
   echo "all.sh: $name: running, log in $log"
-  "$@" >"$log" 2>&1 || result=failed
+  "$@" >"$log" 2>&1 8>&- || result=failed
   if [[ $(snapshot) != "$started_on" ]]; then
     echo "all.sh: VOID: HEAD or the tree changed while $name ran, so it may have tested different code. Its result is not" \
       "kept: leave the tree alone and run $again again" >&2

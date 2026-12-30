@@ -22,6 +22,7 @@ import { MaterialReceiptService } from '../../../api/src/services/material-recei
 import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
 import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { holdRead } from './support/held-read.ts';
+import { readAgain, twoFrames } from './support/page-state.ts';
 import { thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
@@ -727,7 +728,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // A read again of the same page that fails hides what the list showed, as a grant lost meanwhile would, and is
     // offered again.
     const againList = await holdRead(page, listUrl);
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await readAgain(page);
     await againList.fail(500);
     await expect(page.locator('#material-return-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดรับคืนวัสดุ');
     await expect(page.locator('#material-return-list-table, #material-return-list-count')).toHaveCount(0);
@@ -764,10 +765,9 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     await expect(page.locator('#material-return-note-fact')).toHaveText('คืนจากฝ่ายธุรการ');
     await expect(page.locator('[data-testid="material-return-line-0"] td')).toHaveText([/^เลขที่จ่าย \d+$/, 'ปากกา (คลัง)', 'ใช้ต่อได้', '6 ด้าม', '0.5 กล่อง', '6 ด้าม']);
 
-    // A read again that fails hides what the page showed, and is offered again. React Query reads again on the window's
-    // visibilitychange, which a page coming back to view sends.
+    // A read again that fails hides what the page showed, and is offered again.
     const againRead = await holdRead(page, pageUrl);
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await readAgain(page);
     await againRead.fail(500);
     await expect(page.locator('#material-return-page-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลรับคืนวัสดุ ลองใหม่');
     await expect(heading).toHaveCount(0);
@@ -959,6 +959,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
 
     // A line with no quantity, then no วันที่รับคืน, are stopped too (#335 R14).
     await page.locator(`[data-testid="material-return-choose-${colored}"]`).click();
+    await expect(page.locator('[data-testid="return-line-0"]')).toBeVisible();
     await page.locator('#material-return-review').click();
     await expect(page.locator('#material-return-entry-error')).toHaveText('กรุณากรอกจำนวนที่รับคืนทุกรายการ');
     await page.locator('#return-line-quantity-0').fill('0.5');
@@ -3014,11 +3015,16 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const count = page.locator('#stock-adjustment-list-count');
     // The dashboard offers "ปรับยอดวัสดุ" to whoever's read of the list answers: when that read fails, the other links
     // of the materials show and "ปรับยอดวัสดุ" does not.
-    const probeRead = await holdRead(page, listUrl);
+    // Every read fails until the absence is seen: StrictMode gives the first up, and its second may leave after a held
+    // read is answered (#399 retro, CI run 52697309126).
+    await page.route(listUrl, (route) => route.fulfill({ status: 500, body: '{}' }));
+    const refused = page.waitForEvent('requestfinished', (request) => listUrl.test(request.url()));
     await page.goto(`${targetBaseUrl}/dashboard`);
-    await probeRead.fail(500);
+    await refused;
     await expect(page.locator('#nav-stock-material-list')).toBeVisible();
+    await twoFrames(page);
     await expect(page.locator('#nav-stock-adjustment-list')).toHaveCount(0);
+    await page.unroute(listUrl);
     const firstRead = await holdRead(page, listUrl);
     await page.goto(`${targetBaseUrl}/stock-adjustments`);
     await expect(listLoading).toBeVisible();
@@ -3053,7 +3059,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     // A read again of the same page that fails hides what the list showed, as a grant lost meanwhile would, and is
     // offered again.
     const againList = await holdRead(page, listUrl);
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await readAgain(page);
     await againList.fail(500);
     await expect(page.locator('#stock-adjustment-list-error')).toContainText('เกิดข้อผิดพลาดในการโหลดปรับยอดวัสดุ');
     await expect(page.locator('#stock-adjustment-list-table, #stock-adjustment-list-count')).toHaveCount(0);
@@ -3089,7 +3095,7 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
 
     // A read again that fails hides what the page showed, and is offered again.
     const againRead = await holdRead(page, pageUrl);
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await readAgain(page);
     await againRead.fail(500);
     await expect(page.locator('#stock-adjustment-page-error')).toHaveText('เกิดข้อผิดพลาดในการโหลดข้อมูลปรับยอดวัสดุ ลองใหม่');
     await expect(heading).toHaveCount(0);
