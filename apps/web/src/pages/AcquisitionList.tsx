@@ -150,7 +150,7 @@ const AcquisitionListContent: React.FC = () => {
                           <td style={{ ...cellStyle, overflowWrap: 'anywhere' }}>{acquisition.source_reference ?? '-'}</td>
                           <td style={{ ...cellStyle, textAlign: 'right', whiteSpace: 'nowrap' }}>{acquisitionTotal(acquisition) ?? '-'}</td>
                           <td style={{ ...cellStyle, minWidth: '12rem', whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{acquisition.notes ?? '-'}</td>
-                          <td style={{ ...cellStyle, textAlign: 'right' }}>{acquisition.asset_count ?? '-'}</td>
+                          <td style={{ ...cellStyle, textAlign: 'right' }}>{acquisition.asset_count}</td>
                         </tr>
                       ))}
                     </tbody>

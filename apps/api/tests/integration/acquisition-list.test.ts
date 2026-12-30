@@ -130,6 +130,8 @@ describe('The Acquisition list (Seam A - #420)', () => {
       await api.pool.query('UPDATE acquisitions SET recorded_at = (SELECT recorded_at FROM acquisitions WHERE id = $1) WHERE id = $2', [second, third]);
       const [tiedFirst, tiedSecond] = [second, third].sort().reverse();
 
+      expect(await idsOf({ search: tag })).toEqual([fourth, tiedFirst, tiedSecond, first]);
+
       const page = await list({ search: tag, limit: '2' });
       expect(page.items.map(({ id }: { id: string }) => id)).toEqual([fourth, tiedFirst]);
       expect(page).toMatchObject({ limit: 2, offset: 0, total_count: 4, has_more: true });

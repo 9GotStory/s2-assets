@@ -30,18 +30,18 @@ export interface AcquisitionList {
 export const ACQUISITION_SEARCH_MAX_LENGTH = 500;
 export const ACQUISITION_SEARCH_HINT = 'ค้นหาจากประเภท เอกสารอ้างอิง หรือหมายเหตุ';
 
-/** "125,000.50 THB": the total of the whole Acquisition, grouped by thousands, or null when not recorded. */
+/** "125,000.50 THB": the total of the whole Acquisition, grouped by thousands, or null when not recorded. A total is saved with its currency. */
 export const acquisitionTotal = ({ total_amount: total, currency }: AcquisitionFacts): string | null => {
   if (total === null) {
     return null;
   }
   const [whole, fraction] = total.split('.');
-  return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${fraction} ${currency ?? 'THB'}`;
+  return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${fraction} ${currency}`;
 };
 
 /** One line that tells an Acquisition from the others: its type, date, source reference and total, those it has, or else its notes. */
 export const acquisitionLine = (acquisition: AcquisitionFacts): string => {
   const { acquisition_type: type, acquisition_date: date, source_reference: reference, notes } = acquisition;
   const facts = [type, date === null ? null : thaiDate(date), reference, acquisitionTotal(acquisition)].filter((fact) => fact !== null);
-  return facts.length > 0 ? facts.join(' · ') : (notes ?? '');
+  return (facts.length > 0 ? facts : [notes]).join(' · ');
 };

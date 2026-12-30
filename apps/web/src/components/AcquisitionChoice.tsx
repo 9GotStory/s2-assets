@@ -135,12 +135,12 @@ const AcquisitionChoiceContent: React.FC<AcquisitionChoiceProps> = ({ idPrefix, 
           กำลังค้นหาการได้มา...
         </p>
       )}
-      {list && list.items.length === 0 && (
+      {list?.items.length === 0 && (
         <p id={`${idPrefix}-choices-empty`} style={messageStyle}>
           ไม่พบการได้มาที่ค้นหา
         </p>
       )}
-      {list && list.items.length > 0 && (
+      {list && (
         <ul id={`${idPrefix}-choices`} style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 0 0' }}>
           {list.items.map((choice) => (
             <li key={choice.id} data-testid={`${idPrefix}-choice-${choice.id}`} style={{ padding: '0.375rem 0', fontSize: '0.875rem' }}>

@@ -1,5 +1,6 @@
 import { test, expect, type Route } from '@playwright/test';
 import { actorSwitch } from './support/actors.ts';
+import { holdRead } from './support/held-read.ts';
 import { startJourneyStack, type JourneyStack } from './support/journey-stack.ts';
 import { expectNoSidewaysScroll, readAgain } from './support/page-state.ts';
 import { retry, thai } from './support/refusal-journey.ts';
@@ -50,7 +51,13 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await page.goto(`${targetBaseUrl}/dashboard`);
     await page.locator('#nav-acquisition-list').click();
     await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions`);
-    await expect(page.locator('#acquisition-list-empty')).toHaveText('ยังไม่มีการได้มาที่บันทึกไว้');
+    const empty = page.locator('#acquisition-list-empty');
+    await expect(empty).toHaveText('ยังไม่มีการได้มาที่บันทึกไว้');
+    await expect(count).toHaveCount(0);
+    for (const query of ['without_asset=true', 'search=x']) {
+      await page.goto(`${targetBaseUrl}/acquisitions?${query}`);
+      await expect(empty).toHaveText('ไม่พบการได้มาที่ค้นหา');
+    }
 
     // The first recorded is linked to an Asset; 25 more, the last with its notes alone, push it to a second page.
     const donated = await recordAcquisition({ acquisition_type: 'รับบริจาค', acquisition_date: '2026-03-20', total_amount: '1250000.50', currency: 'THB', source_reference: 'หนังสือบริจาค ๑๒', notes: 'โต๊ะประชุม\nพร้อมเก้าอี้' });
@@ -59,17 +66,33 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
       await recordAcquisition({ acquisition_type: 'จัดซื้อ', source_reference: `ใบสั่งซื้อที่ ${n}` });
     }
     const notesOnly = await recordAcquisition({ notes: 'ของเดิมก่อนมีระบบ' });
-    await page.reload();
+    // An address with a page that is none opens the first.
+    for (const offset of ['abc', '-5']) {
+      await page.goto(`${targetBaseUrl}/acquisitions?offset=${offset}`);
+      await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+    }
+    await page.goto(`${targetBaseUrl}/acquisitions?offset=5`);
+    await expect(count).toHaveText('รายการที่ 6–26 จาก 26');
+    await page.locator('#acquisition-list-previous').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions`);
 
     await expect(table.locator('thead th')).toHaveText(['วันที่ได้มา', 'ประเภท', 'เอกสารอ้างอิง', 'มูลค่ารวมทั้งชุด', 'หมายเหตุ', 'จำนวนครุภัณฑ์ที่เชื่อม']);
     await expect(rows).toHaveCount(25);
     await expect(rows.first().locator('td')).toHaveText(['ไม่ระบุวันที่', '-', '-', '-', 'ของเดิมก่อนมีระบบ', '0']);
     await expect(rows.nth(1).locator('td').nth(2)).toHaveText('ใบสั่งซื้อที่ 24');
     await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+    await expect(page.locator('#acquisition-list-previous')).toBeDisabled();
     await expectNoSidewaysScroll(page);
 
+    // The page shown stays until the next one is read.
+    const loading = page.getByText('กำลังโหลดรายการการได้มา...');
+    await expect(loading).toHaveCount(0);
+    const nextPage = await holdRead(page, /\/acquisitions\?.*offset=25/);
     await page.locator('#acquisition-list-next').click();
     await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions?offset=25`);
+    await expect(loading).toBeVisible();
+    await expect(rows).toHaveCount(25);
+    await nextPage.release();
     await expect(count).toHaveText('รายการที่ 26–26 จาก 26');
     await expect(rows.locator('td')).toHaveText([thai('2026-03-20'), 'รับบริจาค', 'หนังสือบริจาค ๑๒', '1,250,000.50 THB', 'โต๊ะประชุม พร้อมเก้าอี้', '1']);
     await expect(page.locator('#acquisition-list-next')).toBeDisabled();
@@ -83,7 +106,7 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await expect(count).toHaveText('รายการที่ 1–25 จาก 25');
     await page.locator('#acquisition-search').fill('โต๊ะประชุม');
     await page.locator('#acquisition-search-submit').click();
-    await expect(page.locator('#acquisition-list-empty')).toHaveText('ไม่พบการได้มาที่ค้นหา');
+    await expect(empty).toHaveText('ไม่พบการได้มาที่ค้นหา');
     await withoutAsset.click();
     await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions?${new URLSearchParams({ search: 'โต๊ะประชุม' })}`);
     await expect(rows).toHaveCount(1);
@@ -105,6 +128,7 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
 
     // The session gone, the next page asks for a sign-in; a Supply Officer, who reads no Acquisition, is told so.
     await page.goto(`${targetBaseUrl}/acquisitions`);
+    await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
     await signOutAfterRead(table);
     await page.locator('#acquisition-list-next').click();
     await expect(page).toHaveURL(`${targetBaseUrl}/login`);
@@ -123,30 +147,66 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     const search = page.locator('#acquisition-search');
     const choices = page.locator('#acquisition-choices li');
     const chosen = page.locator('#acquisition-chosen');
+    const more = page.locator('#acquisition-choices-more');
+    const searching = page.getByText('กำลังค้นหาการได้มา...');
+    const empty = page.locator('#acquisition-choices-empty');
+    const loadingChosen = page.getByText('กำลังโหลดการได้มาที่เลือก...');
     await loginAs(context, custodianUserId);
 
+    // The searches the page has asked for.
+    const searches: string[] = [];
+    page.on('request', (request) => {
+      if (/\/acquisitions\?/.test(request.url())) {
+        searches.push(request.url());
+      }
+    });
     await page.goto(`${targetBaseUrl}/assets/register`);
     await page.locator('input#name').fill('ตู้เหล็กสี่ลิ้นชัก');
     await expect(page.locator('#acquisition-choice legend')).toHaveText('การได้มาที่เชื่อมโยง');
     await expect(chosen).toHaveCount(0);
+    expect(searches).toEqual([]);
 
     // With no text, the ten last recorded of all show.
+    const firstSearch = await holdRead(page, /\/acquisitions\?/);
     await page.locator('#acquisition-search-submit').click();
-    await expect(page.locator('#acquisition-choices-more')).toHaveText('แสดง 10 รายการล่าสุดจาก 37 รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น');
+    await expect(searching).toBeVisible();
+    await firstSearch.release();
+    await expect(more).toHaveText('แสดง 10 รายการล่าสุดจาก 37 รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น');
     await expect(choices.first()).toHaveText('ตู้เหล็กล็อตที่ 9');
+    await expect(searching).toHaveCount(0);
+    await expect(empty).toHaveCount(0);
 
     // Enter searches and does not save; the ten last recorded that match show, and a narrower search brings the first.
-    await search.fill('ตู้เหล็ก');
+    await search.pressSequentially('ตู้เหล็ก');
     await search.press('Enter');
+    await expect(more).toHaveText('แสดง 10 รายการล่าสุดจาก 11 รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น');
     await expect(choices).toHaveCount(10);
-    await expect(page.locator('#acquisition-choices-more')).toHaveText('แสดง 10 รายการล่าสุดจาก 11 รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น');
     await expect(page).toHaveURL(`${targetBaseUrl}/assets/register`);
+    const chosenRead = await holdRead(page, new RegExp(`/acquisitions/${other}`));
     await page.getByTestId(`acquisition-choice-${other}`).getByRole('radio').check();
+    await expect(loadingChosen).toBeVisible();
+    await chosenRead.release();
     await expect(chosen).toContainText('เลือกแล้ว: ตู้เหล็กรุ่นเก่า');
+    await expect(loadingChosen).toHaveCount(0);
+    await expect(page.locator('#acquisition-chosen-error')).toHaveCount(0);
+
+    // A failed read again hides what the first ones showed, and a read that works brings it back.
+    await page.route('**/acquisitions**', (route) => (route.request().resourceType() === 'fetch' ? answerWith(500)(route) : route.fallback()));
+    await readAgain(page);
+    await expect(page.locator('#acquisition-chosen-error')).toHaveText('โหลดข้อมูลการได้มาที่เลือกไว้ไม่ได้');
+    await expect(page.locator('#acquisition-choices-error')).toBeVisible();
+    await expect(page.locator('#acquisition-chosen-line')).toHaveCount(0);
+    await expect(choices).toHaveCount(0);
+    await page.unroute('**/acquisitions**');
+    await readAgain(page);
+    await expect(page.locator('#acquisition-chosen-line')).toHaveText('เลือกแล้ว: ตู้เหล็กรุ่นเก่า');
+    await expect(choices).toHaveCount(10);
+    await expect(page.locator('#acquisition-choices-error')).toHaveCount(0);
 
     await search.fill('ไม่มีคำนี้');
     await page.locator('#acquisition-search-submit').click();
-    await expect(page.locator('#acquisition-choices-empty')).toHaveText('ไม่พบการได้มาที่ค้นหา');
+    await expect(empty).toHaveText('ไม่พบการได้มาที่ค้นหา');
+    await expect(more).toHaveCount(0);
     await expect(chosen).toContainText('ตู้เหล็กรุ่นเก่า');
     await page.locator('#acquisition-clear').click();
     await expect(chosen).toHaveCount(0);
