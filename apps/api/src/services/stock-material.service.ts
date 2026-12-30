@@ -484,6 +484,7 @@ export class StockMaterialService {
    * Unit stays changeable in Feature 008 (MC-21, Q9). F008-T6 (#182): another Base Unit takes the Minimum Stock again.
    * F010-T5 (#236): once the Stock Material has a Stock Movement, its Base Unit no longer changes (#231 Q15, MC-21).
    * F014-T3 (#395): nor while it has a current count in any Stocktake Round (#392 Q25).
+   * #421: the Base Unit does not become whole-number-only while Current Stock has a fraction.
    */
   async replaceUnits(actorId: string, stockMaterialId: string, input: ReplaceUnitsInput, { retryToken }: { retryToken: string }): Promise<StockMaterialVersion> {
     const expectedVersion = input.expected_version;

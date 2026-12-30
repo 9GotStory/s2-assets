@@ -172,7 +172,7 @@ describe('Base Unit freeze (Seam A - F010-T5)', () => {
   });
 
   // #421 (Product Owner decision 3, #419 comment 8224335897): the Base Unit does not become whole-number-only while Current
-  // Stock has a fraction, which could then never leave.
+  // Stock has a fraction, which no later quantity could then take out.
   describe('the whole-number rule of the Base Unit after a Stock Movement (#421)', () => {
     // The Units write that sets the Base Unit's whole-number rule, every other setting as the page reads it.
     const baseWhole = async (id: string, wholeNumberOnly = true) => {
@@ -236,8 +236,26 @@ describe('Base Unit freeze (Seam A - F010-T5)', () => {
       expect(await baseIsWhole(paper.id)).toBe(false);
     });
 
-    // Every write that adds a Stock Movement locks the Stock Material FOR UPDATE first (#231 P4), as this confirm does. A
-    // confirm behind the Units write reads the rule it set: material-receipt-order.test.ts.
+    // A confirm and a void stand for every write that adds or reverses a Stock Movement, as each locks its Stock Materials
+    // FOR UPDATE through one helper (#231 P4, as in #394 SQ4). A write behind the Units write that sets the rule reads it:
+    // I20 of material-issue-order.test.ts.
+    it('is refused behind a Material Receipt void that leaves the fraction', async () => {
+      const paper = await moved();
+      const { id: receiptId } = await receipts.received([receipts.line(paper.id, paper.ream, '0.5')]);
+      const write = await baseWhole(paper.id);
+
+      const [voided, units] = await whileHolding(
+        'stock_materials',
+        paper.id,
+        () => [receipts.voidReceipt(receiptId, 2), untilWaiting('stock_materials').then(() => replaceUnits(paper.id, write))],
+        () => untilWaiting('stock_materials', 2)
+      );
+
+      expect(voided.statusCode).toBe(200);
+      await expectRefusedForFraction(units, paper.id, '11.5');
+      expect(await baseIsWhole(paper.id)).toBe(false);
+    });
+
     it('is refused behind a Material Receipt confirm that brings the fraction in', async () => {
       const paper = await stocked();
       await openingBalances.confirmed([openingBalances.line(paper.id, paper.box, '2')]);

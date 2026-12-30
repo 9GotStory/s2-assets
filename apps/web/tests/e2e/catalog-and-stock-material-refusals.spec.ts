@@ -11,8 +11,9 @@ import { StockMaterialService } from '../../../api/src/services/stock-material.s
 // #366 T1 (#382, start decision 8100326333, SQ2): the reasons a write of the shared catalog lists or of a Stock Material
 // is refused, in Thai: the lists page (#382.1), "เพิ่มวัสดุ" (#382.2), the three forms of a Stock Material's page (#382.3)
 // and an entry added from inside the Material Receipt form (#382.4); and T2 (#383, start decision 8108657502, SQ3): its
-// "แก้ไขหน่วยนับ" (#383.1, #383.2), and its Base Unit kept for a fraction in stock (#421.1). And the status form of the lists page, which closes once its action is taken (#388.1).
-// Each journey makes its own data.
+// "แก้ไขหน่วยนับ" (#383.1, #383.2), and its Base Unit not made whole-number-only while Current Stock has a
+// fraction (#421.1). And the status form of the lists page, which closes once its action is taken (#388.1). Each journey
+// makes its own data.
 test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let stack: JourneyStack | undefined;
   let pool: JourneyStack['pool'];
