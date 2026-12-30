@@ -273,7 +273,8 @@ Location ไม่ตรงทะเบียน without Reassigned. A result of
 **Closed Round** (ปิดรอบแล้ว):
 A Verification Round no longer taking results, kept as a historical record until a Reopen. Not a
 Closed Loan. A Stocktake Round that is closed is one too: it takes no count, Recount, Count
-Correction or Late Addition.
+Correction, Late Addition, edit or void, but a Stock Adjustment may still be recorded from its
+counts. Each closing of a Stocktake Round keeps the Round's figures of that moment in its history.
 
 **Reopen** (เปิดรอบอีกครั้ง):
 Opening a Closed Round again, with a reason, so its results can be changed and it can be closed

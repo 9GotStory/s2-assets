@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router';
 import { CheckboxChoices } from './CheckboxChoices';
 import { LoanSaveForm } from './LoanSaveForm';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 import { refusalProblems } from './RefusalProblems';
-import { thaiDate } from './assignmentFacts';
+import { anotherRoundOpenRefusal } from './StocktakeCountRefusal';
 import { INACTIVE_LABEL, MATERIAL_CATEGORY_LABEL, NO_MATERIAL_CATEGORY_LABEL } from './materialFacts';
 import { useMaterialCategoryList } from './materialQueries';
 import {
@@ -14,9 +13,8 @@ import {
   STOCKTAKE_ROUND_LABEL,
   STOCKTAKE_ROUND_REFUSAL_NAMES,
   WHOLE_CATALOG_LABEL,
-  type OpenStocktakeRound,
 } from './stocktakeFacts';
-import { FISCAL_YEAR_LABEL, roundLabel } from './verificationFacts';
+import { FISCAL_YEAR_LABEL } from './verificationFacts';
 
 export interface StocktakeRoundOpenFormProps {
   // What the label starts as; the person may enter another (#392 Q2).
@@ -30,22 +28,14 @@ export interface StocktakeRoundOpenFormProps {
 const fieldStyle: React.CSSProperties = { marginBottom: '0.75rem' };
 
 // Why the API opened no Round, with the open one linked, or null for a refusal it words by field.
-const refusedOpening = (body: any): React.ReactNode => {
-  if (body?.code === 'ANOTHER_STOCKTAKE_ROUND_OPEN') {
-    const openRound = body.open_round as OpenStocktakeRound;
-    return (
-      <>
-        {OPEN_STOCKTAKE_ROUND_LABEL}ไม่ได้ เพราะมีรอบที่เปิดอยู่แล้ว: <Link to={`/stocktake-rounds/${openRound.id}`}>{roundLabel(openRound)}</Link> เริ่ม{' '}
-        <time dateTime={openRound.start_date}>{thaiDate(openRound.start_date)}</time>
-      </>
-    );
-  }
-  return body?.code === 'EMPTY_STOCKTAKE_SCOPE' ? (
+const refusedOpening = (body: any): React.ReactNode =>
+  body?.code === 'EMPTY_STOCKTAKE_SCOPE' ? (
     <>
       {OPEN_STOCKTAKE_ROUND_LABEL}ไม่ได้ เพราะไม่มีวัสดุให้ตรวจนับในขอบเขตที่เลือก
     </>
-  ) : null;
-};
+  ) : (
+    anotherRoundOpenRefusal(body, OPEN_STOCKTAKE_ROUND_LABEL)
+  );
 
 /**
  * "เปิดรอบตรวจนับ": opens a Stocktake Round over the whole catalog or over chosen Material Categories, ไม่มีหมวด among

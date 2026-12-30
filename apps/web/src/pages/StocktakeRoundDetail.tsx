@@ -23,6 +23,7 @@ import {
   MOVEMENT_TO_REVIEW_LABEL,
   NO_MATERIAL_CATEGORY,
   NOT_COUNTED_LABEL,
+  ROUND_FIGURES,
   roundCategoryName,
   SNAPSHOT_QUANTITY_LABEL,
   snapshotQuantityLine,
@@ -102,11 +103,13 @@ const ItemRow: React.FC<{ item: StocktakeItem; to: string; choice: { isChosen: b
 // An edited field's value as the history shows it.
 const changedValueText = (value: string | number | null): string => (value === null ? 'ไม่ระบุ' : String(value));
 
-// One event of the Round's history: who and when, why it was voided, and each field an edit changed (F014-T4, #396 R7).
+// One event of the Round's history: who and when, why it was voided or reopened, the figures a close kept (F014-T7, #399 R8),
+// and each field an edit changed (F014-T4, #396 R7).
 const RoundEventItem: React.FC<{ event: StocktakeRoundEvent }> = ({ event }) => (
   <li style={{ overflowWrap: 'anywhere' }}>
     {ROUND_EVENT_LABELS[event.kind]} โดย {event.recorded_by_username} เมื่อ <time dateTime={event.recorded_at}>{thaiDateTime(event.recorded_at)}</time>
     {event.reason !== null && <div style={{ whiteSpace: 'pre-line' }}>เหตุผล: {event.reason}</div>}
+    {event.figures && <div>{[`จำนวนรายการ ${event.figures.item_count}`, ...ROUND_FIGURES.map(({ figure, label }) => `${label} ${event.figures![figure]}`)].join(' · ')}</div>}
     {event.changes.map(({ field, before, after }) => (
       <div key={field} style={{ whiteSpace: 'pre-line' }}>
         {STOCKTAKE_ROUND_REFUSAL_NAMES.fields[field]}: {changedValueText(before)} → {changedValueText(after)}
@@ -138,6 +141,8 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
   const adjustment = params.get('adjustment') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const [draft, setDraft] = useState(search);
+  // The box follows a link that takes the search away, as those of the form "ปิดรอบ" do (F014-T7, #399 R10).
+  useEffect(() => setDraft(search), [search]);
   // The Items chosen to be adjusted, on whichever page, filter or search they were; a reload forgets them (F014-T6, #398 SQ1).
   const [chosenIds, setChosenIds] = useState<string[]>([]);
 
@@ -358,8 +363,9 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // as on a Stocktake Item's page (#394 D2, 8156195558).
   const loadError = LOAD_ERRORS[Number(round.error?.status)];
   const facts = loadError ? undefined : round.data;
-  const isOpen = facts?.state === 'OPEN';
-  const csrfToken = useCsrfToken(isOpen).data ?? null;
+  // A voided Round takes no action; a Closed one takes its Reopen (F014-T7, #399 R9).
+  const takesActions = facts !== undefined && facts.state !== 'VOIDED';
+  const csrfToken = useCsrfToken(takesActions).data ?? null;
 
   const readAgain = () => void round.refetch();
   // Reads the Round and its Items again, and answers the Round, or null when it could not be read.
@@ -447,7 +453,7 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </dd>
             </dl>
 
-            {isOpen && csrfToken !== null && (
+            {takesActions && csrfToken !== null && (
               <StocktakeRoundActions round={facts} csrfToken={csrfToken} onChanged={onChanged} onAdded={setAdded} onRefresh={refresh} onPermissionRevoked={readAgain} />
             )}
             {added && (
@@ -481,7 +487,8 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * edit, its void and its Late Additions, which are marked and may be filtered by, and the Count Sheet of the filters in use.
  * F014-T5 (#397): so are the Items whose count has a Movement to Review, and the Round says how many there are. F014-T6
  * (#398): and it says which counts are adjusted, and a holder of material:manage chooses Items ยังไม่ได้ปรับยอด and opens the
- * Stock Adjustment form filled in from their counts.
+ * Stock Adjustment form filled in from their counts. F014-T7 (#399): and it is closed from a summary of its figures, which
+ * its history keeps, and reopened with a reason.
  */
 export const StocktakeRoundDetail: React.FC = () => {
   const { id = '' } = useParams();

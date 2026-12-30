@@ -7,7 +7,7 @@ import { readJson } from './materialQueries';
 import { ReasonField } from './OutstandingItemFields';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 import { refusalProblems } from './RefusalProblems';
-import { notOpenRefusal } from './StocktakeCountRefusal';
+import { roundStateRefusal } from './StocktakeCountRefusal';
 import { itemIdentityLine, LATE_ADDITION_REASON_LABEL, LATE_ADDITION_REFUSAL_NAMES, NOT_COUNTED_LABEL, type StocktakeRound } from './stocktakeFacts';
 import { LATE_ADDITION_LABEL } from './verificationFacts';
 
@@ -81,7 +81,7 @@ export const StocktakeLateAdditionForm: React.FC<StocktakeLateAdditionFormProps>
         เพิ่มไม่ได้ เพราะรอบนี้มี{STOCK_MATERIAL_LABEL}นี้อยู่แล้ว: <Link to={`/stocktake-rounds/${round.id}/items/${body.stocktake_item.id}`}>{body.stocktake_item.name}</Link>
       </>
     ) : (
-      (notOpenRefusal(body, { action: 'เพิ่ม', idPrefix: 'stocktake-late', onReload }) ?? refusalProblems(body, LATE_ADDITION_REFUSAL_NAMES, 'เพิ่ม', 'stocktake-late-problems'))
+      (roundStateRefusal(body, { action: 'เพิ่ม', idPrefix: 'stocktake-late', onReload }) ?? refusalProblems(body, LATE_ADDITION_REFUSAL_NAMES, 'เพิ่ม', 'stocktake-late-problems'))
     );
 
   return (

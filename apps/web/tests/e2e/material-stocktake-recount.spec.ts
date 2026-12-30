@@ -6,6 +6,7 @@ import { materialRecords } from './support/material-records.ts';
 import { expectNoSidewaysScroll, readAgain, twoFrames } from './support/page-state.ts';
 import { expectThaiAlone, retry } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
+import { stocktakeRoundsBeside } from './support/stocktake-rounds.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 import { StocktakeCountService } from '../../../api/src/services/stocktake-count.service.ts';
@@ -65,7 +66,7 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
   const countBeside = (itemId: string, quantity: string, seen: string | null) =>
     counts.record(staffUserId, roundId, itemId, { quantity, unit_id: units.ream, expected_count_id: seen }, retry());
   const voidBeside = (itemId: string, id: string) => counts.correct(adminUserId, roundId, itemId, { count_revision_id: id, reason: 'กรอกผิดรายการ' }, retry());
-  const setState = (state: string) => stack!.pool.query('UPDATE stocktake_rounds SET state = $2 WHERE id = $1', [roundId, state]);
+  const { closeBeside, reopenBeside } = stocktakeRoundsBeside(() => ({ pool: stack!.pool, actorId: officerUserId }));
   const setRole = (role: string) => stack!.pool.query('UPDATE user_roles SET role_id = $2 WHERE user_id = $1', [officerUserId, role]);
 
   const partsOf = (page: Page) => ({
@@ -195,12 +196,12 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(correct).toHaveCount(0);
     await expect(revisions).toHaveCount(3);
 
-    // The Round is closed while the form is open. Until T7 (#399) closes one, SQL does.
+    // The Round is closed while the form is open.
     await countBeside(item, '5', null);
     await page.reload();
     await correct.click();
     await reason.fill('กรอกผิดรายการ');
-    await setState('CLOSED');
+    await closeBeside(roundId);
     await voidSubmit.click();
     await expect(voidRefused).toHaveText('ยกเลิกไม่ได้ เพราะรอบตรวจนับวัสดุนี้ปิดรอบแล้ว โหลดข้อมูลล่าสุด');
     await expectThaiAlone(voidRefused);
@@ -209,7 +210,7 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(voidSubmit).toHaveCount(0);
     await expect(recount).toHaveCount(0);
     await expect(correct).toHaveCount(0);
-    await setState('OPEN');
+    await reopenBeside(roundId);
 
     // The Supply Officer loses the role while the form is open: nothing is voided, and the page offers neither action.
     await page.reload();
@@ -319,13 +320,13 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(recount).toBeVisible();
     await expect(submit).toHaveCount(0);
 
-    // So does one open while the Round is closed, and once it is open again. Until T7 (#399) closes one, SQL does.
+    // So does one open while the Round is closed, and once it is open again.
     await recount.click();
     await expect(submit).toBeVisible();
-    await setState('CLOSED');
+    await closeBeside(roundId);
     await readAgain(page);
     await expect(submit).toHaveCount(0);
-    await setState('OPEN');
+    await reopenBeside(roundId);
     await readAgain(page);
     await expect(recount).toBeVisible();
     await expect(submit).toHaveCount(0);
@@ -398,9 +399,9 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await expect(baseUnit).toHaveAccessibleDescription(why);
     await expectNoSidewaysScroll(page);
 
-    // Counted in a later Round too: both are named. Until T7 (#399) closes and reopens a Round, SQL does.
+    // Counted in a later Round too: both are named.
     const { pool: db } = stack!;
-    await setState('CLOSED');
+    await closeBeside(roundId);
     const { stocktake_round_id: laterId } = await new StocktakeRoundService({ db }).open(officerUserId, { name: 'รอบถัดมา', fiscal_year: 2570 }, retry());
     const { rows } = await db.query('SELECT id FROM stocktake_items WHERE stocktake_round_id = $1 AND stock_material_id = $2', [laterId, material]);
     const later = await counts.record(staffUserId, laterId, rows[0].id, { quantity: '3', unit_id: units.ream }, retry());
@@ -408,8 +409,8 @@ test.describe.serial('Recount and Count Correction: Real SPA -> Composed API -> 
     await page.locator('#stock-material-edit-units').click();
     await expect(frozen).toHaveText('เปลี่ยนหน่วยนับหลักไม่ได้ เพราะวัสดุนี้มีผลการนับแล้วในรอบตรวจนับวัสดุ: รอบถัดมา, รอบนับซ้ำ');
     await counts.correct(adminUserId, laterId, rows[0].id, { count_revision_id: later.id, reason: 'กรอกผิดรายการ' }, retry());
-    await db.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [laterId]);
-    await setState('OPEN');
+    await closeBeside(laterId);
+    await reopenBeside(roundId);
 
     await voidBeside(item, count.id);
     await page.reload();
