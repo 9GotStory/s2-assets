@@ -7,7 +7,7 @@
 # scripts/check-aria-labels.sh and scripts/check-refusal-codes.sh; typecheck; API unit tests; scripts/dev/test-expect-red.sh,
 # scripts/dev/test-verify-merge.sh, scripts/dev/test-merge-pr.sh, scripts/dev/test-await-ci.sh, scripts/dev/test-pre-run-files.sh,
 # scripts/dev/test-check-glossary.sh,
-# scripts/ci/test-other-containers.sh, scripts/ci/test-quiet-host.sh, scripts/ci/test-record-pass.sh,
+# scripts/ci/test-require-ci-gate.sh, scripts/ci/test-other-containers.sh, scripts/ci/test-quiet-host.sh, scripts/ci/test-record-pass.sh,
 # scripts/ci/test-container-watch.sh and scripts/ci/test-all.sh; the API and Web production builds; the API and migration images.
 #   --quick          stop after the typecheck and the API unit tests, for the implementation loop and
 #                    .githooks/pre-commit.
@@ -98,6 +98,8 @@ note "merge-pr.sh's CI job lock check, with a stand-in gh"
 scripts/dev/test-merge-pr.sh
 note "await-ci.sh, with a stand-in gh and sleep"
 scripts/dev/test-await-ci.sh
+note "require-ci-gate.sh, with a stand-in gh"
+scripts/ci/test-require-ci-gate.sh
 note "pre-run-files.sh, on a throwaway tests/integration"
 scripts/dev/test-pre-run-files.sh
 note "check-glossary.sh's JSX text check, in a throwaway repository"

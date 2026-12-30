@@ -9,8 +9,8 @@
 # HTTP 502 to 13 of 16 reads while the run and the rollup answered every one (#293 retro, decision 7397505937). A read
 # that fails is tried again; when READ_TRIES reads in a row fail, the script stops with exit 4, since the run's state is
 # then unknown, not failed. The rollup belongs to the pull request's current head, so the wait stops when the head moves
-# from the one it began on, and, while the rollup holds no CI Gate, when the run has ended without one (review decision
-# 7398043501). scripts/dev/test-await-ci.sh tests it.
+# from the one it began on, and, while the rollup holds no CI Gate of the run, when the run has ended without one (review
+# decision 7398043501). scripts/dev/test-await-ci.sh tests it.
 #
 #   scripts/dev/await-ci.sh <pull request number>
 #
@@ -66,8 +66,11 @@ while :; do
 done
 
 note "watching run $run_id on $head"
-# Each CI Gate the rollup holds, one for each event that ran ci.yml, as require-ci-gate.sh reads them.
+# Each CI Gate the rollup holds, one for each event that ran ci.yml, and those of the run this script waits for, as
+# require-ci-gate.sh reads them. A run's CI Gate is there only once the jobs it needs have ended, so until then a push's
+# may stand there alone (#417, PR #416).
 gates='[(.statusCheckRollup // [])[] | select(.name == "CI Gate")]'
+own_gates="$gates | map(select(.detailsUrl | contains(\"/runs/$run_id/\")))"
 while :; do
   rollup=$(read_github pr view "$number" --repo "$REPO" --json headRefOid,statusCheckRollup)
   rollup_head=$(jq -r .headRefOid <<<"$rollup")
@@ -75,8 +78,9 @@ while :; do
     note "the head of #$number moved from $head to $rollup_head while the script waited: run await-ci.sh again"
     exit 1
   fi
-  jq -e "$gates | length > 0 and all(.status == \"COMPLETED\")" <<<"$rollup" >/dev/null && break
-  if jq -e "$gates | length == 0" <<<"$rollup" >/dev/null; then
+  if jq -e "$own_gates | length > 0" <<<"$rollup" >/dev/null; then
+    jq -e "$gates | all(.status == \"COMPLETED\")" <<<"$rollup" >/dev/null && break
+  else
     # jq adds a null conclusion as nothing, so a run still going reads "in_progress ".
     run=$(read_github api "repos/$REPO/actions/runs/$run_id" --jq '.status + " " + .conclusion')
     if [[ $run == 'completed '* ]]; then

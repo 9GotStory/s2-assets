@@ -6,7 +6,7 @@
 # It reads the hook's JSON on stdin. Exit 0 lets the command run; exit 2 refuses it and says why on
 # stderr. Whatever it cannot establish refuses the merge. The Product Owner registers it in
 # .claude/settings.local.json: PreToolUse, matcher "Bash", if "Bash(gh pr merge *)", onFailure "block",
-# command "$CLAUDE_PROJECT_DIR/scripts/ci/require-ci-gate.sh".
+# command "$CLAUDE_PROJECT_DIR/scripts/ci/require-ci-gate.sh". scripts/ci/test-require-ci-gate.sh tests it.
 set -uo pipefail
 
 REPO=9GotStory/s2-assets
@@ -42,18 +42,21 @@ head=$(jq -r '.headRefOid' <<<"$pull_request")
 base=$(jq -r '.baseRefName' <<<"$pull_request")
 [[ $base == main || $base == feature/* ]] || exit 0
 
-gate=$(jq -r '
+# A head that is also a push to feature/* has a run for each event, and a run's CI Gate is in the rollup only once the
+# jobs it needs have ended: until then a push's CI Gate stands there alone (#417, PR #416). So the pull request's own
+# run must have one, and every one there must have passed.
+run_id=$(gh run list --repo "$REPO" --commit "$head" --event pull_request --json databaseId --jq '.[0].databaseId // empty') \
+  || refuse "cannot read the CI runs of $head from GitHub"
+[[ -n $run_id ]] || refuse "no CI run of the pull request on $head: close and reopen #$number (CLAUDE.md, Checks)"
+
+gate=$(jq -r --arg run "/runs/$run_id/" '
   [(.statusCheckRollup // [])[] | select(.name == "CI Gate")]
-  | if length == 0 then "missing"
+  | if any(.detailsUrl | contains($run)) | not then "missing"
     elif all(.status == "COMPLETED" and .conclusion == "SUCCESS") then "passed"
     else "not-passed" end
 ' <<<"$pull_request")
+[[ $gate != passed ]] || exit 0
 
-case $gate in
-  passed) exit 0 ;;
-  missing) refuse "CI Gate has not reported on $head yet" ;;
-  *)
-    jobs=$(jq -r '[(.statusCheckRollup // [])[] | "\(.name)=\(if (.conclusion // "") == "" then .status else .conclusion end)"] | join(", ")' <<<"$pull_request")
-    refuse "CI Gate has not passed on $head: $jobs"
-    ;;
-esac
+jobs=$(jq -r '[(.statusCheckRollup // [])[] | "\(.name)=\(if (.conclusion // "") == "" then .status else .conclusion end)"] | join(", ")' <<<"$pull_request")
+[[ $gate != missing ]] || refuse "run $run_id of the pull request has not finished on $head: $jobs"
+refuse "CI Gate has not passed on $head: $jobs"
