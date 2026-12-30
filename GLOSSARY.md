@@ -751,7 +751,7 @@ Categories, ไม่มีหมวด among them, and takes every Stock Materi
 without a Stock Movement, and every Inactive one that still holds stock. None is ever taken out of
 its Round, and nothing recorded later changes what it joined with.
 
-**Snapshot Quantity** (ยอดตามระบบเมื่อเปิดรอบ):
+**Snapshot Quantity** (ยอดตามระบบเมื่อเข้ารอบ):
 The Current Stock the system showed for a Stocktake Item at the moment it joined its Stocktake
 Round, in the Base Unit. It is kept as it was: no later record, one dated in the past included, ever
 changes it. For a Stock Material with no Stock Movement yet it is nothing (0), shown with

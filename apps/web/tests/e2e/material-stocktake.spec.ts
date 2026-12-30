@@ -186,12 +186,12 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     const paper = page.locator(`[data-testid="stocktake-item-${materials.paper}"]`);
     await expect(paper).toContainText('ยี่ห้อ ดับเบิ้ลเอ · รุ่น เอสี่ · คุณลักษณะ แปดสิบแกรม');
     await expect(paper).toContainText('หมวดวัสดุ: กระดาษ');
-    await expect(paper).toContainText('ยอดตามระบบเมื่อเปิดรอบ: 12 ชิ้น');
+    await expect(paper).toContainText('ยอดตามระบบเมื่อเข้ารอบ: 12 ชิ้น');
     await expect(paper).toContainText('ยังไม่ได้นับ');
     await expect(paper).not.toContainText('หยุดใช้');
     await expect(paper).not.toContainText('ยังไม่มีรายการเคลื่อนไหว');
     await expect(page.locator(`[data-testid="stocktake-item-${materials.glue}"]`)).toContainText('หยุดใช้');
-    await expect(page.locator(`[data-testid="stocktake-item-${materials.cups}"]`)).toContainText('ยอดตามระบบเมื่อเปิดรอบ: 0 ชิ้น (ยังไม่มีรายการเคลื่อนไหว)');
+    await expect(page.locator(`[data-testid="stocktake-item-${materials.cups}"]`)).toContainText('ยอดตามระบบเมื่อเข้ารอบ: 0 ชิ้น (ยังไม่มีรายการเคลื่อนไหว)');
     await expectNoSidewaysScroll(page);
 
     await page.locator('#stocktake-item-next').click();
@@ -391,6 +391,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page).toHaveURL(/\?count_result=short$/);
     await expect(itemNames(page)).toHaveText(['กาวแท่ง']);
     await expect(itemRows(page)).toContainText(['ขาด 1 ชิ้น']);
+    await expect(itemRows(page)).toContainText(['ยอดตามระบบเมื่อเข้ารอบ: 3 ชิ้นจำนวนที่นับได้: 2 ชิ้น']);
     await expect(itemRows(page)).not.toContainText(['ยังไม่ได้นับ']);
     await page.reload();
     await expect(itemNames(page)).toHaveText(['กาวแท่ง']);
@@ -705,6 +706,12 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-count-submit')).toHaveText('บันทึกและไปรายการถัดไป');
     await page.goto(roundUrl);
     await expect(counted).toHaveText(String(before));
+    // The row of one counted by the โหล gives its quantity in both Units (#414).
+    await expect(itemRows(page).filter({ hasText: 'ดินสอ 01' })).toContainText('จำนวนที่นับได้: 1 โหล (12 ชิ้น)');
+    // The row of the voided count gives none.
+    await expect(itemRows(page).filter({ hasText: 'ดินสอ 05' })).toContainText('ยังไม่ได้นับ');
+    await expect(itemRows(page).filter({ hasText: 'ดินสอ 05' })).not.toContainText('จำนวนที่นับได้');
+    await expectNoSidewaysScroll(page);
   });
 
   test('Journey J3.2: a Supply Officer adds a Stock Material found on a shelf to the open Round with a reason, sees it marked เพิ่มเข้ารอบภายหลัง and counts it, and prints the Count Sheet of the filter in use and of the whole Round, which holds no quantity from the system', async ({

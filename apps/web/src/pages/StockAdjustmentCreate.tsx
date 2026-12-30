@@ -24,7 +24,7 @@ import {
   type AdjustmentDirection,
   type StockAdjustmentList,
 } from '../components/stockAdjustmentFacts';
-import { AWAITING_ADJUSTMENT_LABEL, countDifferenceLine, CURRENT_COUNT_LABEL, type CountsToAdjust } from '../components/stocktakeFacts';
+import { AWAITING_ADJUSTMENT_LABEL, countDifferenceLine, CURRENT_COUNT_LABEL, WITH_MOVEMENT_TO_REVIEW_LABEL, type CountsToAdjust } from '../components/stocktakeFacts';
 import { stockShortfallRefusal } from '../components/StockShortfallRefusal';
 
 const CHOICES_PAGE_SIZE = 25;
@@ -54,8 +54,9 @@ interface Line {
   direction: AdjustmentDirection | '';
   quantity: string;
   unit_id: string;
-  // The count it cites, with its Count Difference in words, for a line filled in from one (F014-T6, #398 R14).
-  cited_count?: { id: string; difference: string };
+  // The count it cites, with its Count Difference in words and whether it has a Movement to Review (#414), for a line filled
+  // in from one (F014-T6, #398 R14).
+  cited_count?: { id: string; difference: string; has_movement_to_review: boolean };
 }
 
 // What "ปรับยอดวัสดุ" on a Stocktake Round's page chose, as the form's history entry keeps it (#398 R17).
@@ -77,9 +78,31 @@ const linesFrom = ({ items }: CountsToAdjust): Line[] =>
       direction: isShort ? 'DECREASE' : 'INCREASE',
       quantity: isShort ? item.count_difference.slice(1) : item.count_difference,
       unit_id: base.unit_id,
-      cited_count: { id: item.count_revision_id, difference: countDifferenceLine(item.count_difference, base.name) },
+      cited_count: { id: item.count_revision_id, difference: countDifferenceLine(item.count_difference, base.name), has_movement_to_review: item.has_movement_to_review },
     };
   });
+
+const lineBorder = '1px solid #f3f4f6';
+
+// The row of a line, and under it, as wide as the table for a phone's sake, that the count it cites has a Movement to
+// Review, which stops nothing (#414).
+const LineRows: React.FC<{ line: Line; testId: string; reviewTestId: string; columns: number; children: React.ReactNode }> = ({ line, testId, reviewTestId, columns, children }) => {
+  const isToReview = line.cited_count?.has_movement_to_review === true;
+  return (
+    <>
+      <tr data-testid={testId} style={{ borderBottom: isToReview ? 'none' : lineBorder }}>
+        {children}
+      </tr>
+      {isToReview && (
+        <tr style={{ borderBottom: lineBorder }}>
+          <td colSpan={columns} data-testid={reviewTestId} style={{ ...cellStyle, paddingTop: 0, fontSize: '0.8125rem', color: '#92400e' }}>
+            {WITH_MOVEMENT_TO_REVIEW_LABEL} กรุณาตรวจสอบก่อนยืนยัน
+          </td>
+        </tr>
+      )}
+    </>
+  );
+};
 
 // A Stock Material as its line, its choice and the summary name it: "(หยุดใช้)" while Inactive, which a Stock Adjustment
 // accepts (#332 Q12).
@@ -399,7 +422,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                   </thead>
                   <tbody>
                     {lines.map((line, index) => (
-                      <tr key={line.key} data-testid={`adjustment-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                      <LineRows key={line.key} line={line} testId={`adjustment-line-${index}`} reviewTestId={`adjustment-line-review-${index}`} columns={4}>
                         <td style={cellStyle}>
                           {nameOf(line.stock_material)}
                           <div data-testid={`adjustment-line-stock-${index}`} style={{ fontSize: '0.8125rem', color: '#4b5563' }}>
@@ -460,7 +483,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                             ลบ
                           </button>
                         </td>
-                      </tr>
+                      </LineRows>
                     ))}
                   </tbody>
                 </table>
@@ -590,7 +613,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                   </thead>
                   <tbody>
                     {lines.map((line, index) => (
-                      <tr key={line.key} data-testid={`adjustment-summary-line-${index}`} style={{ borderBottom: '1px solid #f3f4f6' }}>
+                      <LineRows key={line.key} line={line} testId={`adjustment-summary-line-${index}`} reviewTestId={`adjustment-summary-review-${index}`} columns={3}>
                         <td style={cellStyle}>
                           {nameOf(line.stock_material)}
                           {line.cited_count && (
@@ -605,7 +628,7 @@ const StockAdjustmentCreateContent: React.FC = () => {
                           {line.quantity} {line.units.find(({ unit_id }) => unit_id === line.unit_id)?.name}
                           <LineRefusals problems={lineProblems[line.key]} names={REFUSAL_NAMES} testId={`adjustment-summary-problems-${index}`} />
                         </td>
-                      </tr>
+                      </LineRows>
                     ))}
                   </tbody>
                 </table>

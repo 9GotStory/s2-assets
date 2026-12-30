@@ -18,6 +18,8 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
   const ROUND = 'ตรวจนับเพื่อปรับยอด';
   // Listed after the others, 25 a page: with 201 of them, one more than a Stock Adjustment holds.
   const SPARE_COUNT = 201;
+  // What a line says of a count with a Movement to Review (#414).
+  const TO_REVIEW = 'มีรายการเคลื่อนไหวที่ต้องตรวจสอบ กรุณาตรวจสอบก่อนยืนยัน';
 
   let stack: JourneyStack | undefined;
   let targetBaseUrl: string;
@@ -104,7 +106,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     adjust: page.locator('#stocktake-adjust-action'),
     tooMany: page.locator('#stocktake-adjust-too-many'),
     entry: page.locator('#stock-adjustment-entry'),
-    lines: page.locator('#stock-adjustment-lines-entry tbody tr'),
+    lines: page.locator('#stock-adjustment-lines-entry tbody tr[data-testid]'),
     date: page.locator('#stock-adjustment-date'),
     reason: page.locator('#stock-adjustment-reason'),
     leftOut: page.locator('#stock-adjustment-left-out'),
@@ -114,6 +116,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
   const line = (page: Page, index: number) => ({
     row: page.locator(`[data-testid="adjustment-line-${index}"]`),
     from: page.locator(`[data-testid="adjustment-line-count-${index}"]`),
+    review: page.locator(`[data-testid="adjustment-line-review-${index}"]`),
     direction: page.locator(`#adjustment-line-direction-${index}`),
     quantity: page.locator(`#adjustment-line-quantity-${index}`),
     unit: page.locator(`#adjustment-line-unit-${index} option:checked`),
@@ -178,6 +181,8 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
       await expect(filled.direction).toHaveValue(direction);
       await expect(filled.quantity).toHaveValue(quantity);
       await expect(filled.unit).toHaveText('รีม');
+      // Its 20 รีม were recorded today, after the day the count now has (#414).
+      await expect(filled.review).toHaveText(TO_REVIEW);
     }
     await expectNoSidewaysScroll(page);
     // Nor does the box of the lines, "ลบ" at its end.
@@ -187,6 +192,9 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await expect(page.locator('#stock-adjustment-summary-date')).toHaveText(thai(daysAgo(2)));
     await expect(entry).toHaveCount(0);
     await expect(page.locator('[data-testid="adjustment-summary-line-0"]')).toContainText('จากผลการนับ: ขาด 2 รีม');
+    // Said once more before it is confirmed, which it still may be.
+    await expect(page.locator('[data-testid^="adjustment-summary-review-"]')).toHaveText([TO_REVIEW, TO_REVIEW]);
+    await expectNoSidewaysScroll(page);
     await confirm.click();
     await expect(page).toHaveURL(/\/stock-adjustments\/[0-9a-f-]{36}$/);
     await expect(page.locator('#stock-adjustment-saved')).toHaveText('บันทึกการปรับยอดวัสดุแล้ว');
@@ -276,10 +284,19 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await expectNoSidewaysScroll(page);
     await boxes.click();
     await expect(adjust).toBeEnabled();
+    // One of them has a Stock Movement recorded after its count: a Movement to Review (#414).
+    await adjustments.record(
+      officerUserId,
+      { adjustment_date: bangkokToday(), reason: 'พบเพิ่ม', lines: [{ stock_material_id: (await itemNamed('อะไหล่ 200')).stock_material_id, unit_id: reamId, direction: 'INCREASE', quantity: '1', count_revision_id: null }] },
+      retry()
+    );
     // 200 of them are asked for at once.
     await adjust.click();
     await expect(lines).toHaveCount(200);
     await expect(line(page, 199).row).toContainText('อะไหล่ 200');
+    // That line alone says so.
+    await expect(line(page, 199).review).toHaveText(TO_REVIEW);
+    await expect(page.locator('[data-testid^="adjustment-line-review-"]')).toHaveCount(1);
 
     // A reload of the Round's page forgets the choice; so does an Item that a read shows ปรับยอดแล้ว.
     await page.goto(`${roundUrl()}?search=ปากกา`);
@@ -319,6 +336,8 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     const second = await counted(pens.c.id, '14', await countOf(pens.c.id));
     await page.reload();
     await expect(line(page, 0).from).toHaveText('จากผลการนับ: ขาด 6 รีม');
+    // Nothing was recorded after this count (#414).
+    await expect(line(page, 0).review).toHaveCount(0);
     await expect(line(page, 0).quantity).toHaveValue('6');
     await expect(lines).toHaveCount(1);
     await expect(reason).toHaveValue(`ผลตรวจนับ ${ROUND}`);
@@ -347,6 +366,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     const REPLACED = 'ผลการนับที่อ้างถึงถูกนับซ้ำแล้ว (ผลการนับขณะนี้: ขาด 7 รีม) ให้ลบรายการนี้ หากยังต้องปรับยอด ให้เลือกใหม่จากรอบตรวจนับวัสดุ';
     const inSummary = page.locator('[data-testid="adjustment-summary-problems-0"]');
     await expect(inSummary).toHaveText(REPLACED);
+    await expect(page.locator('[data-testid="adjustment-summary-review-0"]')).toHaveCount(0);
     await expectThaiAlone(inSummary);
     await page.getByRole('button', { name: 'แก้ไข', exact: true }).click();
     await expect(line(page, 0).problems).toHaveText(REPLACED);

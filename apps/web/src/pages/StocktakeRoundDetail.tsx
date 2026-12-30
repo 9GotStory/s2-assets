@@ -23,6 +23,8 @@ import {
   MOVEMENT_TO_REVIEW_LABEL,
   NO_MATERIAL_CATEGORY,
   NOT_COUNTED_LABEL,
+  PHYSICAL_QUANTITY_LABEL,
+  physicalQuantityLine,
   ROUND_FIGURES,
   roundCategoryName,
   SNAPSHOT_QUANTITY_LABEL,
@@ -95,6 +97,11 @@ const ItemRow: React.FC<{ item: StocktakeItem; to: string; choice: { isChosen: b
       <div>
         {SNAPSHOT_QUANTITY_LABEL}: <span style={{ color: '#111827', fontWeight: 500 }}>{snapshotQuantityLine(item)}</span>
       </div>
+      {count && (
+        <div>
+          {PHYSICAL_QUANTITY_LABEL}: <span style={{ color: '#111827', fontWeight: 500 }}>{physicalQuantityLine(count)}</span>
+        </div>
+      )}
       {item.late_addition && <StocktakeLateAdditionMark lateAddition={item.late_addition} testId={`stocktake-late-addition-${item.stock_material_id}`} />}
     </li>
   );
