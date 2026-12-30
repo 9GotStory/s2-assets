@@ -63,6 +63,7 @@ interface ReasonFigures {
   LESS_THAN_ZERO: unknown;
   FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT: unknown;
   MINIMUM_STOCK_WITH_FRACTION: { minimum_stock: string };
+  CURRENT_STOCK_WITH_FRACTION: { current_stock: string; base_unit: { name: string } };
   REQUEST_UNIT_OF_REQUESTABLE_MATERIALS: { requestable_materials: { name: string }[] };
   REQUEST_UNIT_USED_BY_REQUESTED_ITEMS: unknown;
   REQUEST_UNIT_NOT_OF_COMPATIBLE_STOCK_MATERIALS: { stock_materials: { name: string }[] } & InRequestUnit;
@@ -217,6 +218,9 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
   FRACTION_WITH_WHOLE_NUMBER_BASE_UNIT: (_, field) => `${field}ต้องเป็นจำนวนเต็ม เพราะ${BASE_UNIT_LABEL}${WHOLE_NUMBER_UNIT_LABEL}`,
   // #383: the Units form's (SQ1).
   MINIMUM_STOCK_WITH_FRACTION: ({ minimum_stock }) => `${BASE_UNIT_LABEL}ตั้งเป็น${WHOLE_NUMBER_UNIT_LABEL}ไม่ได้ เพราะ${MINIMUM_STOCK_LABEL} ${minimum_stock} มีทศนิยม`,
+  // #421: the Units form's too.
+  CURRENT_STOCK_WITH_FRACTION: ({ current_stock, base_unit }) =>
+    `${BASE_UNIT_LABEL}ตั้งเป็น${WHOLE_NUMBER_UNIT_LABEL}ไม่ได้ เพราะ${CURRENT_STOCK_LABEL} ${current_stock} ${base_unit.name} มีทศนิยม`,
   REQUEST_UNIT_OF_REQUESTABLE_MATERIALS: ({ requestable_materials }) =>
     `${INACTIVE_LABEL}ไม่ได้ เพราะเป็น${REQUEST_UNIT_LABEL}ของ ${quotedNames(requestable_materials)} ต้อง${END_COMPATIBLE_STOCK_MATERIAL_LABEL}วัสดุนี้จาก${COMPATIBLE_STOCK_MATERIAL_LABEL}ของรายการเหล่านั้นก่อน`,
   // #384: the forms of a Requestable Material and its Compatible Stock Materials (SQ1).
