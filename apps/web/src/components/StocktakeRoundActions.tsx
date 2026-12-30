@@ -291,8 +291,8 @@ export const StocktakeRoundActions: React.FC<StocktakeRoundActionsProps> = ({ on
   ];
   const shown = offered.some((offer) => offer.action === action) ? action : null;
 
-  // A form closes for good once a read shows a Round that no longer takes its action, or the grant gone; the page drops all
-  // of this once the Round is voided.
+  // A form closes for good once a read shows a Round that no longer takes its action, or the grant gone. A voided Round takes
+  // none.
   useEffect(() => {
     if (shown === null) {
       setAction(null);

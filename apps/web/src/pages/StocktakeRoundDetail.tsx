@@ -363,9 +363,7 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
   // as on a Stocktake Item's page (#394 D2, 8156195558).
   const loadError = LOAD_ERRORS[Number(round.error?.status)];
   const facts = loadError ? undefined : round.data;
-  // A voided Round takes no action; a Closed one takes its Reopen (F014-T7, #399 R9).
-  const takesActions = facts !== undefined && facts.state !== 'VOIDED';
-  const csrfToken = useCsrfToken(takesActions).data ?? null;
+  const csrfToken = useCsrfToken(facts !== undefined).data ?? null;
 
   const readAgain = () => void round.refetch();
   // Reads the Round and its Items again, and answers the Round, or null when it could not be read.
@@ -453,7 +451,7 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
               </dd>
             </dl>
 
-            {takesActions && csrfToken !== null && (
+            {csrfToken !== null && (
               <StocktakeRoundActions round={facts} csrfToken={csrfToken} onChanged={onChanged} onAdded={setAdded} onRefresh={refresh} onPermissionRevoked={readAgain} />
             )}
             {added && (

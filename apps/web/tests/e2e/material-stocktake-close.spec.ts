@@ -215,8 +215,14 @@ test.describe.serial('Close and Reopen of a Stocktake Round: Real SPA -> Compose
     await expect(page.locator('#stocktake-round-actions')).toHaveCount(0);
 
     // The Administrator corrects and does not manage: a Closed Round is opened again, and an open one with a count is not closed.
+    // The action waits for the session's CSRF token.
     await switchActor(page, context, adminUserId);
+    const session = await holdRead(page, /\/auth\/session-check$/);
     await page.goto(roundUrl);
+    await expect(state).toHaveText('ปิดรอบแล้ว');
+    await twoFrames(page);
+    await expect(page.locator('#stocktake-round-actions')).toHaveCount(0);
+    await session.release();
     await expect(actions).toHaveText(['เปิดรอบอีกครั้ง']);
     await reopenAction.click();
     await reason.fill('ผู้ดูแลเปิดให้');
