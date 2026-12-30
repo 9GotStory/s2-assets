@@ -47,7 +47,7 @@ base=$(jq -r '.baseRefName' <<<"$pull_request")
 # run must have one, and every one there must have passed.
 run_id=$(gh run list --repo "$REPO" --commit "$head" --event pull_request --json databaseId --jq '.[0].databaseId // empty') \
   || refuse "cannot read the CI runs of $head from GitHub"
-[[ -n $run_id ]] || refuse "no CI run of the pull request on $head: close and reopen #$number (CLAUDE.md, Checks)"
+[[ -n $run_id ]] || refuse "no CI run of the pull request on $head: scripts/dev/await-ci.sh $number waits for one, and says when to reopen #$number"
 
 gate=$(jq -r --arg run "/runs/$run_id/" '
   [(.statusCheckRollup // [])[] | select(.name == "CI Gate")]
@@ -58,5 +58,5 @@ gate=$(jq -r --arg run "/runs/$run_id/" '
 [[ $gate != passed ]] || exit 0
 
 jobs=$(jq -r '[(.statusCheckRollup // [])[] | "\(.name)=\(if (.conclusion // "") == "" then .status else .conclusion end)"] | join(", ")' <<<"$pull_request")
-[[ $gate != missing ]] || refuse "run $run_id of the pull request has not finished on $head: $jobs"
+[[ $gate != missing ]] || refuse "run $run_id of the pull request has not finished, or ended with no CI Gate, on $head: $jobs"
 refuse "CI Gate has not passed on $head: $jobs"
