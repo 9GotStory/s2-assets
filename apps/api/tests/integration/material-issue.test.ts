@@ -38,7 +38,7 @@ describe('Material Issue (Seam A - F012-T1)', () => {
   const { requestableIn, add, end } = requestables;
   const receipts = materialReceiptHelpers(() => ({ api, officer, reader: readonly }));
   const openingBalances = openingBalanceHelpers(() => ({ api, officer, reader: readonly }));
-  const { issue, issued, issueContextOf } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
+  const { issue, issued, issueContextOf, materialIssueOf } = materialIssueHelpers(() => ({ api, officer, issueDate: today() }));
 
   type Answer = { statusCode: number; json: () => any };
 
@@ -569,6 +569,41 @@ describe('Material Issue (Seam A - F012-T1)', () => {
         [inkItem, shared, '2'],
       ]);
       expect((await stockOf(shared)).material.current_stock).toBe('0');
+    });
+
+    it('is refused above Current Stock with the Negative Running Balance acknowledgement too: no Material Issue is forced (MRQ-25)', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '3');
+      const { id, itemId } = await allowedFor(requestable, '5', [[stockMaterial, '5']]);
+      const before = await snapshotOf(id, [stockMaterial]);
+
+      await expectNotIssuable(await issue(id, [[itemId, stockMaterial, '4']], { extra: { acknowledge_negative_running_balance: true } }), id, [stockMaterial], before, [
+        {
+          field: 'lines[0].quantity',
+          message: 'lines[0].quantity takes more than the Current Stock of 3 รีม, short by 1 รีม',
+          code: 'ABOVE_CURRENT_STOCK',
+          current_stock: '3',
+          shortfall: '1',
+          base_unit: { unit_id: ream, name: 'รีม' },
+        },
+      ]);
+    });
+
+    // The Decision's own reads, whose plan then warns, are in material-request-decision-catalog-change.test.ts.
+    it('keeps the Issue Line as it was once its Compatible Stock Material is ended (MRQ-30)', async () => {
+      const requestable = await requestableIn(ream);
+      const stockMaterial = await stocked(requestable, '10');
+      const { id, itemId } = await allowedFor(requestable, '5', [[stockMaterial, '5']]);
+      const { material_issue_id: issueId } = await issued(id, [[itemId, stockMaterial, '2']]);
+      const recorded = async () => ({ issue: await materialIssueOf(issueId), onRequest: (await requestOf(id, officer)).material_issues, stock: await stockOf(stockMaterial) });
+      const before = await recorded();
+      const line = expect.objectContaining({ stock_material_id: stockMaterial, quantity: '2' });
+      expect(before.issue.lines).toEqual([line]);
+      expect(before.onRequest).toEqual([expect.objectContaining({ lines: [line] })]);
+
+      expect((await end(requestable, stockMaterial)).statusCode).toBe(200);
+
+      expect(await recorded()).toEqual(before);
     });
 
     it('keeps the Issue Date not after today, not before the day the Material Request was made, and after the As-of Date of the Opening Balance in effect, each at its edge (Q4, MSL-04)', async () => {
