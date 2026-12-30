@@ -97,8 +97,8 @@
 # --batch: ITS RESULTS
 #
 # It runs the breaks in turn and ends with a table: each break's result, its failed runs of all its runs, its first
-# failing test and its first Error: line. The last line names the commit it ran at and whether the tree was clean: only
-# a clean one is evidence for that commit.
+# failing test and its first Error: line. The lines after it count each result, and name the commit it ran at and
+# whether the tree was clean: only a clean one is evidence for that commit.
 #
 #   RED             every test "red" names failed, and an Error: line holds "says". A web break is RED too when an
 #                   earlier journey of its own ticket (the same "F013-T8" before the last number) failed: the row
@@ -517,7 +517,7 @@ if [[ ${1-} == --batch ]]; then
   export EXPECT_RED_TEXTS
   scripts/dev/memory-note.sh expect-red.sh
   exec python3 -I - "$0" "${@:2}" <<'EOF'
-import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+import collections, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 script, batch, *options = sys.argv[1:]
 # Each break a batch ran, by name, with a fingerprint of its definition, for --changed-since (#333 retro).
 RUNS = f'{batch}.runs'
@@ -755,7 +755,7 @@ TICKET = re.compile(r'\b(F\d+-T\d+)\.\d')
 
 def run_breaks(applier):
     """Runs the breaks until one as long as the longest so far would end past the time limit (#368 retro)."""
-    rows, worst, longest = [], 0, 0
+    rows, results, worst, longest = [], collections.Counter(), 0, 0
     for b in breaks:
         began = time.time()
         if MINUTES and began - STARTED + longest > MINUTES * 60:
@@ -841,11 +841,12 @@ def run_breaks(applier):
             detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
         detail = detail[:160]
         note(f"{b['name']}: {result}")
+        results[result] += 1
         first_error = (errors[0][:120] if errors and result != 'STAYED GREEN' else '').replace('|', '¦')
         rows.append(f"| {b['name']} | {result} | {runs_of(out)} | {detail.replace('|', '¦')} | {first_error} |")
         # No later break waits for a quiet host, so the wait does not count in how long a break takes.
         longest = max(longest, time.time() - began - quiet_wait(out)[1])
-    return rows, worst
+    return rows, results, worst
 
 def make_worktree(head):
     """A detached worktree of HEAD outside the tree. It starts with no node_modules: the scripts in scripts/ci install
@@ -879,7 +880,7 @@ try:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
         note(f'testing HEAD {head} in the worktree {worktree}, which is removed when the batch ends')
     # The worktree's own copy applies each break, and runs its test there.
-    rows, worst = run_breaks(os.path.join(worktree, 'scripts/dev/expect-red.sh') if worktree else script)
+    rows, results, worst = run_breaks(os.path.join(worktree, 'scripts/dev/expect-red.sh') if worktree else script)
     # What each break was when this batch ran it, so that --changed-since keeps it once it is redefined.
     runs = recorded_runs()
     runs.update({b['name']: fingerprint(b) for b in breaks[:len(rows)]})
@@ -916,6 +917,9 @@ if worktree:
 print('| Break | Result | Runs | First failing test, or the last output | First Error: line |')
 print('|---|---|---|---|---|')
 print('\n'.join(rows))
+# Counted here, as #399's evidence had a total counted by hand, and wrong (#399 retro, decision 8212368948).
+others = [f'{count} {result}' for result, count in sorted(results.items()) if result != 'RED']
+print(f'\nexpect-red.sh: {results["RED"]} of the {len(rows)} breaks run are RED' + (f'; {", ".join(others)}' if others else ''))
 if not worktree:
     # What the table is evidence for: in #369 a batch ran on fixes whose commit a hook had refused (#369 retro).
     ended = tree_state()

@@ -25,7 +25,8 @@
 #   - a break that cannot be applied, refused before any runs; the commit and the tree the table names; and one wait for
 #     a quiet host in a batch (#369 retro);
 #   - a test command that failed and printed no test result: ERROR, with its output kept (#384 retro);
-#   - CI_BATCH, which spares the later runs of a batch their preparation, and not a break of what it reads (#393 retro).
+#   - CI_BATCH, which spares the later runs of a batch their preparation, and not a break of what it reads (#393 retro);
+#   - the total of each result under the table (#399 retro).
 # quality.sh runs it after the steps --quick stops at (#247 retro, decision 7268684104). Each case prints
 # ok, or × with what it saw; the script exits 1 when one failed.
 #
@@ -294,6 +295,7 @@ check 'Runs counts the failed runs from the summary (#293 retro), and names the 
   '| runs-playwright | RED | 3 of 10 failed | ' '| runs-green | STAYED GREEN | 0 of 10 failed | ' \
   '| runs-loaded | RED | 1 of 1 failed, host load 12.40, waited 120 s | ' \
   '| runs-vitest | RED | 1 of 40 failed | '
+check 'the total of each result under the table (#399 retro)' 1 'expect-red.sh: 3 of the 4 breaks run are RED; 1 STAYED GREEN'
 check_left_behind 'Runs'
 # CI_BATCH is one name for a batch, another for the next, and unset for a break of a file that the preparation of a job
 # in scripts/ci reads (#393 retro, decision 8143738308).
@@ -342,7 +344,8 @@ export EXPECT_RED_MINUTES=0.05
 run --batch "$tmp/limited.json" --only '^L.(first|second|third)'
 unset EXPECT_RED_MINUTES
 check 'the time limit leaves the breaks that would end past it' 3 '| L-first | RED |' '!| L second' "!| L-third" \
-  'expect-red.sh: 2 of the 3 breaks did not run within 0.05 minutes. Run them with:'
+  'expect-red.sh: 2 of the 3 breaks did not run within 0.05 minutes. Run them with:' \
+  'expect-red.sh: 1 of the 1 breaks run are RED' '!breaks run are RED;'
 check_left_behind 'the time limit'
 rest=$(sed -n '$p' "$tmp/out")
 [[ $(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1])))' "$tmp/limited.json.runs") == L-first ]] \
