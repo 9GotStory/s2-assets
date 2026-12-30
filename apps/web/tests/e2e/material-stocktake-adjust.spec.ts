@@ -469,6 +469,8 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await expect(page.locator('#stock-adjustment-forbidden')).toBeVisible();
     await twoFrames(page);
     expect(countReads).toEqual([]);
+    // Nor with none chosen: from another page, as going to the same address again keeps the choice.
+    await page.goto('about:blank');
     await page.goto(formUrl());
     await expect(page.locator('#stock-adjustment-forbidden')).toBeVisible();
     await expect(entry).toHaveCount(0);
