@@ -40,7 +40,8 @@ cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/sh
 case "$1 $2" in
   'pr view') case "$*" in *statusCheckRollup*) kind=rollup ;; *) kind=pr ;; esac ;;
-  'run list') kind=runs ;;
+  # A push's run is not the one to wait for (#417).
+  'run list') case "$*" in *' --event pull_request '*) kind=runs ;; *) kind=runs-of-any-event ;; esac ;;
   'api '*) kind=run ;;
   *) echo "stand-in gh: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -95,13 +96,13 @@ no_gate=$(rollup "$(check_run 'Quality & Build' IN_PROGRESS '')")
 # A rollup with no check at all yet.
 no_check="{\"headRefOid\":\"$head\",\"statusCheckRollup\":null}"
 moved=${passed//$head/fedcba9876543210fedcba9876543210fedcba98}
-# Two CI Gates: one of a push to the branch, run 46, and one of the pull request.
-push_passed=$(check_run 'CI Gate' COMPLETED SUCCESS 46)
+# Two CI Gates: one of a push to the branch, run 470, which begins with the same digits, and one of the pull request.
+push_passed=$(check_run 'CI Gate' COMPLETED SUCCESS 470)
 push_alone=$(rollup "$push_passed" "$(check_run 'Playwright E2E Tests' IN_PROGRESS '')")
 one_of_two=$(rollup "$push_passed" "$(check_run 'CI Gate' IN_PROGRESS '')")
-own_first=$(rollup "$(check_run 'CI Gate' IN_PROGRESS '' 46)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
+own_first=$(rollup "$(check_run 'CI Gate' IN_PROGRESS '' 470)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
 both_passed=$(rollup "$push_passed" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
-one_failed=$(rollup "$(check_run 'CI Gate' COMPLETED FAILURE 46)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
+one_failed=$(rollup "$(check_run 'CI Gate' COMPLETED FAILURE 470)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
 # CI Gate's own line, on a line of its own after the note that the run is watched, unlike CI Gate among the checks.
 gate_passed=$'\nCI Gate: SUCCESS\n'
 gate_failed=$'\nCI Gate: FAILURE\n'

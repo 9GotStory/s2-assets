@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Tests require-ci-gate.sh with a stand-in gh, so that no case reaches GitHub (#417). Run 47 is the pull request's own,
-# and run 46 that of a push to its branch, as a pull request from feature/* has both:
+# and run 470, which begins with the same digits, that of a push to its branch: a pull request from feature/* has both.
 #   (1) the pull request's CI Gate passed: the merge may run;
 #   (2) only the push's CI Gate has reported, while the pull request's run goes on: refused, as on PR #416;
 #   (3) no CI Gate at all: refused;
 #   (4) both passed: the merge may run;
 #   (5) the push's failed and the pull request's passed: refused;
 #   (6) the pull request's CI Gate failed: refused;
-#   (7) no run of the pull request, the push's CI Gate passed: refused, with what to do;
+#   (7) no run of the pull request, the push's CI Gate passed: refused, naming the script that waits for one;
 #   (8) the runs cannot be read: refused;
 #   (9) the command names another head: refused;
 #   (10) a base ci.yml does not run on: the merge may run;
@@ -58,8 +58,8 @@ pull_request() {
 own_passed=$(check_run 'CI Gate' COMPLETED SUCCESS 47)
 own_failed=$(check_run 'CI Gate' COMPLETED FAILURE 47)
 own_running=$(check_run 'Playwright E2E Tests' IN_PROGRESS '' 47)
-push_passed=$(check_run 'CI Gate' COMPLETED SUCCESS 46)
-push_failed=$(check_run 'CI Gate' COMPLETED FAILURE 46)
+push_passed=$(check_run 'CI Gate' COMPLETED SUCCESS 470)
+push_failed=$(check_run 'CI Gate' COMPLETED FAILURE 470)
 
 failures=0
 # check <name> <exit> <command> <text>: gives the hook that command and expects that exit and the text in what it
@@ -90,11 +90,11 @@ check '(1) the CI Gate of the pull request passed' 0 "$merge" ''
 pull_request main "$own_running" "$push_passed"
 echo 47 >"$tmp/runs"
 check "(2) a push's CI Gate does not stand for the pull request's (#417)" 2 "$merge" \
-  "run 47 of the pull request has not finished on $head: Playwright E2E Tests=IN_PROGRESS, CI Gate=SUCCESS"
+  "run 47 of the pull request has not finished, or ended with no CI Gate, on $head: Playwright E2E Tests=IN_PROGRESS, CI Gate=SUCCESS"
 
 pull_request feature/014-material-stocktake "$own_running"
 echo 47 >"$tmp/runs"
-check '(3) no CI Gate has reported' 2 "$merge" "run 47 of the pull request has not finished on $head"
+check '(3) no CI Gate has reported' 2 "$merge" "run 47 of the pull request has not finished, or ended with no CI Gate, on $head"
 
 pull_request main "$own_passed" "$push_passed"
 echo 47 >"$tmp/runs"
@@ -110,7 +110,7 @@ check "(6) the pull request's CI Gate that failed refuses" 2 "$merge" "CI Gate h
 
 pull_request main "$push_passed"
 : >"$tmp/runs"
-check '(7) no run of the pull request' 2 "$merge" "no CI run of the pull request on $head: close and reopen #1"
+check '(7) no run of the pull request' 2 "$merge" "no CI run of the pull request on $head: scripts/dev/await-ci.sh 1 waits for one"
 
 pull_request main "$own_passed"
 check '(8) the runs cannot be read' 2 "$merge" "cannot read the CI runs of $head from GitHub"
