@@ -8,6 +8,7 @@ import { AssetSearch } from './pages/AssetSearch';
 import { AssetDetail } from './pages/AssetDetail';
 import { AcquisitionCreate } from './pages/AcquisitionCreate';
 import { AcquisitionDetail } from './pages/AcquisitionDetail';
+import { AcquisitionList } from './pages/AcquisitionList';
 import { AssetBulkRegister } from './pages/AssetBulkRegister';
 import { ReferenceAdmin } from './pages/ReferenceAdmin';
 import { LoanDetail } from './pages/LoanDetail';
@@ -357,6 +358,10 @@ export const routes: RouteObject[] = [
   {
     path: '/assets/:id',
     element: <ProtectedDetailBoundary />,
+  },
+  {
+    path: '/acquisitions',
+    element: <AcquisitionList />,
   },
   {
     path: '/acquisitions/new',

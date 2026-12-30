@@ -1,7 +1,11 @@
 import type { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { invalidQueryBody, pageQueryFields } from './list-query.ts';
+import { errorBody } from './write-request.ts';
+import { AcquisitionReadService } from '../services/acquisition-read.service.ts';
 import { AcquisitionService, type CreateAcquisitionInput } from '../services/acquisition.service.ts';
 import { CapabilityService } from '../services/capability.service.ts';
+import { hasDisallowedControlChars } from '../services/control-characters.ts';
 import { ValidationError, RetryTokenConflictError } from '../services/asset.service.ts';
 
 export interface AcquisitionRoutesOptions {
@@ -56,6 +60,25 @@ const PaginationQuerySchema = z.object({
     .transform((val) => val === 'true'),
 });
 
+// #420: the source reference and the notes are free text, so a search keeps tab and line breaks inside it
+// (CODING_STANDARDS.md).
+const AcquisitionListQuerySchema = z
+  .object({
+    search: z
+      .string()
+      .refine((text) => !hasDisallowedControlChars(text), 'must not contain control characters')
+      .transform((text) => text.trim())
+      .refine((text) => text.length > 0, 'must not be blank')
+      .refine((text) => text.length <= 500, 'must be at most 500 characters')
+      .optional(),
+    without_asset: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
+    ...pageQueryFields,
+  })
+  .strict();
+
 export const acquisitionRoutes: FastifyPluginAsync<AcquisitionRoutesOptions> = async (
   fastify,
   options
@@ -65,6 +88,7 @@ export const acquisitionRoutes: FastifyPluginAsync<AcquisitionRoutesOptions> = a
     options.acquisitionService ||
     (fastify as any).acquisitionService ||
     new AcquisitionService({ db });
+  const acquisitionReadService = new AcquisitionReadService({ db });
 
   const capabilityService: CapabilityService =
     options.capabilityService ||
@@ -182,6 +206,27 @@ export const acquisitionRoutes: FastifyPluginAsync<AcquisitionRoutesOptions> = a
       }
     }
   );
+
+  /**
+   * GET /
+   * #420: the Acquisitions, last recorded first, a page at a time, found by text in the type, the source reference or the
+   * notes, and by having no Asset linked. How many Assets are linked is for a holder of 'asset:view', as on one
+   * Acquisition below, and so is the filter that tells of it.
+   * Protected: requires 'acquisition:view' capability (Asset Custodian, Administrator, Read-only User)
+   */
+  fastify.get('/', { preHandler: [requireCapability('acquisition:view')] }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const parsed = AcquisitionListQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.status(400).send(invalidQueryBody(parsed.error));
+    }
+    const { limit = 25, offset = 0, search, without_asset: withoutAsset = false } = parsed.data;
+    const countAssets = await capabilityService.hasCapability(request.user!.id, 'asset:view');
+    if (withoutAsset && !countAssets) {
+      return reply.status(403).send(errorBody(403, 'FORBIDDEN', "Forbidden: requires 'asset:view' capability"));
+    }
+    return reply.status(200).send(await acquisitionReadService.list({ search, withoutAsset, countAssets, limit, offset }));
+  });
 
   /**
    * GET /:id

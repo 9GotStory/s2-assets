@@ -1,0 +1,47 @@
+import { thaiDate } from './assignmentFacts';
+
+// The facts of an Acquisition (การได้มา) the list and the register forms' choice show (#420). Any of them may be
+// missing, but not all.
+export interface AcquisitionFacts {
+  id: string;
+  acquisition_type: string | null;
+  acquisition_date: string | null;
+  total_amount: string | null;
+  currency: string | null;
+  source_reference: string | null;
+  notes: string | null;
+}
+
+export interface AcquisitionListItem extends AcquisitionFacts {
+  recorded_at: string;
+  // How many Assets are linked to it; null when the viewer may not know.
+  asset_count: number | null;
+}
+
+export interface AcquisitionList {
+  items: AcquisitionListItem[];
+  limit: number;
+  offset: number;
+  total_count: number;
+  has_more: boolean;
+}
+
+// The longest search GET /acquisitions takes.
+export const ACQUISITION_SEARCH_MAX_LENGTH = 500;
+export const ACQUISITION_SEARCH_HINT = 'ค้นหาจากประเภท เอกสารอ้างอิง หรือหมายเหตุ';
+
+/** "125,000.50 THB": the total of the whole Acquisition, grouped by thousands, or null when not recorded. */
+export const acquisitionTotal = ({ total_amount: total, currency }: AcquisitionFacts): string | null => {
+  if (total === null) {
+    return null;
+  }
+  const [whole, fraction] = total.split('.');
+  return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${fraction} ${currency ?? 'THB'}`;
+};
+
+/** One line that tells an Acquisition from the others: its type, date, source reference and total, those it has, or else its notes. */
+export const acquisitionLine = (acquisition: AcquisitionFacts): string => {
+  const { acquisition_type: type, acquisition_date: date, source_reference: reference, notes } = acquisition;
+  const facts = [type, date === null ? null : thaiDate(date), reference, acquisitionTotal(acquisition)].filter((fact) => fact !== null);
+  return facts.length > 0 ? facts.join(' · ') : (notes ?? '');
+};

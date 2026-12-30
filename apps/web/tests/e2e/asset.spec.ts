@@ -2975,7 +2975,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     // 5. Click link to register an asset pre-linked to this acquisition
     await page.locator('#register-linked-asset-btn').click();
     await expect(page).toHaveURL(`${targetBaseUrl}/assets/register?acquisition_id=${createdAcqId}`);
-    await expect(page.locator('input#acquisition_id')).toHaveValue(createdAcqId);
+    await expect(page.locator('#acquisition-chosen a')).toHaveAttribute('href', `/acquisitions/${createdAcqId}`);
 
     // Register Asset 1
     await page.locator('input#name').fill('Office Workstation Alpha');
@@ -3337,7 +3337,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     await page.locator('#bulk-register-linked-asset-btn').click();
     await expect(page).toHaveURL(`${targetBaseUrl}/assets/bulk-register?acquisition_id=${seededAcqId}`);
     await expect(page.locator('#bulk-register-heading')).toBeVisible();
-    await expect(page.locator('#shared-acquisition-id')).toHaveValue(seededAcqId);
+    await expect(page.locator('#shared-acquisition-chosen a')).toHaveAttribute('href', `/acquisitions/${seededAcqId}`);
   });
 
   test('T6 Journey 2: Atomic bulk registration of multiple assets with shared acquisition', async ({ page, context }) => {
@@ -3352,7 +3352,7 @@ test.describe.serial('Asset Registry Real SPA -> Composed API -> PostgreSQL Jour
     const sharedAcqId = acqRes.rows[0].id;
 
     await page.goto(`${targetBaseUrl}/assets/bulk-register?acquisition_id=${sharedAcqId}`);
-    await expect(page.locator('#shared-acquisition-id')).toHaveValue(sharedAcqId);
+    await expect(page.locator('#shared-acquisition-chosen a')).toHaveAttribute('href', `/acquisitions/${sharedAcqId}`);
 
     // Fill Item 1
     await page.locator('#item-name-0').fill('Workstation Server Alpha');

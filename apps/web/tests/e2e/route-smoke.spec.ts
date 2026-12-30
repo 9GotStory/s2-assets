@@ -78,6 +78,8 @@ const SMOKE: Record<string, { url: (f: Fixtures) => string; heading: (f: Fixture
   '/assets/bulk-register': { skip: 'a write: asset:bulk-register' },
   '/assets/search': { url: () => '/assets/search', heading: () => 'ค้นหาและตรวจสอบครุภัณฑ์ (Asset Search)' },
   '/assets/:id': { url: (f) => `/assets/${f.assetId}`, heading: (f) => f.assetName },
+  // #420: every reader of one Acquisition reads the list.
+  '/acquisitions': { url: () => '/acquisitions', heading: () => 'รายการการได้มา' },
   '/acquisitions/new': { skip: 'a write: acquisition:create' },
   '/acquisitions/:id': { url: (f) => `/acquisitions/${f.acquisitionId}`, heading: () => 'ข้อมูลการได้มา (Acquisition Reference)' },
   '/loans': { url: () => '/loans', heading: () => 'รายการยืม' },

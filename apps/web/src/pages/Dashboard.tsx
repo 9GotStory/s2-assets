@@ -452,6 +452,23 @@ export const Dashboard: React.FC = () => {
             >
               + บันทึกข้อมูลการได้มาใหม่
             </Link>
+            <Link
+              to="/acquisitions"
+              id="nav-acquisition-list"
+              style={{
+                display: 'inline-block',
+                padding: '0.5rem 1rem',
+                backgroundColor: '#ffffff',
+                color: '#065f46',
+                textDecoration: 'none',
+                border: '1px solid #059669',
+                borderRadius: '4px',
+                fontSize: '0.875rem',
+                fontWeight: 500,
+              }}
+            >
+              รายการการได้มา
+            </Link>
           </div>
         </section>
 
