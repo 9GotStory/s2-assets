@@ -12,8 +12,12 @@
 #   (7) a head that moves during the wait stops it with exit 1 and no merge line (review decision 7398043501);
 #   (8) a run that ended while the rollup holds no CI Gate stops it with exit 1 and the run's conclusion (the same);
 #   (9) two CI Gates, of a push and of the pull request, are waited for until both complete;
-#   (10) two CI Gates of which one failed exit 1.
-# A read a case does not expect, such as the run's status while the rollup holds a CI Gate, fails as gh does.
+#   (10) two CI Gates of which one failed exit 1;
+#   (11) a push's CI Gate that passed is not the pull request's: the wait goes on until the pull request's own run has
+#        one (#417, PR #416);
+#   (12) a run that ended with no CI Gate exits 1 as in (8), also while the rollup holds a push's;
+#   (13) a push's CI Gate that has not completed is waited for after the pull request's passed.
+# A read a case does not expect, such as the run's status while the rollup holds its CI Gate, fails as gh does.
 # quality.sh runs it after the steps --quick stops at. Each case prints ok, or × with what it saw; the script exits 1
 # when one failed.
 #
@@ -36,7 +40,8 @@ cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/sh
 case "$1 $2" in
   'pr view') case "$*" in *statusCheckRollup*) kind=rollup ;; *) kind=pr ;; esac ;;
-  'run list') kind=runs ;;
+  # A push's run is not the one to wait for (#417).
+  'run list') case "$*" in *' --event pull_request '*) kind=runs ;; *) kind=runs-of-any-event ;; esac ;;
   'api '*) kind=run ;;
   *) echo "stand-in gh: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -73,8 +78,12 @@ now=$(LC_ALL=C date -u +%Y-%m-%dT%H:%M:%SZ)
 ten_minutes_ago=$(LC_ALL=C date -u -d "@$(($(date +%s) - 600))" +%Y-%m-%dT%H:%M:%SZ)
 opened_now="{\"headRefOid\":\"$head\",\"createdAt\":\"$now\"}"
 bad_gateway='HTTP 502: Server Error (https://api.github.com/graphql)'
-# check_run <name> <status> <conclusion>: one check of the rollup, as gh pr view --json statusCheckRollup prints it.
-check_run() { printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":"%s"}' "$1" "$2" "$3"; }
+# check_run <name> <status> <conclusion> [<run>]: one check of the rollup, as gh pr view --json statusCheckRollup prints
+# it, of the run 47 that the cases watch unless another is named.
+check_run() {
+  printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":"%s","detailsUrl":"https://github.com/9GotStory/s2-assets/actions/runs/%s/job/9"}' \
+    "$1" "$2" "$3" "${4:-47}"
+}
 # rollup <check>...: the pull request's head and its rollup.
 rollup() {
   local IFS=,
@@ -87,10 +96,13 @@ no_gate=$(rollup "$(check_run 'Quality & Build' IN_PROGRESS '')")
 # A rollup with no check at all yet.
 no_check="{\"headRefOid\":\"$head\",\"statusCheckRollup\":null}"
 moved=${passed//$head/fedcba9876543210fedcba9876543210fedcba98}
-# Two CI Gates: one of a push to the branch, one of the pull request.
-one_of_two=$(rollup "$(check_run 'CI Gate' COMPLETED SUCCESS)" "$(check_run 'CI Gate' IN_PROGRESS '')")
-both_passed=$(rollup "$(check_run 'CI Gate' COMPLETED SUCCESS)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
-one_failed=$(rollup "$(check_run 'CI Gate' COMPLETED SUCCESS)" "$(check_run 'CI Gate' COMPLETED FAILURE)")
+# Two CI Gates: one of a push to the branch, run 470, which begins with the same digits, and one of the pull request.
+push_passed=$(check_run 'CI Gate' COMPLETED SUCCESS 470)
+push_alone=$(rollup "$push_passed" "$(check_run 'Playwright E2E Tests' IN_PROGRESS '')")
+one_of_two=$(rollup "$push_passed" "$(check_run 'CI Gate' IN_PROGRESS '')")
+own_first=$(rollup "$(check_run 'CI Gate' IN_PROGRESS '' 470)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
+both_passed=$(rollup "$push_passed" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
+one_failed=$(rollup "$(check_run 'CI Gate' COMPLETED FAILURE 470)" "$(check_run 'CI Gate' COMPLETED SUCCESS)")
 # CI Gate's own line, on a line of its own after the note that the run is watched, unlike CI Gate among the checks.
 gate_passed=$'\nCI Gate: SUCCESS\n'
 gate_failed=$'\nCI Gate: FAILURE\n'
@@ -186,7 +198,27 @@ check '(9) two CI Gates are waited for until both complete' 0 30 $'\nCI Gate: SU
 answers pr "$opened_now"
 answers runs 47
 answers rollup "$one_failed"
-check '(10) two CI Gates of which one failed exit 1' 1 '' $'\nCI Gate: SUCCESS, FAILURE\n' '!merge with'
+check '(10) two CI Gates of which one failed exit 1' 1 '' $'\nCI Gate: FAILURE, SUCCESS\n' '!merge with'
+
+answers pr "$opened_now"
+answers runs 47
+answers rollup "$push_alone" "$both_passed"
+answers run 'in_progress '
+check "(11) a push's CI Gate does not end the wait for the pull request's (#417)" 0 30 $'\nCI Gate: SUCCESS, SUCCESS\n' \
+  "merge with: scripts/dev/merge-pr.sh 1 $head"
+
+answers pr "$opened_now"
+answers runs 47
+answers rollup "$push_alone"
+answers run 'completed cancelled'
+check "(12) a run that ended with no CI Gate exits 1 beside a push's CI Gate" 1 '' \
+  'run 47 ended (cancelled) with no CI Gate on #1' '!merge with'
+
+answers pr "$opened_now"
+answers runs 47
+answers rollup "$own_first" "$both_passed"
+check "(13) a push's CI Gate is waited for after the pull request's passed" 0 30 $'\nCI Gate: SUCCESS, SUCCESS\n' \
+  "merge with: scripts/dev/merge-pr.sh 1 $head"
 
 ((failures == 0)) || { note "$failures case(s) failed"; exit 1; }
 note passed
