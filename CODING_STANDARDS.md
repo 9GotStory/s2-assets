@@ -83,7 +83,7 @@ both asserted only by "note". In F006-T1 (#126), the filter-cap case sent 101 ra
 unknown-entry check refused as well, and it stayed green with the cap removed. It now names one
 real entry 1001 times. In F008-T3 (#178), the Alternate Unit cap case sent 101 copies of one Unit,
 which the duplicate rule refused too; it now sends 101 distinct Units. ESLint flags `Array.from` with a
-callback that gives one name back (`CAP_OF_COPIES`, #371 retro).
+callback that gives one name back, and `Array(n).fill(…)` outside a matcher (`CAP_OF_COPIES`, #371 and #398 retros).
 
 A refusal test asserts the body's `code` and `message`, beside its status: the error handler answers a
 thrown service error with the same status in its own envelope, so a status alone stays green when the

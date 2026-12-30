@@ -87,10 +87,13 @@ stand_in "$tmp/green-500.sh" 'echo "AssertionError: expected 500 to be 200 // Ob
 stand_in "$tmp/repeats.sh" 'printf "  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n1 failed request in the page log\n\n  3 failed\n    [chromium] › tests/e2e/t.spec.ts:1:1 › Journey T1: a race\n  7 passed (2.0s)\n"; exit 1'
 # Fails as a journey does in a run that e2e.sh started on a busy host (#341 retro).
 stand_in "$tmp/loaded.sh" 'printf "e2e.sh: the host'"\\047"'s load is still 12.40 after 2 minutes; starting, so a journey may run past its timeout\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n"; exit 1'
-# The same, and it writes down the minutes it was told to wait, four seconds standing in for them (#369 retro).
-stand_in "$tmp/busy.sh" "echo \"\$E2E_QUIET_MINUTES\" >>'$tmp/waits'
-[ \"\$E2E_QUIET_MINUTES\" = 0 ] || sleep 4
-printf \"e2e.sh: the host's load is still 12.40 after \$E2E_QUIET_MINUTES minutes; starting, so a journey may run past its timeout\n  ✘  1 [chromium] › tests/e2e/t.spec.ts › Journey T1: a race (1.0s)\n\n    Error: the alert\n\n  1 failed\n\"; exit 1"
+# e2e.sh by name, on a host whose load falls while the first break waits, four seconds standing in for that wait, and is
+# up again for the next. It writes down the minutes it was told to wait (#369, #398 retros).
+mkdir "$tmp/quiet"
+stand_in "$tmp/quiet/e2e.sh" "echo \"\$E2E_QUIET_MINUTES\" >>'$tmp/waits'
+if [ \"\$E2E_QUIET_MINUTES\" = 0 ]; then echo \"e2e.sh: the host's load is still 12.40 after 0 minutes; starting, so a journey may run past its timeout\"
+else sleep 4; echo \"e2e.sh: the host's load fell to 4.10 after 110 seconds\"; fi
+printf '  ✘  1 [chromium] › tests/e2e/w.spec.ts › Journey W1: the step (1.0s)\n\n    Error: the alert\n\n  1 failed\n'; exit 1"
 stand_in "$tmp/repeats-green.sh" 'printf "  10 passed (2.0s)\n"; exit 0'
 stand_in "$tmp/vitest-count.sh" 'printf " × tests/integration/c.test.ts > the rule holds 12ms\nAssertionError: expected 409 to be 200 // Object.is equality\nTests\n9 failed requests in the log\n\n Test Files  1 failed (1)\n      Tests  1 failed | 39 passed | 2 skipped (42)\n"; exit 1'
 
@@ -289,7 +292,7 @@ check 'a 500 logged by a test that passed' 1 '| crash-green | STAYED GREEN | '
 run --batch "$tmp/runs.json"
 check 'Runs counts the failed runs from the summary (#293 retro), and names the load of a busy host (#341 retro)' 1 \
   '| runs-playwright | RED | 3 of 10 failed | ' '| runs-green | STAYED GREEN | 0 of 10 failed | ' \
-  '| runs-loaded | RED | 1 of 1 failed, host load 12.40 | ' \
+  '| runs-loaded | RED | 1 of 1 failed, host load 12.40, waited 120 s | ' \
   '| runs-vitest | RED | 1 of 40 failed | '
 check_left_behind 'Runs'
 # CI_BATCH is one name for a batch, another for the next, and unset for a break of a file that the preparation of a job
@@ -306,21 +309,23 @@ problem=
 [[ ${#names[@]} == 4 && ${names[0]} != none && ${names[0]} == "${names[2]}" && ${names[1]} == none && ${names[3]} != "${names[0]}" ]] \
   || problem="the runs saw ${names[*]}"
 report 'a batch names itself to its runs, but not to a break of what they prepare from' "$problem" ''
-# The second of two web breaks on a busy host is told to wait no minutes (#369 retro, decision 8083604027). Were the
-# first one's wait counted as its length, the second would end past the limit of 7.2 seconds and be left.
-breaks busy "[$(says_of busy-first 'the alert' "$tmp/busy.sh" 'Journey T1:'), $(says_of busy-second 'the alert' "$tmp/busy.sh" 'Journey T1:')]"
+# Of a break of the API and two web breaks, the first web break alone waits for a quiet host, whether or not the load
+# fell in time (#369 retro, decision 8083604027; #398 retro, decision 8206692002). Were its wait counted as its length,
+# the last break would end past the limit of 7.2 seconds and be left.
+breaks busy "[$(break_of busy-api README.md false), $(says_of busy-first 'the alert' "$tmp/quiet/e2e.sh" 'Journey W1:'),
+  $(says_of busy-second 'the alert' "$tmp/quiet/e2e.sh" 'Journey W1:')]"
 export EXPECT_RED_MINUTES=0.12
 run --batch "$tmp/busy.json"
 unset EXPECT_RED_MINUTES
-check 'a batch waits for a quiet host once, and does not count that wait as the length of a break' 0 \
-  '| busy-first | RED | 1 of 1 failed, host load 12.40 | ' '| busy-second | RED | 1 of 1 failed, host load 12.40 | '
+check 'a batch waits for a quiet host once, shows that wait, and does not count it as the length of a break' 0 \
+  '| busy-first | RED | 1 of 1 failed, host load 4.10, waited 110 s | ' '| busy-second | RED | 1 of 1 failed, host load 12.40 | '
 [[ $(<"$tmp/waits") == $'2\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
-report 'a batch waits 2 minutes when none are set, and the break after a busy one starts at once' "$problem" ''
-# Minutes that are set stay (#395 retro, decision 8177530695).
+report 'the first web break waits 2 minutes when none are set, and the next starts at once' "$problem" ''
+# Minutes that are set are the first web break's (#395 retro, decision 8177530695).
 : >"$tmp/waits"
-E2E_QUIET_MINUTES=0 run --batch "$tmp/busy.json"
-[[ $(<"$tmp/waits") == $'0\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
-report 'a batch keeps the minutes that are set' "$problem" ''
+E2E_QUIET_MINUTES=1 run --batch "$tmp/busy.json"
+[[ $(<"$tmp/waits") == $'1\n0' ]] && problem= || problem="the waits were $(tr '\n' ' ' <"$tmp/waits")"
+report 'the first web break waits the minutes that are set' "$problem" ''
 
 run --batch "$tmp/select.json" --changed-since "$base"
 check '--changed-since keeps a break for its file, an edit, its test file, a test that names no file or a directory' 0 \

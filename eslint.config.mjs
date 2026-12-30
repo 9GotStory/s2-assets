@@ -365,9 +365,12 @@ const REFUSAL_PROBLEMS_ALONE = {
 };
 
 // #371 retro item 1 (decision 8096644452): a cap case built of one entry many times, which a rule on repeats may refuse too
-// (#371's review S2: 201 copies of one Return Line).
+// (#371's review S2: 201 copies of one Return Line). #398 retro item 4 (decision 8206692002): Array(n).fill(…) makes
+// copies too, and #398's cap case passed so. One inside a matcher, as .toEqual(Array(8).fill(201)), is an expected value.
 const CAP_OF_COPIES = {
-  selector: "CallExpression[callee.object.name='Array'][callee.property.name='from'] > ArrowFunctionExpression.arguments[params.length=0][body.type=/^(Identifier|Literal)$/]",
+  selector:
+    "CallExpression[callee.object.name='Array'][callee.property.name='from'] > ArrowFunctionExpression.arguments[params.length=0][body.type=/^(Identifier|Literal)$/], " +
+    "CallExpression[callee.property.name='fill'][callee.object.callee.name='Array']:not(CallExpression[callee.property.name=/^to[A-Z]/] *)",
   message: 'Make each entry over the cap distinct, such as () => ({ ...line, id: crypto.randomUUID() }): a rule on repeats may refuse copies (CODING_STANDARDS.md, #371 retro).',
 };
 

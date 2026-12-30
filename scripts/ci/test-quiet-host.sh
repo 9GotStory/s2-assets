@@ -41,8 +41,8 @@ check() {
 }
 
 check 'a load below 6 starts at once' 'slept 0' '5.99 9.00 9.00 1/900 1'
-check 'a load of 6 waits, and starts once it is below' \
-  $'the host\'s load is 6.00; waiting for it to fall below 6\nslept 2' '6.00 1 1 1/9 1' '12.40 1 1 1/9 1' '4.10 1 1 1/9 1'
+check 'a load of 6 waits, and starts once it is below, saying how long it waited (#398 retro)' \
+  $'the host\'s load is 6.00; waiting for it to fall below 6\nthe host\'s load fell to 4.10 after 20 seconds\nslept 2' '6.00 1 1 1/9 1' '12.40 1 1 1/9 1' '4.10 1 1 1/9 1'
 # A line a minute for the ten minutes, then the start.
 waiting=$(for _ in {1..10}; do echo "the host's load is 14.20; waiting for it to fall below 6"; done)
 check 'a load that stays starts after 10 minutes, saying so' \
