@@ -280,6 +280,7 @@ describe('Stock Adjustment from a count (Seam A - F014-T6)', () => {
             stock_material: { id: short.material, name: 'ก ขาด', is_active: true },
             current_stock: '40',
             units: [inReams(), { unit_id: box, name: 'กล่อง ปรับยอด' }],
+            has_movement_to_review: false,
           },
           {
             stocktake_item_id: over.item,
@@ -289,6 +290,8 @@ describe('Stock Adjustment from a count (Seam A - F014-T6)', () => {
             stock_material: { id: over.material, name: 'ข เกิน ชื่อใหม่', is_active: false },
             current_stock: '42',
             units: [inReams()],
+            // Its 40 were recorded after the day its count now has (#414).
+            has_movement_to_review: true,
           },
         ],
         left_out: [
@@ -298,9 +301,13 @@ describe('Stock Adjustment from a count (Seam A - F014-T6)', () => {
         ],
       });
 
-      // A Recount made since the Item was chosen is the count it gives.
-      const again = await counted(round, short.item, { quantity: '35', unit_id: ream, expected_count_id: short.count.id });
-      expect((await toAdjust(round, [short.item])).json().items).toMatchObject([{ count_revision_id: again.id, count_difference: '-5' }]);
+      // One recorded after a count, of its day, is to review (#414).
+      await adjusted([[short.material, 'DECREASE', '1', ream]]);
+      expect((await toAdjust(round, [short.item])).json().items).toMatchObject([{ count_revision_id: short.count.id, count_difference: '-3', has_movement_to_review: true }]);
+
+      // A Recount made since the Item was chosen is the count it gives, with nothing left to review.
+      const again = await counted(round, short.item, { quantity: '34', unit_id: ream, expected_count_id: short.count.id });
+      expect((await toAdjust(round, [short.item])).json().items).toMatchObject([{ count_revision_id: again.id, count_difference: '-5', has_movement_to_review: false }]);
     });
 
     it('takes at most 200 ids, each of an Item of the Round', async () => {

@@ -163,6 +163,7 @@ export interface CountsToAdjust {
     current_stock: string | null;
     // The active ones, the Base Unit first.
     units: { unit_id: string; name: string }[];
+    has_movement_to_review: boolean;
   }[];
   // Those no longer ยังไม่ได้ปรับยอด.
   left_out: { stocktake_item_id: string; name: string }[];
@@ -204,7 +205,7 @@ export const OPEN_STOCKTAKE_ROUND_LABEL = 'เปิดรอบตรวจน�
 export const STOCKTAKE_ITEM_LABEL = 'รายการตรวจนับ';
 export const STOCKTAKE_START_DATE_LABEL = 'วันที่เริ่มตรวจนับ';
 export const WHOLE_CATALOG_LABEL = 'วัสดุทุกหมวด';
-export const SNAPSHOT_QUANTITY_LABEL = 'ยอดตามระบบเมื่อเปิดรอบ';
+export const SNAPSHOT_QUANTITY_LABEL = 'ยอดตามระบบเมื่อเข้ารอบ';
 export const NOT_COUNTED_LABEL = 'ยังไม่ได้นับ';
 export const COUNTED_LABEL = 'นับแล้ว';
 export const WITH_DIFFERENCE_LABEL = 'มีผลต่าง';
@@ -286,7 +287,7 @@ export const NO_MATERIAL_CATEGORY = 'none';
 /** A Round's Material Category by name, or "ไม่มีหมวด". */
 export const roundCategoryName = (category: RoundMaterialCategory): string => category?.name ?? NO_MATERIAL_CATEGORY_LABEL;
 
-/** ยอดตามระบบเมื่อเปิดรอบ in the Base Unit, saying so when the 0 is that of a Stock Material with no Stock Movement. */
+/** ยอดตามระบบเมื่อเข้ารอบ in the Base Unit, saying so when the 0 is that of a Stock Material with no Stock Movement. */
 export const snapshotQuantityLine = ({ snapshot_quantity: quantity, base_unit: unit, has_stock_movement: hasStockMovement }: StocktakeItemFacts): string =>
   `${quantity} ${unit.name}${hasStockMovement ? '' : ` (${NO_STOCK_MOVEMENT_LABEL})`}`;
 

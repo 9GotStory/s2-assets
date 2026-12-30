@@ -167,6 +167,8 @@ export interface CountsToAdjust {
     stock_material: { id: string; name: string; is_active: boolean };
     current_stock: string | null;
     units: { unit_id: string; name: string }[];
+    // Whether the count has a Movement to Review, as the list marks its Item (#414).
+    has_movement_to_review: boolean;
   }[];
   // Those no longer Awaiting Adjustment, under the names they joined with.
   left_out: { stocktake_item_id: string; name: string }[];
@@ -457,7 +459,7 @@ export class StocktakeReadService {
    */
   async countsToAdjust(roundId: string, itemIds: string[]): Promise<CountsToAdjust | null> {
     const res = await this.db.query(
-      `SELECT i.id, i.name, i.stock_material_id, r.name AS round_name, ${IS_AWAITING_ADJUSTMENT} AS is_awaiting, cc.id AS count_id,
+      `SELECT i.id, i.name, i.stock_material_id, r.name AS round_name, ${IS_AWAITING_ADJUSTMENT} AS is_awaiting, ${hasMovementToReview('i')} AS has_movement_to_review, cc.id AS count_id,
               trim_scale(cc.count_difference)::text AS count_difference, to_char(cc.counted_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS counted_on
        FROM stocktake_items i
        JOIN stocktake_rounds r ON r.id = i.stocktake_round_id
@@ -485,6 +487,7 @@ export class StocktakeReadService {
           stock_material: { id: row.stock_material_id, name, is_active },
           current_stock: figures.get(row.stock_material_id)!.current_stock,
           units: units.filter((unit) => unit.is_active).map(({ unit_id, name: unitName }) => ({ unit_id, name: unitName })),
+          has_movement_to_review: row.has_movement_to_review,
         };
       }),
       left_out: res.rows.filter((row: any) => !row.is_awaiting).map(({ id, name }: any) => ({ stocktake_item_id: id, name })),
