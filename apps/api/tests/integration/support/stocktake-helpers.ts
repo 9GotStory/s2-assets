@@ -79,9 +79,11 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
 
   /**
    * Takes every Round away with SQL, so that a test may open its own: no API voids one that holds a count (#392 Q2), or
-   * closes one until T7 (#399). Each table by itself, never TRUNCATE … CASCADE, which would reach the stock tables.
+   * closes one until T7 (#399). Each table by itself, never TRUNCATE … CASCADE, which would reach the stock tables. The
+   * Adjustment Lines that cite a count stay, citing none (F014-T6, #398).
    */
   const removeRounds = async () => {
+    await context().api.pool.query('UPDATE stock_adjustment_lines SET count_revision_id = NULL WHERE count_revision_id IS NOT NULL');
     for (const table of ['stocktake_count_corrections', 'stocktake_count_revisions', 'stocktake_round_events', 'stocktake_items', 'stocktake_round_categories', 'stocktake_rounds']) {
       await context().api.pool.query(`DELETE FROM ${table}`);
     }

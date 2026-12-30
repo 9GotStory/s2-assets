@@ -41,7 +41,7 @@ export interface ListedStocktakeCount extends StocktakeCount {
 }
 
 // The rows of stocktake_count_revisions as `cr`, each with its Count Difference (#392 P3).
-const COUNTS = 'SELECT cr.*, cr.base_quantity - cr.expected_quantity AS count_difference FROM stocktake_count_revisions cr';
+export const COUNTS = 'SELECT cr.*, cr.base_quantity - cr.expected_quantity AS count_difference FROM stocktake_count_revisions cr';
 
 /**
  * A LATERAL subquery for `LEFT JOIN LATERAL … ON true`, giving the current count of the Stocktake Item whose id is the SQL

@@ -6,9 +6,10 @@ import { openingBalancesInEffectOf } from './opening-balance-read.service.ts';
 import type { RefusalProblem, RefusalReason } from './refusal-reason.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
-import { fingerprintQuantity, quantityIn, uuidOf } from './stock-line-input.ts';
+import { fingerprintQuantity, quantityIn, uuidOf, uuidOrNull } from './stock-line-input.ts';
 import { lockedStockMaterialsForStock, stockMaterialUnitsOf, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { recordStockMovement, reverseStockMovement, stockMovementsInEffectOf } from './stock-movements.ts';
+import { citationRefusalOf, citedCountsOf } from './stocktake-citation.ts';
 import { ValidationError } from './validation-error.ts';
 
 // F013-T8 (#340, #332): the Stock Adjustment (ปรับยอดวัสดุ): a record, with a reason, that Stock Materials are more or
@@ -29,6 +30,8 @@ export interface AdjustmentLineInput {
   direction: AdjustmentDirection;
   quantity: string;
   unit_id: string;
+  // F014-T6 (#398 R1): the current count of a Stocktake Item whose Count Difference the line follows from.
+  count_revision_id?: string | null;
 }
 
 // R1: a Stock Adjustment as the write takes it: วันที่ปรับยอด, the reason, the evidence note and its lines.
@@ -156,10 +159,11 @@ export class StockAdjustmentService {
       direction: line.direction,
       quantity: line.quantity,
       unit_id: uuidOf(line.unit_id, `lines[${position}].unit_id`),
+      count_revision_id: uuidOrNull(line.count_revision_id, `lines[${position}].count_revision_id`),
     }));
     const payload = {
       ...header,
-      lines: lines.map(({ stock_material_id, direction, quantity, unit_id }) => ({ stock_material_id, direction, quantity: fingerprintQuantity(quantity), unit_id })),
+      lines: lines.map(({ position: _position, quantity, ...line }) => ({ ...line, quantity: fingerprintQuantity(quantity) })),
     };
     // F013-T9 (#342 R5): the acknowledgement is part of what the retry token carries.
     const acknowledged = input.acknowledge_negative_running_balance === true;
@@ -172,6 +176,9 @@ export class StockAdjustmentService {
       }
       const openingBalances = await openingBalancesInEffectOf(client, [...names.keys()]);
       const today = bangkokDate(this.clock());
+      // F014-T6 (#398): a Recount and a Count Correction hold the Stock Material FOR SHARE, and a Stock Adjustment that
+      // cites the count and its void hold it FOR UPDATE, so each is finished before this reads or starts after it (#392 P4).
+      const citedCounts = await citedCountsOf(client, lines.map(({ count_revision_id: countId }) => countId));
 
       const problems: RefusalProblem[] = [];
       if (header.reason === null) {
@@ -199,7 +206,7 @@ export class StockAdjustmentService {
         }
       }
       const seen = new Map<string, number>();
-      const taken: Omit<RecordedAdjustmentLine, 'id' | 'is_voided' | 'stock_movement_id'>[] = [];
+      const taken: (Omit<RecordedAdjustmentLine, 'id' | 'is_voided' | 'stock_movement_id'> & { count_revision_id: string | null })[] = [];
       for (const line of lines) {
         const at = `lines[${line.position}]`;
         const refuse = (field: string, message: string, reason: RefusalReason) => problems.push({ field: `${at}.${field}`, message: `${at}.${field} ${message}`, ...reason });
@@ -220,6 +227,11 @@ export class StockAdjustmentService {
           continue;
         }
         seen.set(line.stock_material_id, line.position);
+        const citation = line.count_revision_id === null ? null : citationRefusalOf(citedCounts.get(line.count_revision_id), line.stock_material_id);
+        if (citation !== null) {
+          refuse('count_revision_id', citation.message, citation.reason);
+          continue;
+        }
         const normalized = quantityIn(units.get(line.stock_material_id)!, line, refuse);
         if (normalized === null) {
           continue;
@@ -233,6 +245,7 @@ export class StockAdjustmentService {
           base_unit_id: normalized.conversion_snapshot.base_unit_id,
           conversion_factor: normalized.conversion_snapshot.conversion_factor,
           base_quantity: line.direction === 'DECREASE' ? `-${normalized.base_quantity}` : normalized.base_quantity,
+          count_revision_id: line.count_revision_id,
         });
       }
       if (problems.length > 0) {
@@ -259,10 +272,22 @@ export class StockAdjustmentService {
       const factLines: Record<string, unknown>[] = [];
       for (const line of taken) {
         const inserted = await client.query(
-          `INSERT INTO stock_adjustment_lines (stock_adjustment_id, position, stock_material_id, direction, quantity, unit_id, base_unit_id, conversion_factor, base_quantity)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          `INSERT INTO stock_adjustment_lines (stock_adjustment_id, position, stock_material_id, direction, quantity, unit_id, base_unit_id, conversion_factor, base_quantity,
+                                               count_revision_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            RETURNING id`,
-          [adjustmentId, line.position, line.stock_material_id, line.direction, line.quantity, line.unit_id, line.base_unit_id, line.conversion_factor, line.base_quantity]
+          [
+            adjustmentId,
+            line.position,
+            line.stock_material_id,
+            line.direction,
+            line.quantity,
+            line.unit_id,
+            line.base_unit_id,
+            line.conversion_factor,
+            line.base_quantity,
+            line.count_revision_id,
+          ]
         );
         const lineId: string = inserted.rows[0].id;
         // Stock in or out on วันที่ปรับยอด, by the line's direction (R5, MSL-04).

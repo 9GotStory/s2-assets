@@ -1,9 +1,11 @@
 // What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393), their counts (F014-T2, #394), the
-// Count Corrections of those (F014-T3, #395), their Late Additions and Count Sheet (F014-T4, #396) and the Movements to
-// Review of a count (F014-T5, #397), and their labels from GLOSSARY.md (#392).
+// Count Corrections of those (F014-T3, #395), their Late Additions and Count Sheet (F014-T4, #396), the Movements to Review
+// of a count (F014-T5, #397) and the Stock Adjustments that cite one (F014-T6, #398), and their labels from GLOSSARY.md
+// (#392).
 
 import { BRAND_LABEL, MODEL_LABEL, NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, SPECIFICATION_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type NamedListEntry, type StockMaterialUnit } from './materialFacts';
 import type { RefusalNames } from './refusalText';
+import { adjustedQuantityLine, type CitedCountState } from './stockAdjustmentFacts';
 import type { SourcedStockMovement } from './stockMovementFacts';
 import { FISCAL_YEAR_LABEL } from './verificationFacts';
 
@@ -27,6 +29,8 @@ export interface StocktakeRoundSummary extends OpenStocktakeRound {
   difference_count: number;
   // The Items whose current count has a Movement to Review.
   movement_to_review_count: number;
+  // The Items whose current count is ยังไม่ได้ปรับยอด.
+  awaiting_adjustment_count: number;
 }
 
 export interface StocktakeRoundList {
@@ -64,6 +68,8 @@ export interface StocktakeRound extends StocktakeRoundSummary {
   history: StocktakeRoundEvent[];
   can_manage: boolean;
   can_correct: boolean;
+  // Whether the reader may record a Stock Adjustment from its counts.
+  can_adjust: boolean;
 }
 
 // Who added an Item to the open Round, when and why.
@@ -118,6 +124,43 @@ interface StocktakeItemFacts {
   current_count: StocktakeCount | null;
   // Null for one of the opening.
   late_addition: LateAddition | null;
+  // Null while ยังไม่ได้นับ and for a count that is ตรง.
+  adjustment_state: 'ADJUSTED' | 'AWAITING' | null;
+  // The Stock Adjustment that makes it ปรับยอดแล้ว, with what it adjusted, signed, in the Base Unit.
+  stock_adjustment: AdjustedCount | null;
+}
+
+interface AdjustedCount {
+  stock_adjustment_id: string;
+  adjustment_number: string;
+  base_quantity: string;
+  base_unit: { unit_id: string; name: string };
+}
+
+// A Stock Adjustment that cites a count of an Item, in effect or voided, as the Item's page lists it.
+export interface CitingStockAdjustment extends AdjustedCount {
+  adjustment_date: string;
+  is_voided: boolean;
+  count_state: CitedCountState;
+}
+
+// The chosen Items as the Stock Adjustment form reads them when it opens (#398 R13).
+export interface CountsToAdjust {
+  stocktake_round: { id: string; name: string };
+  items: {
+    stocktake_item_id: string;
+    count_revision_id: string;
+    // In the Base Unit, below nothing for ขาด.
+    count_difference: string;
+    // The day it was counted, in Asia/Bangkok.
+    counted_on: string;
+    stock_material: { id: string; name: string; is_active: boolean };
+    current_stock: string | null;
+    // The active ones, the Base Unit first.
+    units: { unit_id: string; name: string }[];
+  }[];
+  // Those no longer ยังไม่ได้ปรับยอด.
+  left_out: { stocktake_item_id: string; name: string }[];
 }
 
 // An Item in the list.
@@ -137,6 +180,8 @@ export interface StocktakeItemDetail extends StocktakeItemFacts {
   // Newest first, the current one and the voided ones among them.
   count_revisions: ListedStocktakeCount[];
   movements_to_review: MovementsToReview;
+  // The last recorded first.
+  stock_adjustments: CitingStockAdjustment[];
   can_record: boolean;
   can_correct: boolean;
 }
@@ -169,15 +214,18 @@ export const COUNT_REVISIONS_LABEL = 'ประวัติการนับ';
 export const COUNT_SHEET_LABEL = 'ใบตรวจนับ';
 export const MOVEMENT_TO_REVIEW_LABEL = 'รายการเคลื่อนไหวที่ต้องตรวจสอบ';
 export const WITH_MOVEMENT_TO_REVIEW_LABEL = 'มีรายการเคลื่อนไหวที่ต้องตรวจสอบ';
+export const AWAITING_ADJUSTMENT_LABEL = 'ยังไม่ได้ปรับยอด';
+export const ADJUSTED_LABEL = 'ปรับยอดแล้ว';
 export const MOVEMENT_TIMING_LABELS = { SAME_DAY: 'วันเดียวกับที่นับ', BACKDATED: 'ย้อนหลัง' } as const;
 
 // What the Items of a Round are filtered by, as the API takes it.
 export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
+export const ADJUSTMENT_FILTER_LABELS = { awaiting: AWAITING_ADJUSTMENT_LABEL, adjusted: ADJUSTED_LABEL } as const;
 
 // The filters of a Round's Items, by the names its page's URL, an Item's page and the API give them (#394 R11).
 // `late_addition` is 'true' for the Late Additions alone (#396 SQ3), and `movement_to_review` for the Items with a Movement to
-// Review alone (F014-T5, #397 R7).
-const ITEM_FILTERS = ['search', 'material_category_id', 'count_result', 'late_addition', 'movement_to_review'] as const;
+// Review alone (F014-T5, #397 R7); `adjustment` is one of ADJUSTMENT_FILTER_LABELS (F014-T6, #398 R6).
+const ITEM_FILTERS = ['search', 'material_category_id', 'count_result', 'adjustment', 'late_addition', 'movement_to_review'] as const;
 export type ItemFilter = (typeof ITEM_FILTERS)[number];
 
 /** The query of the filters to which `valueOf` gives a value. */
@@ -199,6 +247,10 @@ export const countDifferenceLine = (difference: string, unitName: string): strin
   }
   return difference.startsWith('-') ? `${COUNT_RESULT_LABELS.short} ${difference.slice(1)} ${unitName}` : `${COUNT_RESULT_LABELS.over} ${difference} ${unitName}`;
 };
+
+/** Whether an Item's count is adjusted: "ยังไม่ได้ปรับยอด", "ปรับยอดแล้ว ลด 3 รีม", or null for one with nothing to adjust. */
+export const adjustmentStateLine = ({ adjustment_state: state, stock_adjustment: adjustment }: Pick<StocktakeItemFacts, 'adjustment_state' | 'stock_adjustment'>): string | null =>
+  adjustment ? `${ADJUSTED_LABEL} ${adjustedQuantityLine(adjustment)}` : state && AWAITING_ADJUSTMENT_LABEL;
 
 /** A Physical Quantity in the Unit it was counted in, and in the Base Unit when that is another. */
 export const physicalQuantityLine = ({ quantity, unit, base_quantity: baseQuantity, base_unit: baseUnit }: StocktakeCount): string =>

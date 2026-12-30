@@ -5,10 +5,15 @@ import { thaiDate, thaiDateTime } from '../components/assignmentFacts';
 import { BRAND_LABEL, INACTIVE_LABEL, MATERIAL_CATEGORY_LABEL, MODEL_LABEL } from '../components/materialFacts';
 import { readJson, useCsrfToken } from '../components/materialQueries';
 import { fieldInputStyle } from '../components/ReferenceContextFields';
+import { STOCK_ADJUSTMENT_LABEL } from '../components/stockAdjustmentFacts';
+import { StocktakeAdjustmentChoice } from '../components/StocktakeAdjustmentChoice';
 import { StocktakeCountSheet } from '../components/StocktakeCountSheet';
 import { StocktakeLateAdditionMark } from '../components/StocktakeLateAdditionMark';
 import { StocktakeRoundActions } from '../components/StocktakeRoundActions';
 import {
+  ADJUSTMENT_FILTER_LABELS,
+  adjustmentStateLine,
+  AWAITING_ADJUSTMENT_LABEL,
   COUNT_RESULT_LABELS,
   COUNTED_LABEL,
   countDifferenceLine,
@@ -53,17 +58,33 @@ const pageButtonStyle: React.CSSProperties = { padding: '0.375rem 0.875rem', bac
 const badgeStyle: React.CSSProperties = { padding: '0.125rem 0.5rem', backgroundColor: '#e5e7eb', color: '#374151', borderRadius: '9999px', fontSize: '0.75rem', fontWeight: 600, whiteSpace: 'nowrap' };
 
 // One Stocktake Item as it joined the Round, with the result of its count, linked to its page at `to` (F014-T2, #394 R12).
-const ItemRow: React.FC<{ item: StocktakeItem; to: string }> = ({ item, to }) => {
+// `choice` is whether it is chosen to be adjusted, null where it is not offered (F014-T6, #398 R12).
+const ItemRow: React.FC<{ item: StocktakeItem; to: string; choice: { isChosen: boolean; onChange: (isChosen: boolean) => void } | null }> = ({ item, to, choice }) => {
   const identity = itemIdentityLine(item);
   const count = item.current_count;
+  const adjustment = adjustmentStateLine(item);
   return (
     <li data-testid={`stocktake-item-${item.stock_material_id}`} style={{ padding: '0.75rem 0', borderBottom: '1px solid #e5e7eb', fontSize: '0.875rem', color: '#4b5563', overflowWrap: 'anywhere' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.25rem 0.5rem' }}>
+        {choice && (
+          <input
+            type="checkbox"
+            data-testid={`stocktake-adjust-choose-${item.stock_material_id}`}
+            aria-label={`เลือก ${item.name} เพื่อ${STOCK_ADJUSTMENT_LABEL}`}
+            checked={choice.isChosen}
+            onChange={(e) => choice.onChange(e.target.checked)}
+          />
+        )}
         <Link to={to} style={{ color: '#2563eb', textDecoration: 'underline', fontSize: '0.9375rem', fontWeight: 500, minWidth: 0 }}>
           {item.name}
         </Link>
         {!item.is_active && <span style={badgeStyle}>{INACTIVE_LABEL}</span>}
         <span style={badgeStyle}>{count ? countDifferenceLine(count.count_difference, count.base_unit.name) : NOT_COUNTED_LABEL}</span>
+        {adjustment !== null && (
+          <span data-testid={`stocktake-adjustment-${item.stock_material_id}`} style={badgeStyle}>
+            {adjustment}
+          </span>
+        )}
         {item.has_movement_to_review && <span style={{ ...badgeStyle, backgroundColor: '#fef3c7', color: '#92400e' }}>{MOVEMENT_TO_REVIEW_LABEL}</span>}
       </div>
       {identity !== '' && <div style={{ whiteSpace: 'pre-line' }}>{identity}</div>}
@@ -114,14 +135,17 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
   const countResult = params.get('count_result') ?? '';
   const lateAddition = params.get('late_addition') ?? '';
   const movementToReview = params.get('movement_to_review') ?? '';
+  const adjustment = params.get('adjustment') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const [draft, setDraft] = useState(search);
+  // The Items chosen to be adjusted, on whichever page, filter or search they were; a reload forgets them (F014-T6, #398 SQ1).
+  const [chosenIds, setChosenIds] = useState<string[]>([]);
 
   // The search and the filters as the URL and the API take them, with `next` over the ones shown.
   const filtersWith = (next: Partial<Record<ItemFilter, string>> = {}): URLSearchParams => itemFilterQuery((name) => next[name] ?? params.get(name));
 
   const items = useQuery<StocktakeItemPage, Error & { status?: number }>({
-    queryKey: ['stocktake-items', roundId, search, categoryId, countResult, lateAddition, movementToReview, offset],
+    queryKey: ['stocktake-items', roundId, search, categoryId, countResult, adjustment, lateAddition, movementToReview, offset],
     queryFn: ({ signal }) => {
       const query = filtersWith();
       query.set('limit', String(PAGE_SIZE));
@@ -154,12 +178,27 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
   // A failed read hides what an earlier one showed: a lost grant fails closed.
   const page = items.isError ? undefined : items.data;
 
+  // An Item leaves the choice once a read shows it is no longer ยังไม่ได้ปรับยอด (#398 R12).
+  const adjustable = (page?.items ?? []).filter((item) => item.adjustment_state === 'AWAITING').map((item) => item.id);
+  useEffect(() => {
+    const ended = (items.data?.items ?? []).filter((item) => item.adjustment_state !== 'AWAITING').map((item) => item.id);
+    setChosenIds((chosen) => (chosen.some((id) => ended.includes(id)) ? chosen.filter((id) => !ended.includes(id)) : chosen));
+  }, [items.data]);
+  const choiceOf = (itemId: string) =>
+    round.can_adjust && adjustable.includes(itemId)
+      ? {
+          isChosen: chosenIds.includes(itemId),
+          onChange: (isChosen: boolean) => setChosenIds((chosen) => (isChosen ? [...chosen, itemId] : chosen.filter((id) => id !== itemId))),
+        }
+      : null;
+
   // The filters in use, as the Count Sheet says them.
   const chosenCategory = categories.find((category) => (category?.id ?? NO_MATERIAL_CATEGORY) === categoryId);
   const filterLines = [
     search && `ค้นหา “${search}”`,
     chosenCategory !== undefined && `${MATERIAL_CATEGORY_LABEL}: ${roundCategoryName(chosenCategory)}`,
     countResult && `${CURRENT_COUNT_LABEL}: ${COUNT_RESULT_LABELS[countResult as keyof typeof COUNT_RESULT_LABELS]}`,
+    adjustment && `${STOCK_ADJUSTMENT_LABEL}: ${ADJUSTMENT_FILTER_LABELS[adjustment as keyof typeof ADJUSTMENT_FILTER_LABELS]}`,
     lateAddition && LATE_ADDITION_LABEL,
     movementToReview && MOVEMENT_TO_REVIEW_LABEL,
   ].filter((line): line is string => Boolean(line));
@@ -224,6 +263,22 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
             </option>
           ))}
         </select>
+        <label htmlFor="stocktake-item-adjustment-filter" style={{ fontSize: '0.875rem', color: '#374151' }}>
+          {STOCK_ADJUSTMENT_LABEL}
+        </label>
+        <select
+          id="stocktake-item-adjustment-filter"
+          value={adjustment}
+          onChange={(e) => show({ adjustment: e.target.value })}
+          style={{ ...fieldInputStyle, width: 'auto', flex: '0 1 10rem', minWidth: 0 }}
+        >
+          <option value="">ทั้งหมด</option>
+          {Object.entries(ADJUSTMENT_FILTER_LABELS).map(([state, label]) => (
+            <option key={state} value={state}>
+              {label}
+            </option>
+          ))}
+        </select>
         <OnlyThoseFilter id="stocktake-item-late-filter" label={LATE_ADDITION_LABEL} value={lateAddition} onChange={(value) => show({ late_addition: value })} />
         <OnlyThoseFilter id="stocktake-item-review-filter" label={MOVEMENT_TO_REVIEW_LABEL} value={movementToReview} onChange={(value) => show({ movement_to_review: value })} />
       </div>
@@ -247,11 +302,20 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
           ไม่พบ{STOCKTAKE_ITEM_LABEL}ที่ค้นหา
         </p>
       )}
+      {round.can_adjust && (adjustable.length > 0 || chosenIds.length > 0) && (
+        <StocktakeAdjustmentChoice
+          chosenCount={chosenIds.length}
+          onChoosePage={() => setChosenIds((chosen) => [...new Set([...chosen, ...adjustable])])}
+          onClear={() => setChosenIds([])}
+          // They travel in the history entry: 200 ids are too long for the address (#398 R17).
+          onAdjust={() => navigate('/stock-adjustments/new', { state: { fromCounts: { roundId, itemIds: chosenIds } } })}
+        />
+      )}
       {page && page.items.length > 0 && (
         // Rows that wrap, not a table, so that a phone needs no sideways scroll (#392 Q19).
         <ul id="stocktake-item-list" style={{ listStyle: 'none', margin: 0, padding: 0, borderTop: '1px solid #e5e7eb' }}>
           {page.items.map((item) => (
-            <ItemRow key={item.id} item={item} to={itemPath(item.id)} />
+            <ItemRow key={item.id} item={item} to={itemPath(item.id)} choice={choiceOf(item.id)} />
           ))}
         </ul>
       )}
@@ -377,6 +441,10 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
               <dd id="stocktake-round-movement-to-review-count" style={valueStyle}>
                 {facts.movement_to_review_count}
               </dd>
+              <dt style={termStyle}>{AWAITING_ADJUSTMENT_LABEL}:</dt>
+              <dd id="stocktake-round-awaiting-adjustment-count" style={valueStyle}>
+                {facts.awaiting_adjustment_count}
+              </dd>
             </dl>
 
             {isOpen && csrfToken !== null && (
@@ -411,7 +479,9 @@ const StocktakeRoundDetailContent: React.FC<{ id: string }> = ({ id }) => {
  * Category then name, filtered by Material Category and searched by name, Brand and Model, for a holder of material:view.
  * F014-T2 (#394): and how far its count has come, with the Items filtered by the result of theirs. F014-T4 (#396): and its
  * edit, its void and its Late Additions, which are marked and may be filtered by, and the Count Sheet of the filters in use.
- * F014-T5 (#397): so are the Items whose count has a Movement to Review, and the Round says how many there are.
+ * F014-T5 (#397): so are the Items whose count has a Movement to Review, and the Round says how many there are. F014-T6
+ * (#398): and it says which counts are adjusted, and a holder of material:manage chooses Items ยังไม่ได้ปรับยอด and opens the
+ * Stock Adjustment form filled in from their counts.
  */
 export const StocktakeRoundDetail: React.FC = () => {
   const { id = '' } = useParams();

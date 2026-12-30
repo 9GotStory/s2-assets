@@ -4,6 +4,7 @@ import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@t
 import { thaiDate } from '../components/assignmentFacts';
 import { readJson, useCsrfToken } from '../components/materialQueries';
 import {
+  AWAITING_ADJUSTMENT_LABEL,
   COUNTED_LABEL,
   NOT_COUNTED_LABEL,
   OPEN_STOCKTAKE_ROUND_LABEL,
@@ -125,7 +126,7 @@ const StocktakeRoundListContent: React.FC = () => {
                     </div>
                     {FISCAL_YEAR_LABEL} {round.fiscal_year} · {STOCKTAKE_START_DATE_LABEL} <time dateTime={round.start_date}>{thaiDate(round.start_date)}</time> · {STOCKTAKE_ITEM_LABEL}{' '}
                     {round.item_count} · {COUNTED_LABEL} {round.counted_count} · {NOT_COUNTED_LABEL} {round.not_counted_count} · {WITH_DIFFERENCE_LABEL} {round.difference_count} ·{' '}
-                    {WITH_MOVEMENT_TO_REVIEW_LABEL} {round.movement_to_review_count}
+                    {WITH_MOVEMENT_TO_REVIEW_LABEL} {round.movement_to_review_count} · {AWAITING_ADJUSTMENT_LABEL} {round.awaiting_adjustment_count}
                   </li>
                 ))}
               </ul>

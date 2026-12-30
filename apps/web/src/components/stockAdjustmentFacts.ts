@@ -53,6 +53,24 @@ export interface StockAdjustmentList {
   can_record: boolean;
 }
 
+// #332 P8: a Stock Adjustment holds at most 200 Adjustment Lines, so as many Stocktake Items are adjusted at a time (#398).
+export const ADJUSTMENT_MAX_LINES = 200;
+
+/** What was adjusted, a quantity signed by its direction: "ลด 3 รีม" or "เพิ่ม 2 รีม" (F014-T6, #398). */
+export const adjustedQuantityLine = ({ base_quantity: quantity, base_unit: unit }: { base_quantity: string; base_unit: { name: string } }): string =>
+  quantity.startsWith('-') ? `${DECREASE_LABEL} ${quantity.slice(1)} ${unit.name}` : `${INCREASE_LABEL} ${quantity} ${unit.name}`;
+
+// F014-T6 (#398 SQ2): a cited count is the current one of its Stocktake Item, was replaced by a Recount or was voided.
+export type CitedCountState = 'CURRENT' | 'REPLACED' | 'VOIDED';
+
+// What the page of the Stock Adjustment and that of the Stocktake Item say of it; nothing while it is the current one.
+// glossary: no entry — sentences made of the terms ผลการนับ (Current Count) and นับซ้ำ (Recount)
+export const CITED_COUNT_STATE_TEXTS: Record<CitedCountState, string | null> = {
+  CURRENT: null,
+  REPLACED: 'ผลการนับที่อ้างถึงถูกนับซ้ำแล้ว',
+  VOIDED: 'ผลการนับที่อ้างถึงยกเลิกแล้ว',
+};
+
 // An Adjustment Line as its page shows it; the Base Quantity is signed by its direction.
 export interface StockAdjustmentLine {
   id: string;
@@ -69,6 +87,8 @@ export interface StockAdjustmentLine {
   // ยกเลิกแล้ว, with the reason, who voided it and when; null while it is in effect.
   is_voided: boolean;
   voided: VoidedFacts | null;
+  // F014-T6 (#398 R10): the Stocktake Item whose count it cites and its Round; null for a line that cites none.
+  cited_count: { stocktake_round: { id: string; name: string }; stocktake_item_id: string; state: CitedCountState } | null;
 }
 
 export interface StockAdjustmentHistoryEntry {

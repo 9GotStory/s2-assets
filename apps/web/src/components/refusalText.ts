@@ -16,6 +16,8 @@ import { RETURN_DATE_LABEL, RETURN_MATERIAL_LABEL, UNUSABLE_LABEL, USABLE_LABEL 
 import { OPENING_BALANCE_LABEL } from './openingBalanceFacts';
 import { REPLACE_LABEL, REPLACEABLE_LABEL } from './replacementFacts';
 import { COMPATIBLE_STOCK_MATERIAL_LABEL, END_COMPATIBLE_STOCK_MATERIAL_LABEL, REQUEST_UNIT_LABEL } from './requestableMaterialFacts';
+import { CITED_COUNT_STATE_TEXTS } from './stockAdjustmentFacts';
+import { ADJUSTED_LABEL, COUNT_DIFFERENCE_LABEL, COUNT_RESULT_LABELS, countDifferenceLine, CURRENT_COUNT_LABEL, NOT_COUNTED_LABEL, STOCKTAKE_ROUND_LABEL } from './stocktakeFacts';
 
 // #367 (#365): why a material write was refused, in Thai, from the problem's code and figures. The API's codes are in
 // apps/api/src/services/refusal-reason.ts; tests/e2e/support/refusal-reasons.ts fails the typecheck when one of them, or
@@ -26,6 +28,9 @@ type HeldStockMaterial = { stock_material: { id: string; name: string } } & InEf
 
 // The Request Unit a Requested Item's quantities are in.
 type InRequestUnit = { request_unit: { name: string } };
+
+// The current count of a Stocktake Item (F014-T6, #398).
+type CurrentCount = { count_difference: string; base_unit: { name: string } };
 
 // Each code with the figures its text needs.
 interface ReasonFigures {
@@ -104,6 +109,12 @@ interface ReasonFigures {
   REPEATED_ISSUE_LINE: { stock_material: { name: string }; issue_number: string; is_usable: boolean };
   REPEATED_RETURNED_STOCK_MATERIAL: { stock_material: { name: string }; is_usable: boolean };
   REPEATED_ADJUSTED_STOCK_MATERIAL: { stock_material: { name: string } };
+  UNKNOWN_COUNT: unknown;
+  COUNT_OF_ANOTHER_STOCK_MATERIAL: { stock_material: { name: string } };
+  COUNT_VOIDED: { current_count: CurrentCount | null };
+  COUNT_NOT_CURRENT: { current_count: CurrentCount };
+  COUNT_WITHOUT_DIFFERENCE: unknown;
+  COUNT_ALREADY_CITED: { in_effect_stock_adjustment: { adjustment_number: string } };
 }
 
 export type RefusalReason = { [Code in keyof ReasonFigures]: { code: Code } & ReasonFigures[Code] }[keyof ReasonFigures];
@@ -143,6 +154,10 @@ const usableLabel = (isUsable: boolean): string => (isUsable ? USABLE_LABEL : UN
 
 // The names of `records`, each in quotes.
 const quotedNames = (records: { name: string }[]): string => records.map(({ name }) => `"${name}"`).join(', ');
+
+// What to do with a line that may not cite its count (F014-T6, #398), and what the count of its Stocktake Item is now.
+const CHOOSE_COUNT_AGAIN = `ให้ลบรายการนี้ หากยังต้องปรับยอด ให้เลือกใหม่จาก${STOCKTAKE_ROUND_LABEL}`;
+const countNow = (count: CurrentCount | null): string => `${CURRENT_COUNT_LABEL}ขณะนี้: ${count === null ? NOT_COUNTED_LABEL : countDifferenceLine(count.count_difference, count.base_unit.name)}`;
 
 // Each code's text, given what `names` calls the problem's field and its line; null when it names a kind of record not
 // known here.
@@ -268,6 +283,14 @@ const TEXTS: { [Code in keyof ReasonFigures]: ReasonText<ReasonFigures[Code]> } 
     `มี ${stock_material.name} ${usableLabel(is_usable)} จาก${MATERIAL_ISSUE_LABEL} ${issueNumberLine(issue_number)} มากกว่า 1 รายการ`,
   REPEATED_RETURNED_STOCK_MATERIAL: ({ stock_material, is_usable }) => `มี ${stock_material.name} ${usableLabel(is_usable)} มากกว่า 1 รายการ`,
   REPEATED_ADJUSTED_STOCK_MATERIAL: ({ stock_material }) => `มี ${stock_material.name} มากกว่า 1 รายการ`,
+  // F014-T6 (#398): the count a line of the Stock Adjustment form cites; a Stock Adjustment that cites it already follows as
+  // a link (InEffectHolderLink).
+  UNKNOWN_COUNT: () => `ไม่พบ${CURRENT_COUNT_LABEL}ที่อ้างถึง ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_OF_ANOTHER_STOCK_MATERIAL: ({ stock_material }) => `${CURRENT_COUNT_LABEL}ที่อ้างถึงเป็นของ "${stock_material.name}" ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_VOIDED: ({ current_count }) => `${CITED_COUNT_STATE_TEXTS.VOIDED} (${countNow(current_count)}) ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_NOT_CURRENT: ({ current_count }) => `${CITED_COUNT_STATE_TEXTS.REPLACED} (${countNow(current_count)}) ${CHOOSE_COUNT_AGAIN}`,
+  COUNT_WITHOUT_DIFFERENCE: () => `${CURRENT_COUNT_LABEL}ที่อ้างถึง${COUNT_RESULT_LABELS.match} ไม่มี${COUNT_DIFFERENCE_LABEL}ให้ปรับยอด ให้ลบรายการนี้`,
+  COUNT_ALREADY_CITED: () => `${CURRENT_COUNT_LABEL}ที่อ้างถึง${ADJUSTED_LABEL} ให้ลบรายการนี้`,
 };
 
 /**
