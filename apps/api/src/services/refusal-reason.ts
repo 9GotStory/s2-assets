@@ -61,6 +61,8 @@ export type RefusalReason =
   | { code: 'INACTIVE_STOCK_MATERIAL'; stock_material: { id: string; name: string } }
   // #383: the Minimum Stock kept has a fraction, so the Base Unit cannot become whole-number-only.
   | { code: 'MINIMUM_STOCK_WITH_FRACTION'; minimum_stock: string }
+  // #421: Current Stock has a fraction, in the Base Unit, so that Unit cannot become whole-number-only.
+  | { code: 'CURRENT_STOCK_WITH_FRACTION'; current_stock: string; base_unit: { unit_id: string; name: string } }
   // The Alternate Unit is the Request Unit of these Requestable Materials, of which the Stock Material is a current
   // Compatible Stock Material, so it stays active.
   | { code: 'REQUEST_UNIT_OF_REQUESTABLE_MATERIALS'; requestable_materials: { id: string; name: string }[] }

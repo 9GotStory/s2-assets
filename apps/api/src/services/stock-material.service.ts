@@ -7,7 +7,7 @@ import { stockFiguresOf } from './current-stock.ts';
 import { requestableMaterialsAskedIn } from './requestable-material-request-units.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
-import { duplicateCandidatesOf, stockMaterialUnitsOf, type DuplicateCandidates, type StockMaterialHistoryChange, type StockMaterialHistoryKind, type StockMaterialUnit } from './stock-material-read.service.ts';
+import { duplicateCandidatesOf, stockFiguresOfStockMaterials, stockMaterialUnitsOf, type DuplicateCandidates, type StockMaterialHistoryChange, type StockMaterialHistoryKind, type StockMaterialUnit } from './stock-material-read.service.ts';
 import { baseUnitAmountOf, normalizeUnitSet, unitFieldOf, type AlternateUnitInput, type BaseUnitInput, type UnitSetting } from './stock-material-units.ts';
 import { stocktakeRoundsWithCountOf, type StocktakeRoundWithCount } from './stocktake-count-read.ts';
 import { ValidationError } from './validation-error.ts';
@@ -240,6 +240,25 @@ const minimumStockAfterUnitsWrite = (stored: string | null, stated: string | nul
     });
   }
   return stored;
+};
+
+/**
+ * #421: refuses making the Base Unit `baseUnit` whole-number-only while Current Stock has a fraction, which no later
+ * quantity could take out (Product Owner decision 3, #419 comment 8224335897, narrowing #175 Q22). Read after the Stock
+ * Material's lock, which every write that adds a Stock Movement takes first (#231 P4). A Base Unit already
+ * whole-number-only is not asked again: a void can leave a fraction in it, and its other settings still change.
+ */
+const assertCurrentStockWhole = async (client: pg.PoolClient, stockMaterialId: string, baseUnit: StockMaterialUnit): Promise<void> => {
+  const { current_stock: currentStock } = (await stockFiguresOfStockMaterials(client, [stockMaterialId])).get(stockMaterialId)!;
+  // Without trailing zeros, a fraction is written with a point; none with no Stock Movement.
+  if (currentStock?.includes('.')) {
+    throw new ValidationError(`base_unit.whole_number_only cannot be set while the Current Stock of ${currentStock} ${baseUnit.name} has a fraction`, {
+      field: 'base_unit.whole_number_only',
+      code: 'CURRENT_STOCK_WITH_FRACTION',
+      current_stock: currentStock,
+      base_unit: { unit_id: baseUnit.unit_id, name: baseUnit.name },
+    });
+  }
 };
 
 // Whether the Base Unit of the Stock Material is whole-number-only, as a write reads it under the Stock Material's lock,
@@ -497,17 +516,20 @@ export class StockMaterialService {
       // F010-T5 (#236): read after the lock above, which a confirm adding a Stock Movement also takes (#231 P4), so
       // the Base Unit change either waits for it and is refused or goes first and the confirm counts in the new one.
       // F014-T3 (#395): a count and a Count Correction hold that lock FOR SHARE, so each is finished before this reads.
+      const storedBase = before.find(({ is_base }) => is_base)!;
       if (baseUnitChanges) {
-        const baseUnitId = before.find(({ is_base }) => is_base)!.unit_id;
         if (await hasStockMovement(client, stockMaterialId)) {
-          throw new BaseUnitFrozenError(baseUnitId);
+          throw new BaseUnitFrozenError(storedBase.unit_id);
         }
         const countedIn = await stocktakeRoundsWithCountOf(client, stockMaterialId);
         if (countedIn.length > 0) {
-          throw new BaseUnitFrozenError(baseUnitId, countedIn);
+          throw new BaseUnitFrozenError(storedBase.unit_id, countedIn);
         }
       }
       const minimumStockAfter = minimumStockAfterUnitsWrite(storedMinimumStock, minimumStock, baseUnitChanges, units[0].whole_number_only);
+      if (!baseUnitChanges && units[0].whole_number_only && !storedBase.whole_number_only) {
+        await assertCurrentStockWhole(client, stockMaterialId, storedBase);
+      }
       if (units.length === before.length && units.every((unit) => sameSetting(stored.get(unit.unit_id)!, unit))) {
         throw new ValidationError('This Units write changes nothing', { field: null, code: 'CHANGES_NOTHING' });
       }

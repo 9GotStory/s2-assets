@@ -163,16 +163,97 @@ describe('Base Unit freeze (Seam A - F010-T5)', () => {
       expect(reactivated.units).toContainEqual(expect.objectContaining({ unit_id: paper.box, conversion_factor: '5', is_active: true }));
     });
 
-    it('changes the whole-number rule of the Base Unit and of an Alternate Unit', async () => {
+    it('changes the whole-number rule of an Alternate Unit, with a fraction in Current Stock too (#421)', async () => {
       const paper = await moved();
 
-      const page = await expectWrittenForTheFuture(paper.id, (write) => ({
-        ...write,
-        base_unit: { ...write.base_unit, whole_number_only: true },
-        alternate_units: [{ ...write.alternate_units[0], whole_number_only: true }],
-      }));
-      expect(page.units).toContainEqual(expect.objectContaining({ unit_id: paper.ream, is_base: true, whole_number_only: true }));
+      const page = await expectWrittenForTheFuture(paper.id, (write) => ({ ...write, alternate_units: [{ ...write.alternate_units[0], whole_number_only: true }] }));
       expect(page.units).toContainEqual(expect.objectContaining({ unit_id: paper.box, whole_number_only: true }));
+    });
+  });
+
+  // #421 (Product Owner decision 3, #419 comment 8224335897): the Base Unit does not become whole-number-only while Current
+  // Stock has a fraction, which could then never leave.
+  describe('the whole-number rule of the Base Unit after a Stock Movement (#421)', () => {
+    // The Units write that sets the Base Unit's whole-number rule, every other setting as the page reads it.
+    const baseWhole = async (id: string, wholeNumberOnly = true) => {
+      const write = unitsAsRead(await materialOf(id));
+      return { ...write, base_unit: { ...write.base_unit, whole_number_only: wholeNumberOnly } };
+    };
+    const baseSettingOf = async (id: string) => (await materialOf(id)).units.find((unit: { is_base: boolean }) => unit.is_base);
+    const baseIsWhole = async (id: string) => (await baseSettingOf(id)).whole_number_only;
+
+    // Refused for the Current Stock `currentStock` of the Stock Material `id`, in its Base Unit.
+    const expectRefusedForFraction = async (res: { statusCode: number; json: () => any }, id: string, currentStock: string) => {
+      const { unit_id: unitId, name } = await baseSettingOf(id);
+      const message = `base_unit.whole_number_only cannot be set while the Current Stock of ${currentStock} ${name} has a fraction`;
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'VALIDATION_FAILED', message });
+      expect(res.json().problems).toEqual([
+        { field: 'base_unit.whole_number_only', code: 'CURRENT_STOCK_WITH_FRACTION', message, current_stock: currentStock, base_unit: { unit_id: unitId, name } },
+      ]);
+    };
+
+    it('is refused while Current Stock has a fraction, naming it in the Base Unit, and leaves the Stock Material as it was', async () => {
+      const paper = await moved();
+      const before = await materialOf(paper.id);
+
+      await expectRefusedForFraction(await replaceUnits(paper.id, await baseWhole(paper.id)), paper.id, '11.5');
+
+      expect(await materialOf(paper.id)).toEqual(before);
+    });
+
+    it('is set once Current Stock is whole, though its Stock Movements are not, and keeps them', async () => {
+      const paper = await moved();
+      await receipts.received([receipts.line(paper.id, paper.ream, '0.5')]);
+      const movements = await movementsOf(paper.id);
+
+      expect((await replaceUnits(paper.id, await baseWhole(paper.id))).statusCode).toBe(200);
+
+      expect(await baseIsWhole(paper.id)).toBe(true);
+      expect((await materialOf(paper.id)).current_stock).toBe('12');
+      expect(await movementsOf(paper.id)).toEqual(movements);
+    });
+
+    it('is set on a Stock Material with no Stock Movement', async () => {
+      const paper = await stocked();
+
+      expect((await replaceUnits(paper.id, await baseWhole(paper.id))).statusCode).toBe(200);
+
+      expect(await baseIsWhole(paper.id)).toBe(true);
+    });
+
+    it('keeps no other change back, nor its own end, when a void leaves a fraction in a Base Unit already whole-number-only', async () => {
+      const paper = await moved();
+      const { id: receiptId } = await receipts.received([receipts.line(paper.id, paper.ream, '0.5')]);
+      expect((await replaceUnits(paper.id, await baseWhole(paper.id))).statusCode).toBe(200);
+      expect((await receipts.voidReceipt(receiptId, 2)).statusCode).toBe(200);
+      expect(await materialOf(paper.id)).toMatchObject({ current_stock: '11.5' });
+
+      const write = await baseWhole(paper.id);
+      expect((await replaceUnits(paper.id, { ...write, alternate_units: [{ ...write.alternate_units[0], conversion_factor: '6' }] })).statusCode).toBe(200);
+      expect(await baseIsWhole(paper.id)).toBe(true);
+      expect((await replaceUnits(paper.id, await baseWhole(paper.id, false))).statusCode).toBe(200);
+      expect(await baseIsWhole(paper.id)).toBe(false);
+    });
+
+    // Every write that adds a Stock Movement locks the Stock Material FOR UPDATE first (#231 P4), as this confirm does. A
+    // confirm behind the Units write reads the rule it set: material-receipt-order.test.ts.
+    it('is refused behind a Material Receipt confirm that brings the fraction in', async () => {
+      const paper = await stocked();
+      await openingBalances.confirmed([openingBalances.line(paper.id, paper.box, '2')]);
+      const id = await receipts.draft(receipts.complete([receipts.line(paper.id, paper.ream, '1.5')]));
+      const write = await baseWhole(paper.id);
+
+      const [confirmed, units] = await whileHolding(
+        'stock_materials',
+        paper.id,
+        () => [receipts.confirm(id, 1), untilWaiting('stock_materials').then(() => replaceUnits(paper.id, write))],
+        () => untilWaiting('stock_materials', 2)
+      );
+
+      expect(confirmed.statusCode).toBe(200);
+      await expectRefusedForFraction(units, paper.id, '11.5');
+      expect(await baseIsWhole(paper.id)).toBe(false);
     });
   });
 

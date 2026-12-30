@@ -5,12 +5,13 @@ import { daysAgo, expectThaiAlone, retry } from './support/refusal-journey.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { OpeningBalanceService } from '../../../api/src/services/opening-balance.service.ts';
 import { RequestableMaterialService } from '../../../api/src/services/requestable-material.service.ts';
+import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { StockMaterialService } from '../../../api/src/services/stock-material.service.ts';
 
 // #366 T1 (#382, start decision 8100326333, SQ2): the reasons a write of the shared catalog lists or of a Stock Material
 // is refused, in Thai: the lists page (#382.1), "เพิ่มวัสดุ" (#382.2), the three forms of a Stock Material's page (#382.3)
 // and an entry added from inside the Material Receipt form (#382.4); and T2 (#383, start decision 8108657502, SQ3): its
-// "แก้ไขหน่วยนับ" (#383.1, #383.2). And the status form of the lists page, which closes once its action is taken (#388.1).
+// "แก้ไขหน่วยนับ" (#383.1, #383.2), and its Base Unit kept for a fraction in stock (#421.1). And the status form of the lists page, which closes once its action is taken (#388.1).
 // Each journey makes its own data.
 test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let stack: JourneyStack | undefined;
@@ -444,6 +445,35 @@ test.describe.serial('Catalog list and Stock Material refusals in Thai: Real SPA
     await expect(page.locator('#stock-material-units-base-unit-frozen-reason')).toHaveText(reason);
     await expect(baseUnit).toBeDisabled();
     await expect(baseUnit.locator('option:checked')).toHaveText('รีม');
+  });
+
+  test('Journey #421.1: a Supply Officer making the Base Unit of a Stock Material whole-number-only reads in Thai that คงเหลือ has a fraction, and saves the same form once a Stock Adjustment took it out', async ({ page, context }) => {
+    const { stock_material_id: id } = await new StockMaterialService({ db: pool }).create(officerUserId, { name: 'กระดาษไข', base_unit: { unit_id: reamId, whole_number_only: false } }, retry());
+    const balances = new OpeningBalanceService({ db: pool });
+    const { opening_balance_id: balanceId } = await balances.create(
+      officerUserId,
+      { as_of_date: daysAgo(2), source: 'สมุดคุมวัสดุ', lines: [{ stock_material_id: id, unit_id: reamId, quantity: '11.5' }] },
+      retry()
+    );
+    await balances.confirm(officerUserId, balanceId, { expected_version: 1 }, retry());
+
+    await loginAs(context, officerUserId);
+    await page.goto(`${targetBaseUrl}/stock-materials/${id}`);
+    const baseRow = page.locator(`[data-testid="stock-material-unit-${reamId}"]`);
+    await expect(baseRow).toContainText('ไม่ใช่ (มีเศษได้)');
+    await page.locator('#stock-material-edit-units').click();
+    await page.locator('#stock-material-units-base-unit-whole').check();
+    await refusalOf(page, 'stock-material-units')('หน่วยนับหลักตั้งเป็นนับเป็นจำนวนเต็มเท่านั้นไม่ได้ เพราะคงเหลือ 11.5 รีม มีทศนิยม');
+
+    await new StockAdjustmentService({ db: pool }).record(
+      officerUserId,
+      { adjustment_date: daysAgo(0), reason: 'เศษรีมใช้ไม่ได้', lines: [{ stock_material_id: id, direction: 'DECREASE', quantity: '0.5', unit_id: reamId }] },
+      retry()
+    );
+    await page.locator('#stock-material-units-submit').click();
+    await expect(page.locator('#stock-material-units-form')).toHaveCount(0);
+    await expect(baseRow).not.toContainText('ไม่ใช่ (มีเศษได้)');
+    await expect(page.locator('[data-testid="stock-material-current-stock"]')).toHaveText('11 รีม');
   });
 
   test('Journey #388.1: a Supply Officer whose "หยุดใช้" or "เปิดใช้อีกครั้ง" of an entry of each shared list another Supply Officer took first reads a stale save, and the latest read closes the form and offers what can be done now', async ({
