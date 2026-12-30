@@ -23,7 +23,8 @@
 #
 # WRITING A BREAK
 #
-# - A condition joined by && or || takes a break per operand: a break of the whole leaves an operand no test needs.
+# - A condition joined by && or || takes a break per operand: a break of the whole leaves an operand no test needs. A JSX
+#   line that renders on a single condition takes one break, `{true &&`: a journey that reads the line covers its absence.
 # - A void that cascades is filtered twice (a Loan and its LoanItems, a Repair Record and its Outcome): remove both
 #   filters, as a break of one stays green.
 # - Run a file whose tests share state, such as a Seam C migration file, whole: a -t filter skips the test that sets
@@ -101,7 +102,7 @@
 #
 #   RED             every test "red" names failed, and an Error: line holds "says". A web break is RED too when an
 #                   earlier journey of its own ticket (the same "F013-T8" before the last number) failed: the row
-#                   names it.
+#                   names it. So every journey of a ticket is named by the ticket first, as "F014-T7.1 (J2.3)".
 #   STAYED GREEN    the test, or a test "red" names, passed with the code broken.
 #   RED ELSEWHERE   another test, or another round than "says", failed in its place, such as a flake: run it again, or
 #                   name the test that covers the line.
@@ -131,9 +132,9 @@
 # are built and its lockfile installed (common.sh, already_prepared). A break of a file which that preparation reads, or
 # of scripts/ci itself, runs without it, and the next break prepares anew.
 #
-# e2e.sh alone waits up to 10 minutes for a quiet host; a batch has it wait 2 unless E2E_QUIET_MINUTES (e2e.sh) is set,
-# and once one break has waited its minutes out, those after it start at once. A run that starts at a load of 6 or more
-# says so in its Runs column, as "1 of 1 failed, host load 12.40". The load alone can fail a journey, so that RED counts
+# e2e.sh alone waits up to 10 minutes for a quiet host. In a batch only the first web break waits, 2 minutes at most or
+# E2E_QUIET_MINUTES (e2e.sh) when it is set. The Runs column gives the wait and the load the journeys started at, as
+# "1 of 1 failed, host load 12.40, waited 120 s". A load of 6 or more can fail a journey by itself, so that RED counts
 # beside a pass of the same journey with nothing broken, run the same way.
 #
 # --batch: ITS OPTIONS
@@ -717,16 +718,23 @@ def keep_output(b, out):
         note(f"{b['name']}: its output is in {path}")
     return os.path.basename(path)
 
+def quiet_wait(out):
+    """(load, seconds): the host's load e2e.sh started its journeys at and how long it had waited, or (None, 0) when it
+    started at once on a quiet host (#341, #398 retros)."""
+    said = re.search(r"the host's load (?:is still|fell to) ([\d.]+) after (\d+) (minute|second)s", out)
+    return (said.group(1), int(said.group(2)) * (60 if said.group(3) == 'minute' else 1)) if said else (None, 0)
+
 def runs_of(out):
     """How many of the test runs the test's summary counts failed, as "3 of 10 failed": Playwright ends with lines such as
     "  3 failed" and "  7 passed (2.0s)", Vitest with "Tests  3 failed | 7 passed (10)". Empty when it printed neither.
-    Then the host's load, when e2e.sh started at one that can fail a journey by itself (#341 retro).
+    Then the host's load and the wait, from quiet_wait.
     The patterns match within one line: \\s would also match a line break."""
     lines = re.findall(r'^[ \t]+\d+ (?:failed|passed)', out, re.M) or re.findall(r'^[ \t]*Tests[ \t].*$', out, re.M)
     failed = sum(int(n) for line in lines for n in re.findall(r'(\d+) failed', line))
     passed = sum(int(n) for line in lines for n in re.findall(r'(\d+) passed', line))
-    load = re.search(r"the host's load is still ([\d.]+) after ", out)
-    return ', '.join(([f'{failed} of {failed + passed} failed'] if lines else []) + ([f'host load {load.group(1)}'] if load else []))
+    load, waited = quiet_wait(out)
+    return ', '.join(([f'{failed} of {failed + passed} failed'] if lines else []) + ([f'host load {load}'] if load else [])
+                     + ([f'waited {waited} s'] if waited else []))
 
 def without_grep(test):
     """The test command with its -g, --grep or --grep= taken out, or None when it has none."""
@@ -760,6 +768,10 @@ def run_breaks(applier):
         status, out = run_break([applier, *triples, '--', *b['test']])
         # Colour codes would hide the × or ✘ at the start of a line (F008-T2 retro, #177).
         out = re.sub(r'\x1b\[[0-9;]*m', '', out)
+        # One wait for a quiet host serves the batch, however it ended: each break's own journeys raise the load the next
+        # would wait out (#398 retro, decision 8206692002).
+        if re.search(r'\be2e\.sh\b', ' '.join(b['test'])):
+            os.environ['E2E_QUIET_MINUTES'] = '0'
         # The first failing test, as Vitest (×) or Playwright (✘) names it; pnpm's own failure line is not one.
         failed = [m.group(1).strip() for m in re.finditer(r'^\s*[×✘]\s+(.*)$', out, re.M) if 'pnpm recursive exec' not in m.group(1)]
         # Each failure's message: Playwright prints an expect's own message as "Error: <message>", vitest an
@@ -829,14 +841,10 @@ def run_breaks(applier):
             detail = failed[0] if result == 'RED' and failed else notes[-1] if notes else ''
         detail = detail[:160]
         note(f"{b['name']}: {result}")
-        # e2e.sh waited its minutes out on a busy host: the web breaks after this one start at once, and say the load.
-        busy = re.search(r"the host's load is still [\d.]+ after (\d+) minutes", out)
-        if busy:
-            os.environ['E2E_QUIET_MINUTES'] = '0'
         first_error = (errors[0][:120] if errors and result != 'STAYED GREEN' else '').replace('|', '¦')
         rows.append(f"| {b['name']} | {result} | {runs_of(out)} | {detail.replace('|', '¦')} | {first_error} |")
-        # That wait is not one a later break repeats, so it does not count in how long a break takes.
-        longest = max(longest, time.time() - began - (int(busy.group(1)) * 60 if busy else 0))
+        # No later break waits for a quiet host, so the wait does not count in how long a break takes.
+        longest = max(longest, time.time() - began - quiet_wait(out)[1])
     return rows, worst
 
 def make_worktree(head):

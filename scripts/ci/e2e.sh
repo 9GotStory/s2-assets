@@ -112,6 +112,8 @@ wait_for_quiet_host() {
     sleep 10
     waited=$((waited + 10))
   done
+  # What the wait cost, which nothing said when the load fell in time (#398 retro).
+  ((waited == 0)) || note "the host's load fell to $load after $waited seconds"
 }
 [[ ${GITHUB_ACTIONS:-} == true ]] || wait_for_quiet_host
 
