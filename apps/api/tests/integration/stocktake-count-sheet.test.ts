@@ -87,6 +87,8 @@ describe('Count Sheet of a Stocktake Round (Seam A - F014-T4)', () => {
     expect(await namesOn(round, `material_category_id=${category}`)).toEqual(['ก กระดาษ', 'ข ปากกา']);
     expect(await namesOn(round, 'count_result=not_counted')).toEqual(['ก กระดาษ', 'ข ปากกา']);
     expect(await namesOn(round, 'late_addition=true')).toEqual(['ค กระดาษเพิ่ม']);
+    expect(await namesOn(round, 'count_result=counted')).toEqual(['ค กระดาษเพิ่ม']);
+    expect(await namesOn(round, 'count_result=difference')).toEqual([]);
     expect(await namesOn(round, 'count_result=over')).toEqual([]);
   });
 

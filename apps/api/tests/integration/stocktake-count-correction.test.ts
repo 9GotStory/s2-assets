@@ -18,7 +18,7 @@ describe('Voiding a count (Seam A - F014-T3)', () => {
 
   const { created, unitNamed, materialCategoryNamed, materialOf } = materialHelpers(() => ({ api, officer, reader }));
   const balances = openingBalanceHelpers(() => ({ api, officer, reader }));
-  const { opened, counted, correctCount, voided, itemOf, itemsOf, roundOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, closed, counted, correctCount, voided, itemOf, itemsOf, roundOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   // A Stock Material with 10 รีม, alone in an open Round: its id, the Round's and its Item's.
   const inRound = async () => {
@@ -148,8 +148,7 @@ describe('Voiding a count (Seam A - F014-T3)', () => {
   it('voids nothing in a Closed Round, answering its state, before the count is looked at', async () => {
     const { round, item } = await inRound();
     const [only] = await countedAs(round, item, ['7']);
-    // Until T7 (#399) closes a Round, SQL does.
-    await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [round]);
+    await closed(round);
     for (const countId of [only.id, crypto.randomUUID()]) {
       const res = await correctCount(round, item, countId);
       expect(res.statusCode, res.body).toBe(409);

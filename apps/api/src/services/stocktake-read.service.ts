@@ -49,10 +49,13 @@ export interface StocktakeRoundRow extends OpenStocktakeRound, StocktakeRoundFig
   state: StocktakeRoundState;
 }
 
-// What the Items may be filtered by of their current count (#392 story 64): ยังไม่ได้นับ, ตรง, ขาด and เกิน, each as SQL over
-// the current count joined as `cc`.
+// What the Items may be filtered by of their current count (#392 story 64): ยังไม่ได้นับ, นับแล้ว, มีผลต่าง, ตรง, ขาด and
+// เกิน, each as SQL over the current count joined as `cc`.
 const COUNT_RESULTS = {
   not_counted: 'cc.id IS NULL',
+  // F014-T7 (#399 SQ1): what the figures of a Round count, whatever the count said and with a Count Difference either way.
+  counted: 'cc.id IS NOT NULL',
+  difference: 'cc.count_difference <> 0',
   match: 'cc.count_difference = 0',
   short: 'cc.count_difference < 0',
   over: 'cc.count_difference > 0',
@@ -74,9 +77,12 @@ export interface StocktakeRoundList {
 export interface StocktakeRoundEvent {
   id: string;
   kind: 'OPENED' | 'EDITED' | 'CLOSED' | 'REOPENED' | 'VOIDED';
-  // F014-T4 (#396 R7): why the Round was voided, null for a kind that takes no reason, and each field an edit changed.
+  // F014-T4 (#396 R7): why the Round was voided or reopened (F014-T7, #399), null for a kind that takes no reason, and each
+  // field an edit changed.
   reason: string | null;
   changes: { field: 'name' | 'fiscal_year' | 'notes'; before: string | number | null; after: string | number | null }[];
+  // F014-T7 (#399 R8): the Round's figures as a close kept them, null for every other kind.
+  figures: StocktakeRoundFigures | null;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -324,7 +330,11 @@ export class StocktakeReadService {
     const chosen = await this.db.query(CHOSEN_CATEGORIES, [id]);
     const held = await this.db.query(HELD_CATEGORIES, [id]);
     const history = await this.db.query(
-      `SELECT ev.id, ev.kind, ev.reason, ev.changes, ev.recorded_by, u.username AS recorded_by_username, ev.recorded_at
+      `SELECT ev.id, ev.kind, ev.reason, ev.changes,
+              CASE WHEN ev.kind = 'CLOSED'
+                   THEN json_build_object('item_count', ev.item_count, 'counted_count', ev.counted_count, 'not_counted_count', ev.not_counted_count, 'difference_count', ev.difference_count,
+                                          'awaiting_adjustment_count', ev.awaiting_adjustment_count, 'movement_to_review_count', ev.movement_to_review_count) END AS figures,
+              ev.recorded_by, u.username AS recorded_by_username, ev.recorded_at
        FROM stocktake_round_events ev JOIN users u ON u.id = ev.recorded_by
        WHERE ev.stocktake_round_id = $1
        ORDER BY ev.recorded_at, ev.id`,

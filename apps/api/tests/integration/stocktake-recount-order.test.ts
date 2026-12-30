@@ -135,7 +135,7 @@ describe('Order of a Recount, a Count Correction and a Base Unit change (Seam A 
   it('refuses a Count Correction behind a close of the Round not yet committed, with the state it left (L5)', async () => {
     const { round, item, second } = await countedTwice();
 
-    // Until T7 (#399) closes a Round, SQL does.
+    // SQL closes it, so that the test holds the close before its commit; behind the API's: stocktake-round-close-order.test.ts.
     const [res] = await whileWriting(
       { sql: `UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, params: [round] },
       () => [correctCount(round, item, second.id)],

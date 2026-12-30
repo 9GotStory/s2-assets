@@ -15,7 +15,7 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
   let category: string;
 
   const { created, unitNamed, materialCategoryNamed } = materialHelpers(() => ({ api, officer, reader }));
-  const { opened, roundOf, roundsOf, itemsOf, itemOf, count: sendCount, counted, correctCount, voided, editRound, voidRound, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, closed, roundOf, roundsOf, itemsOf, itemOf, count: sendCount, counted, correctCount, voided, editRound, voidRound, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   beforeAll(async () => {
     api = await startApiHarness();
@@ -66,7 +66,7 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
       const round = await roundOf(id);
       expect(round).toMatchObject({ name: 'ตรวจนับปลายปี', fiscal_year: 2570, notes: 'กรรมการห้าคน', state: 'OPEN', version: 2 });
       expect(round.history).toEqual([
-        { id: expect.any(String), kind: 'OPENED', reason: null, changes: [], recorded_by: officer.id, recorded_by_username: 'officer_round_lifecycle', recorded_at: expect.any(String) },
+        { id: expect.any(String), kind: 'OPENED', reason: null, changes: [], figures: null, recorded_by: officer.id, recorded_by_username: 'officer_round_lifecycle', recorded_at: expect.any(String) },
         {
           id: expect.any(String),
           kind: 'EDITED',
@@ -76,6 +76,7 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
             { field: 'fiscal_year', before: 2569, after: 2570 },
             { field: 'notes', before: 'กรรมการสามคน', after: 'กรรมการห้าคน' },
           ],
+          figures: null,
           recorded_by: officer.id,
           recorded_by_username: 'officer_round_lifecycle',
           recorded_at: expect.any(String),
@@ -262,12 +263,11 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
 
     it('refuses an edit and a void in a Closed Round, with its state', async () => {
       const id = await open();
-      // Until T7 (#399) closes a Round, SQL does.
-      await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [id]);
+      const version = await closed(id);
 
-      expectNotOpen(await editRound(id, { expected_version: 1, name: 'ใหม่' }), 'CLOSED', 'an edit');
-      expectNotOpen(await voidRound(id, { expected_version: 1, reason: 'เปิดผิด' }), 'CLOSED', 'a void');
-      expect(await roundOf(id)).toMatchObject({ name: NAME, state: 'CLOSED', version: 1 });
+      expectNotOpen(await editRound(id, { expected_version: version, name: 'ใหม่' }), 'CLOSED', 'an edit');
+      expectNotOpen(await voidRound(id, { expected_version: version, reason: 'เปิดผิด' }), 'CLOSED', 'a void');
+      expect(await roundOf(id)).toMatchObject({ name: NAME, state: 'CLOSED', version });
     });
 
     it('answers 404 for an id with no Round and 400 for one that is not a UUID', async () => {

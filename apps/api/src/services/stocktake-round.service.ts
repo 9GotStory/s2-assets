@@ -3,14 +3,14 @@ import { REMARK_MAX_LENGTH, bangkokDate, normalizeLine, normalizeText } from './
 import { isValidUuid } from './capability.service.ts';
 import type { NamedListEntry } from './catalog-list-entries.ts';
 import { catalogListEntryOf, lockedCatalogListEntry } from './catalog-list.service.ts';
-import { asTheOnlyOpenRound } from './one-open-round.ts';
+import { asTheOnlyOpenRound, type OneOpenRound } from './one-open-round.ts';
 import { commitOnce } from './retryable-write.ts';
 import { NotFoundError, StaleBeforeConflictError } from './service-errors.ts';
 import { uuidOf } from './stock-line-input.ts';
 import { ACTIVE_OR_IN_STOCK, STOCK_MATERIALS_WITH_STOCK } from './stock-material-joins.ts';
 import { lockedStockMaterialEntryIds, stockMaterialUnitsOf } from './stock-material-read.service.ts';
 import { StocktakeRoundNotOpenError } from './stocktake-count.service.ts';
-import { NO_MATERIAL_CATEGORY, openStocktakeRoundOf, stocktakeRoundFiguresOf, type OpenStocktakeRound } from './stocktake-read.service.ts';
+import { NO_MATERIAL_CATEGORY, openStocktakeRoundOf, stocktakeRoundFiguresOf, type OpenStocktakeRound, type StocktakeRoundState } from './stocktake-read.service.ts';
 import { ValidationError } from './validation-error.ts';
 
 export const STOCKTAKE_ROUND_NAME_MAX_LENGTH = 200;
@@ -35,6 +35,15 @@ export interface EditStocktakeRoundInput {
 }
 
 export interface VoidStocktakeRoundInput {
+  expected_version: number;
+  reason: string;
+}
+
+export interface CloseStocktakeRoundInput {
+  expected_version: number;
+}
+
+export interface ReopenStocktakeRoundInput {
   expected_version: number;
   reason: string;
 }
@@ -74,6 +83,19 @@ export class EmptyStocktakeScopeError extends Error {
   }
 }
 
+/** Only a Closed Round is reopened. Nothing is saved, and the answer gives the Round's state (#399 SQ2). */
+export class StocktakeRoundNotClosedError extends Error {
+  statusCode = 409;
+  code = 'STOCKTAKE_ROUND_NOT_CLOSED';
+  state: StocktakeRoundState;
+
+  constructor(state: StocktakeRoundState) {
+    super(`The Stocktake Round is not closed: ${state}`);
+    this.name = 'StocktakeRoundNotClosedError';
+    this.state = state;
+  }
+}
+
 /** A Round that holds a count in effect is not voided. Nothing is saved, and the answer says how many Items are counted (#396 R2). */
 export class StocktakeRoundHasCountsError extends Error {
   statusCode = 409;
@@ -99,6 +121,13 @@ export class StockMaterialAlreadyInRoundError extends Error {
     this.stocktake_item = item;
   }
 }
+
+// What an opening and a Reopen both hold to: one Stocktake Round open at a time (#392 Q2, Q12).
+const ONE_OPEN_ROUND: OneOpenRound<OpenStocktakeRound> = {
+  index: 'stocktake_rounds_one_open',
+  openRoundOf: openStocktakeRoundOf,
+  refusal: (openRound) => new AnotherStocktakeRoundOpenError(openRound),
+};
 
 // The facts of a Round an edit may change, in the order its history lists them (F014-T4, #396 R1).
 const EDITABLE_FIELDS = ['name', 'fiscal_year', 'notes'] as const;
@@ -158,16 +187,16 @@ const normalizeEdit = ({ name, fiscal_year: fiscalYear, notes }: EditStocktakeRo
 
 /**
  * Locks the Round `roundId` FOR UPDATE, so that a count, a Count Correction and a Late Addition, which lock it FOR SHARE,
- * wait for this write and it for them (#392 P4), and answers what an edit may change of it. A Round that is not open
- * refuses the write whatever version it saw, and an open one that changed since then does too (#396 R3).
+ * wait for this write and it for them (#392 P4), and answers what an edit may change of it. A Round not in the `state` the
+ * write is for refuses it whatever version it saw, and one that changed since then does too (#396 R3, #399 R5).
  */
-async function lockOpenRoundAt(client: pg.PoolClient, roundId: string, expectedVersion: number): Promise<EditableFacts> {
+async function lockRoundAt(client: pg.PoolClient, roundId: string, expectedVersion: number, state: 'OPEN' | 'CLOSED'): Promise<EditableFacts> {
   const round = (await client.query('SELECT state, version, name, fiscal_year, notes FROM stocktake_rounds WHERE id = $1 FOR UPDATE', [roundId])).rows[0];
   if (!round) {
     throw new NotFoundError('Stocktake Round not found');
   }
-  if (round.state !== 'OPEN') {
-    throw new StocktakeRoundNotOpenError(round.state);
+  if (round.state !== state) {
+    throw state === 'OPEN' ? new StocktakeRoundNotOpenError(round.state) : new StocktakeRoundNotClosedError(round.state);
   }
   if (round.version !== expectedVersion) {
     throw new StaleBeforeConflictError('The Stocktake Round changed since it was read', { version: round.version }, { version: expectedVersion });
@@ -267,17 +296,13 @@ export class StocktakeRoundService {
       { actorId, operation: 'stocktake:open', retryToken, payload: { version: 1, ...facts }, explicitContinuation: false },
       async (client) => {
         const categories = await chosenCategories(client, facts.material_category_ids);
-        const round = await asTheOnlyOpenRound(
-          client,
-          { index: 'stocktake_rounds_one_open', openRoundOf: openStocktakeRoundOf, refusal: (openRound) => new AnotherStocktakeRoundOpenError(openRound) },
-          async () => {
-            const res = await client.query(
-              'INSERT INTO stocktake_rounds (name, fiscal_year, start_date, notes, opened_by) VALUES ($1, $2, $3, $4, $5) RETURNING id, version',
-              [facts.name, facts.fiscal_year, bangkokDate(this.clock()), facts.notes, actorId]
-            );
-            return res.rows[0];
-          }
-        );
+        const round = await asTheOnlyOpenRound(client, ONE_OPEN_ROUND, async () => {
+          const res = await client.query(
+            'INSERT INTO stocktake_rounds (name, fiscal_year, start_date, notes, opened_by) VALUES ($1, $2, $3, $4, $5) RETURNING id, version',
+            [facts.name, facts.fiscal_year, bangkokDate(this.clock()), facts.notes, actorId]
+          );
+          return res.rows[0];
+        });
         for (const category of facts.none ? [...categories, null] : categories) {
           await client.query('INSERT INTO stocktake_round_categories (stocktake_round_id, material_category_id, material_category_name) VALUES ($1, $2, $3)', [
             round.id,
@@ -302,7 +327,7 @@ export class StocktakeRoundService {
     const facts = normalizeEdit(input);
     const payload = { stocktake_round_id: roundId, expected_version: input.expected_version, ...facts };
     return commitOnce(this.db, { actorId, operation: 'stocktake:edit', retryToken, payload, explicitContinuation: false }, async (client) => {
-      const before = await lockOpenRoundAt(client, roundId, input.expected_version);
+      const before = await lockRoundAt(client, roundId, input.expected_version, 'OPEN');
       const after = { ...before, ...facts };
       const changes = EDITABLE_FIELDS.filter((field) => after[field] !== before[field]).map((field) => ({ field, before: before[field], after: after[field] }));
       if (changes.length === 0) {
@@ -328,13 +353,51 @@ export class StocktakeRoundService {
     const reason = normalizeReason(input.reason);
     const payload = { stocktake_round_id: roundId, expected_version: input.expected_version, reason };
     return commitOnce(this.db, { actorId, operation: 'stocktake:void-round', retryToken, payload, explicitContinuation: false }, async (client) => {
-      await lockOpenRoundAt(client, roundId, input.expected_version);
+      await lockRoundAt(client, roundId, input.expected_version, 'OPEN');
       const { counted_count: countedCount } = await stocktakeRoundFiguresOf(client, roundId);
       if (countedCount > 0) {
         throw new StocktakeRoundHasCountsError(countedCount);
       }
       const res = await client.query(`UPDATE stocktake_rounds SET state = 'VOIDED', version = version + 1 WHERE id = $1 RETURNING version`, [roundId]);
       await client.query(`INSERT INTO stocktake_round_events (stocktake_round_id, kind, reason, recorded_by) VALUES ($1, 'VOIDED', $2, $3)`, [roundId, reason, actorId]);
+      return { stocktake_round_id: roundId, version: res.rows[0].version };
+    });
+  }
+
+  /**
+   * F014-T7 (#399 R1, R2): closes an open Round, whatever is left of it (#392 Q8, MST-11), and keeps its figures of that
+   * moment in its history. A count, a Count Correction and a Late Addition wait for its lock, so that each either lands first
+   * and is in the figures, or finds the Round closed. An Item Not Counted stays so.
+   */
+  async close(actorId: string, roundId: string, input: CloseStocktakeRoundInput, { retryToken }: { retryToken: string }): Promise<StocktakeRoundVersion> {
+    const payload = { stocktake_round_id: roundId, expected_version: input.expected_version };
+    return commitOnce(this.db, { actorId, operation: 'stocktake:close', retryToken, payload, explicitContinuation: false }, async (client) => {
+      await lockRoundAt(client, roundId, input.expected_version, 'OPEN');
+      const figures = await stocktakeRoundFiguresOf(client, roundId);
+      const res = await client.query(`UPDATE stocktake_rounds SET state = 'CLOSED', version = version + 1 WHERE id = $1 RETURNING version`, [roundId]);
+      await client.query(
+        `INSERT INTO stocktake_round_events (stocktake_round_id, kind, recorded_by, item_count, counted_count, not_counted_count, difference_count,
+                                             awaiting_adjustment_count, movement_to_review_count)
+         VALUES ($1, 'CLOSED', $2, $3, $4, $5, $6, $7, $8)`,
+        [roundId, actorId, figures.item_count, figures.counted_count, figures.not_counted_count, figures.difference_count, figures.awaiting_adjustment_count, figures.movement_to_review_count]
+      );
+      return { stocktake_round_id: roundId, version: res.rows[0].version };
+    });
+  }
+
+  /**
+   * F014-T7 (#399 R3, R4): opens a Closed Round again, with a reason, its Items and counts as they were (#392 Q12, MST-13). It
+   * is refused while another Round is open, naming it. Every closing stays in the Round's history.
+   */
+  async reopen(actorId: string, roundId: string, input: ReopenStocktakeRoundInput, { retryToken }: { retryToken: string }): Promise<StocktakeRoundVersion> {
+    const reason = normalizeReason(input.reason);
+    const payload = { stocktake_round_id: roundId, expected_version: input.expected_version, reason };
+    return commitOnce(this.db, { actorId, operation: 'stocktake:reopen', retryToken, payload, explicitContinuation: false }, async (client) => {
+      await lockRoundAt(client, roundId, input.expected_version, 'CLOSED');
+      const res = await asTheOnlyOpenRound(client, ONE_OPEN_ROUND, () =>
+        client.query(`UPDATE stocktake_rounds SET state = 'OPEN', version = version + 1 WHERE id = $1 RETURNING version`, [roundId])
+      );
+      await client.query(`INSERT INTO stocktake_round_events (stocktake_round_id, kind, reason, recorded_by) VALUES ($1, 'REOPENED', $2, $3)`, [roundId, reason, actorId]);
       return { stocktake_round_id: roundId, version: res.rows[0].version };
     });
   }

@@ -88,7 +88,7 @@ describe('Order of a count (Seam A - F014-T2)', () => {
   it('waits for a close of the Round not yet committed and then is refused with the state it left (L1)', async () => {
     const { round, stocktakeItem } = await inRound();
 
-    // Until T7 (#399) closes a Round, SQL does.
+    // SQL closes it, so that the test holds the close before its commit; behind the API's: stocktake-round-close-order.test.ts.
     const [res] = await whileWriting(
       { sql: `UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, params: [round] },
       () => [count(round, stocktakeItem, { quantity: '20', unit_id: ream })],

@@ -16,7 +16,7 @@ describe('The Base Unit of a counted Stock Material (Seam A - F014-T3)', () => {
 
   const { created, unitNamed, materialCategoryNamed, materialOf, replaceUnits, unitsAsRead } = materialHelpers(() => ({ api, officer, reader }));
   const balances = openingBalanceHelpers(() => ({ api, officer, reader }));
-  const { opened, counted, voided, itemOf, itemsOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, closed, counted, voided, itemOf, itemsOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   // A Stock Material with no Stock Movement, counted in รีม with กล่อง of 12 รีม: its id and its Material Category's.
   const stocked = async () => {
@@ -105,8 +105,7 @@ describe('The Base Unit of a counted Stock Material (Seam A - F014-T3)', () => {
     const { category, material } = await stocked();
     const earlier = await roundOver(category, 'รอบ ปีก่อน');
     await counted(earlier.round, earlier.item, { quantity: '1', unit_id: ream });
-    // Until T7 (#399) closes a Round, SQL does.
-    await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [earlier.round]);
+    await closed(earlier.round);
     await expectKeptByCount(material, [{ id: earlier.round, name: 'รอบ ปีก่อน' }]);
 
     const later = await roundOver(category, 'รอบ ปีนี้');

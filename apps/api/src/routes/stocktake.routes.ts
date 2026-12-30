@@ -9,7 +9,7 @@ import { NotFoundError, RetryTokenConflictError, StaleBeforeConflictError } from
 import { ADJUSTMENT_FILTER_NAMES } from '../services/stocktake-citation.ts';
 import { StocktakeCountChangedError, StocktakeRoundNotOpenError, type StocktakeCountService } from '../services/stocktake-count.service.ts';
 import { COUNT_RESULT_NAMES, NO_MATERIAL_CATEGORY, type StocktakeReadService } from '../services/stocktake-read.service.ts';
-import { AnotherStocktakeRoundOpenError, EmptyStocktakeScopeError, StockMaterialAlreadyInRoundError, StocktakeRoundHasCountsError, type StocktakeRoundService } from '../services/stocktake-round.service.ts';
+import { AnotherStocktakeRoundOpenError, EmptyStocktakeScopeError, StockMaterialAlreadyInRoundError, StocktakeRoundHasCountsError, StocktakeRoundNotClosedError, type StocktakeRoundService } from '../services/stocktake-round.service.ts';
 import { ValidationError } from '../services/validation-error.ts';
 
 export interface StocktakeRoutesOptions {
@@ -46,6 +46,10 @@ const EditRoundSchema = z
   .strict();
 
 const VoidRoundSchema = z.object({ expected_version: z.number().int().min(1), reason: z.string(), retry_token: z.string().optional() }).strict();
+
+const CloseRoundSchema = z.object({ expected_version: z.number().int().min(1), retry_token: z.string().optional() }).strict();
+
+const ReopenRoundSchema = z.object({ expected_version: z.number().int().min(1), reason: z.string(), retry_token: z.string().optional() }).strict();
 
 const LateAdditionSchema = z.object({ stock_material_id: z.string(), reason: z.string(), retry_token: z.string().optional() }).strict();
 
@@ -121,7 +125,7 @@ const refusalOf = (err: unknown) => {
   if (err instanceof AnotherStocktakeRoundOpenError) {
     return { ...errorBody(err.statusCode, err.code, err.message), open_round: err.open_round };
   }
-  if (err instanceof StocktakeRoundNotOpenError) {
+  if (err instanceof StocktakeRoundNotOpenError || err instanceof StocktakeRoundNotClosedError) {
     return { ...errorBody(err.statusCode, err.code, err.message), state: err.state };
   }
   if (err instanceof StocktakeRoundHasCountsError) {
@@ -159,7 +163,8 @@ const answerOf = async (statusCode: number, write: () => Promise<object>): Promi
  * F014-T1 (#393): the Stocktake Rounds (รอบตรวจนับวัสดุ), opened by the Supply Officer and read by every material:view
  * holder (#392 Q15). F014-T2 (#394): and the counts of their Items, by Verification Staff and the Supply Officer.
  * F014-T3 (#395): and the Count Corrections of those, by the Supply Officer and the Administrator. F014-T4 (#396): a Round
- * is edited and added to by the Supply Officer, and voided by the Supply Officer and the Administrator.
+ * is edited and added to by the Supply Officer, and voided by the Supply Officer and the Administrator. F014-T7 (#399): and
+ * closed by the Supply Officer, and reopened by the Supply Officer and the Administrator.
  */
 export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async (fastify, options) => {
   const { stocktakeRoundService, stocktakeCountService, stocktakeReadService, capabilityService } = options;
@@ -217,6 +222,46 @@ export const stocktakeRoutes: FastifyPluginAsync<StocktakeRoutesOptions> = async
     }
     const { retry_token: _retryToken, ...input } = parsed.data;
     const answer = await answerOf(201, () => stocktakeRoundService.void(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
+  });
+
+  /**
+   * POST /stocktake-rounds/:id/close
+   * F014-T7 (#399 R1): closes an open Round, whatever is left of it, against the version the client saw, and answers 201 with
+   * the new version; 409 when the Round is not open, with its state, or changed since.
+   * Protected: requires 'stocktake:manage' capability (Supply Officer)
+   */
+  fastify.post('/stocktake-rounds/:id/close', { preHandler: [requireCapability('stocktake:manage')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(INVALID_ROUND_ID);
+    }
+    const parsed = parseWrite(CloseRoundSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    const answer = await answerOf(201, () => stocktakeRoundService.close(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
+    return reply.status(answer.statusCode).send(answer.body);
+  });
+
+  /**
+   * POST /stocktake-rounds/:id/reopen
+   * F014-T7 (#399 R3): opens a Closed Round again, with a reason, against the version the client saw, and answers 201 with
+   * the new version; 409 when the Round is not closed, with its state, changed since, or another is open, naming it.
+   * Protected: requires 'stocktake:correct' capability (Supply Officer, Administrator)
+   */
+  fastify.post('/stocktake-rounds/:id/reopen', { preHandler: [requireCapability('stocktake:correct')] }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isValidUuid(id)) {
+      return reply.status(400).send(INVALID_ROUND_ID);
+    }
+    const parsed = parseWrite(ReopenRoundSchema, request);
+    if ('refusal' in parsed) {
+      return reply.status(400).send(parsed.refusal);
+    }
+    const { retry_token: _retryToken, ...input } = parsed.data;
+    const answer = await answerOf(201, () => stocktakeRoundService.reopen(request.user!.id, id.trim().toLowerCase(), input, { retryToken: parsed.retryToken }));
     return reply.status(answer.statusCode).send(answer.body);
   });
 

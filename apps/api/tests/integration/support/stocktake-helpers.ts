@@ -63,6 +63,23 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
   const voidRound = (id: string, payload: unknown, { token = crypto.randomUUID(), actor = context().officer }: WriteOptions = {}) =>
     context().api.post(actor, `/stocktake-rounds/${id}/void`, payload, { 'x-retry-token': token });
 
+  // F014-T7 (#399): a close of the Round `id` and a Reopen of it as the page sends them, and each of a Round at the version
+  // it has: the version it leaves.
+  const closeRound = (id: string, payload: unknown, { token = crypto.randomUUID(), actor = context().officer }: WriteOptions = {}) =>
+    context().api.post(actor, `/stocktake-rounds/${id}/close`, payload, { 'x-retry-token': token });
+  const reopenRound = (id: string, payload: unknown, { token = crypto.randomUUID(), actor = context().officer }: WriteOptions = {}) =>
+    context().api.post(actor, `/stocktake-rounds/${id}/reopen`, payload, { 'x-retry-token': token });
+  const closed = async (id: string): Promise<number> => {
+    const res = await closeRound(id, { expected_version: (await roundOf(id)).version });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json().version;
+  };
+  const reopened = async (id: string, reason = 'พบว่านับผิด'): Promise<number> => {
+    const res = await reopenRound(id, { expected_version: (await roundOf(id)).version, reason });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json().version;
+  };
+
   // A Late Addition of the Stock Material `materialId` to the Round `id` as the page sends it, and one that joined: its Item's id.
   const addLate = (id: string, materialId: string, { reason = 'ตกจากรอบ', ...options }: WriteOptions & { reason?: string } = {}) => {
     const { token = crypto.randomUUID(), actor = context().officer } = options;
@@ -78,9 +95,9 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
   const minuteOf = (moment: string | Date): string => new Date(new Date(moment).getTime() + 7 * 3_600_000).toISOString().slice(0, 16);
 
   /**
-   * Takes every Round away with SQL, so that a test may open its own: no API voids one that holds a count (#392 Q2), or
-   * closes one until T7 (#399). Each table by itself, never TRUNCATE … CASCADE, which would reach the stock tables. The
-   * Adjustment Lines that cite a count stay, citing none (F014-T6, #398).
+   * Takes every Round away with SQL, so that a test may open its own and list them alone: no API takes one away. Each table
+   * by itself, never TRUNCATE … CASCADE, which would reach the stock tables. The Adjustment Lines that cite a count stay,
+   * citing none (F014-T6, #398).
    */
   const removeRounds = async () => {
     await context().api.pool.query('UPDATE stock_adjustment_lines SET count_revision_id = NULL WHERE count_revision_id IS NOT NULL');
@@ -89,5 +106,5 @@ export function stocktakeHelpers(context: () => { api: ApiHarness; officer: Acto
     }
   };
 
-  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, itemOf, count, counted, correctCount, voided, editRound, voidRound, addLate, addedLate, minuteOf, removeRounds };
+  return { openRound, opening, opened, roundOf, roundsOf, itemsOf, itemOf, count, counted, correctCount, voided, editRound, voidRound, closeRound, closed, reopenRound, reopened, addLate, addedLate, minuteOf, removeRounds };
 }
