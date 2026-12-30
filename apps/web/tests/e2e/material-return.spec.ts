@@ -22,7 +22,7 @@ import { MaterialReceiptService } from '../../../api/src/services/material-recei
 import { ReplacementService } from '../../../api/src/services/replacement.service.ts';
 import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { holdRead } from './support/held-read.ts';
-import { readAgain } from './support/page-state.ts';
+import { readAgain, twoFrames } from './support/page-state.ts';
 import { thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
 import { delaySessionCheck, endSessionDelay } from './support/session-check.ts';
@@ -3015,11 +3015,16 @@ test.describe.serial('Material Return journeys: Real SPA -> Composed API -> Post
     const count = page.locator('#stock-adjustment-list-count');
     // The dashboard offers "ปรับยอดวัสดุ" to whoever's read of the list answers: when that read fails, the other links
     // of the materials show and "ปรับยอดวัสดุ" does not.
-    const probeRead = await holdRead(page, listUrl);
+    // Every read fails until the absence is seen: StrictMode gives the first up, and its second may leave after a held
+    // read is answered (#399 retro, CI run 52697309126).
+    await page.route(listUrl, (route) => route.fulfill({ status: 500, body: '{}' }));
+    const refused = page.waitForEvent('requestfinished', (request) => listUrl.test(request.url()));
     await page.goto(`${targetBaseUrl}/dashboard`);
-    await probeRead.fail(500);
+    await refused;
     await expect(page.locator('#nav-stock-material-list')).toBeVisible();
+    await twoFrames(page);
     await expect(page.locator('#nav-stock-adjustment-list')).toHaveCount(0);
+    await page.unroute(listUrl);
     const firstRead = await holdRead(page, listUrl);
     await page.goto(`${targetBaseUrl}/stock-adjustments`);
     await expect(listLoading).toBeVisible();
