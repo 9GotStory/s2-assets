@@ -513,10 +513,10 @@ export class StockMaterialService {
         throw new ValidationError(`alternate_units must keep the Unit ${dropped.unit_id}: a Unit of a Stock Material is never removed, only made Inactive`);
       }
       const baseUnitChanges = !stored.get(units[0].unit_id)?.is_base;
+      const storedBase = before.find(({ is_base }) => is_base)!;
       // F010-T5 (#236): read after the lock above, which a confirm adding a Stock Movement also takes (#231 P4), so
       // the Base Unit change either waits for it and is refused or goes first and the confirm counts in the new one.
       // F014-T3 (#395): a count and a Count Correction hold that lock FOR SHARE, so each is finished before this reads.
-      const storedBase = before.find(({ is_base }) => is_base)!;
       if (baseUnitChanges) {
         if (await hasStockMovement(client, stockMaterialId)) {
           throw new BaseUnitFrozenError(storedBase.unit_id);
@@ -527,7 +527,8 @@ export class StockMaterialService {
         }
       }
       const minimumStockAfter = minimumStockAfterUnitsWrite(storedMinimumStock, minimumStock, baseUnitChanges, units[0].whole_number_only);
-      if (!baseUnitChanges && units[0].whole_number_only && !storedBase.whole_number_only) {
+      // Another Base Unit comes this far with no Stock Movement alone, so with no Current Stock to refuse it.
+      if (units[0].whole_number_only && !storedBase.whole_number_only) {
         await assertCurrentStockWhole(client, stockMaterialId, storedBase);
       }
       if (units.length === before.length && units.every((unit) => sameSetting(stored.get(unit.unit_id)!, unit))) {
