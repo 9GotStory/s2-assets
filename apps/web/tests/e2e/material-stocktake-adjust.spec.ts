@@ -6,6 +6,7 @@ import { materialRecords } from './support/material-records.ts';
 import { expectNoSidewaysScroll, readAgain, twoFrames } from './support/page-state.ts';
 import { countPrints } from './support/print.ts';
 import { bangkokToday, daysAgo, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
+import { stocktakeRoundsBeside } from './support/stocktake-rounds.ts';
 import type { RefusalProblem } from '../../src/components/refusalText.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
 import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
@@ -82,6 +83,7 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
   test.afterAll(() => stack?.close());
 
   const { loginAs, switchActor } = actorSwitch(() => sessionService, () => targetBaseUrl);
+  const { closeBeside } = stocktakeRoundsBeside(() => ({ pool: stack!.pool, actorId: officerUserId }));
 
   // #392 Q19: the pages of a Round are used on a phone.
   test.use({ viewport: { width: 390, height: 844 } });
@@ -450,8 +452,8 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await page.locator('#stocktake-count-submit').click();
     await expect(page.locator('#stocktake-none-left')).toHaveText('บันทึกแล้ว ไม่มีรายการที่ยังไม่ได้นับเหลือแล้ว');
 
-    // A Closed Round's counts are adjusted too. Until T7 (#399) no page closes one.
-    await stack!.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [roundId]);
+    // A Closed Round's counts are adjusted too.
+    await closeBeside(roundId);
     await page.goto(`${roundUrl()}?search=ปากกา`);
     await expect(page.locator('#stocktake-round-state')).toHaveText('ปิดรอบแล้ว');
     await choosePage.click();

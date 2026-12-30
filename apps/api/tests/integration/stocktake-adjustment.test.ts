@@ -21,7 +21,7 @@ describe('Stock Adjustment from a count (Seam A - F014-T6)', () => {
 
   const { unitNamed, materialCategoryNamed, materialOf } = materialHelpers(() => ({ api, officer, reader }));
   const { adjusted, stockAdjustmentOf, voided: voidedAdjustment } = stockAdjustmentHelpers(() => ({ api, officer, adjustmentDate: today }));
-  const { addedLate, counted, voided, roundOf, roundsOf, itemsOf, itemOf, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { closed, addedLate, counted, voided, roundOf, roundsOf, itemsOf, itemOf, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
   const { inStock, countedRound } = countedRoundHelpers(() => ({ api, officer, reader, ream, box }));
 
   beforeAll(async () => {
@@ -242,8 +242,7 @@ describe('Stock Adjustment from a count (Seam A - F014-T6)', () => {
   it('is recorded from the counts of a Closed Round as from those of an open one (R12)', async () => {
     const { round, places } = await countedRound({ 'ก ปิดแล้ว': '38' });
     const { material, item, count } = places['ก ปิดแล้ว'];
-    // Until T7 (#399) no API closes one.
-    await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [round]);
+    await closed(round);
 
     expect(await roundOf(round, officer)).toMatchObject({ state: 'CLOSED', can_adjust: true, awaiting_adjustment_count: 1 });
     const chosen = await api.get(officer, `/stocktake-rounds/${round}/counts-to-adjust?item_ids=${item}`);

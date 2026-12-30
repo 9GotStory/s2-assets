@@ -15,7 +15,7 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
   let ream: string;
 
   const { created, unitNamed, brandNamed, materialCategoryNamed } = materialHelpers(() => ({ api, officer, reader }));
-  const { opened, roundOf, roundsOf, itemsOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, closed, roundOf, roundsOf, itemsOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   const lookupFails = async () => {
     throw new Error('lookup failed');
@@ -38,20 +38,21 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
     created({ name, material_category_id: category, base_unit: { unit_id: ream, whole_number_only: false }, ...fields });
 
   describe('The "รอบตรวจนับวัสดุ" list (R11)', () => {
-    // Until T7 (#399) no API closes a Round, so the Closed ones are planted with SQL (#393 SQ2). T7 closes them through the
-    // API instead. A voided one is listed in stocktake-round-lifecycle.test.ts (#396).
-    const planted = async (name: string, startDate: string, recordedAt: string): Promise<string> =>
-      (
-        await api.pool.query(
-          `INSERT INTO stocktake_rounds (name, fiscal_year, start_date, state, opened_by, recorded_at) VALUES ($1, 2568, $2, 'CLOSED', $3, $4) RETURNING id`,
-          [name, startDate, officer.id, recordedAt]
-        )
-      ).rows[0].id;
+    // A Closed Round of one Item, moved by SQL to a day and a moment of its own, as no write chooses either (#399 R13). A
+    // voided one is listed in stocktake-round-lifecycle.test.ts (#396).
+    const closedOn = async (name: string, startDate: string, recordedAt: string): Promise<string> => {
+      const category = await materialCategoryNamed();
+      await material(category, `วัสดุของ${name}`);
+      const id = await opened([category], { name, fiscal_year: 2568 });
+      await closed(id);
+      await api.pool.query('UPDATE stocktake_rounds SET start_date = $2, recorded_at = $3 WHERE id = $1', [id, startDate, recordedAt]);
+      return id;
+    };
 
     it('lists every Round a page at a time, the last recorded first whatever its start date, each with its label, start date, state and number of Items', async () => {
-      const oldest = await planted('รอบแรก', '2026-09-30', '2026-01-01T00:00:00.000Z');
+      const oldest = await closedOn('รอบแรก', '2026-09-30', '2026-01-01T00:00:00.000Z');
       // Two recorded at one moment, which the page break splits: the larger id first.
-      const tied = [await planted('รอบที่สอง', '2026-05-01', '2026-05-01T00:00:00.000Z'), await planted('รอบที่สาม', '2026-05-01', '2026-05-01T00:00:00.000Z')].sort().reverse();
+      const tied = [await closedOn('รอบที่สอง', '2026-05-01', '2026-05-01T00:00:00.000Z'), await closedOn('รอบที่สาม', '2026-05-01', '2026-05-01T00:00:00.000Z')].sort().reverse();
       const category = await materialCategoryNamed();
       await material(category, 'กระดาษ');
       await material(category, 'ซอง');
@@ -67,14 +68,16 @@ describe('Stocktake Round reads (Seam A - F014-T1)', () => {
       const { start_date: startDate } = await roundOf(open);
       const nothingCounted = { counted_count: 0, difference_count: 0, movement_to_review_count: 0, awaiting_adjustment_count: 0 };
       expect(first.items[0]).toEqual({ id: open, name: 'รอบที่เปิด', fiscal_year: 2570, start_date: startDate, state: 'OPEN', item_count: 2, not_counted_count: 2, ...nothingCounted });
-      expect(second.items[1]).toEqual({ id: oldest, name: 'รอบแรก', fiscal_year: 2568, start_date: '2026-09-30', state: 'CLOSED', item_count: 0, not_counted_count: 0, ...nothingCounted });
+      expect(second.items[1]).toEqual({ id: oldest, name: 'รอบแรก', fiscal_year: 2568, start_date: '2026-09-30', state: 'CLOSED', item_count: 1, not_counted_count: 1, ...nothingCounted });
 
       const past = await roundsOf('offset=9');
       expect(past).toMatchObject({ items: [], limit: 25, total_count: 4, has_more: false });
 
-      // A planted Round has none of its own, so what its page and its Items showed would be the open Round's.
-      expect(await itemsOf(oldest)).toMatchObject({ items: [], total_count: 0 });
-      expect(await roundOf(oldest)).toMatchObject({ item_count: 0, chosen_material_categories: [], item_material_categories: [], history: [] });
+      // Its page and its Items are its own, and none of another Round's.
+      expect(await itemsOf(oldest)).toMatchObject({ items: [{ name: 'วัสดุของรอบแรก' }], total_count: 1 });
+      const page = await roundOf(oldest);
+      expect(page).toMatchObject({ item_count: 1, history: [{ kind: 'OPENED' }, { kind: 'CLOSED' }] });
+      expect([page.chosen_material_categories.length, page.item_material_categories.length]).toEqual([1, 1]);
     });
 
     it('says whether the reader may open one by stocktake:manage alone, and fails closed when the lookup fails', async () => {

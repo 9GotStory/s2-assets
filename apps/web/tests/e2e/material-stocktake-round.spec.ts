@@ -80,7 +80,7 @@ test.describe.serial("A Stocktake Round's edit, void and Late Additions: Real SP
     await page.goto(round.url);
 
     // The edit: what the form refuses, what the server does, and one saved, with the history of each field.
-    await expect(page.locator('#stocktake-round-actions button')).toHaveText(['แก้ไขข้อมูลรอบ', 'เพิ่มเข้ารอบภายหลัง', 'ยกเลิกรอบ']);
+    await expect(page.locator('#stocktake-round-actions button')).toHaveText(['แก้ไขข้อมูลรอบ', 'เพิ่มเข้ารอบภายหลัง', 'ปิดรอบ', 'ยกเลิกรอบ']);
     await editAction.click();
     const name = page.getByLabel('ชื่อรอบ');
     const year = page.locator('#stocktake-edit-fiscal_year');

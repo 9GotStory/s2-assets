@@ -78,6 +78,9 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
     expect((await namesOf(round, { count_result: 'match' })).sort()).toEqual(['ก นับตรง', 'ช นับตรงที่ศูนย์']);
     expect((await namesOf(round, { count_result: 'short' })).sort()).toEqual(['ข นับขาด', 'ง นับศูนย์']);
     expect(await namesOf(round, { count_result: 'over' })).toEqual(['ค นับเกิน']);
+    // F014-T7 (#399 SQ1): as many as the figures say.
+    expect((await namesOf(round, { count_result: 'counted' })).sort()).toEqual(['ก นับตรง', 'ข นับขาด', 'ค นับเกิน', 'ง นับศูนย์', 'ช นับตรงที่ศูนย์']);
+    expect((await namesOf(round, { count_result: 'difference' })).sort()).toEqual(['ข นับขาด', 'ค นับเกิน', 'ง นับศูนย์']);
     expect(await namesOf(round, { count_result: 'short', material_category_id: paper })).toEqual(['ข นับขาด']);
     expect(await namesOf(round, { count_result: 'not_counted', search: 'ฉ' })).toEqual(['ฉ ยังไม่นับ']);
     expect(await itemsOf(round, { count_result: 'not_counted', limit: '1' })).toMatchObject({ total_count: 2, has_more: true });
@@ -177,7 +180,7 @@ describe('What a Stocktake Round shows of its counts (Seam A - F014-T2)', () => 
     const round = await opened([category]);
     const item = (await itemsOf(round)).items[0].id;
     for (const [url, message] of [
-      [`/stocktake-rounds/${round}/items?count_result=counted`, 'count_result: Invalid option'],
+      [`/stocktake-rounds/${round}/items?count_result=all`, 'count_result: Invalid option'],
       [`/stocktake-rounds/${round}/items/${item}/next-not-counted?count_result=short`, 'query: Unrecognized key: "count_result"'],
       [`/stocktake-rounds/${round}/items/${item}/next-not-counted?material_category_id=all`, "material_category_id: must be a valid UUID or 'none'"],
       [`/stocktake-rounds/${round}/items/${item}/expected-quantity?at=x`, 'query: Unrecognized key: "at"'],

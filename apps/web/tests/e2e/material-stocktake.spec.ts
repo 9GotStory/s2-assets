@@ -7,12 +7,15 @@ import { expectNoSidewaysScroll, readAgain, twoFrames } from './support/page-sta
 import { countPrints } from './support/print.ts';
 import { bangkokToday, expectThaiAlone, retry, thai } from './support/refusal-journey.ts';
 import { signOutAfterRead } from './support/sign-out.ts';
+import { stocktakeRoundsBeside } from './support/stocktake-rounds.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
+import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { StockMaterialService, type CreateStockMaterialInput } from '../../../api/src/services/stock-material.service.ts';
 import { StocktakeCountService } from '../../../api/src/services/stocktake-count.service.ts';
+import { StocktakeRoundService } from '../../../api/src/services/stocktake-round.service.ts';
 
 // Feature 014 (#392 Q29), Material Stocktake. The journeys share one catalog and run in order: J1 opens the Stocktake Round
-// that every later journey uses, so the Round is still open when this file's last journey of a ticket ends.
+// that every later journey uses, and J3.3, the last, closes it.
 test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL (Seam B)', () => {
   let stack: JourneyStack | undefined;
   let targetBaseUrl: string;
@@ -81,6 +84,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
   test.afterAll(() => stack?.close());
 
   const { loginAs, switchActor } = actorSwitch(() => sessionService, () => targetBaseUrl);
+  const { closeBeside, reopenBeside } = stocktakeRoundsBeside(() => ({ pool: stack!.pool, actorId: officerUserId }));
 
   // #392 Q19: the pages are used on a phone.
   test.use({ viewport: { width: 390, height: 844 } });
@@ -143,6 +147,13 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-round-state')).toHaveText('ยกเลิกแล้ว');
     await expect(page.locator('[data-testid="stocktake-round-history"] li')).toHaveText([/^เปิดรอบ โดย officer_stocktake เมื่อ /, /^ยกเลิกรอบ โดย officer_stocktake เมื่อ .+เหตุผล: เปิดผิดหมวด$/]);
     await expect(itemNames(page)).toHaveText(['กระดาษถ่ายเอกสาร', 'ถุงดำ']);
+
+    // 24 Rounds of earlier years, closed: with this one and that of Journey J1.1, one more than the list's page holds.
+    const rounds = new StocktakeRoundService({ db: stack!.pool });
+    for (let number = 1; number <= 24; number++) {
+      const { stocktake_round_id: id } = await rounds.open(officerUserId, { name: `รอบเก่า ${number}`, fiscal_year: 2560, material_category_ids: [categories.kitchen] }, retry());
+      await closeBeside(id);
+    }
   });
 
   test('Journey J1.1: a Supply Officer opens a Stocktake Round over the whole catalog, finds its Items by page, Material Category and search, and may open no second one; Verification Staff read it and are offered no opening', async ({
@@ -268,7 +279,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.goto(`${targetBaseUrl}/stocktake-rounds/${roundId}`);
     await expect(figures).toHaveText(['0', '28', '0']);
     const resultFilter = page.locator('#stocktake-item-result-filter');
-    await expect(resultFilter.locator('option')).toHaveText(['ทั้งหมด', 'ยังไม่ได้นับ', 'ตรง', 'ขาด', 'เกิน']);
+    await expect(resultFilter.locator('option')).toHaveText(['ทั้งหมด', 'ยังไม่ได้นับ', 'นับแล้ว', 'มีผลต่าง', 'ตรง', 'ขาด', 'เกิน']);
     await resultFilter.selectOption({ label: 'ยังไม่ได้นับ' });
     await expect(page).toHaveURL(/\?count_result=not_counted$/);
     await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 28');
@@ -597,16 +608,15 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await quantity.fill('2');
     await expect(unit).toHaveValue(units.piece);
 
-    // The Round is closed while the form is open. Until T7 (#399) closes one, SQL does.
-    const setState = (state: string) => db.query('UPDATE stocktake_rounds SET state = $2 WHERE id = $1', [roundId, state]);
-    await setState('CLOSED');
+    // The Round is closed while the form is open.
+    await closeBeside(roundId);
     await submit.click();
     await expect(refused).toHaveText('บันทึกไม่ได้ เพราะรอบตรวจนับวัสดุนี้ปิดรอบแล้ว โหลดข้อมูลล่าสุด');
     await expectThaiAlone(refused);
     await page.locator('#stocktake-count-reload').click();
     await expect(page.locator('#stocktake-item-round-state')).toHaveText('ปิดรอบแล้ว');
     await expect(submit).toHaveCount(0);
-    await setState('OPEN');
+    await reopenBeside(roundId);
 
     // A Counted At in the URL that is no time is left out; the form's cancel goes back to the Round.
     const pencils = new URLSearchParams({ search: 'ดินสอ' });
@@ -748,7 +758,8 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-late-form')).toHaveCount(0);
     await expect(page.locator('#stocktake-round-item-count')).toHaveText('29');
     await expect(page.locator('#stocktake-item-count')).toHaveText('รายการที่ 1–25 จาก 29');
-    await expect(page.locator('[data-testid="stocktake-round-history"] li')).toHaveCount(1);
+    // A Late Addition is none of its history: the opening, and the close and the Reopen of Journey F014-T2.1.
+    await expect(page.locator('[data-testid="stocktake-round-history"] li')).toHaveCount(3);
     await expect(page.locator('#stocktake-round-void-action')).toHaveCount(0);
     // The next action takes the notice away.
     await page.locator('#stocktake-round-edit-action').click();
@@ -827,17 +838,9 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     const db = stack!.pool;
     // The Round Journey J1.1 left open.
     const roundId = (await db.query(`SELECT id FROM stocktake_rounds WHERE state = 'OPEN'`)).rows[0].id;
-    // Until T7 (#399): no page closes a Round, so the 24 that fill the list's first page with it and the one Journey
-    // F014-T1.1 voided are planted with SQL (#393 SQ2), and taken away once the list has been read.
-    await db.query(
-      // eslint-disable-next-line no-restricted-syntax -- closed Rounds for the list alone, until T7 closes them (#393 SQ2)
-      `INSERT INTO stocktake_rounds (name, fiscal_year, start_date, state, opened_by, recorded_at)
-       SELECT 'รอบเก่า ' || n, 2560, '2017-01-01', 'CLOSED', $1, '2017-01-01T00:00:00Z'::timestamptz + n * interval '1 day' FROM generate_series(1, 24) n`,
-      [officerUserId]
-    );
     await loginAs(context, officerUserId);
 
-    // The list, a page at a time.
+    // The list, a page at a time, the last opened first: that Round, the 24 of earlier years and the one voided.
     const listUrl = /\/stocktake-rounds\?limit=/;
     const listed = page.locator('[data-testid^="stocktake-round-row-"]');
     const listCount = page.locator('#stocktake-round-list-count');
@@ -858,7 +861,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(listed).toHaveCount(25);
     await nextRead.release();
     await expect(listCount).toHaveText('รายการที่ 26–26 จาก 26');
-    await expect(listed).toContainText(['รอบเก่า 1']);
+    await expect(listed).toContainText(['ตรวจนับปลายปี']);
     await expect(page.locator('#stocktake-round-list-next')).toBeDisabled();
     await page.locator('#stocktake-round-list-previous').click();
     await expect(page).toHaveURL(/\/stocktake-rounds$/);
@@ -875,9 +878,8 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(listError).toHaveText('เกิดข้อผิดพลาดในการโหลดรอบตรวจนับวัสดุ ลองใหม่');
     await expect(page.locator('#stocktake-round-list-region')).toHaveCount(0);
     await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
-    await db.query(`DELETE FROM stocktake_rounds WHERE state = 'CLOSED'`);
     await page.locator('#stocktake-round-list-retry').click();
-    await expect(listCount).toHaveText('รายการที่ 1–2 จาก 2');
+    await expect(listCount).toHaveText('รายการที่ 1–25 จาก 26');
 
     // The form with no Material Category to choose from offers that read again, and names one that is หยุดใช้.
     const categoryRead = await holdRead(page, /\/material-categories$/);
@@ -897,7 +899,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await page.locator('#stocktake-open-submit').click();
     await expect(page.locator('#stocktake-open-name')).toHaveCount(0);
     await expect(page.locator('#stocktake-open-action')).toHaveCount(0);
-    await expect(listed).toHaveCount(2);
+    await expect(listed).toHaveCount(25);
     await db.query(`UPDATE user_roles SET role_id = 'SUPPLY_OFFICER' WHERE user_id = $1`, [officerUserId]);
 
     // The Round's page says it is loading; a read again that fails offers it again and leaves the page, as its forms may
@@ -979,6 +981,120 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
       await page.goto(`${targetBaseUrl}${path}`);
       await expect(page).toHaveURL(/\/login$/);
     }
-    expect((await db.query('SELECT name FROM stocktake_rounds ORDER BY recorded_at')).rows).toEqual([{ name: 'ตรวจนับปลายปี' }, { name: 'ตรวจนับวัสดุประจำปี' }]);
+    // Neither opening that was refused left a Round.
+    expect((await db.query(`SELECT name FROM stocktake_rounds WHERE name NOT LIKE 'รอบเก่า %' ORDER BY recorded_at`)).rows).toEqual([{ name: 'ตรวจนับปลายปี' }, { name: 'ตรวจนับวัสดุประจำปี' }]);
+  });
+
+  test('Journey J3.3: a Supply Officer closes the Round from its summary with the Late Addition still ยังไม่ได้นับ, after which nothing is counted, opens it again with a reason, voids a count and closes it again, and its history keeps both closings with their figures', async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(90_000);
+    const db = stack!.pool;
+    const roundId = await openRoundId();
+    const roundUrl = `${targetBaseUrl}/stocktake-rounds/${roundId}`;
+    // Journey J3.2 counted the Late Addition: its count is voided, so that one is left when the Round is closed.
+    const late = await itemNamed(roundId, 'ลวดเย็บ');
+    const { rows } = await db.query('SELECT id FROM stocktake_count_revisions WHERE stocktake_item_id = $1 AND NOT is_voided', [late.id]);
+    await new StocktakeCountService({ db }).correct(officerUserId, roundId, late.id, { count_revision_id: rows[0].id, reason: 'นับผิดชั้น' }, retry());
+    // One Count Difference is adjusted, so that มีผลต่าง and ยังไม่ได้ปรับยอด are two numbers: the bags, เกิน 1.
+    const bags = await itemNamed(roundId, 'ถุงดำ');
+    const { rows: bagsCount } = await db.query('SELECT id FROM stocktake_count_revisions WHERE stocktake_item_id = $1 AND NOT is_voided', [bags.id]);
+    await new StockAdjustmentService({ db }).record(
+      officerUserId,
+      { adjustment_date: bangkokToday(), reason: 'ปรับตามที่นับ', lines: [{ stock_material_id: materials.bags, unit_id: units.piece, direction: 'INCREASE', quantity: '1', count_revision_id: bagsCount[0].id }] },
+      retry()
+    );
+
+    const actions = page.locator('#stocktake-round-actions button[id$="-action"]');
+    const state = page.locator('#stocktake-round-state');
+    const history = page.locator('[data-testid="stocktake-round-history"] li');
+    const summary = page.locator('[data-testid="stocktake-round-close-summary"] li');
+    const search = page.locator('#stocktake-item-search');
+    const listCount = page.locator('#stocktake-item-count');
+    await loginAs(context, officerUserId);
+    await page.goto(`${roundUrl}?search=${encodeURIComponent('ดินสอ')}`);
+    await expect(actions).toHaveText(['แก้ไขข้อมูลรอบ', 'เพิ่มเข้ารอบภายหลัง', 'ปิดรอบ']);
+    await expect(search).toHaveValue('ดินสอ');
+
+    // The summary: each figure above 0 leads to its Items, as many as it says, in place of the search, and stays open.
+    await page.locator('#stocktake-round-close-action').click();
+    await expect(summary).toHaveText([
+      'นับแล้ว 8 รายการ ดูรายการ',
+      'ยังไม่ได้นับ 21 รายการ ดูรายการ',
+      'มีผลต่าง 5 รายการ ดูรายการ',
+      'ยังไม่ได้ปรับยอด 4 รายการ ดูรายการ',
+      'มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0 รายการ',
+    ]);
+    await expect(page.locator('#stocktake-round-close-guidance')).toHaveText(
+      'รายการที่ยังไม่ได้นับจะยังเป็น “ยังไม่ได้นับ” ไม่กลายเป็น 0 เมื่อปิดรอบแล้วจะนับ แก้ไขผลการนับ เพิ่มวัสดุ หรือแก้ไขข้อมูลรอบไม่ได้จนกว่าจะเปิดรอบอีกครั้ง แต่ยังปรับยอดวัสดุจากผลการนับได้'
+    );
+    await expectNoSidewaysScroll(page);
+    for (const [index, query, total] of [
+      [0, 'count_result=counted', 8],
+      [2, 'count_result=difference', 5],
+      [3, 'adjustment=awaiting', 4],
+      [1, 'count_result=not_counted', 21],
+    ] as const) {
+      // The way back brings the search it left, and what is typed and not sent goes too.
+      if (index === 2) {
+        await page.goBack();
+        await expect(search).toHaveValue('ดินสอ');
+      }
+      if (index !== 0) {
+        await search.fill('พิมพ์ค้างไว้');
+      }
+      await summary.nth(index).getByRole('link').click();
+      await expect(page).toHaveURL(`${roundUrl}?${query}`);
+      await expect(listCount).toHaveText(`รายการที่ 1–${total} จาก ${total}`);
+      await expect(search).toHaveValue('');
+      await expect(page.locator('#stocktake-item-region')).toBeInViewport();
+      await expect(summary).toHaveCount(5);
+    }
+    await expect(page.locator(`[data-testid="stocktake-item-${materials.staples}"]`)).toContainText('ยังไม่ได้นับ');
+
+    // Closed, with no reason asked: the Late Addition is still ยังไม่ได้นับ, and nothing is counted, added or edited.
+    await expect(page.locator('#stocktake-round-close-submit')).toHaveText('ยืนยันปิดรอบ');
+    await page.locator('#stocktake-round-close-submit').click();
+    await expect(state).toHaveText('ปิดรอบแล้ว');
+    await expect(actions).toHaveText(['เปิดรอบอีกครั้ง']);
+    await expect(page.locator('#stocktake-round-close-form, #stocktake-count-sheet-print')).toHaveCount(0);
+    await expect(page.locator('#stocktake-round-not-counted-count')).toHaveText('21');
+    const firstClosing = 'จำนวนรายการ 29 · นับแล้ว 8 · ยังไม่ได้นับ 21 · มีผลต่าง 5 · ยังไม่ได้ปรับยอด 4 · มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0';
+    await expect(history.last()).toHaveText(new RegExp(`^ปิดรอบ โดย officer_stocktake เมื่อ .+${firstClosing}$`));
+    await expectNoSidewaysScroll(page);
+    await page.locator(`[data-testid="stocktake-item-${materials.staples}"]`).getByRole('link').click();
+    await expect(page.locator('#stocktake-item-round-state')).toHaveText('ปิดรอบแล้ว');
+    await expect(page.locator('#stocktake-not-counted')).toHaveText('ยังไม่ได้นับ');
+    await expect(page.locator('#stocktake-count-submit')).toHaveCount(0);
+
+    // Opened again with a reason, it takes what an open Round takes: a count is voided.
+    await page.goto(roundUrl);
+    await page.locator('#stocktake-round-reopen-action').click();
+    await expect(page.locator('#stocktake-round-reopen-guidance')).toHaveText('รอบนี้จะกลับเป็น “เปิดอยู่” โดยรายการและผลการนับยังเหมือนเดิม แล้วจึงนับหรือแก้ไขได้ตามปกติ และปิดรอบอีกครั้งได้');
+    await expectNoSidewaysScroll(page);
+    await page.getByLabel('เหตุผลที่เปิดรอบอีกครั้ง').fill('นับผิดหนึ่งรายการ');
+    await page.locator('#stocktake-round-reopen-submit').click();
+    await expect(state).toHaveText('เปิดอยู่');
+    await expect(actions).toHaveText(['แก้ไขข้อมูลรอบ', 'เพิ่มเข้ารอบภายหลัง', 'ปิดรอบ']);
+    await page.goto(`${roundUrl}/items/${(await itemNamed(roundId, 'ดินสอ 02')).id}`);
+    await page.locator('#stocktake-void-action').click();
+    await page.getByLabel('เหตุผลที่ยกเลิก').fill('กรอกผิดรายการ');
+    await page.locator('#stocktake-void-submit').click();
+    await expect(page.locator('#stocktake-not-counted')).toBeVisible();
+
+    await page.goto(roundUrl);
+    await page.locator('#stocktake-round-close-action').click();
+    await page.locator('#stocktake-round-close-submit').click();
+    await expect(state).toHaveText('ปิดรอบแล้ว');
+    // The first two after the opening are of Journey F014-T2.1.
+    await expect(history).toHaveText([
+      /^เปิดรอบ โดย /,
+      /^ปิดรอบ โดย .+จำนวนรายการ 28 · /,
+      /^เปิดรอบอีกครั้ง โดย .+เหตุผล: พบว่านับผิด$/,
+      new RegExp(`^ปิดรอบ โดย officer_stocktake เมื่อ .+${firstClosing}$`),
+      /^เปิดรอบอีกครั้ง โดย officer_stocktake เมื่อ .+เหตุผล: นับผิดหนึ่งรายการ$/,
+      /^ปิดรอบ โดย officer_stocktake เมื่อ .+จำนวนรายการ 29 · นับแล้ว 7 · ยังไม่ได้นับ 22 · มีผลต่าง 4 · ยังไม่ได้ปรับยอด 3 · มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0$/,
+    ]);
   });
 });

@@ -20,7 +20,7 @@ describe('Counting a Stocktake Item (Seam A - F014-T2)', () => {
   const { created, unitNamed, materialCategoryNamed, materialOf, replaceUnits, unitsAsRead, inactivate } = materialHelpers(() => ({ api, officer, reader }));
   const balances = openingBalanceHelpers(() => ({ api, officer, reader }));
   const { adjusted } = stockAdjustmentHelpers(() => ({ api, officer, adjustmentDate: today() }));
-  const { opened, count, counted, itemOf, itemsOf, removeRounds, minuteOf } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, closed, reopened, count, counted, itemOf, itemsOf, removeRounds, minuteOf } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   const today = () => minuteOf(new Date()).slice(0, 10);
 
@@ -311,20 +311,18 @@ describe('Counting a Stocktake Item (Seam A - F014-T2)', () => {
     // In a voided one: stocktake-round-lifecycle.test.ts (#396).
     it('refuses a count in a Closed Round with its state, before the count the Item has', async () => {
       const { round, item } = await inRound();
-      // Until T7 (#399) closes a Round, SQL does.
-      const setState = (state: string) => api.pool.query('UPDATE stocktake_rounds SET state = $2 WHERE id = $1', [round, state]);
       const refused = async () => {
         const res = await count(round, item, { quantity: '1', unit_id: ream });
         expect(res.statusCode, res.body).toBe(409);
         expect(res.json()).toEqual({ statusCode: 409, code: 'STOCKTAKE_ROUND_NOT_OPEN', error: 'STOCKTAKE_ROUND_NOT_OPEN', message: 'The Stocktake Round is not open: CLOSED', state: 'CLOSED' });
       };
-      await setState('CLOSED');
+      await closed(round);
       await refused();
       expect(await itemOf(round, item)).toMatchObject({ round: { state: 'CLOSED' }, current_count: null });
 
-      await setState('OPEN');
+      await reopened(round);
       await counted(round, item, { quantity: '1', unit_id: ream });
-      await setState('CLOSED');
+      await closed(round);
       await refused();
     });
 

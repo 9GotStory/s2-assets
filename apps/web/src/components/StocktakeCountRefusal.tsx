@@ -1,7 +1,8 @@
 import React from 'react';
-import { thaiDateTime } from './assignmentFacts';
-import { CURRENT_COUNT_LABEL, NOT_COUNTED_LABEL, physicalQuantityLine, STOCKTAKE_ROUND_LABEL, type StocktakeCount, type StocktakeRoundState } from './stocktakeFacts';
-import { ROUND_STATE_LABELS } from './verificationFacts';
+import { Link } from 'react-router';
+import { thaiDate, thaiDateTime } from './assignmentFacts';
+import { CURRENT_COUNT_LABEL, NOT_COUNTED_LABEL, physicalQuantityLine, STOCKTAKE_ROUND_LABEL, type OpenStocktakeRound, type StocktakeCount, type StocktakeRoundState } from './stocktakeFacts';
+import { ROUND_STATE_LABELS, roundLabel } from './verificationFacts';
 
 /** "โหลดข้อมูลล่าสุด" beside a refusal that says what a form was opened on changed. */
 export const ReloadButton: React.FC<{ idPrefix: string; onReload: () => void }> = ({ idPrefix, onReload }) => (
@@ -11,15 +12,32 @@ export const ReloadButton: React.FC<{ idPrefix: string; onReload: () => void }> 
 );
 
 /**
- * What every write in a Round shows when the Round is not open, with its state and "โหลดข้อมูลล่าสุด", or null for any other
- * refusal (#395 R11, #396 R3, R11): `action` was refused.
+ * What a write to a Round shows when the Round is not in the state it is for, open or, for a Reopen, closed (#399 SQ2), with
+ * the state it is in and "โหลดข้อมูลล่าสุด", or null for any other refusal (#395 R11, #396 R3, R11): `action` was refused.
  */
-export const notOpenRefusal = (body: any, { action, idPrefix, onReload }: { action: string; idPrefix: string; onReload: () => void }): React.ReactNode =>
-  body?.code === 'STOCKTAKE_ROUND_NOT_OPEN' ? (
+export const roundStateRefusal = (body: any, { action, idPrefix, onReload }: { action: string; idPrefix: string; onReload: () => void }): React.ReactNode =>
+  body?.code === 'STOCKTAKE_ROUND_NOT_OPEN' || body?.code === 'STOCKTAKE_ROUND_NOT_CLOSED' ? (
     <>
       {action}ไม่ได้ เพราะ{STOCKTAKE_ROUND_LABEL}นี้{ROUND_STATE_LABELS[body.state as StocktakeRoundState]} <ReloadButton idPrefix={idPrefix} onReload={onReload} />
     </>
   ) : null;
+
+/**
+ * What an opening and a Reopen show when another Round is open, with the way to it, or null for any other refusal (#392 Q2,
+ * #399 R4): `action` was refused.
+ */
+export const anotherRoundOpenRefusal = (body: any, action: string): React.ReactNode => {
+  if (body?.code !== 'ANOTHER_STOCKTAKE_ROUND_OPEN') {
+    return null;
+  }
+  const openRound = body.open_round as OpenStocktakeRound;
+  return (
+    <>
+      {action}ไม่ได้ เพราะมีรอบที่เปิดอยู่แล้ว: <Link to={`/stocktake-rounds/${openRound.id}`}>{roundLabel(openRound)}</Link> เริ่ม{' '}
+      <time dateTime={openRound.start_date}>{thaiDate(openRound.start_date)}</time>
+    </>
+  );
+};
 
 /**
  * What a count, a Recount and a Count Correction show for a refusal that says the Item changed since its page was read,
@@ -28,7 +46,7 @@ export const notOpenRefusal = (body: any, { action, idPrefix, onReload }: { acti
  */
 export const changedItemRefusal = (body: any, { action, sawNone, idPrefix, onReload }: { action: string; sawNone: boolean; idPrefix: string; onReload: () => void }): React.ReactNode => {
   if (body?.code !== 'STOCKTAKE_COUNT_CHANGED') {
-    return notOpenRefusal(body, { action, idPrefix, onReload });
+    return roundStateRefusal(body, { action, idPrefix, onReload });
   }
   const reload = <ReloadButton idPrefix={idPrefix} onReload={onReload} />;
   const count = body.current_count as StocktakeCount | null;

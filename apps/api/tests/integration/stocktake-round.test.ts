@@ -246,7 +246,7 @@ describe('Opening a Stocktake Round (Seam A - F014-T1)', () => {
         can_manage: false,
         can_correct: false,
         can_adjust: false,
-        history: [{ id: expect.any(String), kind: 'OPENED', reason: null, changes: [], recorded_by: officer.id, recorded_by_username: 'officer_stocktake', recorded_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/) }],
+        history: [{ id: expect.any(String), kind: 'OPENED', reason: null, changes: [], figures: null, recorded_by: officer.id, recorded_by_username: 'officer_stocktake', recorded_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/) }],
       });
     });
 

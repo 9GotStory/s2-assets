@@ -1,7 +1,7 @@
 // What the API answers about Stocktake Rounds, their Stocktake Items (F014-T1, #393), their counts (F014-T2, #394), the
 // Count Corrections of those (F014-T3, #395), their Late Additions and Count Sheet (F014-T4, #396), the Movements to Review
-// of a count (F014-T5, #397) and the Stock Adjustments that cite one (F014-T6, #398), and their labels from GLOSSARY.md
-// (#392).
+// of a count (F014-T5, #397), the Stock Adjustments that cite one (F014-T6, #398) and the figures each close keeps (F014-T7,
+// #399), and their labels from GLOSSARY.md (#392).
 
 import { BRAND_LABEL, MODEL_LABEL, NO_MATERIAL_CATEGORY_LABEL, NO_STOCK_MOVEMENT_LABEL, SPECIFICATION_LABEL, STOCK_MATERIAL_LABEL, UNIT_LABEL, type NamedListEntry, type StockMaterialUnit } from './materialFacts';
 import type { RefusalNames } from './refusalText';
@@ -20,8 +20,8 @@ export interface OpenStocktakeRound {
   start_date: string;
 }
 
-export interface StocktakeRoundSummary extends OpenStocktakeRound {
-  state: StocktakeRoundState;
+// How far a Round's count has come, now or at the moment of a close.
+export interface StocktakeRoundFigures {
   item_count: number;
   counted_count: number;
   not_counted_count: number;
@@ -31,6 +31,10 @@ export interface StocktakeRoundSummary extends OpenStocktakeRound {
   movement_to_review_count: number;
   // The Items whose current count is ยังไม่ได้ปรับยอด.
   awaiting_adjustment_count: number;
+}
+
+export interface StocktakeRoundSummary extends OpenStocktakeRound, StocktakeRoundFigures {
+  state: StocktakeRoundState;
 }
 
 export interface StocktakeRoundList {
@@ -47,9 +51,10 @@ export interface StocktakeRoundList {
 export interface StocktakeRoundEvent {
   id: string;
   kind: StocktakeRoundEventKind;
-  // Why the Round was voided, and each field an edit changed.
+  // Why the Round was voided or reopened, each field an edit changed, and the figures a close kept, null for any other.
   reason: string | null;
   changes: { field: 'name' | 'fiscal_year' | 'notes'; before: string | number | null; after: string | number | null }[];
+  figures: StocktakeRoundFigures | null;
   recorded_by: string;
   recorded_by_username: string;
   recorded_at: string;
@@ -218,8 +223,8 @@ export const AWAITING_ADJUSTMENT_LABEL = 'ยังไม่ได้ปรั�
 export const ADJUSTED_LABEL = 'ปรับยอดแล้ว';
 export const MOVEMENT_TIMING_LABELS = { SAME_DAY: 'วันเดียวกับที่นับ', BACKDATED: 'ย้อนหลัง' } as const;
 
-// What the Items of a Round are filtered by, as the API takes it.
-export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
+// What the Items of a Round are filtered by, as the API takes it. มีผลต่าง is ขาด and เกิน (F014-T7, #399 SQ1).
+export const COUNT_RESULT_LABELS = { not_counted: NOT_COUNTED_LABEL, counted: COUNTED_LABEL, difference: WITH_DIFFERENCE_LABEL, match: 'ตรง', short: 'ขาด', over: 'เกิน' } as const;
 export const ADJUSTMENT_FILTER_LABELS = { awaiting: AWAITING_ADJUSTMENT_LABEL, adjusted: ADJUSTED_LABEL } as const;
 
 // The filters of a Round's Items, by the names its page's URL, an Item's page and the API give them (#394 R11).
@@ -227,6 +232,15 @@ export const ADJUSTMENT_FILTER_LABELS = { awaiting: AWAITING_ADJUSTMENT_LABEL, a
 // Review alone (F014-T5, #397 R7); `adjustment` is one of ADJUSTMENT_FILTER_LABELS (F014-T6, #398 R6).
 const ITEM_FILTERS = ['search', 'material_category_id', 'count_result', 'adjustment', 'late_addition', 'movement_to_review'] as const;
 export type ItemFilter = (typeof ITEM_FILTERS)[number];
+
+// The figures of a Round that a close is confirmed on, each with the filter that gives as many Items (F014-T7, #399 SQ1).
+export const ROUND_FIGURES: { figure: Exclude<keyof StocktakeRoundFigures, 'item_count'>; label: string; filter: Partial<Record<ItemFilter, string>> }[] = [
+  { figure: 'counted_count', label: COUNTED_LABEL, filter: { count_result: 'counted' } },
+  { figure: 'not_counted_count', label: NOT_COUNTED_LABEL, filter: { count_result: 'not_counted' } },
+  { figure: 'difference_count', label: WITH_DIFFERENCE_LABEL, filter: { count_result: 'difference' } },
+  { figure: 'awaiting_adjustment_count', label: AWAITING_ADJUSTMENT_LABEL, filter: { adjustment: 'awaiting' } },
+  { figure: 'movement_to_review_count', label: WITH_MOVEMENT_TO_REVIEW_LABEL, filter: { movement_to_review: 'true' } },
+];
 
 /** The query of the filters to which `valueOf` gives a value. */
 export const itemFilterQuery = (valueOf: (name: ItemFilter) => string | null): URLSearchParams => {
@@ -291,14 +305,11 @@ export const roundFactsError = ({ name, fiscalYear }: { name: string; fiscalYear
   return /^[1-9]\d{3}$/.test(fiscalYear.trim()) ? null : `กรุณากรอก${FISCAL_YEAR_LABEL}เป็นปี พ.ศ. 4 หลัก`;
 };
 
-// The field of a void of a Round and that of a Late Addition, as their forms and a refusal name them (#396).
+// The fields of a void of a Round, of its Reopen (#399) and of a Late Addition, as their forms and a refusal name them (#396).
 // glossary: no entry — a form field
 export const ROUND_VOID_REASON_LABEL = 'เหตุผลที่ยกเลิกรอบ';
-export const ROUND_VOID_REFUSAL_NAMES: RefusalNames = {
-  fields: { reason: ROUND_VOID_REASON_LABEL },
-  line: () => '',
-  record: STOCKTAKE_ROUND_LABEL,
-};
+// glossary: no entry — a form field
+export const ROUND_REOPEN_REASON_LABEL = 'เหตุผลที่เปิดรอบอีกครั้ง';
 // glossary: no entry — a form field
 export const LATE_ADDITION_REASON_LABEL = 'เหตุผลที่เพิ่มเข้ารอบ';
 export const LATE_ADDITION_REFUSAL_NAMES: RefusalNames = {

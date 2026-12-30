@@ -30,7 +30,7 @@ describe('Movements to Review of a count (Seam A - F014-T5)', () => {
   const { requestableIn, add } = requestableMaterialHelpers(() => ({ api, officer, reader }));
   const requests = materialRequestHelpers(() => ({ api, requester, officer, reader, requestUnit: ream }));
   const { issued } = materialIssueHelpers(() => ({ api, officer, issueDate: today }));
-  const { opened, addedLate, counted, voided, roundOf, roundsOf, itemsOf, itemOf, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, closed, addedLate, counted, voided, roundOf, roundsOf, itemsOf, itemOf, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   beforeAll(async () => {
     api = await startApiHarness();
@@ -281,8 +281,8 @@ describe('Movements to Review of a count (Seam A - F014-T5)', () => {
     expect(next.statusCode).toBe(400);
     expect(next.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('Unrecognized key: "movement_to_review"') });
 
-    // The state of the Round plays no part (R3). Until T7 (#399) no API closes one.
-    await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [round]);
+    // The state of the Round plays no part (R3).
+    await closed(round);
     expect(await roundOf(round)).toMatchObject({ state: 'CLOSED', ...figures });
     expect(await namesOf(toReview)).toEqual(allToReview);
     expect((await reviewOf(round, ids['ก ตรงมี'])).items).toHaveLength(2);

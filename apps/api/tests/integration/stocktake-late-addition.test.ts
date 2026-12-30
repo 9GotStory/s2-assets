@@ -16,7 +16,7 @@ describe('Late Addition to a Stocktake Round (Seam A - F014-T4)', () => {
 
   const { created, unitNamed, brandNamed, materialCategoryNamed, materialOf, correct, changeDetails, inactivate } = materialHelpers(() => ({ api, officer, reader }));
   const balances = openingBalanceHelpers(() => ({ api, officer, reader }));
-  const { opened, roundOf, itemsOf, itemOf, count, counted, voidRound, addLate, addedLate, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
+  const { opened, closed, roundOf, itemsOf, itemOf, count, counted, voidRound, addLate, addedLate, minuteOf, removeRounds } = stocktakeHelpers(() => ({ api, officer, reader }));
 
   beforeAll(async () => {
     api = await startApiHarness();
@@ -193,13 +193,12 @@ describe('Late Addition to a Stocktake Round (Seam A - F014-T4)', () => {
       const found = await material(null);
       const { id: gone } = await round();
       expect((await voidRound(gone, { expected_version: 1, reason: 'เปิดผิด' })).statusCode).toBe(201);
-      const { id: closed } = await round();
-      // Until T7 (#399) closes a Round, SQL does.
-      await api.pool.query(`UPDATE stocktake_rounds SET state = 'CLOSED' WHERE id = $1`, [closed]);
+      const { id: done } = await round();
+      await closed(done);
 
       for (const [id, state] of [
         [gone, 'VOIDED'],
-        [closed, 'CLOSED'],
+        [done, 'CLOSED'],
       ] as const) {
         const res = await addLate(id, found);
         expect(res.statusCode, res.body).toBe(409);
