@@ -326,7 +326,8 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     const openAgain = async () => {
       await page.locator('#stock-adjustment-from-round').getByRole('link').click();
       await expect(page).toHaveURL(roundUrl());
-      await searchFor(page, 'ปากกา');
+      await searchFor(page, 'ปากกา ค');
+      await expect(itemNames).toHaveText(['ปากกา ค']);
       await page.getByLabel('เลือก ปากกา ค เพื่อปรับยอดวัสดุ').click();
       await adjust.click();
     };
@@ -426,8 +427,10 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await page.locator('#stocktake-count-submit').click();
     await expect(page.locator('#stocktake-physical-quantity')).toHaveText('12 รีม');
     await expect(page.locator('#stocktake-adjustment-state')).toHaveCount(0);
+    await expect(listed).toHaveCount(0);
     await afterCount.release();
     await expect(page.locator('#stocktake-adjustment-state')).toHaveText('ยังไม่ได้ปรับยอด');
+    await expect(listed).toContainText('ผลการนับที่อ้างถึงถูกนับซ้ำแล้ว');
 
     // The filter stays in the way back, and the Count Sheet names it.
     const printCount = await countPrints(page);

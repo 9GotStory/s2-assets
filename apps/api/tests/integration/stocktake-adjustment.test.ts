@@ -265,6 +265,8 @@ describe('Stock Adjustment from a count (Seam A - F014-T6)', () => {
       await adjusted([[over.material, 'INCREASE', '2', ream]]);
       await api.pool.query('UPDATE stock_materials SET name = $2, is_active = false WHERE id = $1', [over.material, 'ข เกิน ชื่อใหม่']);
       await api.pool.query('UPDATE stock_material_units SET is_active = false WHERE stock_material_id = $1 AND unit_id = $2', [over.material, box]);
+      // One left out is named as the Round's list names it, whatever it is called now.
+      await api.pool.query('UPDATE stock_materials SET name = $2 WHERE id = $1', [match.material, 'ง ตรง ชื่อใหม่']);
 
       const res = await toAdjust(round, [waiting.item, over.item, match.item, done.item, short.item]);
       expect(res.statusCode, res.body).toBe(200);
@@ -305,8 +307,13 @@ describe('Stock Adjustment from a count (Seam A - F014-T6)', () => {
     it('takes at most 200 ids, each of an Item of the Round', async () => {
       const { round, places } = await countedRound({ 'ก รายการ': '39' });
       const { item } = places['ก รายการ'];
-      expect((await toAdjust(round, new Array(200).fill(item))).statusCode).toBe(200);
-      const tooMany = await toAdjust(round, new Array(201).fill(item));
+      // One named twice is one Item. 200 ids are looked up, and are of no Item here; 201 are not.
+      expect((await toAdjust(round, [item, item])).statusCode).toBe(200);
+      const distinct = (count: number) => Array.from({ length: count }, () => crypto.randomUUID());
+      const atTheCap = await toAdjust(round, distinct(200));
+      expect(atTheCap.statusCode, atTheCap.body).toBe(404);
+      expect(atTheCap.json()).toMatchObject({ code: 'NOT_FOUND', message: 'Stocktake Item not found' });
+      const tooMany = await toAdjust(round, distinct(201));
       expect(tooMany.statusCode, tooMany.body).toBe(400);
       expect(tooMany.json()).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Invalid query: item_ids: must name at most 200 Stocktake Items' });
       const noUuid = await toAdjust(round, [item, 'x']);

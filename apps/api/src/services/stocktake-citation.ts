@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { joinUnitEntry } from './catalog-list-entries.ts';
-import type { RefusalReason } from './refusal-reason.ts';
+import type { CurrentCountDifference, RefusalReason } from './refusal-reason.ts';
 import { adjustmentLineInEffectCiting } from './stock-adjustment-joins.ts';
 import type { InEffectStockAdjustment } from './stock-adjustment-read.service.ts';
 import { joinStockMaterial } from './stock-material-joins.ts';
@@ -20,7 +20,7 @@ export interface CitedCount {
   state: CitedCountState;
   count_difference: string;
   // What is current of its Stocktake Item now, or null while Not Counted.
-  current_count: { count_difference: string; base_unit: { unit_id: string; name: string } } | null;
+  current_count: CurrentCountDifference | null;
   // The Stock Adjustment with the line in effect that cites it.
   in_effect_stock_adjustment: InEffectStockAdjustment | null;
 }

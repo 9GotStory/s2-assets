@@ -184,9 +184,10 @@ const StocktakeItemDetailContent: React.FC<{ roundId: string; itemId: string }> 
   };
 
   // The page shows what a save made the current count from here on, and reads its history, its Movements to Review and
-  // whether it is adjusted again: those shown were the count's before it (F014-T5, #397 R10; F014-T6, #398).
+  // whether it is adjusted, by which Stock Adjustments, again: those shown were the count's before it (F014-T5, #397 R10;
+  // F014-T6, #398).
   const showCurrent = (count: StocktakeCount | null) => {
-    const unread = { movements_to_review: { items: [], base_quantity: '0' }, adjustment_state: null, stock_adjustment: null };
+    const unread = { movements_to_review: { items: [], base_quantity: '0' }, adjustment_state: null, stock_adjustment: null, stock_adjustments: [] };
     queryClient.setQueryData<ItemDetail>(itemKey, (page) => page && { ...page, current_count: count, ...unread });
     void item.refetch();
   };

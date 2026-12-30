@@ -68,9 +68,11 @@ describe('Citation of a count by a Stock Adjustment (Seam A - F014-T6)', () => {
   it('refuses a count of another Stock Material, naming that one', async () => {
     const { places } = await countedRound({ 'ก ของเรา': '39', 'ข ของอื่น': '38' });
     const [own, other] = [places['ก ของเรา'], places['ข ของอื่น']];
+    // As it is called now, not as it joined the Round.
+    await api.pool.query('UPDATE stock_materials SET name = $2 WHERE id = $1', [other.material, 'ข ชื่อใหม่']);
     await expectRefused(
       [[own.material, 'DECREASE', '1', ream, other.count.id]],
-      [[0, 'is a count of another Stock Material, ข ของอื่น', { code: 'COUNT_OF_ANOTHER_STOCK_MATERIAL', stock_material: { id: other.material, name: 'ข ของอื่น' } }]]
+      [[0, 'is a count of another Stock Material, ข ชื่อใหม่', { code: 'COUNT_OF_ANOTHER_STOCK_MATERIAL', stock_material: { id: other.material, name: 'ข ชื่อใหม่' } }]]
     );
   });
 
