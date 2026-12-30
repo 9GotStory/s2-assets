@@ -2,11 +2,11 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { lockHelpers } from './support/lock-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
-import { stocktakeHelpers } from './support/stocktake-helpers.ts';
+import { expectNotOpen, expectStale, stocktakeHelpers } from './support/stocktake-helpers.ts';
 
 // F014-T7 (#399): the order of a close and a Reopen of a Stocktake Round against each write that changes a fact they read
 // under their locks, and of each write that reads the state they change (#392 P4; lock plan L1 to L15 of start decision
-// 8207816437). A row lock is granted to its waiters in turn.
+// 8207816437, and L16 to L19 from its review). A row lock is granted to its waiters in turn.
 describe('Order of a close and a Reopen (Seam A - F014-T7)', () => {
   let api: ApiHarness;
   let officer: Actor;
@@ -73,9 +73,9 @@ describe('Order of a close and a Reopen (Seam A - F014-T7)', () => {
       .toBe(1);
 
   const expectSaved = (res: Answer, status = 201) => expect(res.statusCode, res.body).toBe(status);
-  const expectNotOpen = (res: Answer, state: 'CLOSED' | 'VOIDED') => {
+  const expectNotClosed = (res: Answer, state: 'OPEN' | 'VOIDED') => {
     expect(res.statusCode, res.body).toBe(409);
-    expect(res.json()).toMatchObject({ code: 'STOCKTAKE_ROUND_NOT_OPEN', message: `The Stocktake Round is not open: ${state}`, state });
+    expect(res.json()).toMatchObject({ code: 'STOCKTAKE_ROUND_NOT_CLOSED', message: `The Stocktake Round is not closed: ${state}`, state });
   };
   const expectAnotherOpen = (res: Answer, name: string) => {
     expect(res.statusCode, res.body).toBe(409);
@@ -192,8 +192,7 @@ describe('Order of a close and a Reopen (Seam A - F014-T7)', () => {
     const [edited, res] = await inTurn(round, () => editRound(round, { expected_version: 1, name: 'ชื่อใหม่' }), closing(round));
 
     expectSaved(edited, 200);
-    expect(res.statusCode, res.body).toBe(409);
-    expect(res.json()).toMatchObject({ code: 'STALE_BEFORE_CONFLICT', message: 'The Stocktake Round changed since it was read', current_values: { version: 2 }, expected_values: { version: 1 } });
+    expectStale(res, 2, 1);
     expect((await roundOf(round)).state).toBe('OPEN');
   });
 
@@ -214,8 +213,7 @@ describe('Order of a close and a Reopen (Seam A - F014-T7)', () => {
     const [first, second] = await inTurn(round, reopening(round, 'คนแรก'), reopening(round, 'คนที่สอง'));
 
     expectSaved(first);
-    expect(second.statusCode, second.body).toBe(409);
-    expect(second.json()).toMatchObject({ code: 'STOCKTAKE_ROUND_NOT_CLOSED', message: 'The Stocktake Round is not closed: OPEN', state: 'OPEN' });
+    expectNotClosed(second, 'OPEN');
     expect((await roundOf(round)).history).toMatchObject([{ kind: 'OPENED' }, { kind: 'CLOSED' }, { kind: 'REOPENED', reason: 'คนแรก' }]);
   });
 
@@ -238,6 +236,39 @@ describe('Order of a close and a Reopen (Seam A - F014-T7)', () => {
     expectSaved(back);
     expectSaved(res);
     expect((await itemOf(round, item)).current_count).toEqual(res.json());
+  });
+
+  it('takes a Count Correction behind a Reopen (L16)', async () => {
+    const { round, item } = await inRound();
+    const only = await counted(round, item, { quantity: '1', unit_id: ream });
+    await closed(round);
+
+    const [back, res] = await inTurn(round, reopening(round), () => correctCount(round, item, only.id), { shares: true });
+
+    expectSaved(back);
+    expectSaved(res);
+    expect((await itemOf(round, item)).current_count).toBeNull();
+  });
+
+  it('takes a Late Addition behind a Reopen (L17)', async () => {
+    const { round } = await inRound();
+    const found = await material();
+    await closed(round);
+
+    const [back, res] = await inTurn(round, reopening(round), () => addLate(round, found), { shares: true });
+
+    expectSaved(back);
+    expectSaved(res);
+    expect((await itemsOf(round)).total_count).toBe(2);
+  });
+
+  it('refuses a Reopen behind a void, with the state it left (L18)', async () => {
+    const { round } = await inRound();
+
+    const [gone, res] = await inTurn(round, () => voidRound(round, { expected_version: 1, reason: 'เปิดผิด' }), reopening(round));
+
+    expectSaved(gone);
+    expectNotClosed(res, 'VOIDED');
   });
 
   // SQL makes the earlier write of each, so that the test holds it before its commit: the later waits for it at the one open
@@ -284,6 +315,20 @@ describe('Order of a close and a Reopen (Seam A - F014-T7)', () => {
 
       expectSaved(res);
       expect([(await roundOf(round)).state, (await roundOf(other)).state]).toEqual(['OPEN', 'CLOSED']);
+    });
+
+    it('opens a Round behind the close of the one that was open (L19)', async () => {
+      const { round } = await inRound();
+      const category = await categoryOfOne();
+
+      const [res] = await whileWriting(
+        { sql: `UPDATE stocktake_rounds SET state = 'CLOSED', version = version + 1 WHERE id = $1`, params: [round] },
+        () => [openRound({ name: 'รอบถัดไป', fiscal_year: 2570, material_category_ids: [category] })],
+        () => untilWaitingIn('INSERT INTO stocktake_rounds')
+      );
+
+      expectSaved(res);
+      expect([(await roundOf(res.json().stocktake_round_id)).state, (await roundOf(round)).state]).toEqual(['OPEN', 'CLOSED']);
     });
   });
 });

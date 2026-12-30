@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { startApiHarness, type Actor, type ApiHarness } from './support/api-harness.ts';
 import { withCapabilityAnswer } from './support/capability-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
-import { stocktakeHelpers } from './support/stocktake-helpers.ts';
+import { expectMismatch, expectNotOpen, expectStale, stocktakeHelpers } from './support/stocktake-helpers.ts';
 
 // F014-T4 (#396): editing and voiding a Stocktake Round, through the composed application with real PostgreSQL (Seam A;
 // #392 Q2, Q15, P4, P6; start decision 8178847719).
@@ -35,25 +35,6 @@ describe('Editing and voiding a Stocktake Round (Seam A - F014-T4)', () => {
   // An open Round of the one Stock Material, as each test starts from it.
   const NAME = 'ตรวจนับกลางปี';
   const open = () => opened([category], { name: NAME, fiscal_year: 2569, notes: 'กรรมการสามคน' });
-
-  type Answer = Awaited<ReturnType<typeof editRound>>;
-  const expectStale = (res: Answer, current: number, expected: number) => {
-    expect(res.statusCode, res.body).toBe(409);
-    expect(res.json()).toMatchObject({
-      code: 'STALE_BEFORE_CONFLICT',
-      message: 'The Stocktake Round changed since it was read',
-      current_values: { version: current },
-      expected_values: { version: expected },
-    });
-  };
-  const expectNotOpen = (res: Answer, state: 'CLOSED' | 'VOIDED', label: string) => {
-    expect(res.statusCode, label).toBe(409);
-    expect(res.json(), label).toMatchObject({ code: 'STOCKTAKE_ROUND_NOT_OPEN', message: `The Stocktake Round is not open: ${state}`, state });
-  };
-  const expectMismatch = (res: Answer, label: string) => {
-    expect(res.statusCode, label).toBe(409);
-    expect(res.json(), label).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
-  };
 
   describe('Edit (Q2, R1)', () => {
     it('changes the name, the label and the notes of an open Round, and keeps each before and after in its history with who and when', async () => {

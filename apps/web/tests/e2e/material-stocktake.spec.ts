@@ -9,6 +9,7 @@ import { bangkokToday, expectThaiAlone, retry, thai } from './support/refusal-jo
 import { signOutAfterRead } from './support/sign-out.ts';
 import { stocktakeRoundsBeside } from './support/stocktake-rounds.ts';
 import { CatalogListService } from '../../../api/src/services/catalog-list.service.ts';
+import { StockAdjustmentService } from '../../../api/src/services/stock-adjustment.service.ts';
 import { StockMaterialService, type CreateStockMaterialInput } from '../../../api/src/services/stock-material.service.ts';
 import { StocktakeCountService } from '../../../api/src/services/stocktake-count.service.ts';
 import { StocktakeRoundService } from '../../../api/src/services/stocktake-round.service.ts';
@@ -996,6 +997,14 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     const late = await itemNamed(roundId, 'ลวดเย็บ');
     const { rows } = await db.query('SELECT id FROM stocktake_count_revisions WHERE stocktake_item_id = $1 AND NOT is_voided', [late.id]);
     await new StocktakeCountService({ db }).correct(officerUserId, roundId, late.id, { count_revision_id: rows[0].id, reason: 'นับผิดชั้น' }, retry());
+    // One Count Difference is adjusted, so that มีผลต่าง and ยังไม่ได้ปรับยอด are two numbers: the bags, เกิน 1.
+    const bags = await itemNamed(roundId, 'ถุงดำ');
+    const { rows: bagsCount } = await db.query('SELECT id FROM stocktake_count_revisions WHERE stocktake_item_id = $1 AND NOT is_voided', [bags.id]);
+    await new StockAdjustmentService({ db }).record(
+      officerUserId,
+      { adjustment_date: bangkokToday(), reason: 'ปรับตามที่นับ', lines: [{ stock_material_id: materials.bags, unit_id: units.piece, direction: 'INCREASE', quantity: '1', count_revision_id: bagsCount[0].id }] },
+      retry()
+    );
 
     const actions = page.locator('#stocktake-round-actions button[id$="-action"]');
     const state = page.locator('#stocktake-round-state');
@@ -1014,7 +1023,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
       'นับแล้ว 8 รายการ ดูรายการ',
       'ยังไม่ได้นับ 21 รายการ ดูรายการ',
       'มีผลต่าง 5 รายการ ดูรายการ',
-      'ยังไม่ได้ปรับยอด 5 รายการ ดูรายการ',
+      'ยังไม่ได้ปรับยอด 4 รายการ ดูรายการ',
       'มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0 รายการ',
     ]);
     await expect(page.locator('#stocktake-round-close-guidance')).toHaveText(
@@ -1024,9 +1033,17 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     for (const [index, query, total] of [
       [0, 'count_result=counted', 8],
       [2, 'count_result=difference', 5],
-      [3, 'adjustment=awaiting', 5],
+      [3, 'adjustment=awaiting', 4],
       [1, 'count_result=not_counted', 21],
     ] as const) {
+      // The way back brings the search it left, and what is typed and not sent goes too.
+      if (index === 2) {
+        await page.goBack();
+        await expect(search).toHaveValue('ดินสอ');
+      }
+      if (index !== 0) {
+        await search.fill('พิมพ์ค้างไว้');
+      }
       await summary.nth(index).getByRole('link').click();
       await expect(page).toHaveURL(`${roundUrl}?${query}`);
       await expect(listCount).toHaveText(`รายการที่ 1–${total} จาก ${total}`);
@@ -1043,7 +1060,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(actions).toHaveText(['เปิดรอบอีกครั้ง']);
     await expect(page.locator('#stocktake-round-close-form, #stocktake-count-sheet-print')).toHaveCount(0);
     await expect(page.locator('#stocktake-round-not-counted-count')).toHaveText('21');
-    const firstClosing = 'จำนวนรายการ 29 · นับแล้ว 8 · ยังไม่ได้นับ 21 · มีผลต่าง 5 · ยังไม่ได้ปรับยอด 5 · มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0';
+    const firstClosing = 'จำนวนรายการ 29 · นับแล้ว 8 · ยังไม่ได้นับ 21 · มีผลต่าง 5 · ยังไม่ได้ปรับยอด 4 · มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0';
     await expect(history.last()).toHaveText(new RegExp(`^ปิดรอบ โดย officer_stocktake เมื่อ .+${firstClosing}$`));
     await expectNoSidewaysScroll(page);
     await page.locator(`[data-testid="stocktake-item-${materials.staples}"]`).getByRole('link').click();
@@ -1077,7 +1094,7 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
       /^เปิดรอบอีกครั้ง โดย .+เหตุผล: พบว่านับผิด$/,
       new RegExp(`^ปิดรอบ โดย officer_stocktake เมื่อ .+${firstClosing}$`),
       /^เปิดรอบอีกครั้ง โดย officer_stocktake เมื่อ .+เหตุผล: นับผิดหนึ่งรายการ$/,
-      /^ปิดรอบ โดย officer_stocktake เมื่อ .+จำนวนรายการ 29 · นับแล้ว 7 · ยังไม่ได้นับ 22 · มีผลต่าง 4 · ยังไม่ได้ปรับยอด 4 · มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0$/,
+      /^ปิดรอบ โดย officer_stocktake เมื่อ .+จำนวนรายการ 29 · นับแล้ว 7 · ยังไม่ได้นับ 22 · มีผลต่าง 4 · ยังไม่ได้ปรับยอด 3 · มีรายการเคลื่อนไหวที่ต้องตรวจสอบ 0$/,
     ]);
   });
 });

@@ -172,6 +172,7 @@ const CloseRoundForm: React.FC<FormProps> = ({ round, csrfToken, onChanged, onRe
                 {round[figure] > 0 && (
                   <Link
                     to={{ search: new URLSearchParams(filter).toString() }}
+                    state={{ emptiesSearch: true }}
                     aria-label={`ดูรายการ${label}`}
                     // The Items are below the form, past what a phone shows.
                     onClick={() => document.getElementById('stocktake-item-region')?.scrollIntoView()}

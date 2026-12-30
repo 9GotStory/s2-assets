@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { keepPreviousData, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { thaiDate, thaiDateTime } from '../components/assignmentFacts';
 import { BRAND_LABEL, INACTIVE_LABEL, MATERIAL_CATEGORY_LABEL, MODEL_LABEL } from '../components/materialFacts';
@@ -131,6 +131,7 @@ const OnlyThoseFilter: React.FC<{ id: string; label: string; value: string; onCh
 const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => void }> = ({ round, onPermissionRevoked }) => {
   const { id: roundId, item_material_categories: categories } = round;
   const navigate = useNavigate();
+  const location = useLocation();
   // The search, the filter and the page live in the URL, so a reload or a link keeps them.
   const [params, setParams] = useSearchParams();
   const search = params.get('search') ?? '';
@@ -141,8 +142,14 @@ const RoundItems: React.FC<{ round: StocktakeRound; onPermissionRevoked: () => v
   const adjustment = params.get('adjustment') ?? '';
   const offset = Math.max(0, Number(params.get('offset')) || 0);
   const [draft, setDraft] = useState(search);
-  // The box follows a link that takes the search away, as those of the form "ปิดรอบ" do (F014-T7, #399 R10).
+  // The box follows the search of the URL, and a link of the form "ปิดรอบ", which gives every Item of its figure, also empties
+  // it of what is typed and not sent (F014-T7, #399 R10).
   useEffect(() => setDraft(search), [search]);
+  useEffect(() => {
+    if (location.state?.emptiesSearch) {
+      setDraft('');
+    }
+  }, [location]);
   // The Items chosen to be adjusted, on whichever page, filter or search they were; a reload forgets them (F014-T6, #398 SQ1).
   const [chosenIds, setChosenIds] = useState<string[]>([]);
 

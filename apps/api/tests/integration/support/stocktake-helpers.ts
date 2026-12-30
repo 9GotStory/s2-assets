@@ -2,6 +2,31 @@ import * as crypto from 'node:crypto';
 import { expect } from 'vitest';
 import type { Actor, ApiHarness } from './api-harness.ts';
 
+type Answer = Awaited<ReturnType<ApiHarness['post']>>;
+
+/** A write refused as the Round is at the version `current` and the write saw `expected`. */
+export const expectStale = (res: Answer, current: number, expected: number) => {
+  expect(res.statusCode, res.body).toBe(409);
+  expect(res.json()).toMatchObject({
+    code: 'STALE_BEFORE_CONFLICT',
+    message: 'The Stocktake Round changed since it was read',
+    current_values: { version: current },
+    expected_values: { version: expected },
+  });
+};
+
+/** A write refused as the Round is not open but in `state`. */
+export const expectNotOpen = (res: Answer, state: 'CLOSED' | 'VOIDED', label = res.body) => {
+  expect(res.statusCode, label).toBe(409);
+  expect(res.json(), label).toMatchObject({ code: 'STOCKTAKE_ROUND_NOT_OPEN', message: `The Stocktake Round is not open: ${state}`, state });
+};
+
+/** A write refused as its retry token was used with another payload. */
+export const expectMismatch = (res: Answer, label: string) => {
+  expect(res.statusCode, label).toBe(409);
+  expect(res.json(), label).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
+};
+
 /**
  * F014-T1 (#393): the Stocktake Round (รอบตรวจนับวัสดุ) as a Supply Officer opens it and a reader of stock records reads
  * it. `context` is read on every call, as in `materialHelpers`.

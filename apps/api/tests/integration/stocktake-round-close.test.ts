@@ -6,7 +6,7 @@ import { withCapabilityAnswer } from './support/capability-helpers.ts';
 import { countedRoundHelpers } from './support/counted-round-helpers.ts';
 import { materialHelpers } from './support/material-helpers.ts';
 import { stockAdjustmentHelpers } from './support/stock-adjustment-helpers.ts';
-import { stocktakeHelpers } from './support/stocktake-helpers.ts';
+import { expectMismatch, expectNotOpen, expectStale, stocktakeHelpers } from './support/stocktake-helpers.ts';
 
 // F014-T7 (#399): closing a Stocktake Round and its Reopen, through the composed application with real PostgreSQL (Seam A;
 // #392 Q8, Q12, Q14, Q15, P4, P6; start decision 8207816437). The order of these writes is in
@@ -52,25 +52,6 @@ describe('Closing and reopening a Stocktake Round (Seam A - F014-T7)', () => {
     return { round, places };
   };
 
-  type Answer = Awaited<ReturnType<typeof closeRound>>;
-  const expectStale = (res: Answer, current: number, expected: number) => {
-    expect(res.statusCode, res.body).toBe(409);
-    expect(res.json()).toMatchObject({
-      code: 'STALE_BEFORE_CONFLICT',
-      message: 'The Stocktake Round changed since it was read',
-      current_values: { version: current },
-      expected_values: { version: expected },
-    });
-  };
-  const expectNotOpen = (res: Answer, state: 'CLOSED' | 'VOIDED', label: string) => {
-    expect(res.statusCode, label).toBe(409);
-    expect(res.json(), label).toMatchObject({ code: 'STOCKTAKE_ROUND_NOT_OPEN', message: `The Stocktake Round is not open: ${state}`, state });
-  };
-  const expectMismatch = (res: Answer, label: string) => {
-    expect(res.statusCode, label).toBe(409);
-    expect(res.json(), label).toMatchObject({ code: 'RETRY_TOKEN_PAYLOAD_MISMATCH', message: 'Retry token reused with different payload is rejected without writes' });
-  };
-
   describe('Close (Q8, R1, R2)', () => {
     it('closes a Round with everything left, asking no reason, keeps its figures of that moment in its history and changes no Item', async () => {
       const { round } = await withEverythingLeft();
@@ -80,9 +61,9 @@ describe('Closing and reopening a Stocktake Round (Seam A - F014-T7)', () => {
 
       expect(res.statusCode, res.body).toBe(201);
       expect(res.json()).toEqual({ stocktake_round_id: round, version: 2 });
-      const closed = await roundOf(round);
-      expect(closed).toMatchObject({ state: 'CLOSED', version: 2, ...LEFT });
-      expect(closed.history).toEqual([
+      const after = await roundOf(round);
+      expect(after).toMatchObject({ state: 'CLOSED', version: 2, ...LEFT });
+      expect(after.history).toEqual([
         expect.objectContaining({ kind: 'OPENED', figures: null }),
         {
           id: expect.any(String),
