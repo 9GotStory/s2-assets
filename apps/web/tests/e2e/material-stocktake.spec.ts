@@ -706,8 +706,9 @@ test.describe.serial('Material Stocktake: Real SPA -> Composed API -> PostgreSQL
     await expect(page.locator('#stocktake-count-submit')).toHaveText('บันทึกและไปรายการถัดไป');
     await page.goto(roundUrl);
     await expect(counted).toHaveText(String(before));
-    // Its row says how many no more, as the row of one counted in another Unit does in both (#414).
+    // The row of one counted by the โหล gives its quantity in both Units (#414).
     await expect(itemRows(page).filter({ hasText: 'ดินสอ 01' })).toContainText('จำนวนที่นับได้: 1 โหล (12 ชิ้น)');
+    // The row of the voided count gives none.
     await expect(itemRows(page).filter({ hasText: 'ดินสอ 05' })).toContainText('ยังไม่ได้นับ');
     await expect(itemRows(page).filter({ hasText: 'ดินสอ 05' })).not.toContainText('จำนวนที่นับได้');
     await expectNoSidewaysScroll(page);

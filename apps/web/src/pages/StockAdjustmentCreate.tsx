@@ -54,7 +54,8 @@ interface Line {
   direction: AdjustmentDirection | '';
   quantity: string;
   unit_id: string;
-  // The count it cites, with its Count Difference in words, for a line filled in from one (F014-T6, #398 R14).
+  // The count it cites, with its Count Difference in words and whether it has a Movement to Review (#414), for a line filled
+  // in from one (F014-T6, #398 R14).
   cited_count?: { id: string; difference: string; has_movement_to_review: boolean };
 }
 

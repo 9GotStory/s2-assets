@@ -284,10 +284,19 @@ test.describe.serial('Stock Adjustment from a count: Real SPA -> Composed API ->
     await expectNoSidewaysScroll(page);
     await boxes.click();
     await expect(adjust).toBeEnabled();
+    // One of them has a Stock Movement recorded after its count: a Movement to Review (#414).
+    await adjustments.record(
+      officerUserId,
+      { adjustment_date: bangkokToday(), reason: 'พบเพิ่ม', lines: [{ stock_material_id: (await itemNamed('อะไหล่ 200')).stock_material_id, unit_id: reamId, direction: 'INCREASE', quantity: '1', count_revision_id: null }] },
+      retry()
+    );
     // 200 of them are asked for at once.
     await adjust.click();
     await expect(lines).toHaveCount(200);
     await expect(line(page, 199).row).toContainText('อะไหล่ 200');
+    // That line alone says so.
+    await expect(line(page, 199).review).toHaveText(TO_REVIEW);
+    await expect(page.locator('[data-testid^="adjustment-line-review-"]')).toHaveCount(1);
 
     // A reload of the Round's page forgets the choice; so does an Item that a read shows ปรับยอดแล้ว.
     await page.goto(`${roundUrl()}?search=ปากกา`);
