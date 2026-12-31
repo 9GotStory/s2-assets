@@ -148,6 +148,8 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
 
   test('Journey 420.2: an Asset Custodian finds an Acquisition with no Asset from the register form, takes it out, chooses another and registers; with none chosen the Asset has none', async ({ page, context }) => {
     test.setTimeout(120_000);
+    // One that no search below finds.
+    await recordAcquisition({ notes: 'เก้าอี้พับ' });
     const wanted = await recordAcquisition({ acquisition_type: 'จ้างทำ', acquisition_date: '2026-04-02', total_amount: '9800.00', currency: 'THB', source_reference: 'สัญญาตู้เหล็ก ๑' });
     const other = await recordAcquisition({ notes: 'ตู้เหล็กรุ่นเก่า' });
     for (let n = 1; n <= 9; n++) {
