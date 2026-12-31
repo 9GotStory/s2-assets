@@ -79,8 +79,9 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await expect(table.locator('thead th')).toHaveText(['วันที่ได้มา', 'ประเภท', 'เอกสารอ้างอิง', 'มูลค่ารวมทั้งชุด', 'หมายเหตุ', 'จำนวนครุภัณฑ์ที่เชื่อม']);
     await expect(rows).toHaveCount(25);
     await expect(rows.first().locator('td')).toHaveText(['ไม่ระบุวันที่', '-', '-', '-', 'ของเดิมก่อนมีระบบ', '0']);
-    await expect(rows.nth(1).locator('td').nth(2)).toHaveText('ใบสั่งซื้อที่ 24');
+    await expect(rows.nth(1).locator('td')).toHaveText(['ไม่ระบุวันที่', 'จัดซื้อ', 'ใบสั่งซื้อที่ 24', '-', '-', '0']);
     await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
+    await expect(page.locator('#acquisition-list-error')).toHaveCount(0);
     await expect(page.locator('#acquisition-list-previous')).toBeDisabled();
     await expectNoSidewaysScroll(page);
 
@@ -177,7 +178,9 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await expect(empty).toHaveCount(0);
 
     // Enter searches and does not save; the ten last recorded that match show, and a narrower search brings the first.
-    await search.pressSequentially('ตู้เหล็ก');
+    await search.fill('ตู้เหล็กๆ');
+    await search.press('Backspace');
+    await expect(search).toHaveValue('ตู้เหล็ก');
     await search.press('Enter');
     await expect(more).toHaveText('แสดง 10 รายการล่าสุดจาก 11 รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น');
     await expect(choices).toHaveCount(10);
