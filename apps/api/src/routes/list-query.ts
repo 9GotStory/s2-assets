@@ -48,6 +48,17 @@ export const requestableMaterialSearchField = oneLineSearchField(REQUESTABLE_MAT
 // F014-T1 (#393): a search of a Stocktake Round's Items, by name, Brand and Model (#392 Q18), none longer than a name.
 export const stocktakeItemSearchField = oneLineSearchField(STOCK_MATERIAL_NAME_MAX_LENGTH);
 
+// A search over the free text of what is recorded: the Opening Balance list's source, the Material Receipt list's Receipt
+// Reference, and the Acquisition list's source reference and notes (#420). It keeps tab and line breaks inside it as those
+// fields do and refuses the rest (CODING_STANDARDS.md).
+export const freeTextSearchField = z
+  .string()
+  .refine((text) => !hasDisallowedControlChars(text), 'must not contain control characters')
+  .transform((text) => text.trim())
+  .refine((text) => text.length > 0, 'must not be blank')
+  .refine((text) => text.length <= 500, 'must be at most 500 characters')
+  .optional();
+
 // A search of the Stock Material list. It searches the Specification, which is free text, so it keeps tab and line
 // breaks inside it as that field does and refuses the rest (CODING_STANDARDS.md). F009-T2 (#204): the Stock
 // Materials a Requestable Material may choose from are found the same way.

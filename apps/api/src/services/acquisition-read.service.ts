@@ -6,8 +6,8 @@ export interface AcquisitionListFilters {
   search?: string;
   // Only those no Asset is linked to.
   withoutAsset: boolean;
-  // Whether the reader may know of the linked Assets.
-  countAssets: boolean;
+  // Whether the reader may know how many Assets are linked.
+  showAssetCount: boolean;
   limit: number;
   offset: number;
 }
@@ -42,7 +42,7 @@ export class AcquisitionReadService {
   }
 
   /** The Acquisitions, last recorded first, a page at a time, with how many pass the filters. */
-  async list({ search, withoutAsset, countAssets, limit, offset }: AcquisitionListFilters): Promise<AcquisitionList> {
+  async list({ search, withoutAsset, showAssetCount, limit, offset }: AcquisitionListFilters): Promise<AcquisitionList> {
     const params: unknown[] = [limit, offset];
     const conditions: string[] = [];
     if (search !== undefined) {
@@ -82,7 +82,7 @@ export class AcquisitionReadService {
         source_reference: row.source_reference,
         notes: row.notes,
         recorded_at: new Date(row.recorded_at).toISOString(),
-        asset_count: countAssets ? row.asset_count : null,
+        asset_count: showAssetCount ? row.asset_count : null,
       }));
     return { items, limit, offset, total_count: totalCount, has_more: offset + items.length < totalCount };
   }

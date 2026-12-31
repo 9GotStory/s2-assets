@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { ACQUISITION_SEARCH_HINT, ACQUISITION_SEARCH_MAX_LENGTH, acquisitionLine, type AcquisitionFacts, type AcquisitionList } from './acquisitionFacts';
+import { keepPreviousData, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { ACQUISITION_SEARCH_HINT, ACQUISITION_SEARCH_MAX_LENGTH, acquisitionLine, UNKNOWN_ACQUISITION_MESSAGE, type AcquisitionFacts, type AcquisitionList } from './acquisitionFacts';
 import { readJson } from './materialQueries';
 import { fieldInputStyle, fieldLabelStyle } from './ReferenceContextFields';
 
-const CHOICES_LIMIT = 10;
+const PAGE_SIZE = 10;
 
 export interface AcquisitionChoiceProps {
   idPrefix: string;
@@ -22,8 +22,8 @@ const errorStyle: React.CSSProperties = { ...messageStyle, color: '#991b1b' };
 
 const AcquisitionChoiceContent: React.FC<AcquisitionChoiceProps> = ({ idPrefix, legend, value, onChange, disabled = false }) => {
   const [searchText, setSearchText] = useState('');
-  // The search last asked for, or null before the first: the field is optional, so it lists nothing until asked.
-  const [search, setSearch] = useState<string | null>(null);
+  // The search last asked for and its page, or null before the first: the field is optional, so it lists nothing until asked.
+  const [search, setSearch] = useState<{ text: string; offset: number } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
 
   const chosen = useQuery<AcquisitionFacts, Error & { status?: number }>({
@@ -34,24 +34,29 @@ const AcquisitionChoiceContent: React.FC<AcquisitionChoiceProps> = ({ idPrefix, 
   const choices = useQuery<AcquisitionList>({
     queryKey: ['acquisition-choices', search],
     queryFn: ({ signal }) => {
-      const query = new URLSearchParams({ limit: String(CHOICES_LIMIT) });
-      if (search) {
-        query.set('search', search);
+      const { text, offset } = search!;
+      const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      if (text !== '') {
+        query.set('search', text);
       }
       return readJson(`/acquisitions?${query}`, signal);
     },
     enabled: search !== null,
+    // A page change keeps the last page, and the button pressed, on screen until the next arrives, as "รายการการได้มา" does.
+    // eslint-disable-next-line no-restricted-syntax -- the key holds only this search and its page (#241, 7256881456)
+    placeholderData: keepPreviousData,
   });
 
-  // The same search again reads again, as after a failed read.
+  // A search starts at its first page; the same one there reads again, as after a failed read.
   const runSearch = () => {
     const text = searchText.trim();
-    if (text === search) {
+    if (text === search?.text && search.offset === 0) {
       void choices.refetch();
     } else {
-      setSearch(text);
+      setSearch({ text, offset: 0 });
     }
   };
+  const turnPage = (offset: number) => setSearch({ text: search!.text, offset });
 
   // The link of the form's address may name none there is, or no id at all.
   const isUnknown = chosen.error?.status === 404 || chosen.error?.status === 400;
@@ -81,7 +86,7 @@ const AcquisitionChoiceContent: React.FC<AcquisitionChoiceProps> = ({ idPrefix, 
           )}
           {chosen.isError && (
             <span role="alert" id={`${idPrefix}-chosen-error`} style={{ color: '#991b1b' }}>
-              {isUnknown ? 'ไม่พบการได้มาที่เลือกไว้ กรุณาเอาออกแล้วค้นหาใหม่' : 'โหลดข้อมูลการได้มาที่เลือกไว้ไม่ได้'}
+              {isUnknown ? UNKNOWN_ACQUISITION_MESSAGE : 'โหลดข้อมูลการได้มาที่เลือกไว้ไม่ได้'}
             </span>
           )}
           <button
@@ -130,7 +135,7 @@ const AcquisitionChoiceContent: React.FC<AcquisitionChoiceProps> = ({ idPrefix, 
           เกิดข้อผิดพลาดในการค้นหาการได้มา
         </p>
       )}
-      {choices.isLoading && (
+      {(choices.isLoading || choices.isPlaceholderData) && (
         <p role="status" style={messageStyle}>
           กำลังค้นหาการได้มา...
         </p>
@@ -152,7 +157,17 @@ const AcquisitionChoiceContent: React.FC<AcquisitionChoiceProps> = ({ idPrefix, 
           ))}
         </ul>
       )}
-      {list?.has_more && <p id={`${idPrefix}-choices-more`} style={messageStyle}>{`แสดง ${CHOICES_LIMIT} รายการล่าสุดจาก ${list.total_count} รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น`}</p>}
+      {list && list.total_count > PAGE_SIZE && (
+        <div style={{ ...messageStyle, display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <span id={`${idPrefix}-choices-count`}>{`รายการที่ ${list.offset + 1}–${list.offset + list.items.length} จาก ${list.total_count}`}</span>
+          <button type="button" id={`${idPrefix}-choices-previous`} disabled={list.offset === 0} onClick={() => turnPage(list.offset - PAGE_SIZE)} style={buttonStyle}>
+            ก่อนหน้า
+          </button>
+          <button type="button" id={`${idPrefix}-choices-next`} disabled={!list.has_more} onClick={() => turnPage(list.offset + PAGE_SIZE)} style={buttonStyle}>
+            ถัดไป
+          </button>
+        </div>
+      )}
     </fieldset>
   );
 };

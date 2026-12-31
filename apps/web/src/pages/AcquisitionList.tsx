@@ -45,6 +45,8 @@ const AcquisitionListContent: React.FC = () => {
   // A failed read hides what an earlier one showed: a lost grant fails closed.
   const list = acquisitions.isError ? undefined : acquisitions.data;
   const isForbidden = acquisitions.error?.status === 403;
+  // An Asset registered since takes its Acquisition out of "ยังไม่มีครุภัณฑ์", so the address of its last page may hold none.
+  const isPastEnd = list !== undefined && list.items.length === 0 && list.total_count > 0;
 
   const goTo = (next: { search?: string; withoutAsset?: boolean; offset?: number }) => {
     const query = new URLSearchParams();
@@ -123,7 +125,7 @@ const AcquisitionListContent: React.FC = () => {
                   id="acquisition-list-empty"
                   style={{ padding: '3rem 1rem', textAlign: 'center', backgroundColor: '#f9fafb', borderRadius: '6px', border: '1px dashed #d1d5db', color: '#6b7280', fontSize: '0.9375rem' }}
                 >
-                  {search.trim() === '' && !withoutAsset ? 'ยังไม่มีการได้มาที่บันทึกไว้' : 'ไม่พบการได้มาที่ค้นหา'}
+                  {isPastEnd ? 'หน้านี้ไม่มีรายการแล้ว' : search.trim() === '' && !withoutAsset ? 'ยังไม่มีการได้มาที่บันทึกไว้' : 'ไม่พบการได้มาที่ค้นหา'}
                 </div>
               ) : (
                 <div style={{ overflowX: 'auto' }}>
@@ -160,7 +162,7 @@ const AcquisitionListContent: React.FC = () => {
               {list.total_count > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '1rem', fontSize: '0.875rem', color: '#4b5563' }}>
                   <span id="acquisition-list-count">
-                    รายการที่ {list.offset + 1}–{list.offset + list.items.length} จาก {list.total_count}
+                    {isPastEnd ? `ทั้งหมด ${list.total_count} รายการ` : `รายการที่ ${list.offset + 1}–${list.offset + list.items.length} จาก ${list.total_count}`}
                   </span>
                   <button type="button" id="acquisition-list-previous" disabled={offset === 0} onClick={() => goTo({ offset: Math.max(0, offset - PAGE_SIZE) })} style={pageButtonStyle}>
                     ก่อนหน้า

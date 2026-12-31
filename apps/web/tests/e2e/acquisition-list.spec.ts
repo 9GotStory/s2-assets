@@ -71,6 +71,13 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
       await page.goto(`${targetBaseUrl}/acquisitions?offset=${offset}`);
       await expect(count).toHaveText('รายการที่ 1–25 จาก 26');
     }
+    // One past the last says so, and leads back.
+    await page.goto(`${targetBaseUrl}/acquisitions?offset=50`);
+    await expect(empty).toHaveText('หน้านี้ไม่มีรายการแล้ว');
+    await expect(count).toHaveText('ทั้งหมด 26 รายการ');
+    await page.locator('#acquisition-list-previous').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions?offset=25`);
+    await expect(count).toHaveText('รายการที่ 26–26 จาก 26');
     await page.goto(`${targetBaseUrl}/acquisitions?offset=5`);
     await expect(count).toHaveText('รายการที่ 6–26 จาก 26');
     await page.locator('#acquisition-list-previous').click();
@@ -107,6 +114,7 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await expect(count).toHaveText('รายการที่ 1–25 จาก 25');
     await page.locator('#acquisition-search').fill('โต๊ะประชุม');
     await page.locator('#acquisition-search-submit').click();
+    await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions?${new URLSearchParams({ search: 'โต๊ะประชุม', without_asset: 'true' })}`);
     await expect(empty).toHaveText('ไม่พบการได้มาที่ค้นหา');
     await withoutAsset.click();
     await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions?${new URLSearchParams({ search: 'โต๊ะประชุม' })}`);
@@ -143,12 +151,14 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     const wanted = await recordAcquisition({ acquisition_type: 'จ้างทำ', acquisition_date: '2026-04-02', total_amount: '9800.00', currency: 'THB', source_reference: 'สัญญาตู้เหล็ก ๑' });
     const other = await recordAcquisition({ notes: 'ตู้เหล็กรุ่นเก่า' });
     for (let n = 1; n <= 9; n++) {
-      await recordAcquisition({ notes: `ตู้เหล็กล็อตที่ ${n}` });
+      await recordAcquisition({ acquisition_type: 'จัดซื้อ', notes: `ตู้เหล็กล็อตที่ ${n}` });
     }
+    const recorded: number = (await stack!.pool.query('SELECT count(*)::int AS count FROM acquisitions')).rows[0].count;
     const search = page.locator('#acquisition-search');
     const choices = page.locator('#acquisition-choices li');
     const chosen = page.locator('#acquisition-chosen');
-    const more = page.locator('#acquisition-choices-more');
+    const count = page.locator('#acquisition-choices-count');
+    const [previous, next] = [page.locator('#acquisition-choices-previous'), page.locator('#acquisition-choices-next')];
     const searching = page.getByText('กำลังค้นหาการได้มา...');
     const empty = page.locator('#acquisition-choices-empty');
     const loadingChosen = page.getByText('กำลังโหลดการได้มาที่เลือก...');
@@ -167,24 +177,41 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await expect(chosen).toHaveCount(0);
     expect(searches).toEqual([]);
 
-    // With no text, the ten last recorded of all show.
+    // With no text, the ten last recorded of all show, told apart by their notes too.
     const firstSearch = await holdRead(page, /\/acquisitions\?/);
     await page.locator('#acquisition-search-submit').click();
     await expect(searching).toBeVisible();
     await firstSearch.release();
-    await expect(more).toHaveText('แสดง 10 รายการล่าสุดจาก 37 รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น');
-    await expect(choices.first()).toHaveText('ตู้เหล็กล็อตที่ 9');
+    await expect(count).toHaveText(`รายการที่ 1–10 จาก ${recorded}`);
+    await expect(choices.first()).toHaveText('จัดซื้อ · ตู้เหล็กล็อตที่ 9');
     await expect(searching).toHaveCount(0);
     await expect(empty).toHaveCount(0);
 
-    // Enter searches and does not save; the ten last recorded that match show, and a narrower search brings the first.
+    // Enter searches and does not save; the ten last recorded that match show, then the next page, the last one staying
+    // until it is read.
     await search.fill('ตู้เหล็กๆ');
     await search.press('Backspace');
     await expect(search).toHaveValue('ตู้เหล็ก');
     await search.press('Enter');
-    await expect(more).toHaveText('แสดง 10 รายการล่าสุดจาก 11 รายการ ค้นหาให้แคบลงเพื่อดูรายการอื่น');
+    await expect(count).toHaveText('รายการที่ 1–10 จาก 11');
     await expect(choices).toHaveCount(10);
     await expect(page).toHaveURL(`${targetBaseUrl}/assets/register`);
+    await expect(previous).toBeDisabled();
+    const secondPage = await holdRead(page, /\/acquisitions\?.*offset=10/);
+    await next.click();
+    await expect(searching).toBeVisible();
+    await expect(choices).toHaveCount(10);
+    await secondPage.release();
+    await expect(count).toHaveText('รายการที่ 11–11 จาก 11');
+    await expect(choices).toHaveText([`จ้างทำ · ${thai('2026-04-02')} · สัญญาตู้เหล็ก ๑ · 9,800.00 THB`]);
+    await expect(next).toBeDisabled();
+    await previous.click();
+    await expect(count).toHaveText('รายการที่ 1–10 จาก 11');
+    // The same search from another page starts at the first again.
+    await next.click();
+    await expect(count).toHaveText('รายการที่ 11–11 จาก 11');
+    await search.press('Enter');
+    await expect(count).toHaveText('รายการที่ 1–10 จาก 11');
     const chosenRead = await holdRead(page, new RegExp(`/acquisitions/${other}`));
     await page.getByTestId(`acquisition-choice-${other}`).getByRole('radio').check();
     await expect(loadingChosen).toBeVisible();
@@ -209,7 +236,7 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await search.fill('ไม่มีคำนี้');
     await page.locator('#acquisition-search-submit').click();
     await expect(empty).toHaveText('ไม่พบการได้มาที่ค้นหา');
-    await expect(more).toHaveCount(0);
+    await expect(count).toHaveCount(0);
     await expect(chosen).toContainText('ตู้เหล็กรุ่นเก่า');
     await page.locator('#acquisition-clear').click();
     await expect(chosen).toHaveCount(0);

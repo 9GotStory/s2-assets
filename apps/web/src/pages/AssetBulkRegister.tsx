@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router';
 import { AcquisitionChoice } from '../components/AcquisitionChoice';
+import { UNKNOWN_ACQUISITION_MESSAGE } from '../components/acquisitionFacts';
 import {
   EMPTY_REFERENCE_CONTEXT,
   ReferenceContextFields,
@@ -516,7 +517,7 @@ export const AssetBulkRegister: React.FC = () => {
       trimmedAcqId &&
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmedAcqId)
     ) {
-      setErrorMessage('ไม่พบการได้มาที่เลือกไว้ กรุณาเอาออกแล้วค้นหาใหม่');
+      setErrorMessage(UNKNOWN_ACQUISITION_MESSAGE);
       return;
     }
 

@@ -39,9 +39,11 @@ export const acquisitionTotal = ({ total_amount: total, currency }: AcquisitionF
   return `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}.${fraction} ${currency}`;
 };
 
-/** One line that tells an Acquisition from the others: its type, date, source reference and total, those it has, or else its notes. */
+/** One line that tells an Acquisition from the others: every fact it has, the ones a search matches included. */
 export const acquisitionLine = (acquisition: AcquisitionFacts): string => {
   const { acquisition_type: type, acquisition_date: date, source_reference: reference, notes } = acquisition;
-  const facts = [type, date === null ? null : thaiDate(date), reference, acquisitionTotal(acquisition)].filter((fact) => fact !== null);
-  return (facts.length > 0 ? facts : [notes]).join(' · ');
+  return [type, date === null ? null : thaiDate(date), reference, acquisitionTotal(acquisition), notes].filter((fact) => fact !== null).join(' · ');
 };
+
+// The Acquisition a register form was opened with is not there, or its address holds no id.
+export const UNKNOWN_ACQUISITION_MESSAGE = 'ไม่พบการได้มาที่เลือกไว้ กรุณาเอาออกแล้วค้นหาใหม่';

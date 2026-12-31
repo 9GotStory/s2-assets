@@ -1,10 +1,9 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
-import { invalidQueryBody, pageQueryFields } from './list-query.ts';
+import { freeTextSearchField, invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
-import { hasDisallowedControlChars } from '../services/control-characters.ts';
 import type { OpeningBalanceReadService } from '../services/opening-balance-read.service.ts';
 import {
   MAX_OPENING_BALANCE_LINES,
@@ -94,13 +93,7 @@ const VoidSchema = z
 const STATE_FILTERS = { draft: 'DRAFT', confirmed: 'CONFIRMED', voided: 'VOIDED' } as const;
 const OpeningBalanceListQuerySchema = z
   .object({
-    search: z
-      .string()
-      .refine((text) => !hasDisallowedControlChars(text), 'must not contain control characters')
-      .transform((text) => text.trim())
-      .refine((text) => text.length > 0, 'must not be blank')
-      .refine((text) => text.length <= 500, 'must be at most 500 characters')
-      .optional(),
+    search: freeTextSearchField,
     state: z.enum(['all', 'draft', 'confirmed', 'voided']).optional(),
     ...pageQueryFields,
   })

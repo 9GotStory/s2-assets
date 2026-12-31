@@ -160,7 +160,11 @@ describe('The Acquisition list (Seam A - #420)', () => {
   });
 
   describe('reading it', () => {
-    const forbidden = (capability: string) => ({ statusCode: 403, code: 'FORBIDDEN', message: `Forbidden: requires '${capability}' capability` });
+    const expectForbidden = (res: Awaited<ReturnType<ApiHarness['get']>>, capability: string) => {
+      expect(res.statusCode, res.body).toBe(403);
+      expect(res.json()).toMatchObject({ code: 'FORBIDDEN', message: `Forbidden: requires '${capability}' capability` });
+      expect(res.json()).not.toHaveProperty('items');
+    };
 
     it('is for every role that reads one Acquisition, and no one else', async () => {
       const maintainer = await api.actor('maintainer_acquisition_list', 'SYSTEM_MAINTAINER');
@@ -169,9 +173,10 @@ describe('The Acquisition list (Seam A - #420)', () => {
         expect((await api.get(reader, '/acquisitions')).statusCode).toBe(200);
       }
       for (const other of [maintainer, officer]) {
-        expect((await api.get(other, '/acquisitions')).json()).toMatchObject(forbidden('acquisition:view'));
+        expectForbidden(await api.get(other, '/acquisitions'), 'acquisition:view');
       }
       const signedOut = await api.app.inject({ method: 'GET', url: '/acquisitions' });
+      expect(signedOut.statusCode, signedOut.body).toBe(401);
       expect(signedOut.json().error).toMatchObject({ code: 'UNAUTHORIZED', message: 'Authentication required' });
     });
 
@@ -181,7 +186,7 @@ describe('The Acquisition list (Seam A - #420)', () => {
       expect((await api.get(custodian, '/acquisitions')).body).toContain(notes);
 
       const denied = await withCapabilityAnswer(api.app, 'acquisition:view', async () => false, () => api.get(custodian, '/acquisitions'));
-      expect(denied.json()).toEqual(forbidden('acquisition:view'));
+      expectForbidden(denied, 'acquisition:view');
     });
 
     // One Acquisition's page tells its linked Assets, their number included, only to a holder of asset:view.
@@ -195,7 +200,7 @@ describe('The Acquisition list (Seam A - #420)', () => {
       ]);
 
       expect(rows.json()).toMatchObject({ items: [{ notes, asset_count: null }] });
-      expect(filtered.json()).toMatchObject(forbidden('asset:view'));
+      expectForbidden(filtered, 'asset:view');
     });
   });
 });
