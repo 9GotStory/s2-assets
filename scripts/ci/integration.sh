@@ -5,7 +5,7 @@
 #
 # Without vitest arguments it runs tests/integration. The steps:
 #   1. build the runner image (deploy/podman/integration.Containerfile) and install the frozen
-#      lockfile, once for a batch of breaks (common.sh, already_prepared);
+#      lockfile;
 #   2. run vitest in the runner, against the rootless Podman socket that DOCKER_HOST names. When
 #      DOCKER_HOST names no unix socket, start a private Podman service for the run and stop it
 #      afterwards;
@@ -40,20 +40,15 @@ fi
 
 use_podman_socket
 
-prepared=node_modules/.s2-assets-integration-prepared
-if ! already_prepared "$prepared" "$DEV_IMAGE" "$RUNNER_IMAGE"; then
-  rm -f -- "$prepared"
-  note "building $DEV_IMAGE and $RUNNER_IMAGE"
-  podman build --quiet -f deploy/podman/dev.Containerfile -t "$DEV_IMAGE" deploy/podman >/dev/null
-  podman build --quiet -f deploy/podman/integration.Containerfile -t "$RUNNER_IMAGE" deploy/podman >/dev/null
+note "building $DEV_IMAGE and $RUNNER_IMAGE"
+podman build --quiet -f deploy/podman/dev.Containerfile -t "$DEV_IMAGE" deploy/podman >/dev/null
+podman build --quiet -f deploy/podman/integration.Containerfile -t "$RUNNER_IMAGE" deploy/podman >/dev/null
 
-  lockfile=$(sha256sum pnpm-lock.yaml)
-  # The runner image is USER root, which keep-id maps to a subuid: node_modules would stop being the host user's.
-  podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/work" -w /work \
-    "$DEV_IMAGE" pnpm install --frozen-lockfile
-  [[ $(sha256sum pnpm-lock.yaml) == "$lockfile" ]] || { note "pnpm install changed pnpm-lock.yaml" >&2; exit 1; }
-  record_prepared "$prepared" "$DEV_IMAGE" "$RUNNER_IMAGE"
-fi
+lockfile=$(sha256sum pnpm-lock.yaml)
+# The runner image is USER root, which keep-id maps to a subuid: node_modules would stop being the host user's.
+podman run --rm --userns=keep-id --security-opt label=disable -v "$PWD:/work" -w /work \
+  "$DEV_IMAGE" pnpm install --frozen-lockfile
+[[ $(sha256sum pnpm-lock.yaml) == "$lockfile" ]] || { note "pnpm install changed pnpm-lock.yaml" >&2; exit 1; }
 ensure_postgres_image
 
 before=$(test_containers)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Says how much memory the host has available as a long run starts, and warns under 4 GiB. In #237,
-# with about 3 GiB left beside a qemu VM and a browser, Claude Code's low-memory reaper stopped an
-# expect-red batch left in the background at break 173 of 220. Free the memory first, or run the work
-# in foreground parts (expect-red.sh --batch <breaks.json> --part <k>/<n>).
+# with about 3 GiB left beside a qemu VM and a browser, Claude Code's low-memory reaper stopped a
+# batch of test runs left in the background at run 173 of 220. Free the memory first, or run the work
+# in foreground parts.
 #
 #   scripts/dev/memory-note.sh <name of the calling script>
 #

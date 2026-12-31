@@ -28,8 +28,7 @@ list_others() {
   out=$(PATH=$tmp:$PATH bash -c "note() { echo \"e2e.sh: \$*\"; }; $function_source"$'\n''print_other_containers "$1"' _ "$1" 2>&1) || true
   args=$(cat "$tmp/args" 2>/dev/null || true)
 }
-# check <case> <text>...: texts $out holds. A text that starts with ! must be absent. A failed case starts with ×, so
-# that expect-red.sh's table names it.
+# check <case> <text>...: texts $out holds. A text that starts with ! must be absent. A failed case starts with ×.
 check() {
   local name=$1 problem='' text
   shift

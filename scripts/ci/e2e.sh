@@ -9,14 +9,13 @@
 #           E2E_PASSWORD name. Only CI starts that stack.
 #
 # Locally, eslint first checks the files changed from HEAD. A failure exits 1 before the journeys start.
-# E2E_LINT=off skips that check. The journeys then wait until the host's load is below 6, for 10 minutes at most, or
+# The journeys then wait until the host's load is below 6, for 10 minutes at most, or
 # for E2E_QUIET_MINUTES: a whole number, 0 to start at once. A run that starts at a load of 6 or more says so.
 #
 # The run happens in a copy of the tree at E2E_WORKSPACE (default ~/.cache/s2-assets-e2e), because the
 # repository's node_modules hold the tooling image's Alpine builds and the browser runner is glibc.
 # The copy keeps its root node_modules between runs, so the install is quick. Each run empties the
-# rest of it, but for the later runs of a batch of breaks (common.sh, already_prepared), so the results of a failed run
-# are copied to ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three. A failed run also names the containers
+# rest of it, so the results of a failed run are copied to ~/.cache/s2-assets-e2e-failures/<commit>-<UTC>, which keeps the last three. A failed run also names the containers
 # of other projects that started during it. A run in which no journey ran,
 # such as one whose -g names none, exits 4 (common.sh, ran_no_test).
 #
@@ -49,43 +48,31 @@ fi
 
 use_podman_socket
 
-copy_tree() {
-  note "copying the tree to $WORKSPACE"
-  tar -cf - --exclude=.git --exclude=node_modules --exclude=test-results --exclude=dist . | tar -xf - -C "$WORKSPACE"
-}
-# Emptying the workspace takes the stamp with it. A later run of a batch copies the tree over the last run's: a break
-# edits files and removes none.
-prepared=$WORKSPACE/.s2-assets-e2e-prepared
-if already_prepared "$prepared" "$IMAGE"; then
-  copy_tree
-else
-  note "building $IMAGE"
-  podman build --quiet -f deploy/podman/browser.Containerfile -t "$IMAGE" deploy/podman >/dev/null
+note "building $IMAGE"
+podman build --quiet -f deploy/podman/browser.Containerfile -t "$IMAGE" deploy/podman >/dev/null
 
-  mkdir -p "$WORKSPACE"
-  find "$WORKSPACE" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
-  copy_tree
-  test ! -d "$WORKSPACE/.git"
-  test ! -d "$WORKSPACE/apps/web/node_modules"
+note "copying the tree to $WORKSPACE"
+mkdir -p "$WORKSPACE"
+find "$WORKSPACE" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +
+tar -cf - --exclude=.git --exclude=node_modules --exclude=test-results --exclude=dist . | tar -xf - -C "$WORKSPACE"
+test ! -d "$WORKSPACE/.git"
+test ! -d "$WORKSPACE/apps/web/node_modules"
 
-  note "asserting the runner's versions, and installing the frozen lockfile in it"
-  podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IMAGE" bash -c '
-    set -euo pipefail
-    test "$(node -v)" = "v24.21.0"
-    test "$(pnpm -v)" = "12.9.1"
-    LOCK_BEFORE=$(sha256sum pnpm-lock.yaml)
-    pnpm install --frozen-lockfile
-    test "$LOCK_BEFORE" = "$(sha256sum pnpm-lock.yaml)"
-    pnpm --filter web exec playwright --version | grep -Eq "1\.63\.0"
-  '
-  record_prepared "$prepared" "$IMAGE"
-fi
+note "asserting the runner's versions, and installing the frozen lockfile in it"
+podman run --rm --security-opt label=disable -v "$WORKSPACE:/work" -w /work "$IMAGE" bash -c '
+  set -euo pipefail
+  test "$(node -v)" = "v24.21.0"
+  test "$(pnpm -v)" = "12.9.1"
+  LOCK_BEFORE=$(sha256sum pnpm-lock.yaml)
+  pnpm install --frozen-lockfile
+  test "$LOCK_BEFORE" = "$(sha256sum pnpm-lock.yaml)"
+  pnpm --filter web exec playwright --version | grep -Eq "1\.63\.0"
+'
 
 # Lints the files changed from HEAD before any journey, so that a rule speaks at the first run rather than at the
 # commit: #76's placeholderData rule spoke only at #241's commit, after five pages had changed (#241 retro).
-# This runs locally only: CI's quality job lints the whole tree. expect-red.sh sets E2E_LINT=off, because a break
-# may break a rule as well.
-if [[ ${E2E_LINT:-on} != off && ${GITHUB_ACTIONS:-} != true ]]; then
+# This runs locally only: CI's quality job lints the whole tree.
+if [[ ${GITHUB_ACTIONS:-} != true ]]; then
   mapfile -t changed < <({ git diff --name-only --diff-filter=d HEAD; git ls-files --others --exclude-standard; } \
     | grep -E '\.(ts|tsx|js|mjs|cjs)$' | sort -u)
   if ((${#changed[@]} > 0)); then
@@ -98,8 +85,8 @@ fi
 
 # Waits until the host's one-minute load is below 6. Another project's jobs held it at 12 to 16 in #339, where a
 # different journey ran past its timeout, 30 s then, in each run. After 10 minutes the journeys start all the same, and say so.
-# E2E_QUIET_MINUTES shortens the wait for a run that has 10 minutes in all, as expect-red.sh's batches do; in #341 a
-# web break was run with a stand-in LOADAVG instead, and nothing said so (#341 retro, decision 8012877045).
+# E2E_QUIET_MINUTES shortens the wait for a run that has 10 minutes in all, as all.sh does (#341 retro, decision
+# 8012877045).
 wait_for_quiet_host() {
   local load waited=0 minutes=${E2E_QUIET_MINUTES:-10}
   [[ $minutes =~ ^[0-9]+$ ]] || { note "E2E_QUIET_MINUTES is a whole number of minutes, not \"$minutes\"" >&2; exit 2; }

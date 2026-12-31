@@ -52,7 +52,7 @@ check() {
   if [[ $seen == "$3" ]]; then
     note "ok: $1"
   else
-    # A failed case starts with ×, as vitest's does, so that expect-red.sh names it.
+    # A failed case starts with ×, as vitest's does.
     echo "× ${0##*/}: $1: saw \"$seen\", not \"$3\""
     failures=$((failures + 1))
   fi
