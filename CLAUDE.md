@@ -158,9 +158,10 @@ databases and container tooling before relying on it:
 - **Verification against real invariants.** Tests put business invariants before implementation
   details and never weaken or redefine accepted business semantics. PostgreSQL transaction and
   concurrency semantics that matter in production are verified against real PostgreSQL, not
-  database mocks alone. A test first seen green is not done: break the code it covers and watch it
-  go red with `scripts/dev/expect-red.sh` (`--uncovered <base>`, then `--batch`). Size verification to the scope: lint, typecheck, unit, integration,
-  browser/E2E, migration, security or container checks as they apply.
+  database mocks alone. Write each test before the code it covers and see it fail
+  first, as `/tdd` does; never break finished code to prove a test (#426). Size verification to the
+  scope: lint, typecheck, unit, integration, browser/E2E, migration, security or container checks as
+  they apply.
 
 ## Runtimes
 
