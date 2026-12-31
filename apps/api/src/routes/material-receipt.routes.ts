@@ -1,10 +1,9 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { requireCapability } from '../middleware/authorization.ts';
-import { fiscalYearQueryField, invalidQueryBody, pageQueryFields } from './list-query.ts';
+import { fiscalYearQueryField, freeTextSearchField, invalidQueryBody, pageQueryFields } from './list-query.ts';
 import { errorBody, parseWrite, validationErrorBody } from './write-request.ts';
 import { isValidUuid, type CapabilityService } from '../services/capability.service.ts';
-import { hasDisallowedControlChars } from '../services/control-characters.ts';
 import type { MaterialReceiptReadService } from '../services/material-receipt-read.service.ts';
 import {
   MAX_RECEIPT_LINES,
@@ -100,13 +99,7 @@ const VoidSchema = z
 const STATE_FILTERS = { draft: 'DRAFT', received: 'RECEIVED', voided: 'VOIDED' } as const;
 const MaterialReceiptListQuerySchema = z
   .object({
-    search: z
-      .string()
-      .refine((text) => !hasDisallowedControlChars(text), 'must not contain control characters')
-      .transform((text) => text.trim())
-      .refine((text) => text.length > 0, 'must not be blank')
-      .refine((text) => text.length <= 500, 'must be at most 500 characters')
-      .optional(),
+    search: freeTextSearchField,
     state: z.enum(['all', 'draft', 'received', 'voided']).optional(),
     // F010-T4 (#235): a Fiscal Year (ปีงบประมาณ) of the Received Date.
     fiscal_year: fiscalYearQueryField,

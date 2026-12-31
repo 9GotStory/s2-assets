@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router';
+import { AcquisitionChoice } from '../components/AcquisitionChoice';
+import { UNKNOWN_ACQUISITION_MESSAGE } from '../components/acquisitionFacts';
 import {
   EMPTY_REFERENCE_CONTEXT,
   ReferenceContextFields,
@@ -515,7 +517,7 @@ export const AssetBulkRegister: React.FC = () => {
       trimmedAcqId &&
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmedAcqId)
     ) {
-      setErrorMessage('รหัสการได้มาต้องเป็นรูปแบบ UUID ที่ถูกต้อง');
+      setErrorMessage(UNKNOWN_ACQUISITION_MESSAGE);
       return;
     }
 
@@ -1343,38 +1345,18 @@ export const AssetBulkRegister: React.FC = () => {
                 border: '1px solid #e5e7eb',
               }}
             >
-              <label
-                htmlFor="shared-acquisition-id"
-                style={{
-                  display: 'block',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  color: '#374151',
-                  marginBottom: '0.25rem',
-                }}
-              >
-                รหัสอ้างอิงการได้มาร่วม (Shared Acquisition Reference - ไม่บังคับ):
-              </label>
-              <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.8125rem', color: '#6b7280' }}>
-                หากระบุ ครุภัณฑ์ทุกชิ้นในชุดนี้จะถูกเชื่อมโยงกับการได้มานี้โดยอัตโนมัติ
-              </p>
-              <input
-                type="text"
-                id="shared-acquisition-id"
+              {/* A new actor starts from an empty search: what the last one found is not theirs to see. */}
+              <AcquisitionChoice
+                key={listActorId}
+                idPrefix="shared-acquisition"
+                legend="การได้มาร่วมของครุภัณฑ์ทุกชิ้น (ไม่บังคับ)"
                 value={sharedAcquisitionId}
-                onChange={(e) => handleSharedAcquisitionChange(e.target.value)}
+                onChange={handleSharedAcquisitionChange}
                 disabled={Boolean(uncertainSnapshot) || isSubmitting || isVerifyingSession || Boolean(forbiddenError)}
-                placeholder="เช่น 12345678-1234-4234-8234-123456789abc"
-                style={{
-                  width: '100%',
-                  maxWidth: '500px',
-                  padding: '0.5rem 0.75rem',
-                  fontSize: '0.875rem',
-                  borderRadius: '4px',
-                  border: '1px solid #d1d5db',
-                  boxSizing: 'border-box',
-                }}
               />
+              <p style={{ margin: 0, fontSize: '0.8125rem', color: '#6b7280' }}>
+                หากเลือก ครุภัณฑ์ทุกชิ้นในชุดนี้จะถูกเชื่อมโยงกับการได้มานี้โดยอัตโนมัติ
+              </p>
             </div>
 
             {/* Shared Initial Assignment (T4 #25 decision 1, #50 Q17) */}
