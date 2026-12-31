@@ -132,7 +132,7 @@ const AcquisitionListContent: React.FC = () => {
                       <tr style={{ backgroundColor: '#f9fafb', borderBottom: '2px solid #e5e7eb' }}>
                         <th style={headStyle}>วันที่ได้มา</th>
                         <th style={headStyle}>ประเภท</th>
-                        <th style={headStyle}>เอกสารอ้างอิง</th>
+                        <th style={headStyle}>เอกสาร / สัญญาอ้างอิง</th>
                         <th style={{ ...headStyle, textAlign: 'right' }}>มูลค่ารวมทั้งชุด</th>
                         <th style={headStyle}>หมายเหตุ</th>
                         <th style={{ ...headStyle, textAlign: 'right' }}>จำนวนครุภัณฑ์ที่เชื่อม</th>

@@ -28,7 +28,7 @@ export interface AcquisitionList {
 
 // The longest search GET /acquisitions takes.
 export const ACQUISITION_SEARCH_MAX_LENGTH = 500;
-export const ACQUISITION_SEARCH_HINT = 'ค้นหาจากประเภท เอกสารอ้างอิง หรือหมายเหตุ';
+export const ACQUISITION_SEARCH_HINT = 'ค้นหาจากประเภท เอกสาร / สัญญาอ้างอิง หรือหมายเหตุ';
 
 /** "125,000.50 THB": the total of the whole Acquisition, grouped by thousands, or null when not recorded. A total is saved with its currency. */
 export const acquisitionTotal = ({ total_amount: total, currency }: AcquisitionFacts): string | null => {

@@ -76,7 +76,7 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await page.locator('#acquisition-list-previous').click();
     await expect(page).toHaveURL(`${targetBaseUrl}/acquisitions`);
 
-    await expect(table.locator('thead th')).toHaveText(['วันที่ได้มา', 'ประเภท', 'เอกสารอ้างอิง', 'มูลค่ารวมทั้งชุด', 'หมายเหตุ', 'จำนวนครุภัณฑ์ที่เชื่อม']);
+    await expect(table.locator('thead th')).toHaveText(['วันที่ได้มา', 'ประเภท', 'เอกสาร / สัญญาอ้างอิง', 'มูลค่ารวมทั้งชุด', 'หมายเหตุ', 'จำนวนครุภัณฑ์ที่เชื่อม']);
     await expect(rows).toHaveCount(25);
     await expect(rows.first().locator('td')).toHaveText(['ไม่ระบุวันที่', '-', '-', '-', 'ของเดิมก่อนมีระบบ', '0']);
     await expect(rows.nth(1).locator('td')).toHaveText(['ไม่ระบุวันที่', 'จัดซื้อ', 'ใบสั่งซื้อที่ 24', '-', '-', '0']);
