@@ -176,6 +176,7 @@ test.describe.serial('Finding a saved Acquisition: Real SPA -> Composed API -> P
     await expect(page.locator('#acquisition-choice legend')).toHaveText('การได้มาที่เชื่อมโยง');
     await expect(chosen).toHaveCount(0);
     expect(searches).toEqual([]);
+    await expect(page.locator('#acquisition-choices-error')).toHaveCount(0);
 
     // With no text, the ten last recorded of all show, told apart by their notes too.
     const firstSearch = await holdRead(page, /\/acquisitions\?/);
